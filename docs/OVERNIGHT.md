@@ -1,5 +1,8 @@
 # Overnight run, 2026-12-07 (02:15 to 10:15 EST)
 
+> **Not pushed yet:** the GitHub repo still holds the old SHA-256 history (and draft PR #1). Once the owner
+> deletes and recreates it empty, push `main` and `port/overnight` and open a new draft PR.
+
 A loop works on the port every 20 minutes. Each run reads this file, does the next step, and updates it.
 
 ## Decisions so far
