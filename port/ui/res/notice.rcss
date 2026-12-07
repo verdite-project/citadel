@@ -1,0 +1,34 @@
+/* A notice's look (notice.rml): the profiler's palette (profiler.rcss), a panel of dark glass near the foot of the
+   picture, over the profiler's keys row, as wide as its lines (which do not wrap: an inline-block shrinks to its
+   narrowest word in RmlUi otherwise). */
+
+div, p {
+	display: block;
+}
+
+body {
+	display: block;
+	font-family: Barlow;
+	font-size: 14dp;
+	line-height: 18dp;
+	color: #dde3ec;
+	width: 100%;
+	height: 100%;
+}
+
+#box {
+	position: absolute;
+	bottom: 36dp;
+	left: 0;
+	right: 0;
+	text-align: center;
+}
+
+#text {
+	display: inline-block;
+	padding: 6dp 14dp;
+	background-color: #0b0d10d8;
+	border: 1dp #2f3540;
+	border-radius: 4dp;
+	white-space: nowrap;
+}

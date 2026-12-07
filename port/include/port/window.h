@@ -13,6 +13,11 @@ int port_window_is_open(void);
 /* Shows a picture and handles the window's events (closing it ends the program). While the developer menu holds the
    game (port/include/port/dev_menu.h) it does not return: it keeps showing the picture, with the menu, until let go. */
 void port_window_present(const PortGsFrame *frame);
+/* The window as the next present shows it (the picture, the overlays and the developer menu) written to the captures
+   folder (port/include/port/captures.h) as shot_<vblank>_<time>.png: --debug-at shot@V. Without a window: said so. */
+void port_window_request_shot(void);
+/* The pictures the window showed in the last second (the profiler's "shown a second"); 0 without a window */
+double port_window_pictures_per_second(void);
 /* How the picture is scaled to the window: 1 sharp (each pixel a block), 0 smooth (bilinear, the default). */
 int port_window_sharp(void);
 void port_window_set_sharp(int sharp);

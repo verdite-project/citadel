@@ -1,0 +1,105 @@
+/* --debug-at WHAT@VBLANK[,...] (port/include/port/debug_at.h): a table of the actions by name, and the asked-for
+   ones in vblank order. */
+#include <stdlib.h>
+#include <string.h>
+
+#include "port/debug_at.h"
+#include "port/flash_recorder.h"
+#include "port/overlay.h"
+#include "port/platform.h"
+#include "port/window.h"
+
+static void do_flash(void) {
+    port_flash_record();
+}
+
+static void do_profiler(void) {
+    port_overlay_profiler_show(!port_overlay_profiler_shown());
+}
+
+static void do_run(void) {
+    port_overlay_profiler_key('H');
+}
+
+static void do_slowest(void) {
+    port_overlay_profiler_key('U');
+}
+
+static void do_save(void) {
+    port_overlay_profiler_key('B');
+}
+
+static void do_shot(void) {
+    port_window_request_shot();
+}
+
+static const struct {
+    const char *name;
+    void (*act)(void);
+} actions[] = {
+    {"flash", do_flash}, {"profiler", do_profiler}, {"run", do_run},
+    {"slowest", do_slowest}, {"save", do_save},     {"shot", do_shot},
+};
+
+static struct {
+    uint64_t vblank;
+    void (*act)(void);
+} due[DEBUG_AT_MOST];
+static int due_count, due_next;
+
+/* One "WHAT@VBLANK" of length n into the table; 1 when understood */
+static int add_one(const char *entry, size_t n) {
+    const char *at = memchr(entry, '@', n);
+    char *end;
+    unsigned long long vblank;
+    size_t name_bytes;
+    int i, place;
+
+    if (at == NULL || due_count >= DEBUG_AT_MOST) {
+        return 0;
+    }
+    name_bytes = (size_t)(at - entry);
+    vblank = strtoull(at + 1, &end, 10);
+    if (end == at + 1 || end != entry + n) {
+        return 0;
+    }
+    for (i = 0; i < (int)(sizeof(actions) / sizeof(actions[0])); i++) {
+        if (strlen(actions[i].name) == name_bytes && memcmp(actions[i].name, entry, name_bytes) == 0) {
+            break;
+        }
+    }
+    if (i == (int)(sizeof(actions) / sizeof(actions[0]))) {
+        return 0;
+    }
+    /* kept in vblank order, those at the same vblank in the order given */
+    for (place = due_count; place > 0 && due[place - 1].vblank > vblank; place--) {
+        due[place] = due[place - 1];
+    }
+    due[place].vblank = vblank;
+    due[place].act = actions[i].act;
+    due_count++;
+    return 1;
+}
+
+int port_debug_at_add(const char *spec) {
+    const char *at = spec;
+
+    for (;;) {
+        const char *comma = strchr(at, ',');
+        size_t n = comma != NULL ? (size_t)(comma - at) : strlen(at);
+
+        if (!add_one(at, n)) {
+            return 0;
+        }
+        if (comma == NULL) {
+            return 1;
+        }
+        at = comma + 1;
+    }
+}
+
+void port_debug_at_vblank(uint64_t vblank) {
+    while (due_next < due_count && due[due_next].vblank <= vblank) {
+        due[due_next++].act();
+    }
+}

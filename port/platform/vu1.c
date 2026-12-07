@@ -49,6 +49,7 @@
 
 #include "port/host.h"
 #include "port/platform.h"
+#include "port/zones.h"
 #include "vu1_internal.h"
 
 enum {
@@ -1136,10 +1137,21 @@ static void run(uint32_t pc, uint32_t top, uint32_t itop) {
     fesetround(saved_round);
 }
 
-void port_vu1_start(uint32_t address, uint32_t top, uint32_t itop) {
+/* run, timed as the frame profiler's zone (port/include/port/zones.h) */
+static void run_zoned(uint32_t address, uint32_t top, uint32_t itop) {
+    static ZoneId zone;
+    int zoned = port_zone_begin(port_zone_named(&zone, "vu1: microprogram", ZONE_WORK));
+
     run(address, top, itop);
+    if (zoned) {
+        port_zone_end(zone);
+    }
+}
+
+void port_vu1_start(uint32_t address, uint32_t top, uint32_t itop) {
+    run_zoned(address, top, itop);
 }
 
 void port_vu1_continue(uint32_t top, uint32_t itop) {
-    run(vu.pc, top, itop);
+    run_zoned(vu.pc, top, itop);
 }

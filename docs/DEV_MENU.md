@@ -6,6 +6,9 @@ log. Dear ImGui (`third_party/imgui`, release 1.92.9b, as Holyland and Zeptar ve
 SDL_Renderer backends, drawn into the window over the game's picture. Its looks, keys and layout follow Zeptar's F1
 menu (Zeptar's docs/F1_MENU.md). Only with a window: headless runs have none.
 
+The other developer keys: Shift+P, the profiler (docs/PROFILING.md, in RmlUi), and F8, the flash recorder
+(docs/FLASH_RECORDER.md).
+
 ## 1. Use
 
 | Input | Does |

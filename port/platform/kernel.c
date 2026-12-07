@@ -30,6 +30,8 @@
 #include "port/music_stream.h"
 #include "port/se_player.h"
 #include "port/platform.h"
+#include "port/profile_run.h"
+#include "port/zones.h"
 #include "sdk/eekernel.h"
 
 #define MAX_THREADS 64
@@ -293,10 +295,63 @@ static double pace_start_wall;
 static void wake_vsync_waiters(void);
 static void frame_end(void);
 
+/* The frame profiler's zones (port/include/port/zones.h), as Holyland's kernel has them: the game's own work from one
+   vblank to the next, and the vblank's (the picture, the pacing's wait, the pad, the sound) */
+static ZoneId game_work_zone, vblank_zone;
+static int game_work_open, vblank_open;
+
+static void zone_vblank(void) {
+    if (game_work_open) {
+        port_zone_end(game_work_zone);
+        game_work_open = 0;
+    }
+    vblank_open = port_zone_begin(port_zone_named(&vblank_zone, "vblank: the host's work", ZONE_WORK));
+}
+
+static void zone_resume(void) {
+    if (vblank_open) {
+        port_zone_end(vblank_zone);
+        vblank_open = 0;
+    }
+    game_work_open = port_zone_begin(port_zone_named(&game_work_zone, "game: its work between vblanks", ZONE_WORK));
+}
+
+/* Until the vblank is due on the wall clock (not with --fast) */
+static void pace(void) {
+    static ZoneId zone;
+    double due = pace_start_wall + (double)ee_cycle / (double)EE_BUS_HZ;
+    double now = port_wall_seconds();
+
+    if (now - due > 0.25) {
+        /* the host fell behind (a breakpoint, a slow load): start counting again from here */
+        pace_start_wall = now - (double)ee_cycle / (double)EE_BUS_HZ;
+    } else if (due > now) {
+        int zoned = port_zone_begin(port_zone_named(&zone, "vblank: pacing to 59.94 a second", ZONE_WAIT));
+
+        port_sleep(due - now);
+        if (zoned) {
+            port_zone_end(zone);
+        }
+    }
+}
+
+static void sound_vblank(void) {
+    static ZoneId zone;
+    int zoned = port_zone_begin(port_zone_named(&zone, "vblank: sound", ZONE_WORK));
+
+    music_stream_vblank();
+    se_player_vblank();
+    bgm_player_vblank();
+    if (zoned) {
+        port_zone_end(zone);
+    }
+}
+
 static void vblank_start(void) {
     volatile uint64_t *csr = EE_HW(volatile uint64_t *, 0x12001000);
     uint32_t mode;
 
+    zone_vblank();
     vblank_count++;
     /* FIELD (bit 13) turns over each field; VSINT (bit 3) is set */
     *csr ^= (uint64_t)1 << 13;
@@ -306,22 +361,14 @@ static void vblank_start(void) {
     mode = port_host_float_begin();
     port_gs_vblank();
     if (!port_options.fast) {
-        double due = pace_start_wall + (double)ee_cycle / (double)EE_BUS_HZ;
-        double now = port_wall_seconds();
-
-        if (now - due > 0.25) {
-            /* the host fell behind (a breakpoint, a slow load): start counting again from here */
-            pace_start_wall = now - (double)ee_cycle / (double)EE_BUS_HZ;
-        } else if (due > now) {
-            port_sleep(due - now);
-        }
+        pace();
     }
     port_pad_poll(vblank_count);
     port_dev_events_vblank(vblank_count);
-    music_stream_vblank();
-    se_player_vblank();
-    bgm_player_vblank();
+    sound_vblank();
+    port_profile_run_vblank(vblank_count);
     port_host_float_end(mode);
+    zone_resume();
 }
 
 /* Moves EE time on to `until`, raising the vblank and timer interrupts it passes, in their order. */

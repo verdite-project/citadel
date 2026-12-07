@@ -1,0 +1,11 @@
+<rml>
+<head>
+	<title>Citadel notice</title>
+	<link type="text/rcss" href="notice.rcss"/>
+</head>
+<!-- A notice (port/include/port/overlay.h, port_overlay_notice): a line or two near the foot of the picture for a few
+     seconds, the flash recorder's (F8) and the like. port/ui/overlay.cpp writes #text. -->
+<body>
+	<div id="box"><div id="text"></div></div>
+</body>
+</rml>

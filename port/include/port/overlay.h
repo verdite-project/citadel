@@ -1,0 +1,41 @@
+/* The overlays over the game's picture, in RmlUi (port/ui/overlay.cpp; third_party/rmlui), as Holyland draws its
+   player menu and profiler: the profiler (Shift+P, port/ui/profiler_overlay.hpp, docs/PROFILING.md) and notices (a
+   line or two near the foot for a few seconds: the flash recorder's, F8). Drawn with the window's SDL_Renderer over the
+   picture and under the F1 developer menu (which stays Dear ImGui, as Holyland's F1 overlay does).
+
+   The game's thread (the window's: port_window_present, under port_gs_vblank). Without a window there are no
+   overlays: window_none.c's stand-ins log the notices and do nothing else. */
+#ifndef PORT_OVERLAY_H
+#define PORT_OVERLAY_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* After the window and its renderer are made (SDL_Window *, SDL_Renderer *): 0 when the overlays are ready */
+int port_overlay_init(void *sdl_window, void *sdl_renderer);
+/* Before the renderer and the window go */
+void port_overlay_shutdown(void);
+
+/* The window's event loop gives each event here after the developer menu: 1 when an overlay took it (Shift+P, and
+   the profiler's other Shift keys while it shows), which the game then does not see. */
+int port_overlay_event(const void *sdl_event);
+
+/* After the picture was drawn into the window's renderer, before the developer menu and the present */
+void port_overlay_draw(void);
+
+/* A notice: text (a line, or two split by '\n') near the foot of the picture for that many seconds, in place of the one
+   showing. Logged as well, with or without a window. */
+void port_overlay_notice(const char *text, double seconds);
+
+/* The profiler: shown or not */
+int port_overlay_profiler_shown(void);
+void port_overlay_profiler_show(int shown);
+/* Its keys as if pressed with Shift (--debug-at): 'H' starts or stops a profile run, 'U' the timeline's picture... */
+void port_overlay_profiler_key(char key);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
