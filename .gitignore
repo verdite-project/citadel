@@ -51,3 +51,6 @@ dist/
 # made by tools/build_shaders.py
 pcr_shaders.h
 scn_shaders.h
+
+# --- Claude Code session files ---
+.claude/
