@@ -202,12 +202,15 @@ add_library(sta_port STATIC
     port/platform/vu1.c
     port/platform/png.c
     port/platform/input.c
+    port/platform/dev_events.c
     port/math/libvu0.c
     port/sdk/libc_ps2.c
     port/sdk/libcdvd.c
     port/sdk/stubs.c
     port/sdk/sif.c
     port/sdk/libpad.c
+    port/sdk/libmc.c
+    port/sdk/mc_path.c
     port/audio/sound_driver.c)
 target_include_directories(sta_port PUBLIC port/include)
 # the port's SDK stand-ins implement the decomp's SDK headers (sdk/libcdvd.h and the rest)
@@ -257,6 +260,9 @@ add_test(NAME ee_heap COMMAND ee_heap_test)
 add_executable(input_test tests/input_test.c port/platform/input.c)
 target_include_directories(input_test PRIVATE port/include)
 add_test(NAME input COMMAND input_test)
+add_executable(mc_path_test tests/mc_path_test.c port/sdk/mc_path.c)
+target_include_directories(mc_path_test PRIVATE port/include)
+add_test(NAME mc_path COMMAND mc_path_test)
 add_executable(png_test tests/png_test.c port/platform/png.c)
 target_include_directories(png_test PRIVATE port/include)
 add_test(NAME png COMMAND png_test ${CMAKE_CURRENT_BINARY_DIR}/png_test.png)

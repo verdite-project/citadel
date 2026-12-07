@@ -314,6 +314,7 @@ static void vblank_start(void) {
         }
     }
     port_pad_poll(vblank_count);
+    port_dev_events_vblank(vblank_count);
     port_host_float_end(mode);
 }
 

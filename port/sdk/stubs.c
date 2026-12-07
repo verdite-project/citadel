@@ -1,98 +1,12 @@
-/* TEMPORARY stand-ins for the SDK calls the game makes whose parts are not ported yet: the memory card
-   (saves; to be files, as Holyland's port/platform/save_files.c), the MPEG movies (to be the IPU's
+/* TEMPORARY stand-ins for the SDK calls the game makes whose parts are not ported yet: the MPEG movies (to be the IPU's
    decoder, as Holyland's port/sdk/libmpeg.c), the development host's files and the sound library's
    remote calls. Each logs once when the game first reaches it. */
 #include "port/host.h"
 #include "port/platform.h"
 #include "sdk/libdev.h"
-#include "sdk/libmc.h"
 #include "sdk/libmpeg.h"
 #include "sdk/libsdr.h"
 #include "sdk/sifdev.h"
-
-/* ---- The memory card: none is inserted ------------------------------------------------------------ */
-#define MC_RESULT_NO_CARD (-10)
-static int mc_result;
-
-int sceMcInit(void) {
-    return 0;
-}
-
-int sceMcGetInfo(int port, int slot, int *type, int *free, int *format) {
-    (void)port;
-    (void)slot;
-    PORT_TODO("the memory card (none is inserted)");
-    if (type) {
-        *type = 0;
-    }
-    if (free) {
-        *free = 0;
-    }
-    if (format) {
-        *format = 0;
-    }
-    mc_result = MC_RESULT_NO_CARD;
-    return 0;
-}
-
-static int mc_none(void) {
-    PORT_TODO("the memory card (none is inserted)");
-    mc_result = MC_RESULT_NO_CARD;
-    return 0;
-}
-
-int sceMcOpen(int port, int slot, char *name, int mode) {
-    (void)port, (void)slot, (void)name, (void)mode;
-    return mc_none();
-}
-int sceMcClose(int fd) {
-    (void)fd;
-    return mc_none();
-}
-int sceMcRead(int fd, void *buff, int size) {
-    (void)fd, (void)buff, (void)size;
-    return mc_none();
-}
-int sceMcWrite(int fd, void *buff, int size) {
-    (void)fd, (void)buff, (void)size;
-    return mc_none();
-}
-int sceMcSeek(int fd, int offset, int mode) {
-    (void)fd, (void)offset, (void)mode;
-    return mc_none();
-}
-int sceMcMkdir(int port, int slot, char *name) {
-    (void)port, (void)slot, (void)name;
-    return mc_none();
-}
-int sceMcChdir(int port, int slot, char *newDir, char *currentDir) {
-    (void)port, (void)slot, (void)newDir, (void)currentDir;
-    return mc_none();
-}
-int sceMcGetDir(int port, int slot, char *name, int mode, int maxent, sceMcTblGetDir *table) {
-    (void)port, (void)slot, (void)name, (void)mode, (void)maxent, (void)table;
-    return mc_none();
-}
-int sceMcFormat(int port, int slot) {
-    (void)port, (void)slot;
-    return mc_none();
-}
-int sceMcUnformat(int port, int slot) {
-    (void)port, (void)slot;
-    return mc_none();
-}
-
-/* every call has finished when it returns */
-int sceMcSync(int mode, int *cmd, int *result) {
-    (void)mode;
-    if (cmd) {
-        *cmd = 0;
-    }
-    if (result) {
-        *result = mc_result;
-    }
-    return 1;
-}
 
 /* ---- MPEG movies: none plays yet (each ends at once) ---------------------------------------------- */
 int sceMpegCreate(sceMpeg *mp, void *work_area, int work_area_size) {

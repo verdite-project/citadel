@@ -45,6 +45,8 @@ static void usage(void) {
           "  --headless         no window\n"
           "  --renderer NAME    gs: paraLLEl-GS (the default); none: draw nothing\n"
           "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every)\n"
+          "  --saves DIR        the memory card is the folder DIR/mc0 (saves/mc0)\n"
+          "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n",
             stderr);
 }
@@ -80,6 +82,13 @@ static void parse_options(int argc, char **argv) {
             port_options.dump_frames = argv[++i];
         } else if (strcmp(arg, "--dump-every") == 0 && i + 1 < argc) {
             port_options.dump_every = strtoll(argv[++i], NULL, 10);
+        } else if (strcmp(arg, "--event") == 0 && i + 1 < argc) {
+            if (!port_dev_event_add(argv[++i])) {
+                fprintf(stderr, "--event %s: not VBLANK:ID\n", argv[i]);
+                exit(2);
+            }
+        } else if (strcmp(arg, "--saves") == 0 && i + 1 < argc) {
+            port_options.saves = argv[++i];
         } else if (strcmp(arg, "--press") == 0 && i + 1 < argc) {
             if (!port_input_script_add(argv[++i])) {
                 fprintf(stderr, "--press %s: not VBLANK:BUTTON[+BUTTON...][:HOLD]\n", argv[i]);

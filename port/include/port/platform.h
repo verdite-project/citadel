@@ -21,6 +21,7 @@ typedef struct {
     int renderer;         /* --renderer: PORT_RENDERER_* */
     const char *dump_frames; /* --dump-frames DIR: the scanned-out pictures as PNG files there */
     long long dump_every;    /* --dump-every N: every Nth vblank's picture (1) */
+    const char *saves;       /* --saves DIR: where the memory card's folder is (saves) */
 } PortOptions;
 enum {
     PORT_RENDERER_NONE, /* the GIF packets are dropped: nothing is drawn */
@@ -133,6 +134,10 @@ void port_vu1_continue(uint32_t top, uint32_t itop);
 void port_gs_gif(int path, const void *data, size_t bytes);
 
 /* ---- What the kernel calls once a vblank (each defined where its part lives) ----------------- */
+/* --event VBLANK:ID (port/platform/dev_events.c): 1 when understood; the vblank hook asks for the events due */
+int port_dev_event_add(const char *spec);
+void port_dev_events_vblank(long long vblank);
+
 /* Starts the renderer --renderer names (after the disc and before the game). */
 void port_gs_init(void);
 void port_gs_vblank(void);   /* port/platform/gs.c: the field turns over, the picture is shown */
