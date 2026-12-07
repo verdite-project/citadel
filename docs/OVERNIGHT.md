@@ -90,7 +90,8 @@ version ○ confirms and × cancels.
 - [x] Streamed music (ADS PCM through SDL3; port/audio/music_stream.c)
 - [ ] Sound effects and sequenced music (the IOP sound driver's SE banks and BGM: the driver's formats are unknown)
 - [x] Movies (own player: PSS demuxer, Holyland's MPEG-2 decoder, upload to the frame buffer, sound)
-- [ ] Windows build
+- [x] gcc build (linux-gcc): builds, runs into the first area with the same pictures as the clang build
+- [ ] Windows build (not tried: this machine has no Windows cross compiler, see Known problems)
 
 ## Next steps
 
@@ -98,7 +99,7 @@ version ○ confirms and × cancels.
    speed (do not wait at each vblank).
 2. Sound effects and sequenced music: read the driver's bank and sequence formats on the disc, play them with an
    SPU2 emulator (Holyland's third_party/ico-audio).
-3. The remaining function-type casts; the gcc and Windows builds.
+3. The remaining function-type casts; the Windows build (needs a Windows machine or a cross compiler).
 
 ## Fixed along the way (64-bit and undefined behaviour in the game code, all in patches/)
 
@@ -123,6 +124,12 @@ version ○ confirms and × cancels.
   callbacks (EnemyMgr_Update, ImageLoader_Update, ItemMdl_Update, MapSe_LoadTask), UiDrawProc casts in ui/,
   the movie's interrupt handlers. Harmless on x86-64 and AArch64 calling conventions, but undefined; each needs a
   wrapper like the three above.
+- **No Windows build has been tried.** This machine has the mingw-w64 libraries (with SDL3) but no mingw compiler
+  or lld; installing one (Fedora: `mingw64-gcc-c++`) is a system change left to the owner. Code already handles
+  _WIN32 where it touches the host (libmc's mkdir and gmtime_s, MSVC's MXCSR intrinsics), and the native
+  renderer's build needs glslangValidator, which the Vulkan SDK has.
+- gcc warns (-Wstringop-overflow) at core/mc.c's save block checksum write; the index cannot pass 0x401 in the
+  1096-byte buffer, so it is a false positive and the game code is left alone.
 - The host's libm is used, not PS2-exact float functions (Holyland has libm_ps2 to bring over if results differ).
 - paraLLEl-GS prints Granite's [INFO] lines on start-up.
 
@@ -149,4 +156,7 @@ version ○ confirms and × cancels.
 - ASan + UBSan build (linux-clang-asan): boot, title, New Game and 9200 vblanks of walking in the first area run
   clean apart from the function-type reports above and paraLLEl-GS's own UBSan reports (third party, left alone).
   Saves and loads have not been run under it yet.
-- Not yet run: gcc build, Windows build, clang-tidy on the port's new files.
+- gcc build (linux-gcc): builds after one fix (platform.h used <xmmintrin.h>, which under gcc pulls in the
+  decomp's own stdlib.h; now the compiler's MXCSR builtins); its 10 tests pass (layout_check is clang-only); the
+  New Game run into the first area gives the same comparison numbers as the clang build.
+- Not yet run: the Windows build.

@@ -66,7 +66,18 @@ void port_int_divide_init(void);
 #define PORT_MXCSR_HOST 0x1F80u /* exceptions masked, round to nearest */
 /* The MXCSR an EE thread's fiber starts with. */
 uint32_t port_ee_mxcsr(void);
-#if defined(__x86_64__) || defined(__i386__)
+#if (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__)
+/* the builtins, not <xmmintrin.h>: with gcc it includes <stdlib.h>, which in the game's files is the decomp's */
+static inline uint32_t port_host_float_begin(void) {
+    uint32_t saved = __builtin_ia32_stmxcsr();
+
+    __builtin_ia32_ldmxcsr(PORT_MXCSR_HOST);
+    return saved;
+}
+static inline void port_host_float_end(uint32_t saved) {
+    __builtin_ia32_ldmxcsr(saved);
+}
+#elif defined(_M_X64)
 #include <xmmintrin.h>
 static inline uint32_t port_host_float_begin(void) {
     uint32_t saved = _mm_getcsr();
