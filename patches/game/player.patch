@@ -113,7 +113,7 @@ index d1829abaf478d96529acf1f4528db1b052668bf0..9f8125ebf6505cdce168d2f6d6448a75
          list.place = EquipProc_Place;
          list.elem_of = 0;
 diff --git a/src/game/player/player.c b/src/game/player/player.c
-index b696ede3e51740883a77095707eadbd2c0c4120e..067f7911ffc7494a0beac516ba7a2c55e50e31fb 100644
+index b696ede3e51740883a77095707eadbd2c0c4120e..cda0d5cbe57f4bc1f1476ec68ae9b59131ff000b 100644
 --- a/src/game/player/player.c
 +++ b/src/game/player/player.c
 @@ -272,7 +272,11 @@ void Player_DrawArms(Actor *actor) {
@@ -128,7 +128,19 @@ index b696ede3e51740883a77095707eadbd2c0c4120e..067f7911ffc7494a0beac516ba7a2c55
          if ((u32)i <= 1 || i == 15 || i == 29) {
              continue;
          }
-@@ -4587,6 +4591,33 @@ void Player_Destroy(void) {
+@@ -3642,7 +3646,11 @@ void Player_OnHitEnemy(Actor *target, u32 damage, s32 part, u8 flag) {
+             wear = 8;
+         }
+ 
++#if PLATFORM_PS2
+         part_def = (ActorPartDef **)((u8 *)target + 0x4B4) + (u8)part;
++#else
++        part_def = &target->part_defs[(u8)part]; /* PC: 0x4B4 is part_defs on the PS2 only */
++#endif
+         Equip_WearWeaponOnHit(wear, (*part_def)->material);
+         Player_PlayHitEnemySe(ctl->attack_kind, (*part_def)->material);
+     }
+@@ -4587,6 +4595,33 @@ void Player_Destroy(void) {
      Player_ReleaseHeldItem();
  }
  
@@ -162,7 +174,7 @@ index b696ede3e51740883a77095707eadbd2c0c4120e..067f7911ffc7494a0beac516ba7a2c55
  void Player_InitActor(Actor *actor, f32 dt) {
      ActorCtl *ctl;
      s32 size;
-@@ -4595,10 +4626,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
+@@ -4595,10 +4630,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
      player_actor = actor;
      Enemy_UpdateModelMatrix(actor);
      actor->animate = PlayerProc_Animate;

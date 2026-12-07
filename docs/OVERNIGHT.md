@@ -263,6 +263,9 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
   emitter pointers at 0x210), which on the PC are other fields. It reads them by name on the PC, as
   attack_trace.c already did. In the default controls R3 raises the gun and fires it; the right stick swings a
   melee weapon (the player starts with the M1911).
+- A search for other PS2 byte offsets into structs whose PC layout differs found two more: a melee hit's part
+  lookup (`(u8 *)target + 0x4B4`, the actor's `part_defs` on the PS2; 0x4E0 on the PC) and the ray test's hit
+  groups (`model + 0x40`, MdlRes's `meshes` on the PS2; 0x48 on the PC). Both use the fields on the PC.
 
 ## Known problems
 

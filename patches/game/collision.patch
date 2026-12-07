@@ -1,0 +1,19 @@
+diff --git a/src/game/collision/collision_test.c b/src/game/collision/collision_test.c
+index 87658ae3c05e52d97b063e6c685fdf8c7892edbc..f833dc30ca1477942da2fd11d3b1b98d685cf36b 100644
+--- a/src/game/collision/collision_test.c
++++ b/src/game/collision/collision_test.c
+@@ -59,8 +59,14 @@ void Coll_QueryMapCells(CollHit *hit, MdlInst *inst, CollSegment *ray, u8 mask,
+     memset(hit, 0, sizeof(CollHit));
+     file = model->file->addr;
+     /* Retail adds the counts to the model's address plus 0x40, not to its meshes pointer. */
++#if PLATFORM_PS2
+     groups = (MdlHitGroup *)((u8 *)((sptr)model + 0x40) + model->mesh_count * 16 +
+                              model->motion_count * 8 + model->track_count * 4);
++#else
++    /* PC: 0x40 is where meshes starts on the PS2; here it is later (MdlRes holds pointers) */
++    groups = (MdlHitGroup *)((u8 *)model->meshes + model->mesh_count * sizeof(MdlMesh) +
++                             model->motion_count * sizeof(MdlMotion) + model->track_count * sizeof(s32));
++#endif
+     for (layer = 0; layer < 8; layer++) {
+         if (!((1 << layer) & mask)) {
+             continue;
