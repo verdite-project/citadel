@@ -104,8 +104,9 @@ version ○ confirms and × cancels.
 - [x] Native renderer (Vulkan 1.1 compute, no Granite), the default, checked against paraLLEl-GS (--compare-renderers)
 - [x] Streamed music (ADS PCM through SDL3; port/audio/music_stream.c)
 - [x] Sound effects (port/audio/se_player.c: the banks read directly, SPU ADPCM decoded and mixed; no envelopes or reverb)
-- [x] In-game music (the BGM target: port/audio/bgm_player.c; checked by asking for the first area's music from a
-      temporary hook, as no scripted run reaches a map script that asks for it)
+- [x] In-game music (the BGM target: port/audio/bgm_player.c). Since the player walks (07:55) normal play starts it:
+      the long walk logs the first area's two tracks (167,936 bytes at 24 kHz) set, "playing", then "stopped";
+      not yet listened to by ear
 - [x] Movies (own player: PSS demuxer, Holyland's MPEG-2 decoder, upload to the frame buffer, sound)
 - [x] gcc build (linux-gcc): builds, runs into the first area with the same pictures as the clang build
 - [x] Windows build: cross-built here with llvm-mingw and run under Wine into the first area (native renderer);
@@ -119,7 +120,7 @@ version ○ confirms and × cancels.
    32-bit fields (see Known problems).
 3. Sound effects, closer to the PS2: the timbres' envelopes (ADSR, at bytes 0x16 and 0x18 of each 0x32-byte timbre),
    reverb (SE_CMD_EFFECT), and a check by ear of the left/right order and of the pitch.
-4. In-game music: hear it where a map script starts it (MapCmd_RequestMapBgmBank) in normal play.
+4. In-game music: listen to it in a window (normal play now starts it; the log shows when).
 
 ## Sound effects: what the driver does (05:10)
 

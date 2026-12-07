@@ -162,6 +162,8 @@ static int32_t set_bgm_track(const void *send, int ssize) {
         port_log("music: a track outside EE memory (0x%x, %u bytes)", ee_data, bytes);
         return 0;
     }
+    port_log("area music: port %d, %u bytes at %u Hz", (int)arg(send, ssize, 0), bytes,
+             (unsigned)(arg(send, ssize, 3) & 0xFFFF));
     return bgm_player_set_track(arg(send, ssize, 0), EE_PTR(const uint8_t *, ee_data), bytes, (uint32_t)arg(send, ssize, 3) & 0xFFFF,
                                 arg(send, ssize, 6) & BGM_VOLUME_SIDE, arg(send, ssize, 5) & BGM_VOLUME_SIDE);
 }
@@ -184,11 +186,14 @@ static int32_t answer_bgm(uint32_t cmd, const void *send, int ssize) {
         return 1;
     case BGM_RESUME:
         bgm_player_start();
+        port_log("area music: %s", bgm_player_status() == BGM_STATUS_PLAYING ? "playing" : "nothing to play");
         return 1;
     case BGM_STOP:
+        port_log("area music: stopped");
         bgm_player_stop();
         return 1;
     case BGM_STOP_AFTER_FADE:
+        port_log("area music: fading out");
         bgm_player_fade_out();
         return 1;
     default:
