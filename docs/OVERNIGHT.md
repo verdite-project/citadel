@@ -1,5 +1,10 @@
 # Overnight run, 2026-12-07 (02:15 to 10:15 EST)
 
+> **Disk space (07:05):** the temporary folder's volume (/tmp, a 6.36 GB quota) filled up with this session's scratch
+> files. Nothing outside citadel was deleted: the two largest (a Wine prefix used to run the Windows build, 1.7 GB, and
+> the llvm-mingw toolchain, 686 MB) were moved into `out/moved-from-tmp/` (git-ignored), and later runs write their
+> frame dumps under `out/`. The owner may delete `out/moved-from-tmp/` and the session's scratch folder.
+>
 > **Repository:** work is pushed to `verdite-project/citadel-new` (SHA-1); the owner will delete the old
 > SHA-256 `verdite-project/citadel` and rename this one to it. `origin` points at citadel-new.
 
@@ -109,7 +114,8 @@ version ○ confirms and × cancels.
 
 ## Next steps
 
-1. Native renderer: compare more scenes (saves screen, other areas, the ending).
+1. Native renderer: compare more scenes (other areas, the ending, combat effects); the save and load screens are
+   done.
 2. Windows: run it on a real Windows machine (window, gamepad, sound, saves); look for more pointers kept in
    32-bit fields (see Known problems).
 3. Sound effects, closer to the PS2: the timbres' envelopes (ADSR, at bytes 0x16 and 0x18 of each 0x32-byte timbre),
@@ -314,6 +320,9 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
   Under ASan + UBSan the same run (7500 vblanks) found one more function-type call: answering the music driver's
   start-up makes the game start its RPC server thread, whose function had the wrong type for a thread entry; it
   now goes through a PC wrapper (patches/game/sound.patch), and the rerun has no report.
+- Native renderer, save and load screens (07:05): `--compare-renderers` every 100 vblanks through the save menu
+  (slot list, confirmation, writing) and, with that card, the title's LOAD GAME → slot list → SAVEDATA 1 (HP, MP,
+  time, place) → the area: at most 0.28% of pixels off by more than 8, as on the other menus.
 - Sound effects through SDL (06:35): a windowed run (SDL's offscreen video and disk audio drivers) to the title
   menu; the effects line's waveform (taken from an effects-only dump of the same presses) is found in the device's
   captured output over the title music (normalised correlation 0.58, against 0.008 elsewhere).
