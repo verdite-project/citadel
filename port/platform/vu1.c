@@ -37,14 +37,18 @@
    VI register, and an ILW (which stalls the branch), are seen at once. Of the game's programs only
    the one at 0x700 relies on it (its loop at 0x7BE).
 
-   From Holyland's port/platform/vu1.c, without its HLE of KF4's programs, its checks and its save
-   states: Shadow Tower Abyss's programs (uploaded by Gfx_UploadVu1Program) are interpreted.
+   From Holyland's port/platform/vu1.c, without its HLE of KF4's programs and its save states. Shadow
+   Tower Abyss's mesh programs (MSCAL 0x096 and 0x372, 98% of VU1's time) run in C instead
+   (port/platform/vu1_mesh.c), leaving the same memory, packets, registers and flags; the rest is
+   interpreted. --vu1 interp interprets everything; --vu1 check runs both and compares them (check_run).
+   Each start address is its own profiler zone ("vu1: program 0x096").
 
    Only the DMA controller calls in here (port/platform/dmac.c), on the game's thread. */
 #include <fenv.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "port/host.h"
@@ -646,7 +650,14 @@ static uint32_t micro_word(uint32_t pc, int upper) {
 static unsigned run_csr; /* MXCSR as run found it, rounding toward zero: what XGKICK runs with */
 #endif
 
+static int mesh_in_c;   /* micro memory holds the game's program: its mesh code can run in C */
+static int check_kicks; /* --vu1 check: XGKICK records its packets (check_kick) instead of, or as well as, sending them */
+static int check_kick(uint32_t address);
+
 void vu1_xgkick(uint32_t address) {
+    if (check_kicks && !check_kick(address)) {
+        return;
+    }
 #if VU_DAZ
     _mm_setcsr(run_csr); /* the GS as before: rounding toward zero, without DAZ */
 #endif
@@ -1118,29 +1129,177 @@ static uint64_t interpret(uint32_t pc, uint32_t top, uint32_t itop) {
     return (uint64_t)guard + 1;
 }
 
+/* ---- --vu1 check: the program in C against the interpreter, run by run ------------------------- */
+/* The C runs first on a copy of the state and memory, its kicks only recorded; then the interpreter
+   runs on the original, its kicks recorded and sent. What each leaves is compared: data memory, the
+   kicks' packets, the registers and flags. The interpreter's result is kept either way. */
+#define CHECK_KICKS 64
+uint64_t port_vu1_check_runs, port_vu1_check_differ;
+static struct {
+    int count;
+    uint32_t address[CHECK_KICKS];
+    size_t size[CHECK_KICKS];
+    uint8_t bytes[CHECK_KICKS][32768];
+} check_record[2];
+static int check_phase; /* 0: the C's run (recorded only), 1: the interpreter's */
+static Vu1State check_before, check_c;
+static uint8_t check_data_before[DATA_QWORDS * 16], check_data_c[DATA_QWORDS * 16];
+
+/* returns 1 when the kick is to be sent on */
+static int check_kick(uint32_t address) {
+    int n = check_record[check_phase].count++;
+
+    if (n < CHECK_KICKS) {
+        check_record[check_phase].address[n] = address;
+        check_record[check_phase].size[n] = port_gif_path1_read(address, check_record[check_phase].bytes[n]);
+    }
+    return check_phase == 1;
+}
+
+static int check_report(const char *what, unsigned index, uint64_t c, uint64_t interp) {
+    static int reports;
+
+    if (reports++ < 200) {
+        fprintf(stderr, "vu1 check: run %llu (pc 0x%03X): %s %u: C %llX, interpreter %llX\n",
+                (unsigned long long)port_vu1_check_runs, (unsigned)check_before.pc, what, index,
+                (unsigned long long)c, (unsigned long long)interp);
+    }
+    return 1;
+}
+
+static void check_summary(void) {
+    fprintf(stderr, "vu1 check: %llu runs in C compared with the interpreter, %llu differed\n",
+            (unsigned long long)port_vu1_check_runs, (unsigned long long)port_vu1_check_differ);
+}
+
+static void check_run(uint32_t pc, uint32_t top, uint32_t itop) {
+    static int summary_at_exit;
+    int bad = 0, n, f;
+
+    if (!summary_at_exit) {
+        summary_at_exit = 1;
+        atexit(check_summary);
+    }
+    check_before = vu;
+    check_before.pc = pc; /* for the reports */
+    memcpy(check_data_before, data, sizeof(check_data_before));
+    check_record[0].count = check_record[1].count = 0;
+    check_kicks = 1;
+    check_phase = 0;
+    if (!vu1_mesh_run(&vu, data, pc, top)) {
+        check_kicks = 0;
+        interpret(pc, top, itop);
+        return;
+    }
+    check_c = vu;
+    memcpy(check_data_c, data, sizeof(check_data_c));
+    vu = check_before;
+    vu.pc = check_c.pc; /* restored below by the interpreter's run */
+    memcpy(data, check_data_before, sizeof(check_data_before));
+    check_phase = 1;
+    interpret(pc, top, itop);
+    check_kicks = 0;
+
+    port_vu1_check_runs++;
+    for (n = 0; n < DATA_QWORDS * 4; n++) {
+        uint32_t a, b;
+
+        memcpy(&a, check_data_c + (size_t)n * 4, 4);
+        memcpy(&b, data + (size_t)n * 4, 4);
+        if (a != b) {
+            bad += check_report("data qword*4+field", (unsigned)n, a, b);
+        }
+    }
+    if (check_record[0].count != check_record[1].count) {
+        bad += check_report("kicks", 0, (uint64_t)check_record[0].count, (uint64_t)check_record[1].count);
+    } else {
+        for (n = 0; n < check_record[0].count && n < CHECK_KICKS; n++) {
+            if (check_record[0].address[n] != check_record[1].address[n] ||
+                check_record[0].size[n] != check_record[1].size[n] ||
+                memcmp(check_record[0].bytes[n], check_record[1].bytes[n], check_record[0].size[n]) != 0) {
+                bad += check_report("kick", (unsigned)n, check_record[0].address[n], check_record[1].address[n]);
+            }
+        }
+    }
+    for (n = 1; n < 33; n++) {
+        for (f = 0; f < 4; f++) {
+            if (check_c.vf[n][f] != vu.vf[n][f]) {
+                bad += check_report("vf*4+field (128: ACC)", (unsigned)(n * 4 + f), check_c.vf[n][f], vu.vf[n][f]);
+            }
+        }
+    }
+    for (n = 1; n < 16; n++) {
+        if (check_c.vi[n] != vu.vi[n]) {
+            bad += check_report("vi", (unsigned)n, check_c.vi[n], vu.vi[n]);
+        }
+    }
+#define CHECK_FIELD(field_)                                                                        \
+    if (check_c.field_ != vu.field_) {                                                             \
+        bad += check_report(#field_, 0, (uint64_t)check_c.field_, (uint64_t)vu.field_);           \
+    }
+    CHECK_FIELD(q);
+    CHECK_FIELD(p);
+    CHECK_FIELD(i);
+    CHECK_FIELD(r);
+    CHECK_FIELD(q_pending);
+    CHECK_FIELD(p_pending);
+    CHECK_FIELD(q_status_next);
+    CHECK_FIELD(mac);
+    CHECK_FIELD(status);
+    CHECK_FIELD(clip);
+    CHECK_FIELD(clip_visible);
+    CHECK_FIELD(flag_count);
+    CHECK_FIELD(mac_queued);
+    CHECK_FIELD(pc);
+#undef CHECK_FIELD
+    if (bad) {
+        port_vu1_check_differ++;
+    }
+}
+
 static void run(uint32_t pc, uint32_t top, uint32_t itop) {
     int saved_round = fegetround();
 
     if (!vu.decoded) {
         vu.flags_read = 0;
         decode_all();
+        mesh_in_c = vu1_mesh_recognise(micro);
     }
     fesetround(FE_TOWARDZERO);
 #if VU_DAZ
     run_csr = _mm_getcsr();
     _mm_setcsr(run_csr | MXCSR_DAZ);
 #endif
-    interpret(pc, top, itop);
+    if (mesh_in_c && port_options.vu1 == PORT_VU1_CHECK) {
+        check_run(pc, top, itop);
+    } else if (!mesh_in_c || port_options.vu1 == PORT_VU1_INTERP || !vu1_mesh_run(&vu, data, pc, top)) {
+        interpret(pc, top, itop); /* the interpreter, or a run vu1_mesh.c leaves to it */
+    }
 #if VU_DAZ
     _mm_setcsr(run_csr);
 #endif
     fesetround(saved_round);
 }
 
+/* The frame profiler's zone for a run that starts at pc (a pair address): one a start address, named
+   once ("vu1: program 0x094"), so the profile shows which of the program's entry points the time
+   goes to. */
+static ZoneId program_zone(uint32_t pc) {
+    static ZoneId ids[MICRO_INSNS];
+    char name[40];
+
+    pc &= MICRO_INSNS - 1;
+    if (ids[pc] == ZONE_NONE) {
+        snprintf(name, sizeof(name), "vu1: program 0x%03X", (unsigned)pc);
+        ids[pc] = port_zone_id(name, ZONE_WORK);
+    }
+    return ids[pc];
+}
+
 /* run, timed as the frame profiler's zone (port/include/port/zones.h) */
 static void run_zoned(uint32_t address, uint32_t top, uint32_t itop) {
-    static ZoneId zone;
-    int zoned = port_zone_begin(port_zone_named(&zone, "vu1: microprogram", ZONE_WORK));
+    ZoneId zone = program_zone(address);
+    int zoned = port_zone_begin(zone);
 
     run(address, top, itop);
     if (zoned) {

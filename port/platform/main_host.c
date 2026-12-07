@@ -65,7 +65,8 @@ static void usage(void) {
           "                     vblank V with --dump-from)\n"
           "  --saves DIR        the memory card is the folder DIR/mc0 (saves/mc0)\n"
           "  --ps2-scanout      draw for an interlaced TV, as the PS2 did (the even-line shift as the view turns)\n"
-
+          "  --vu1 c|interp|check  (developers) VU1's mesh programs in C (the default), interpreted, or both,\n"
+          "                     compared run by run\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --trace-player N   (developers) log the player's position every N vblanks\n"
           "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n"
@@ -113,6 +114,19 @@ static void parse_options(int argc, char **argv) {
                 port_options.renderer = PORT_RENDERER_NATIVE;
             } else if (strcmp(name, "none") == 0) {
                 port_options.renderer = PORT_RENDERER_NONE;
+            } else {
+                usage();
+                exit(2);
+            }
+        } else if (strcmp(arg, "--vu1") == 0 && i + 1 < argc) {
+            const char *name = argv[++i];
+
+            if (strcmp(name, "c") == 0) {
+                port_options.vu1 = PORT_VU1_C;
+            } else if (strcmp(name, "interp") == 0) {
+                port_options.vu1 = PORT_VU1_INTERP;
+            } else if (strcmp(name, "check") == 0) {
+                port_options.vu1 = PORT_VU1_CHECK;
             } else {
                 usage();
                 exit(2);

@@ -26,7 +26,13 @@ typedef struct {
     long long dump_from;     /* --dump-from V: none before vblank V (0) */
     const char *saves;       /* --saves DIR: where the memory card's folder is (saves) */
     int ps2_scanout;         /* --ps2-scanout: the game's pictures for an interlaced TV (port_whole_frame() 0) */
+    int vu1;                 /* --vu1: PORT_VU1_* */
 } PortOptions;
+enum {
+    PORT_VU1_C,      /* the mesh programs in C (port/platform/vu1_mesh.c), the rest interpreted */
+    PORT_VU1_INTERP, /* every program interpreted (port/platform/vu1.c) */
+    PORT_VU1_CHECK,  /* both, compared run by run (differences logged, the interpreter's kept) */
+};
 enum {
     PORT_RENDERER_NONE, /* the GIF packets are dropped: nothing is drawn */
     PORT_RENDERER_GS,   /* paraLLEl-GS (port/gs/gs_parallel.cpp) */
@@ -167,6 +173,8 @@ uint8_t *port_vu1_data(void);
 void port_vu1_start(uint32_t address, uint32_t top, uint32_t itop);
 /* MSCNT: runs on from where the last one ended. */
 void port_vu1_continue(uint32_t top, uint32_t itop);
+/* --vu1 check: the runs compared, and those that differed */
+extern uint64_t port_vu1_check_runs, port_vu1_check_differ;
 
 /* A GIF packet on PATH1, 2 or 3: whole qwords. */
 void port_gs_gif(int path, const void *data, size_t bytes);
