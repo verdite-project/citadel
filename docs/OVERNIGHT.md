@@ -1,7 +1,7 @@
 # Overnight run, 2026-12-07 (02:15 to 10:15 EST)
 
-> **Not pushed yet:** the GitHub repo still holds the old SHA-256 history (and draft PR #1). Once the owner
-> deletes and recreates it empty, push `main` and `port/overnight` and open a new draft PR.
+> **Repository:** work is pushed to `verdite-project/citadel-new` (SHA-1); the owner will delete the old
+> SHA-256 `verdite-project/citadel` and rename this one to it. `origin` points at citadel-new.
 
 A loop works on the port every 20 minutes. Each run reads this file, does the next step, and updates it.
 
@@ -15,8 +15,8 @@ A loop works on the port every 20 minutes. Each run reads this file, does the ne
 
 - [x] Repository started (SHA-1); `main` has the initial commit; work on `port/overnight` (draft PR).
 - [x] tools/patches.py (Holyland's patch workflow; patches/game/<folder>.patch, _top.patch, include.patch)
-- [ ] CMake build that copies the decomp, applies patches/, compiles the game C for 64-bit hosts
-- [ ] Game code compiles (count of failing files tracked below)
+- [x] CMake build that copies the decomp, applies patches/, compiles the game C for 64-bit hosts (presets: linux-clang, linux-gcc, windows-clang, linux-clang-asan)
+- [ ] Game code compiles: 164 of 217 files build; 53 fail (64-bit narrowing, VU0 inline asm, function pointer types)
 - [ ] PS2 platform layer brought over from Holyland (kernel/threads, memory, DMA, VIF1/VU1, GS, disc, pad, sound)
 - [ ] Links
 - [ ] Boots from the disc image
@@ -24,7 +24,8 @@ A loop works on the port every 20 minutes. Each run reads this file, does the ne
 
 ## Next step
 
-Write the CMake build for the game code and see what fails to compile.
+Bring Holyland's EE address layer (port/include/port/host.h, port/platform/ee_address.c, memory.c) and patch
+the game so EE_PHYS gives a 32-bit EE address; then fix the narrowing sites file by file.
 
 ## Findings
 
