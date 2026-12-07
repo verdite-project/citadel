@@ -1,8 +1,23 @@
 diff --git a/src/game/entity/actor.c b/src/game/entity/actor.c
-index 47018e465cdf370041819d0929dc64d13016bddd..9d19567962b617f9b90d88b21c63c57c428b788a 100644
+index 47018e465cdf370041819d0929dc64d13016bddd..2bd4ae55b097b2670d7baee3f7313e279908dc1f 100644
 --- a/src/game/entity/actor.c
 +++ b/src/game/entity/actor.c
-@@ -1494,8 +1494,8 @@ void Actor_ResolveGround(Actor *actor, f32 unused1) {
+@@ -1137,7 +1137,14 @@ void Combat_DispatchAttack(MdlInst *inst, s32 motion, u8 bone, MdlMotionEvent *e
+ 
+ void Actor_UpdateAttachedColliders(Actor *actor) {
+     Vec offset;
++#if PLATFORM_PS2
+     u8 attach_mtx[3 * sizeof(Vec)];
++#else
++    /* PC: Enemy_GetAttachMatrix writes a whole Mtx (four rows), as Player's caller expects; with three rows here its
++       last row went past the array, on the PC over the caller's saved registers (a crash once an actor stood on a
++       moving floor object). An array of one keeps the casts below as they are. */
++    Mtx attach_mtx[1];
++#endif
+     Vec local;
+     Vec world;
+     ActorCtl *ctl;
+@@ -1494,8 +1501,8 @@ void Actor_ResolveGround(Actor *actor, f32 unused1) {
                  floor_type = Enemy_GetFloorType(actor);
                  if (floor_type >= 0) {
                      sfx = land_sfx_by_floor[floor_type];

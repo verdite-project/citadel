@@ -240,6 +240,11 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
   pressure mode and walks and turns by each button's pressure, which the PC's libpad reported as 0. The report is now
   built by port_pad_report (port/platform/input.c, unit-tested): ID 0x79 once the game enters pressure mode, and
   0xFF for each held button in the DualShock 2's order. Earlier scripted walks stood still for this reason.
+- **A crash once the player could walk** (in the long walk, near a talkable NPC): `Actor_UpdateAttachedColliders`
+  gave `Enemy_GetAttachMatrix` a 3-row buffer (48 bytes) for the 4-row matrix it writes; on the PC the last row
+  overwrote the caller's saved registers (SIGSEGV in Actor_UpdateCollision; ASan: stack-buffer-overflow). The PC's
+  buffer holds the whole matrix, as the player's own caller of the same function does. Where the PS2's fourth row
+  landed is not known (no symbols in the PS2 build to read its stack layout).
 
 ## Known problems
 
