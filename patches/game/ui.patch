@@ -991,10 +991,21 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..176d58cacd38a2c1f1ee1faffe6f964d
  Qword option_dim_rect[] = { { .f = { 0.0f, 0.0f, 640.0f, 480.0f } } };
  Qword option_dim_uv[] = { { .f = { 0.0f, 0.0f, 128.0f, 128.0f } } };
 diff --git a/src/game/ui/pause_menu.c b/src/game/ui/pause_menu.c
-index 8e433b53c47642cd6eaf3550f9a98ec7f96a5ae3..895a82157320b7c9ab8d5b8ab9e935a33f8a00ba 100644
+index 8e433b53c47642cd6eaf3550f9a98ec7f96a5ae3..4fc732d6b4da97b4e031750bcab3585e79bc9b99 100644
 --- a/src/game/ui/pause_menu.c
 +++ b/src/game/ui/pause_menu.c
-@@ -66,6 +66,13 @@ static void Status_DrawStats(f32 angle, MenuEvent *ev) {
+@@ -3,6 +3,10 @@
+ #include "game/player.h"
+ #include "game/input_port.h"
+ 
++#if !PLATFORM_PS2
++#include <string.h>
++#endif
++
+ void PauseMenu_Reset(MenuEvent *ev) {
+     pause_menu_state.cursor = 0;
+ }
+@@ -66,6 +70,13 @@ static void Status_DrawStats(f32 angle, MenuEvent *ev) {
      Menu_DrawFrame(angle, 1, 5, pause_menu_state.cursor);
  }
  
@@ -1008,7 +1019,7 @@ index 8e433b53c47642cd6eaf3550f9a98ec7f96a5ae3..895a82157320b7c9ab8d5b8ab9e935a3
  f32 status_angle = -2.99f;
  PauseMenuState pause_menu_state;
  s32 pause_menu_list_mode;
-@@ -82,7 +89,11 @@ void PauseMenu_Update(MenuEvent *ev) {
+@@ -82,7 +93,11 @@ void PauseMenu_Update(MenuEvent *ev) {
          draw = pause_menu_draw;
          list.keys = pause_menu_ids;
          list.count = 5;
@@ -1020,6 +1031,39 @@ index 8e433b53c47642cd6eaf3550f9a98ec7f96a5ae3..895a82157320b7c9ab8d5b8ab9e935a3
          list.pos = -3.0f;
          list.elem_of = 0;
          list.step = 0;
+@@ -102,6 +117,20 @@ void PauseMenu_Update(MenuEvent *ev) {
+     }
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the list has 7 keys (pause_menu_draw) and pos only 6 entries; the PS2 stored the 7th position
++   in cursor, which follows pos. Those float bits make cursor negative while a submenu is open
++   (the list sits below 6), which hides Status_Draw's help line. Kept, without the write out of
++   pos's bounds; positions past the 7th are dropped (there are none). */
++static void PauseMenu_StorePos(s32 i, f32 pos) {
++    if (i < (s32)(sizeof(pause_menu_state.pos) / sizeof(pause_menu_state.pos[0]))) {
++        pause_menu_state.pos[i] = pos;
++    } else if (i == (s32)(sizeof(pause_menu_state.pos) / sizeof(pause_menu_state.pos[0]))) {
++        memcpy(&pause_menu_state.cursor, &pos, sizeof(pause_menu_state.cursor));
++    }
++}
++#endif
++
+ void PauseMenu_HandleInput(MenuEvent *ev) {
+     UiAnim *anim;
+     s32 i;
+@@ -137,7 +166,11 @@ void PauseMenu_HandleInput(MenuEvent *ev) {
+             UiAnim_Get(UI_ANIM_LIST, &anim);
+             n = anim->draw.key_count;
+             for (i = 0; i < n; i++) {
++#if PLATFORM_PS2
+                 pause_menu_state.pos[i] = anim->list.pos - (f32)i;
++#else
++                PauseMenu_StorePos(i, anim->list.pos - (f32)i);
++#endif
+             }
+         }
+ 
 diff --git a/src/game/ui/press_start.c b/src/game/ui/press_start.c
 index b7c90a4944af0794c73373b8e3a5a18d668333a3..812ec368607bc84c9a9952d8f85b79d4267f16d3 100644
 --- a/src/game/ui/press_start.c

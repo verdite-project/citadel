@@ -233,6 +233,9 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 - `option_list_pos` got 5 writes into 4 entries (a retail overrun into the next variable): 5 entries on the PC.
 - Map area work buffers placed pointer-holding arrays at 4-byte boundaries: aligned to 8 on the PC.
 - `Player_DrawArms` read `part_defs[0xFF]` before testing for 0xFF: it no longer reads past the array.
+- `PauseMenu_HandleInput` copied the list's 7 positions into `pos[6]`, the 7th landing in `cursor` (found by
+  the long ASan walk, on picking a pause-menu entry). That float's bits make the cursor negative while a submenu is
+  open, which hides the help line, so the PC keeps it, written to `cursor` on purpose instead of past the array.
 
 ## Known problems
 
@@ -255,6 +258,12 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
+- Long ASan + UBSan walk (07:25): 22,300 vblanks (boot, New Game, the first area, the status menu and its ITEM
+  screen several times): no ASan report; one UBSan report, the pause menu's write past `pos` (fixed above). After
+  the fix, a short route (menu at 5500, ITEM at 5900) is clean under ASan + UBSan and gives the report again with the
+  fix taken out; the 22,300-vblank walk's 88 pictures are byte-identical with and without it. The changed file
+  compiles for Windows (llvm-mingw, -Wall, no warnings); clang-tidy-diff (bugprone-*, clang-analyzer-*) on the
+  changed lines: no findings.
 - Native renderer, long walk (07:15): `--compare-renderers` over the 22,300-vblank scripted walk (boot, New Game,
   the first area, the status menu and the quit prompt opened several times), every 500th vblank compared: in-game
   frames at most 0.26% of pixels off by more than 8, menu frames at most 0.69% (text edges, as before). The walk
