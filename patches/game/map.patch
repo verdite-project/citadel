@@ -1,3 +1,34 @@
+diff --git a/src/game/map/map.c b/src/game/map/map.c
+index 8957d1417e2993c260e4d294a62bbea4e2dc8bd1..63ad1a731d768ef5c070442cf3074fd737468579 100644
+--- a/src/game/map/map.c
++++ b/src/game/map/map.c
+@@ -106,6 +106,14 @@ static void Map_StreamUpdate(void) {
+     }
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the poller as Res_Update calls it (calling it through a cast pointer of another type is undefined) */
++static void Map_StreamUpdatePoll(s32 arg) {
++    (void)arg;
++    Map_StreamUpdate();
++}
++#endif
++
+ void Map_StreamFlush(void) {
+     if (map_stream.task != 0) {
+         Res_Release(map_stream.task);
+@@ -228,7 +236,11 @@ void Map_StreamInit(void) {
+     map_stream.origin.y = 0.0f;
+     map_stream.origin.z = 0.0f;
+     map_stream.origin.w = 0.0f;
++#if PLATFORM_PS2
+     Res_RegisterPoller((void (*)(s32))Map_StreamUpdate);
++#else
++    Res_RegisterPoller(Map_StreamUpdatePoll);
++#endif
+     memset(&map_stream, 0, sizeof(MapStream));
+     map_stream.id = -1;
+     map_stream.request = -1;
 diff --git a/src/game/map/map_collision.c b/src/game/map/map_collision.c
 index 348ebcf7da7ca0f6976af8b9de24b7dccf4502e6..a52ed4f88c54a59e5078e63c6d99e280c012e452 100644
 --- a/src/game/map/map_collision.c

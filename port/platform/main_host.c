@@ -8,7 +8,17 @@
 #include "port/ee_heap.h"
 #include "port/host.h"
 #include "port/platform.h"
+#include "port/sanitize.h"
 #include "port/sound_driver.h"
+
+#if PORT_ASAN
+/* ASan's defaults for this program (ASAN_OPTIONS overrides them): no fake stacks, which would keep
+   locals outside the EE threads' stacks, where they have no EE address (the game sends packets it builds
+   on the stack by DMA); no leak check at exit */
+const char *__asan_default_options(void) {
+    return "detect_stack_use_after_return=0:detect_leaks=0";
+}
+#endif
 
 PortOptions port_options;
 

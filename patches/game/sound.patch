@@ -30,7 +30,7 @@ index a7d499b280d0804caebfbd721c98409c5d9ba78f..70b0e19fc45ba1d6caba21fc4b5bc056
  
      if (port < 0 || port >= 4) {
 diff --git a/src/game/sound/se.c b/src/game/sound/se.c
-index 385923418f5bc9d78d7046198b6a5a345cfba36f..ba35e707799efcd8f916d8e8bdd83a01c23d08a9 100644
+index 385923418f5bc9d78d7046198b6a5a345cfba36f..f6797841cd49833b7373fc9933a78a6d31782a30 100644
 --- a/src/game/sound/se.c
 +++ b/src/game/sound/se.c
 @@ -9,7 +9,7 @@ extern u32 se_voice_status[16];
@@ -42,7 +42,29 @@ index 385923418f5bc9d78d7046198b6a5a345cfba36f..ba35e707799efcd8f916d8e8bdd83a01
  
      if (n > 1) {
          SndDrv_CallWithData(SND_TARGET_SE, 1, n, se_cmd_reply_size, SE_CMD_QUEUE, se_cmd_queue);
-@@ -635,7 +635,7 @@ s32 Se_TransferBank(s32 bank, void *buf, u32 size) {
+@@ -118,13 +118,21 @@ void Se_SendVoiceParams(s32 count_in, SeVoiceParam *params) {
+     param = params;
+     left = count_in;
+     if (count_in > 0) {
++#if PLATFORM_PS2
+         voice_base = se_state.voices - 0xA0;
++#else
++        voice_base = se_state.voices; /* PC: the same voices without a pointer before the array (undefined) */
++#endif
+         do {
+             count = 0;
+             memset(&se_voice_batch, 0, 0x1FC);
+             out = se_voice_batch.param[0];
+             while (count < 63 && left > 0) {
++#if PLATFORM_PS2
+                 voice = voice_base + 0xA0;
++#else
++                voice = voice_base;
++#endif
+                 if (voice->state == 1) {
+                     Se_CalcVoiceParam(
+                             &se_calc_vol_l, &se_calc_vol_r, param->volume, -param->pan, 0x7FF);
+@@ -635,7 +643,7 @@ s32 Se_TransferBank(s32 bank, void *buf, u32 size) {
              break;
          }
  
@@ -105,7 +127,7 @@ index 4d8d4a4104c33609ebb001bac5a328d5d7ec8b5e..01f3bfc2e69996adfa0cc9c994a2e008
                              snd_bank_loads[3].offset = 0;
                          }
 diff --git a/src/game/sound/sound_driver.c b/src/game/sound/sound_driver.c
-index a3528c11034655b824cbc4237ac05e5439d6d3f7..2dd0e08e8102f34cbcc37e2be98ee2e32bdb756b 100644
+index a3528c11034655b824cbc4237ac05e5439d6d3f7..693c1ba8a9a9a3f891dca40c664aea391a21145d 100644
 --- a/src/game/sound/sound_driver.c
 +++ b/src/game/sound/sound_driver.c
 @@ -7,11 +7,10 @@
@@ -123,7 +145,7 @@ index a3528c11034655b824cbc4237ac05e5439d6d3f7..2dd0e08e8102f34cbcc37e2be98ee2e3
  
  u16 strm_drv_active;
  /* volatile: retail reads it from memory each time it is named, in source order. */
-@@ -334,10 +333,8 @@ out:
+@@ -334,16 +333,20 @@ out:
      return SndDrv_CallRpc(target, blocking, 0, 4, cmd);
  }
  
@@ -134,9 +156,39 @@ index a3528c11034655b824cbc4237ac05e5439d6d3f7..2dd0e08e8102f34cbcc37e2be98ee2e3
 +#define va_start(ap, parm) __builtin_va_start(ap, parm)
 +#define va_arg(ap, T) __builtin_va_arg(ap, T)
  
++#if PLATFORM_PS2
  s32 SndDrv_CallArgs(s32 target, s32 blocking, s32 cmd, ...) {
++#else
++s32 SndDrv_CallArgv(s32 target, s32 blocking, s32 cmd, const s32 argv[8]) {
++#endif
      s32 tries;
-@@ -546,7 +543,7 @@ s32 Strm_DrvOpen(s32 ch, s32 lsn, s32 buf_size) {
+     s32 *args;
+     s32 status;
++#if PLATFORM_PS2
+     va_list ap;
++#endif
+ 
+     args = (s32 *)SND_RPC_PTR;
+     tries = 10000000;
+@@ -367,6 +370,7 @@ out:
+         return -1;
+     }
+ 
++#if PLATFORM_PS2
+     va_start(ap, cmd);
+     args[0] = va_arg(ap, s32);
+     args[1] = va_arg(ap, s32);
+@@ -376,6 +380,9 @@ out:
+     args[5] = va_arg(ap, s32);
+     args[6] = va_arg(ap, s32);
+     args[7] = va_arg(ap, s32);
++#else
++    memcpy(args, argv, 8 * sizeof(s32));
++#endif
+ 
+     return SndDrv_CallRpc(target, blocking, 0x20, 4, cmd);
+ }
+@@ -546,7 +553,7 @@ s32 Strm_DrvOpen(s32 ch, s32 lsn, s32 buf_size) {
  }
  
  s32 Strm_DrvOpenFile(s32 ch, void *name, s32 buf_size) {

@@ -240,10 +240,35 @@ index 8d68eb68ce0ade4d2c1837bec4bf691537c7e5b6..de781e845c89e5025498c6df017be15a
              }
          }
 diff --git a/src/game/ui/menu_dialog_box.c b/src/game/ui/menu_dialog_box.c
-index 36f54f301a047ea0d1a2da219a8cb2c9eee7cece..36d874092e50ffa11389a807ba61c62c15da3b4f 100644
+index 36f54f301a047ea0d1a2da219a8cb2c9eee7cece..a6d58851b737365cf8ff2572bed44c697ad47320 100644
 --- a/src/game/ui/menu_dialog_box.c
 +++ b/src/game/ui/menu_dialog_box.c
-@@ -76,7 +76,7 @@ void MenuDialog_Open(MenuDialog *d) {
+@@ -3,6 +3,12 @@
+ #include "sdk/stdio.h"
+ 
+ static void MenuDialog_DrawSprite(UiSpriteDraw *sprite, s32 id, u32 mode, MenuDialog *dlg);
++#if !PLATFORM_PS2
++/* PC: the draw as Ui_DrawList calls it (calling it through a cast pointer of another type is undefined) */
++static void MenuDialog_DrawSpriteProc(UiSpriteDraw *sprite, s32 id, u32 mode, sptr dlg) {
++    MenuDialog_DrawSprite(sprite, id, mode, (MenuDialog *)dlg);
++}
++#endif
+ 
+ void MenuDialog_Init(MenuDialog *d, s32 msg, s32 prompt, void (*on_ready)(MenuEvent *),
+         void (*on_draw)(MenuEvent *), f32 scale) {
+@@ -50,7 +56,11 @@ void MenuDialog_Draw(MenuEvent *ev) {
+         off = 0;
+         do {
+             elem = (UiElem *)((s8 *)list->elems + off);
++#if PLATFORM_PS2
+             Ui_DrawList(elem, &groups[elem->group], (UiDrawProc *)MenuDialog_DrawSprite, (sptr)dlg);
++#else
++            Ui_DrawList(elem, &groups[elem->group], MenuDialog_DrawSpriteProc, (sptr)dlg);
++#endif
+             i++;
+             off += 0x40;
+         } while (i < list->count);
+@@ -76,7 +86,7 @@ void MenuDialog_Open(MenuDialog *d) {
  Mtx2 menu_dialog_sprite_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
  
  static inline void Str_Append(char *dst, const char *src) {

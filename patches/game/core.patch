@@ -466,3 +466,31 @@ index 8304bff94bb9a205ab5582e2686bf3fcb680e566..ca40608da2dfe13a647ff941e028bfe8
          capacity = list->size / esz;
          if (capacity == list->list.count) {
              capacity *= 2;
+diff --git a/src/game/core/timer.c b/src/game/core/timer.c
+index c247291f3671dc1481f5c2a0b9b0424edbc2266f..68415fd9642a9e22dd5299ada8e0f7bfa2cccf53 100644
+--- a/src/game/core/timer.c
++++ b/src/game/core/timer.c
+@@ -28,10 +28,23 @@ static void Timer_IntrHandler(void) {
+     ExitHandler();
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the handler as the kernel calls it (calling it through a cast pointer of another type is undefined) */
++static s32 Timer_IntrHandlerCall(s32 cause) {
++    (void)cause;
++    Timer_IntrHandler();
++    return 0;
++}
++#endif
++
+ void Timer_Init(void) {
+     *T0_MODE = 0x1C1;
+     *T0_COMP = 5000;
++#if PLATFORM_PS2
+     timer_handler_ids[0] = AddIntcHandler(9, (s32 (*)(s32))Timer_IntrHandler, -1);
++#else
++    timer_handler_ids[0] = AddIntcHandler(9, Timer_IntrHandlerCall, -1);
++#endif
+     EnableIntc(9);
+     timer_total_ticks += *T0_COUNT + timer_intr_count * 5000;
+     *T0_COUNT = 0;

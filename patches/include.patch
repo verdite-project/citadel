@@ -104,10 +104,22 @@ index b5900387c89dbea06ae21cf8d13cc7b47e81fe9e..078337657c984386288822a654c04ccc
      u32 start; /* the time the entry appears at */
      u8 pad_18[8];
 diff --git a/include/game/gfx.h b/include/game/gfx.h
-index 5781ddfa961d6c42b45cfd85f8abf120e2a18f86..568d6471b0e3d436c79b7669c45e9f0b6bc6987c 100644
+index 5781ddfa961d6c42b45cfd85f8abf120e2a18f86..76577b7fd3df8419790ed507bac75b635b9f086d 100644
 --- a/include/game/gfx.h
 +++ b/include/game/gfx.h
-@@ -236,7 +236,7 @@ typedef struct {
+@@ -211,9 +211,8 @@ typedef union {
+ /* A DMA chain tag: its id and quadword count, its address and the quadword's upper half. In the
+  * second quadword of a layer entry (GsPacket.cur) the upper half holds the layer chain's last tag
+  * and the address the chain starts at. */
+-/* PORTING: addr, last and first are 32-bit EE addresses, as the DMA hardware reads them. A 64-bit
+-   host needs the packet buffers, and everything a tag points at, below 4 GB, or tags that carry
+-   offsets. */
++/* PC: addr, last and first are 32-bit EE addresses, as the DMA hardware reads them: written with
++   EE_WORD and read back with EE_PTR (port/include/port/host.h). */
+ typedef union DmaTag {
+     u128 q;
+     struct {
+@@ -236,7 +235,7 @@ typedef struct {
  /* The GS packet buffer: two layer tables in the VU1 program's memory, one filled while the other
   * is sent (Gfx_UploadVu1Program), the layer cursor with its stack, and the open DMA chain. */
  typedef struct {
@@ -116,7 +128,7 @@ index 5781ddfa961d6c42b45cfd85f8abf120e2a18f86..568d6471b0e3d436c79b7669c45e9f0b
      s32 size;
      s32 depth; /* of the layer stack, -1 empty */
      GsLayer *cur;
-@@ -306,26 +306,26 @@ extern const s8 tex_prefix_txmi[];
+@@ -306,26 +305,26 @@ extern const s8 tex_prefix_txmi[];
  extern s32 tex_upload_flag;
  extern Mtx view_mtx;
  extern s32 vu1_billboard_addr;
@@ -188,6 +200,26 @@ index 9c47968b9b24c5793410d03131f341d8416d3fd1..b4e9364fcf793da0f9e6f4d9120e113f
  
  /* An MdlInst holds two frames back to back after its header, each of bone_count + 1 bones. */
  #define MDL_FRAME_SIZE(n) ((n) * sizeof(MdlBone) + sizeof(MdlFrame))
+diff --git a/include/game/sound.h b/include/game/sound.h
+index 3e237314a04e62794dd30c8c078c1bf2960ac081..43ca2511aedd2a7313f3b25ff4b250bd664b699e 100644
+--- a/include/game/sound.h
++++ b/include/game/sound.h
+@@ -279,7 +279,15 @@ s32 SndDrv_AllocIopBuffer(s32 size);
+ s32 SndDrv_Bind(void);
+ s32 SndDrv_Call(s32 target, s32 blocking, s32 cmd);
+ s32 SndDrv_Call1(s32 target, s32 blocking, s32 cmd, s32 arg);
++#if PLATFORM_PS2
+ s32 SndDrv_CallArgs(s32 target, s32 blocking, s32 cmd, ...);
++#else
++/* PC: the original reads 8 variadic words whatever the caller passed (on the PS2, leftover registers); here the
++   words not passed are zeros, given as an array */
++s32 SndDrv_CallArgv(s32 target, s32 blocking, s32 cmd, const s32 args[8]);
++#define SndDrv_CallArgs(target, blocking, cmd, ...) \
++    SndDrv_CallArgv((target), (blocking), (cmd), (const s32[8]){__VA_ARGS__})
++#endif
+ s32 SndDrv_CallWithData(s32 target, s32 blocking, s32 ssize, s32 rsize, s32 cmd, void *src);
+ s32 SndDrv_FlushEffects(void);
+ s32 *SndDrv_GetRecvBuffer(void);
 diff --git a/include/game/sound_types.h b/include/game/sound_types.h
 index a407425f3988eaae72e434d21f624bf679eb9716..12c2d42e990773a087293fa0aff8e77bafdfe69c 100644
 --- a/include/game/sound_types.h

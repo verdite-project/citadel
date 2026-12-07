@@ -36,7 +36,7 @@ index 209acb568c226d90e6fd0bc1e826c9d365fc41f0..8767a35da138a78e50dc393132bed831
              dst->q = tag.q;
              i++;
 diff --git a/src/game/gfx/gs_packet.c b/src/game/gfx/gs_packet.c
-index 557e0885a7daee63a6e029a18d8e6fd20f0f9f78..a02db5408120ddf7af6587073112a57e173bb20e 100644
+index 557e0885a7daee63a6e029a18d8e6fd20f0f9f78..6ad13d9b388852a2db3f0ac1c13b14c6f4130a16 100644
 --- a/src/game/gfx/gs_packet.c
 +++ b/src/game/gfx/gs_packet.c
 @@ -69,7 +69,7 @@ static inline void GsPkt_EndADInline(void) {
@@ -75,6 +75,34 @@ index 557e0885a7daee63a6e029a18d8e6fd20f0f9f78..a02db5408120ddf7af6587073112a57e
      layer = gs_pkt.cur;
      entry.q = layer->chain.q;
      tag.q = 0;
+@@ -381,10 +381,10 @@ void GsPkt_Flush(void) {
+     tag.d[0] = (u64)(u32)nloop | (0x8000 | ((u64)0x10000000 << 32));
+     tag.d[1] = 0xE;
+     *(DmaTag *)&gs_pkt.tag[1] = tag;
+-    tag = *(DmaTag *)(uptr)entry.s.last;
++    tag = *EE_PTR(DmaTag *, entry.s.last);
+     tag.s.addr = EE_PHYS(gs_pkt.next);
+-    *(DmaTag *)(uptr)entry.s.last = tag;
+-    entry.s.last = (u32)(uptr)gs_pkt.next;
++    *EE_PTR(DmaTag *, entry.s.last) = tag;
++    entry.s.last = EE_WORD(gs_pkt.next); /* PC: an EE address, as Gfx_InitLayerChain's */
+     layer->chain.q = entry.q;
+     gs_pkt.tag = 0;
+     gs_pkt.next = gs_pkt.wp;
+@@ -451,10 +451,10 @@ void GsPkt_CloseChain(void) {
+         tag.s.id = 0x20000000;
+         tag.s.addr = entry.s.first;
+         *(DmaTag *)pkt->wp = tag;
+-        tag = *(DmaTag *)(uptr)entry.s.last;
++        tag = *EE_PTR(DmaTag *, entry.s.last);
+         tag.s.addr = EE_PHYS(pkt->next);
+-        *(DmaTag *)(uptr)entry.s.last = tag;
+-        entry.s.last = (u32)(uptr)pkt->wp;
++        *EE_PTR(DmaTag *, entry.s.last) = tag;
++        entry.s.last = EE_WORD(pkt->wp); /* PC: an EE address, as Gfx_InitLayerChain's */
+         layer->chain.q = entry.q;
+         end = pkt->wp + 1;
+         pkt->wp = end;
 @@ -482,7 +482,7 @@ void *GsPkt_Alloc(s32 qwc) {
  }
  
