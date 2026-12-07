@@ -103,3 +103,27 @@ PortPadState port_input_state(long long vblank) {
     }
     return state;
 }
+
+void port_pad_report(PortPadState state, PortPadMode mode, unsigned char report[PORT_PAD_REPORT_BYTES]) {
+    /* the buttons whose pressure the report gives, in its order */
+    static const uint16_t pressure_order[] = {
+        PAD_RIGHT, PAD_LEFT, PAD_UP, PAD_DOWN, PAD_TRIANGLE, PAD_CIRCLE,
+        PAD_CROSS, PAD_SQUARE, PAD_L1, PAD_R1, PAD_L2, PAD_R2,
+    };
+    uint16_t released = (uint16_t)~state.buttons;
+
+    memset(report, 0, PORT_PAD_REPORT_BYTES);
+    report[1] = mode == PORT_PAD_PRESSURE ? 0x79 : 0x73;
+    report[2] = (unsigned char)released;
+    report[3] = (unsigned char)(released >> 8);
+    report[4] = state.rx;
+    report[5] = state.ry;
+    report[6] = state.lx;
+    report[7] = state.ly;
+    if (mode != PORT_PAD_PRESSURE) {
+        return;
+    }
+    for (size_t i = 0; i < sizeof(pressure_order) / sizeof(pressure_order[0]); i++) {
+        report[8 + i] = (state.buttons & pressure_order[i]) ? 0xFF : 0;
+    }
+}

@@ -1,5 +1,6 @@
 /* libpad for the PC port (sdk/libpad.h): one DualShock 2 in port 0, connected, in analog mode and stable,
-   reporting what port/platform/input.c says is held at each vblank. */
+   reporting what port/platform/input.c says is held at each vblank, with each button's pressure once the game
+   asks for it. */
 #include <string.h>
 
 #include "port/host.h"
@@ -10,25 +11,11 @@
 #define PAD_STATE_STABLE 6
 #define PAD_REQ_COMPLETE 0
 
-static unsigned char held[32];
-
-/* the next read's report: a DualShock 2 in analog mode (0x73), buttons active low, then the right stick
-   and the left */
-static void pad_report(unsigned char *data, PortPadState state) {
-    uint16_t released = (uint16_t)~state.buttons;
-
-    memset(data, 0, 32);
-    data[1] = 0x73;
-    data[2] = (unsigned char)released;
-    data[3] = (unsigned char)(released >> 8);
-    data[4] = state.rx;
-    data[5] = state.ry;
-    data[6] = state.lx;
-    data[7] = state.ly;
-}
+static unsigned char held[PORT_PAD_REPORT_BYTES];
+static PortPadMode pad_mode = PORT_PAD_ANALOG; /* pressure once the game enters it */
 
 void port_pad_poll(long long vblank) {
-    pad_report(held, port_input_state(vblank));
+    port_pad_report(port_input_state(vblank), pad_mode, held);
 }
 
 int scePadInit(int mode) {
@@ -121,13 +108,19 @@ int scePadInfoPressMode(int port, int slot) {
 }
 
 int scePadEnterPressMode(int port, int slot) {
-    (void)port;
     (void)slot;
+    if (port != 0) {
+        return 0;
+    }
+    pad_mode = PORT_PAD_PRESSURE;
     return 1;
 }
 
 int scePadExitPressMode(int port, int slot) {
-    (void)port;
     (void)slot;
+    if (port != 0) {
+        return 0;
+    }
+    pad_mode = PORT_PAD_ANALOG;
     return 1;
 }

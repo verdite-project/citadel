@@ -99,7 +99,7 @@ version ○ confirms and × cancels.
 - [x] Scripted input (`--press`)
 - [x] Title screen
 - [x] In game (first area)
-- [x] Window (SDL3) with keyboard and gamepad
+- [x] Window (SDL3) with keyboard and gamepad (walking with the d-pad or keys needs the pressure report: 08:20)
 - [x] Saves (memory card as a folder of files; save and load checked)
 - [x] Native renderer (Vulkan 1.1 compute, no Granite), the default, checked against paraLLEl-GS (--compare-renderers)
 - [x] Streamed music (ADS PCM through SDL3; port/audio/music_stream.c)
@@ -236,6 +236,10 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 - `PauseMenu_HandleInput` copied the list's 7 positions into `pos[6]`, the 7th landing in `cursor` (found by
   the long ASan walk, on picking a pause-menu entry). That float's bits make the cursor negative while a submenu is
   open, which hides the help line, so the PC keeps it, written to `cursor` on purpose instead of past the array.
+- **The player could not walk with the d-pad, the keys or `--press`** (only with a stick): the game puts the pad in
+  pressure mode and walks and turns by each button's pressure, which the PC's libpad reported as 0. The report is now
+  built by port_pad_report (port/platform/input.c, unit-tested): ID 0x79 once the game enters pressure mode, and
+  0xFF for each held button in the DualShock 2's order. Earlier scripted walks stood still for this reason.
 
 ## Known problems
 
@@ -258,6 +262,11 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
+- Pad pressure (08:20): input_test checks the analog and pressure reports (clang, gcc, ASan + UBSan). Holding up
+  after New Game now walks the player forward (pictures); turning then walking moves too. A walking route under ASan +
+  UBSan: clean. The changed files compile for Windows (llvm-mingw, -Wall -Wextra, no warnings); clang-tidy
+  (bugprone-*, clang-analyzer-*) on them: nothing on the new code (libpad's fixed Sony signatures and InfoMode's
+  switch, older, left).
 - Pause menu's other screens under ASan + UBSan (07:50): four routes from the first area (checked first with
   pictures from the normal build): EQUIPMENT (its slots and lists), DATABOOK (MAP, CREATURE, ITEM), the card screen
   (slot list, "no data" on an empty card) and OPTION, then quitting to the title. No report in any of them.

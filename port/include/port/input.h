@@ -42,4 +42,19 @@ PortPadState port_input_state(long long vblank);
 /* The host's devices' part (port/platform/window.c when there is a window; none otherwise). */
 PortPadState port_input_host_state(void);
 
+/* The modes the pad's report comes in: analog (sticks), or pressure once the game has entered it (libpad's
+   scePadEnterPressMode), which the game walks and turns by. */
+typedef enum {
+    PORT_PAD_ANALOG,
+    PORT_PAD_PRESSURE,
+} PortPadMode;
+
+#define PORT_PAD_REPORT_BYTES 32
+
+/* The report scePadRead gives for a pad state, as a DualShock 2 sends it: status 0, the ID (0x73 analog, 0x79
+   pressure), the buttons active low, the right stick, the left; in pressure mode then each button's pressure in the
+   DualShock 2's order (right left up down triangle circle cross square l1 r1 l2 r2), 0xFF held and 0 not, as for a
+   button with no pressure of its own (a key, a d-pad). The rest is 0. */
+void port_pad_report(PortPadState state, PortPadMode mode, unsigned char report[PORT_PAD_REPORT_BYTES]);
+
 #endif

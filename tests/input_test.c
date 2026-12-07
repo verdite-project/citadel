@@ -1,5 +1,7 @@
-/* --press's script (port/platform/input.c): what it takes and what it refuses, and the pad it gives. */
+/* --press's script (port/platform/input.c): what it takes and what it refuses, the pad it gives, and the report
+   scePadRead gives for a pad (analog, and with each button's pressure). */
 #include <stdio.h>
+#include <string.h>
 
 #include "port/input.h"
 
@@ -19,7 +21,34 @@ PortPadState port_input_host_state(void) {
     return none;
 }
 
+static void test_report(void) {
+    PortPadState state = {.buttons = PAD_UP | PAD_CIRCLE | PAD_R2, .rx = 0x10, .ry = 0x20, .lx = 0x30, .ly = 0x40};
+    unsigned char report[PORT_PAD_REPORT_BYTES];
+
+    memset(report, 0xAA, sizeof(report));
+    port_pad_report(state, PORT_PAD_ANALOG, report);
+    CHECK(report[0] == 0 && report[1] == 0x73);
+    CHECK(report[2] == (unsigned char)~PAD_UP && report[3] == (unsigned char)(~(PAD_CIRCLE | PAD_R2) >> 8));
+    CHECK(report[4] == 0x10 && report[5] == 0x20 && report[6] == 0x30 && report[7] == 0x40);
+    for (int i = 8; i < PORT_PAD_REPORT_BYTES; i++) {
+        CHECK(report[i] == 0);
+    }
+
+    memset(report, 0xAA, sizeof(report));
+    port_pad_report(state, PORT_PAD_PRESSURE, report);
+    CHECK(report[1] == 0x79);
+    CHECK(report[4] == 0x10 && report[7] == 0x40);
+    /* right left up down triangle circle cross square l1 r1 l2 r2 */
+    CHECK(report[8] == 0 && report[9] == 0 && report[10] == 0xFF && report[11] == 0);
+    CHECK(report[12] == 0 && report[13] == 0xFF && report[14] == 0 && report[15] == 0);
+    CHECK(report[16] == 0 && report[17] == 0 && report[18] == 0 && report[19] == 0xFF);
+    for (int i = 20; i < PORT_PAD_REPORT_BYTES; i++) {
+        CHECK(report[i] == 0);
+    }
+}
+
 int main(void) {
+    test_report();
     CHECK(port_input_script_add("100:circle"));
     CHECK(port_input_script_add("200:up+cross:30"));
     CHECK(port_input_script_add("205:start"));
