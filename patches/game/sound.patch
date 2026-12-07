@@ -1,5 +1,5 @@
 diff --git a/src/game/sound/bgm.c b/src/game/sound/bgm.c
-index a7d499b280d0804caebfbd721c98409c5d9ba78f..70b0e19fc45ba1d6caba21fc4b5bc056d7eada4d 100644
+index a7d499b280d0804caebfbd721c98409c5d9ba78f..44a96710b75879a49a49bd4e92d19f4f42e84e6d 100644
 --- a/src/game/sound/bgm.c
 +++ b/src/game/sound/bgm.c
 @@ -115,7 +115,7 @@ s32 Bgm_Play(u8 *bank, u8 *index, u8 *data, s32 size, u32 set_idx, u32 seq_idx,
@@ -29,6 +29,58 @@ index a7d499b280d0804caebfbd721c98409c5d9ba78f..70b0e19fc45ba1d6caba21fc4b5bc056
      BgmPort *entry;
  
      if (port < 0 || port >= 4) {
+@@ -438,8 +438,20 @@ void Bgm_TickWrap(void) {
+     Bgm_Tick();
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the callback as the sound driver's RPC calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void *Bgm_RpcCallback_Handler(u32 fno, void *data, s32 size, s32 *reply_size) {
++    return Bgm_RpcCallback(fno, (s32 *)data, size, reply_size);
++}
++#endif
++
+ s32 Bgm_Init(void) {
++#if PLATFORM_PS2
+     SndDrv_SetCallback(3, (SndDrvRpcHandler)Bgm_RpcCallback);
++#else
++    SndDrv_SetCallback(3, Bgm_RpcCallback_Handler);
++#endif
+     if (SndDrv_Call(SND_TARGET_BGM, 1, BGM_CMD_INIT) == 0) {
+         return 0;
+     }
+diff --git a/src/game/sound/map_se_load.c b/src/game/sound/map_se_load.c
+index 47f45e3f7ebd5a9364c1c177f57a640ea2775bb6..8309d9a0733b36a47e7aabfe55e83c54b6958df0 100644
+--- a/src/game/sound/map_se_load.c
++++ b/src/game/sound/map_se_load.c
+@@ -130,6 +130,14 @@ block_4:
+     }
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the poller as Res_Update calls it (calling it through a cast pointer of another type is undefined) */
++static void MapSe_LoadTaskPoll(s32 arg) {
++    (void)arg;
++    MapSe_LoadTask();
++}
++#endif
++
+ void MapSe_Init(void) {
+     if (map_se_load_state.task != 0) {
+         Res_Release(map_se_load_state.task);
+@@ -141,7 +149,11 @@ void MapSe_Init(void) {
+     map_se_load_state.id = -1;
+     map_se_load_state.request = -1;
+     map_se_load_state.ready = 0;
++#if PLATFORM_PS2
+     Res_RegisterPoller((void (*)(s32))MapSe_LoadTask);
++#else
++    Res_RegisterPoller(MapSe_LoadTaskPoll);
++#endif
+     memset(&map_se_load_state, 0, sizeof(MapSeLoad));
+     map_se_load_state.id = -1;
+     map_se_load_state.request = -1;
 diff --git a/src/game/sound/se.c b/src/game/sound/se.c
 index 385923418f5bc9d78d7046198b6a5a345cfba36f..f6797841cd49833b7373fc9933a78a6d31782a30 100644
 --- a/src/game/sound/se.c

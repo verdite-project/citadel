@@ -1,5 +1,45 @@
+diff --git a/src/game/player/equip_draw.c b/src/game/player/equip_draw.c
+index d1829abaf478d96529acf1f4528db1b052668bf0..9f8125ebf6505cdce168d2f6d6448a75bbde11a0 100644
+--- a/src/game/player/equip_draw.c
++++ b/src/game/player/equip_draw.c
+@@ -144,12 +144,23 @@ static void Equip_DrawStatus(MenuEvent *ev, f32 fade) {
+     Menu_DrawSlotLabel(fade + equip_menu_frame_offset, equip_menu_slot);
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *DbItem_GetNameLookup(s32 key) {
++    return (void *)DbItem_GetName(key);
++}
++#endif
++
+ static inline void Equip_OpenListInline(void) {
+     UiAnimDraw draw;
+     UiAnimList list;
+ 
+     draw = equip_list_draw;
++#if PLATFORM_PS2
+     list.lookup = (void *(*)(s32))DbItem_GetName;
++#else
++    list.lookup = DbItem_GetNameLookup;
++#endif
+     list.pos = -3.0f;
+     list.place = EquipProc_Place;
+     list.elem_of = 0;
+@@ -221,7 +232,11 @@ static inline void Equip_ToggleList(MenuEvent *ev, s32 visible) {
+         UiAnimList list;
+ 
+         draw = equip_list_draw;
++#if PLATFORM_PS2
+         list.lookup = (void *(*)(s32))DbItem_GetName;
++#else
++        list.lookup = DbItem_GetNameLookup;
++#endif
+         list.pos = -3.0f;
+         list.place = EquipProc_Place;
+         list.elem_of = 0;
 diff --git a/src/game/player/player.c b/src/game/player/player.c
-index b696ede3e51740883a77095707eadbd2c0c4120e..6b8ef5cf805a6c2b7a6ab914ddb937e6f895628d 100644
+index b696ede3e51740883a77095707eadbd2c0c4120e..067f7911ffc7494a0beac516ba7a2c55e50e31fb 100644
 --- a/src/game/player/player.c
 +++ b/src/game/player/player.c
 @@ -272,7 +272,11 @@ void Player_DrawArms(Actor *actor) {
@@ -14,3 +54,60 @@ index b696ede3e51740883a77095707eadbd2c0c4120e..6b8ef5cf805a6c2b7a6ab914ddb937e6
          if ((u32)i <= 1 || i == 15 || i == 29) {
              continue;
          }
+@@ -4587,6 +4591,33 @@ void Player_Destroy(void) {
+     Player_ReleaseHeldItem();
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the motion event handler as Mdl_RunMotionEvents calls it (its last parameter is a u8 there; calling
++   it through a cast pointer of another type is undefined) */
++static void PlayerProc_MotionEvent_Event(MdlInst *inst, s32 motion, u8 bone, MdlMotionEvent *ev, f32 t, MdlMotionParam *params,
++        u8 starting) {
++    PlayerProc_MotionEvent(inst, motion, bone, ev, t, params, starting);
++}
++#endif
++
++#if !PLATFORM_PS2
++/* PC: the procedure as the actor update calls it, with its time step (calling it through a cast pointer of
++   another type is undefined) */
++static void PlayerProc_Collide_Proc(Actor *actor, f32 dt) {
++    (void)dt;
++    PlayerProc_Collide(actor);
++}
++#endif
++
++#if !PLATFORM_PS2
++/* PC: the procedure as the actor update calls it, with its time step (calling it through a cast pointer of
++   another type is undefined) */
++static void PlayerProc_UpdateMove_Proc(Actor *actor, f32 dt) {
++    (void)dt;
++    PlayerProc_UpdateMove(actor);
++}
++#endif
++
+ void Player_InitActor(Actor *actor, f32 dt) {
+     ActorCtl *ctl;
+     s32 size;
+@@ -4595,10 +4626,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
+     player_actor = actor;
+     Enemy_UpdateModelMatrix(actor);
+     actor->animate = PlayerProc_Animate;
++#if PLATFORM_PS2
+     actor->collide = (ActorProc)PlayerProc_Collide;
++#else
++    actor->collide = PlayerProc_Collide_Proc;
++#endif
+     actor->update = PlayerProc_Update;
++#if PLATFORM_PS2
+     actor->update_move = (ActorProc)PlayerProc_UpdateMove;
++#else
++    actor->update_move = PlayerProc_UpdateMove_Proc;
++#endif
++#if PLATFORM_PS2
+     actor->motion_event = (MdlMotionEventFn)PlayerProc_MotionEvent;
++#else
++    actor->motion_event = PlayerProc_MotionEvent_Event;
++#endif
+     actor->light_index = -1;
+     ctl->body->ctl.eye_offset = 0;
+     ctl->body->ctl.status = cur_player_data;

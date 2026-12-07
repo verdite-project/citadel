@@ -100,7 +100,7 @@ version ○ confirms and × cancels.
 2. Sound effects: see "Sound effects: what the driver does" below. Port Holyland's audio core (ico-audio, sd.c,
    modhsyn.c, output.c) and mix the music stream into its output; then write modsesq and modhsyn's sound-effect
    port mode from the game's modules, and the driver's glue (the command map below).
-3. The remaining function-type casts; the Windows build (needs a Windows machine or a cross compiler).
+3. The Windows build (needs a Windows machine or a cross compiler).
 
 ## Sound effects: what the driver does (05:30)
 
@@ -162,10 +162,8 @@ moved into SPU RAM by SE_CMD_TRANSFER) and .sq (modsesq's "Sesq"/"Sesg" chunks).
 
 ## Known problems
 
-- About 17 more calls through function pointers of the wrong type (UBSan `-fsanitize=function`): Res_RegisterPoller
-  callbacks (EnemyMgr_Update, ImageLoader_Update, ItemMdl_Update, MapSe_LoadTask), UiDrawProc casts in ui/,
-  the movie's interrupt handlers. Harmless on x86-64 and AArch64 calling conventions, but undefined; each needs a
-  wrapper like the three above.
+- The movie's PS2 set-up (Movie_Init: sceMpeg callbacks, the vblank and DMA interrupt handlers) still casts functions
+  to other types; the PC never runs it (its player is port/movie), so it is left as retail wrote it.
 - **No Windows build has been tried.** This machine has the mingw-w64 libraries (with SDL3) but no mingw compiler
   or lld; installing one (Fedora: `mingw64-gcc-c++`) is a system change left to the owner. Code already handles
   _WIN32 where it touches the host (libmc's mkdir and gmtime_s, MSVC's MXCSR intrinsics), and the native
@@ -184,9 +182,9 @@ moved into SPU RAM by SE_CMD_TRANSFER) and .sq (modsesq's "Sesq"/"Sesg" chunks).
   decoded cleanly, then the first area. Its sound captured in real time through SDL's disk output: no gap of 5 ms or
   more once reading ahead for the sound was added (before it, ~20 ms gaps every second or two). The pss unit test
   caught a pack header cut inside its stuffing bytes stepping past the buffer; fixed. Under ASan + UBSan both movies
-  play with no memory errors, only the known function-type reports.
+  play with no memory errors, only the function-type reports (since fixed).
 - Native renderer: `--compare-renderers` from boot through New Game into the first area (numbers above). Under
-  ASan + UBSan (both renderers at once) the same run is clean apart from the known function-type reports. Under the
+  ASan + UBSan (both renderers at once) the same run is clean apart from the function-type reports (since fixed). Under the
   Khronos validation layer (normal build, native renderer) the run into the first area gives no validation messages;
   it found the exit handlers closing the renderer after the layer had gone (fixed: registered after the renderers
   open). clang-tidy (bugprone-*, clang-analyzer-*) on the renderer's files: no findings left.
@@ -196,8 +194,14 @@ moved into SPU RAM by SE_CMD_TRANSFER) and .sq (modsesq's "Sesq"/"Sesg" chunks).
   findings fixed, three "easily swappable parameters" left (convert_line's planes, put_ad and put_tag's words). The project has no .clang-format;
   new files follow the existing style (4 spaces, 120 columns).
 - ASan + UBSan build (linux-clang-asan): boot, title, New Game and 9200 vblanks of walking in the first area run
-  clean apart from the function-type reports above and paraLLEl-GS's own UBSan reports (third party, left alone).
-  Saves and loads have not been run under it yet.
+  clean apart from paraLLEl-GS's own UBSan reports (third party, left alone). Saves and loads have not been run under
+  it yet.
+- Function-type casts (05:55): clang's `-Wcast-function-type-strict` over the game code listed 64 casts between
+  incompatible function types; 54 now go through PC wrappers with the exact type (the pollers, the text lookups,
+  the UI draw procedures, the motion-event handlers, two actor procedures, three script commands, the BGM RPC
+  callback), and the 10 left are the movie's PS2-only set-up. The ASan + UBSan build then runs boot → New Game →
+  the first area → the status menu (6500 vblanks, default renderer) with **no runtime error at all**. clang and gcc
+  builds and the unit tests pass.
 - gcc build (linux-gcc): builds after one fix (platform.h used <xmmintrin.h>, which under gcc pulls in the
   decomp's own stdlib.h; now the compiler's MXCSR builtins); its 10 tests pass (layout_check is clang-only); the
   New Game run into the first area gives the same comparison numbers as the clang build.

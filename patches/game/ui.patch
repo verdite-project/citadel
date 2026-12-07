@@ -1,5 +1,35 @@
+diff --git a/src/game/ui/databook.c b/src/game/ui/databook.c
+index 0dd557a3b87d57d3e3595fe63516a2c4b3730228..0baf53834c9915af208189c816f5437f9083bf97 100644
+--- a/src/game/ui/databook.c
++++ b/src/game/ui/databook.c
+@@ -135,6 +135,13 @@ static const char *Databook_GetTab(s32 tab) {
+     return databook_tab_names[tab];
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *Databook_GetTabLookup(s32 key) {
++    return (void *)Databook_GetTab(key);
++}
++#endif
++
+ static void Databook_Update(MenuEvent *ev) {
+     UiAnimDraw draw;
+     UiAnimList list;
+@@ -153,7 +160,11 @@ static void Databook_Update(MenuEvent *ev) {
+             draw = databook_tab_draw;
+             list.keys = databook_tab_ids;
+             list.count = 3;
++#if PLATFORM_PS2
+             list.lookup = (void *(*)(s32))Databook_GetTab;
++#else
++            list.lookup = Databook_GetTabLookup;
++#endif
+             list.pos = -3.0f;
+             list.place = DatabookProc_PlaceTab;
+             list.elem_of = 0;
 diff --git a/src/game/ui/databook_char_update.c b/src/game/ui/databook_char_update.c
-index 4ea6b2e829d79cf44894cec4e387a5cef5b135d5..305fce53ced0e9061216beba6a093c930784d9ab 100644
+index 4ea6b2e829d79cf44894cec4e387a5cef5b135d5..5be34e3ea7c09377d809e36a22ee6d59fc45418b 100644
 --- a/src/game/ui/databook_char_update.c
 +++ b/src/game/ui/databook_char_update.c
 @@ -24,7 +24,7 @@ s32 dbchar_count;
@@ -50,8 +80,34 @@ index 4ea6b2e829d79cf44894cec4e387a5cef5b135d5..305fce53ced0e9061216beba6a093c93
                      u16 type = Item_GetTable()[arg].type;
  
                      switch (type) {
+@@ -154,6 +154,13 @@ void DbChar_UpdateWrap(MenuEvent *ev) {
+     DbChar_Update(ev);
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *DbChar_GetListNameLookup(s32 key) {
++    return (void *)DbChar_GetListName(key);
++}
++#endif
++
+ static void DbChar_Update(MenuEvent *ev) {
+     UiAnimDraw draw;
+     UiAnimList list;
+@@ -203,7 +210,11 @@ static void DbChar_Update(MenuEvent *ev) {
+         dbchar_killed_percent = (u32)(killed * 100) / total;
+         draw = dbchar_list_draw;
+         list.keys = dbchar_ids;
++#if PLATFORM_PS2
+         list.lookup = (void *(*)(s32))DbChar_GetListName;
++#else
++        list.lookup = DbChar_GetListNameLookup;
++#endif
+         list.pos = -3.0f;
+         list.place = DbCharProc_Place;
+         list.elem_of = 0;
 diff --git a/src/game/ui/databook_item_draw.c b/src/game/ui/databook_item_draw.c
-index 5facc174bd0bb62356d8c3dd96f14bb653dd19fd..6b3298c00e5934afcac883710ac79301c62e92cd 100644
+index 5facc174bd0bb62356d8c3dd96f14bb653dd19fd..0db5268d158f7bdbb197e99a95f9c569dbee67e3 100644
 --- a/src/game/ui/databook_item_draw.c
 +++ b/src/game/ui/databook_item_draw.c
 @@ -85,7 +85,7 @@ void DbItem_Draw(MenuEvent *ev) {
@@ -99,11 +155,91 @@ index 5facc174bd0bb62356d8c3dd96f14bb653dd19fd..6b3298c00e5934afcac883710ac79301
          break;
      }
  
+@@ -298,6 +298,13 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
+     }
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *DbItem_GetListNameLookup(s32 key) {
++    return (void *)DbItem_GetListName(key);
++}
++#endif
++
+ static void DbItem_UpdateList(MenuEvent *ev);
+ 
+ void DbItem_Update(MenuEvent *ev) {
+@@ -314,7 +321,11 @@ void DbItem_Update(MenuEvent *ev) {
+             dbitem_category = dbitem_page.next_list;
+             DbItem_BuildList(dbitem_category);
+             draw = dbitem_list_draw;
++#if PLATFORM_PS2
+             list.lookup = (void *(*)(s32))DbItem_GetListName;
++#else
++            list.lookup = DbItem_GetListNameLookup;
++#endif
+             list.pos = -3.0f;
+             list.place = DbItemProc_Place;
+             list.elem_of = 0;
 diff --git a/src/game/ui/databook_map.c b/src/game/ui/databook_map.c
-index 4382d9efc4bf523dbf05868116f001d3e5cbfadd..cbee3bf6ab0a37de53b81381daf6baad9a8d1981 100644
+index 4382d9efc4bf523dbf05868116f001d3e5cbfadd..a1a30c08147ad4cd405762a12a10adfe9540f192 100644
 --- a/src/game/ui/databook_map.c
 +++ b/src/game/ui/databook_map.c
-@@ -243,7 +243,7 @@ static void DbMapProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode) {
+@@ -28,6 +28,13 @@ s32 dbmap_areas[200];
+ s32 dbmap_count;
+ u32 dbmap_visited_percent;
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *DbItem_GetListNameLookup(s32 key) {
++    return (void *)DbItem_GetListName(key);
++}
++#endif
++
+ void DbItem_SetupList(void) {
+     UiAnimDraw draw;
+     UiAnimList list;
+@@ -54,7 +61,11 @@ void DbItem_SetupList(void) {
+ 
+         dbitem_found_percent = (u32)(found * 100) / total;
+         draw = dbitem_list_draw;
++#if PLATFORM_PS2
+         list.lookup = (void *(*)(s32))DbItem_GetListName;
++#else
++        list.lookup = DbItem_GetListNameLookup;
++#endif
+         list.pos = -3.0f;
+         list.place = DbItemProc_Place;
+         list.elem_of = 0;
+@@ -148,6 +159,15 @@ void DbMap_Draw(MenuEvent *ev) {
+     Menu_DrawFrame(dbmap_angle, 1, dbmap_count, dbmap_page.cursor);
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void DbMapProc_DrawInfo_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    (void)arg;
++    DbMapProc_DrawInfo(s, id, mode);
++}
++#endif
++
+ static void DbMap_DrawRing(s32 area, f32 angle) {
+     u32 i;
+     UiList *list;
+@@ -190,7 +210,11 @@ static void DbMap_DrawRing(s32 area, f32 angle) {
+                 elem.y = 129.0f + dist * cosf(rot);
+             }
+         }
++#if PLATFORM_PS2
+         Ui_DrawList(&elem, &groups[list->elems[i].group], (UiDrawProc *)DbMapProc_DrawInfo, area);
++#else
++        Ui_DrawList(&elem, &groups[list->elems[i].group], DbMapProc_DrawInfo_Proc, area);
++#endif
+     }
+ }
+ 
+@@ -243,7 +267,7 @@ static void DbMapProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode) {
              color.w = 0x30808080;
              xform.x = spr->left;
              xform.y = spr->top;
@@ -112,8 +248,67 @@ index 4382d9efc4bf523dbf05868116f001d3e5cbfadd..cbee3bf6ab0a37de53b81381daf6baad
          }
  
          if (mode == 501) {
+@@ -379,6 +403,13 @@ static void DbMap_Update(MenuEvent *ev) {
+     Ui_LoadAreaImage(dbmap_areas[dbmap_page.cursor] * 10);
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *DbMap_GetListNameLookup(s32 key) {
++    return (void *)DbMap_GetListName(key);
++}
++#endif
++
+ static void DbMap_SetupList(void) {
+     UiAnimDraw draw;
+     UiAnimList list;
+@@ -408,7 +439,11 @@ static void DbMap_SetupList(void) {
+         dbmap_visited_percent = (u32)(visited * 100) / table->hdr.count;
+         draw = dbmap_list_draw;
+         list.keys = dbmap_areas;
++#if PLATFORM_PS2
+         list.lookup = (void *(*)(s32))DbMap_GetListName;
++#else
++        list.lookup = DbMap_GetListNameLookup;
++#endif
+         list.pos = -3.0f;
+         list.place = DbMapProc_Place;
+         list.elem_of = 0;
+diff --git a/src/game/ui/game_over.c b/src/game/ui/game_over.c
+index 93c10acc1d9246be561dd3ec91da01e51763b72a..4aefd3cdd71299bc12c9d4e103dbd9385fd4fc22 100644
+--- a/src/game/ui/game_over.c
++++ b/src/game/ui/game_over.c
+@@ -16,6 +16,14 @@ void GameOver_Reset(MenuEvent *ev) {
+     game_over_state = 0;
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void GameOverProc_DrawText_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    GameOverProc_DrawText(s, id, mode, (u32)arg);
++}
++#endif
++
+ void GameOver_DrawFrame(MenuEvent *ev) {
+     Rec4d col;
+     u32 i;
+@@ -56,8 +64,13 @@ void GameOver_DrawFrame(MenuEvent *ev) {
+     col.w = 0x80505050;
+     col.b[3] = game_over_text_alpha;
+     for (i = 0; i < list->count; i++) {
++#if PLATFORM_PS2
+         Ui_DrawList(&list->elems[i], &groups[list->elems[i].group],
+                 (UiDrawProc *)GameOverProc_DrawText, col.w);
++#else
++        Ui_DrawList(&list->elems[i], &groups[list->elems[i].group],
++                GameOverProc_DrawText_Proc, col.w);
++#endif
+     }
+ 
+     Text_DrawGlyphs(0);
 diff --git a/src/game/ui/item_menu_draw.c b/src/game/ui/item_menu_draw.c
-index 4ab711d4fd1709352f44d844daf8f969e23b5c0b..ebf0a338fe5d7e726c5bc3746d7439956e70d528 100644
+index 4ab711d4fd1709352f44d844daf8f969e23b5c0b..f15a364a635b2845b0283c87de979122dc2f216d 100644
 --- a/src/game/ui/item_menu_draw.c
 +++ b/src/game/ui/item_menu_draw.c
 @@ -21,7 +21,7 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev);
@@ -125,7 +320,63 @@ index 4ab711d4fd1709352f44d844daf8f969e23b5c0b..ebf0a338fe5d7e726c5bc3746d743995
  /* Not in player.h: player.c calls it through an s32 prototype. */
  s16 Player_UseItem(s16);
  
-@@ -207,7 +207,7 @@ static inline s32 ItemMenu_IsAmmoInline(ItemDefinition *def) {
+@@ -108,6 +108,23 @@ void ItemMenu_Draw(MenuEvent *ev) {
+     ItemMenu_DrawSoulPot(ev, soul_pot_x);
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void ItemMenuProc_DrawSoulPot_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    (void)arg;
++    ItemMenuProc_DrawSoulPot(s, id, mode);
++}
++#endif
++
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void MenuProc_DrawStatValue_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    MenuProc_DrawStatValue(s, id, mode, (u32)arg);
++}
++#endif
++
+ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
+     UiElem gauge_elem;
+     UiElem value_elem;
+@@ -124,8 +141,13 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
+     for (i = 0; i < gauge_list->count; i++) {
+         gauge_elem = gauge_list->elems[i];
+         gauge_elem.x = x;
++#if PLATFORM_PS2
+         Ui_DrawList(&gauge_elem, &gauge_groups[gauge_list->elems[i].group],
+                 (UiDrawProc *)ItemMenuProc_DrawSoulPot, (s32)(0));
++#else
++        Ui_DrawList(&gauge_elem, &gauge_groups[gauge_list->elems[i].group],
++                ItemMenuProc_DrawSoulPot_Proc, (s32)(0));
++#endif
+     }
+ 
+     value_list = MenuLayout_Get(LAYOUT_RES)->lists[11];
+@@ -135,10 +157,17 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
+     for (i = 0; i < value_list->count; i++) {
+         value_elem = value_list->elems[i];
+         value_elem.ofs_x = x;
++#if PLATFORM_PS2
+         Ui_DrawList(&value_elem, &value_groups[value_list->elems[i].group],
+                 (UiDrawProc *)MenuProc_DrawStatValue,
+                 (s32)Menu_PackStatValue(
+                         value_elem.id, player->stats, (u16 *)(0), soul_pot_points, (u16 *)(0)));
++#else
++        Ui_DrawList(&value_elem, &value_groups[value_list->elems[i].group],
++                MenuProc_DrawStatValue_Proc,
++                (s32)Menu_PackStatValue(
++                        value_elem.id, player->stats, (u16 *)(0), soul_pot_points, (u16 *)(0)));
++#endif
+     }
+ }
+ 
+@@ -207,7 +236,7 @@ static inline s32 ItemMenu_IsAmmoInline(ItemDefinition *def) {
      return 0;
  }
  
@@ -134,7 +385,7 @@ index 4ab711d4fd1709352f44d844daf8f969e23b5c0b..ebf0a338fe5d7e726c5bc3746d743995
      Mtx2 xform;
      UiColor count_color;
      UiColor weight_color;
-@@ -268,7 +268,7 @@ static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -268,11 +297,18 @@ static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[17];
          xform.x = spr->left;
          xform.y = spr->top;
@@ -143,11 +394,64 @@ index 4ab711d4fd1709352f44d844daf8f969e23b5c0b..ebf0a338fe5d7e726c5bc3746d743995
          break;
      }
  }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *DbItem_GetNameLookup(s32 key) {
++    return (void *)DbItem_GetName(key);
++}
++#endif
++
+ void ItemMenu_Update(MenuEvent *ev) {
+     UiAnimDraw draw;
+     UiAnimList list;
+@@ -281,7 +317,11 @@ void ItemMenu_Update(MenuEvent *ev) {
+         item_menu.cursor = 0;
+         ItemMenu_BuildList();
+         draw = item_menu_list_draw;
++#if PLATFORM_PS2
+         list.lookup = (void *(*)(s32))DbItem_GetName;
++#else
++        list.lookup = DbItem_GetNameLookup;
++#endif
+         list.pos = -3.0f;
+         list.place = ItemMenuProc_Place;
+         list.elem_of = 0;
 diff --git a/src/game/ui/load_menu.c b/src/game/ui/load_menu.c
-index 8da5bdff466c643f3f480f3ea3b13d6400e155f1..0ccd119952bead73029fa553812b44fded774e06 100644
+index 8da5bdff466c643f3f480f3ea3b13d6400e155f1..08dea6b12f18343b0cb4d54c50331264739d6680 100644
 --- a/src/game/ui/load_menu.c
 +++ b/src/game/ui/load_menu.c
-@@ -124,7 +124,7 @@ static void LoadMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
+@@ -36,6 +36,15 @@ void LoadMenu_FinishLoad(MenuEvent *ev) {
+     }
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void LoadMenu_DrawPort_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    (void)arg;
++    LoadMenu_DrawPort(s, id, mode);
++}
++#endif
++
+ void LoadMenu_DrawCardSelect(MenuEvent *ev) {
+     u32 i;
+     UiList *list;
+@@ -56,8 +65,13 @@ void LoadMenu_DrawCardSelect(MenuEvent *ev) {
+ 
+     Ui_SetAlphaClamped(load_card_menu.alpha);
+     for (i = 0; i < list->count; i++) {
++#if PLATFORM_PS2
+         Ui_DrawList(&list->elems[i], &groups[list->elems[i].group], (UiDrawProc *)LoadMenu_DrawPort,
+                 load_card_menu.port);
++#else
++        Ui_DrawList(&list->elems[i], &groups[list->elems[i].group], LoadMenu_DrawPort_Proc,
++                load_card_menu.port);
++#endif
+     }
+ 
+     Text_DrawGlyphs(0);
+@@ -124,7 +138,7 @@ static void LoadMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
          xform.x = spr->left;
          xform.y = spr->top;
          color.w = (port == load_card_menu.port) ? 0x40808000 : 0x30808080;
@@ -178,6 +482,40 @@ index cdc5b3817cf218283ceb43882082708fb9799bf3..9e76c96857aa0947c6fb9ee832356922
      Mtx2 xform = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
      PlayerSummary *summary = &card_options[SaveSys_GetPort()].slots[slot];
      s32 interrupted = Save_GetSlotInfo(0)[slot];
+diff --git a/src/game/ui/loading.c b/src/game/ui/loading.c
+index 1a594a8a122cc06460fae73f612a95b9298930be..78b43cbaf832bea4f61cf26b187d7145513f4528 100644
+--- a/src/game/ui/loading.c
++++ b/src/game/ui/loading.c
+@@ -3,6 +3,15 @@
+ 
+ static void Loading_DrawText(UiSpriteDraw *s, s32 id, s32 mode);
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void Loading_DrawText_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    (void)arg;
++    Loading_DrawText(s, id, (s32)mode);
++}
++#endif
++
+ void Loading_DrawFrame(MenuEvent *ev) {
+     u32 i;
+     UiList *list;
+@@ -11,8 +20,13 @@ void Loading_DrawFrame(MenuEvent *ev) {
+     list = MenuLayout_Get(LAYOUT_RES)->lists[12];
+     groups = MenuLayout_GetGroups(LAYOUT_RES);
+     for (i = 0; i < list->count; i++) {
++#if PLATFORM_PS2
+         Ui_DrawList(
+                 &list->elems[i], &groups[list->elems[i].group], (UiDrawProc *)Loading_DrawText, 0);
++#else
++        Ui_DrawList(
++                &list->elems[i], &groups[list->elems[i].group], Loading_DrawText_Proc, 0);
++#endif
+     }
+ 
+     Text_DrawGlyphs(0);
 diff --git a/src/game/ui/menu.c b/src/game/ui/menu.c
 index 8d68eb68ce0ade4d2c1837bec4bf691537c7e5b6..de781e845c89e5025498c6df017be15a99bc5c15 100644
 --- a/src/game/ui/menu.c
@@ -277,8 +615,38 @@ index 36f54f301a047ea0d1a2da219a8cb2c9eee7cece..a6d58851b737365cf8ff2572bed44c69
  
      memcpy(dst + strlen(dst), src, len + 1);
  }
+diff --git a/src/game/ui/merchant.c b/src/game/ui/merchant.c
+index d9fc197b9b305d363d2cbc26fe31fe445895634b..989fb03db8b5fd0fb1cc0607d21ebbfb5a777b0e 100644
+--- a/src/game/ui/merchant.c
++++ b/src/game/ui/merchant.c
+@@ -52,6 +52,13 @@ static void Merchant_DrawStatus(MenuEvent *ev, f32 slide) {
+     Menu_DrawFrame(slide, 1, 4, merchant_cursor[0]);
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *Merchant_GetLabelLookup(s32 key) {
++    return (void *)Merchant_GetLabel(key);
++}
++#endif
++
+ void Merchant_Update(MenuEvent *ev) {
+     UiAnimDraw draw;
+     UiAnimList list;
+@@ -62,7 +69,11 @@ void Merchant_Update(MenuEvent *ev) {
+         draw = merchant_anim_draw;
+         list.keys = merchant_list_keys;
+         list.count = 4;
++#if PLATFORM_PS2
+         list.lookup = (void *(*)(s32))Merchant_GetLabel;
++#else
++        list.lookup = Merchant_GetLabelLookup;
++#endif
+         list.pos = -3.0f;
+         list.place = MerchantProc_Place;
+         list.elem_of = 0;
 diff --git a/src/game/ui/option.c b/src/game/ui/option.c
-index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..714fdd944037f67b8eebf8b87f7b13eded32ffb4 100644
+index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..176d58cacd38a2c1f1ee1faffe6f964d0d736ac2 100644
 --- a/src/game/ui/option.c
 +++ b/src/game/ui/option.c
 @@ -38,7 +38,7 @@ static const char *Option_GetScreenLabel(s32 row);
@@ -304,7 +672,161 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..714fdd944037f67b8eebf8b87f7b13ed
  MenuDialog option_dialog;
  GameOptions option_edit;
  CardMenuState load_card_menu;
-@@ -1092,7 +1098,7 @@ static void OptionProc_DrawControllerRow(
+@@ -191,6 +197,15 @@ void Option_Draw(MenuEvent *ev) {
+     Text_DrawGlyphs(0);
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void PressStartProc_DrawBg_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    (void)arg;
++    PressStartProc_DrawBg(s, id, mode);
++}
++#endif
++
+ void Option_DrawSetupBackground(MenuEvent *ev) {
+     Qword rect;
+     Qword uv;
+@@ -204,8 +219,13 @@ void Option_DrawSetupBackground(MenuEvent *ev) {
+         list = MenuLayout_Get(LAYOUT_TITLE)->lists[1];
+         groups = MenuLayout_GetGroups(LAYOUT_TITLE);
+         for (i = 0; i < list->count; i++) {
++#if PLATFORM_PS2
+             Ui_DrawList(&list->elems[i], &groups[list->elems[i].group],
+                     (UiDrawProc *)PressStartProc_DrawBg, (s32)(0));
++#else
++            Ui_DrawList(&list->elems[i], &groups[list->elems[i].group],
++                    PressStartProc_DrawBg_Proc, (s32)(0));
++#endif
+         }
+ 
+         Text_DrawGlyphs(0);
+@@ -692,6 +712,13 @@ static inline void Option_SaveListPosInline(void) {
+     }
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *Option_GetSoundLabelLookup(s32 key) {
++    return (void *)Option_GetSoundLabel(key);
++}
++#endif
++
+ static void Option_UpdateMainMenu(MenuEvent *ev) {
+     s32 cur;
+     s32 next;
+@@ -718,7 +745,11 @@ static void Option_UpdateMainMenu(MenuEvent *ev) {
+                 draw = option_sound_draw;
+                 list.keys = option_sound_ids;
+                 list.count = 3;
++#if PLATFORM_PS2
+                 list.lookup = (void *(*)(s32))Option_GetSoundLabel;
++#else
++                list.lookup = Option_GetSoundLabelLookup;
++#endif
+                 list.elem_of = Option_SoundRowElem;
+                 list.step = 0;
+                 list.place = 0;
+@@ -812,6 +843,13 @@ static void Option_UpdateMainMenu(MenuEvent *ev) {
+     option_menu.cursor = (next + v) % v;
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *Option_GetMainLabelLookup(s32 key) {
++    return (void *)Option_GetMainLabel(key);
++}
++#endif
++
+ static void Option_HandleEvent(MenuEvent *ev) {
+     UiAnimDraw draw;
+     UiAnimList list;
+@@ -833,7 +871,11 @@ static void Option_HandleEvent(MenuEvent *ev) {
+         draw.t = option_main_keys[0].t;
+         list.keys = option_main_ids;
+         list.count = 4 - option_first_setup;
++#if PLATFORM_PS2
+         list.lookup = (void *(*)(s32))Option_GetMainLabel;
++#else
++        list.lookup = Option_GetMainLabelLookup;
++#endif
+         list.pos = option_main_keys[0].t;
+         list.elem_of = 0;
+         list.step = 0;
+@@ -878,6 +920,21 @@ static void Option_HandleEvent(MenuEvent *ev) {
+     option_arrow_swing.dx_neg = -10.0f * sinf(PI * option_arrow_swing.angle / 180.0f);
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *Option_GetControllerLabelLookup(s32 key) {
++    return (void *)Option_GetControllerLabel(key);
++}
++#endif
++
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void OptionProc_DrawKeyAssign_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    OptionProc_DrawKeyAssign(s, id, mode, (s8 *)arg);
++}
++#endif
++
+ static void Option_SetupControllerPage(void) {
+     UiAnimDraw draw;
+     UiAnimList list;
+@@ -885,7 +942,11 @@ static void Option_SetupControllerPage(void) {
+     draw = option_controller_draw;
+     list.keys = option_controller_ids;
+     list.count = 2;
++#if PLATFORM_PS2
+     list.lookup = (void *(*)(s32))Option_GetControllerLabel;
++#else
++    list.lookup = Option_GetControllerLabelLookup;
++#endif
+     list.pos = option_page_keys[0].t;
+     list.elem_of = 0;
+     list.step = 0;
+@@ -894,7 +955,11 @@ static void Option_SetupControllerPage(void) {
+     UiAnim_SetTarget(UI_ANIM_OPTION_ROWS, 0, 0.0f);
+     UiAnim_SetVisible(UI_ANIM_OPTION_ROWS, 0, 0);
+     draw.t = 0;
++#if PLATFORM_PS2
+     draw.proc = (UiDrawProc *)OptionProc_DrawKeyAssign;
++#else
++    draw.proc = OptionProc_DrawKeyAssign_Proc;
++#endif
+     draw.elem = 8;
+     draw.keys = (UiAnimKey *)option_key_assign_keys;
+     draw.key_count = 4;
+@@ -908,6 +973,13 @@ static void Option_SetupControllerPage(void) {
+     UiAnim_SetVisible(UI_ANIM_OPTION_VALUES, 0, 0);
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *Option_GetScreenLabelLookup(s32 key) {
++    return (void *)Option_GetScreenLabel(key);
++}
++#endif
++
+ static void Option_SetupScreenPage(void) {
+     UiAnimDraw draw;
+     UiAnimList list;
+@@ -915,7 +987,11 @@ static void Option_SetupScreenPage(void) {
+     draw = option_screen_draw;
+     list.keys = option_screen_ids;
+     list.count = 3;
++#if PLATFORM_PS2
+     list.lookup = (void *(*)(s32))Option_GetScreenLabel;
++#else
++    list.lookup = Option_GetScreenLabelLookup;
++#endif
+     list.pos = option_page_keys[0].t;
+     list.elem_of = Option_ScreenRowElem;
+     list.step = 0;
+@@ -1092,7 +1168,7 @@ static void OptionProc_DrawControllerRow(
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[18].sprites;
                  xform.x = spr->left;
                  xform.y = spr->top;
@@ -313,7 +835,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..714fdd944037f67b8eebf8b87f7b13ed
              }
  
              break;
-@@ -1118,7 +1124,7 @@ static void OptionProc_DrawControllerRow(
+@@ -1118,7 +1194,7 @@ static void OptionProc_DrawControllerRow(
                  sprite = &MenuLayout_GetGroups(LAYOUT_RES)[16].sprites[1];
                  xform.x = spr->left + option_arrow_swing.dx_neg;
                  xform.y = spr->top;
@@ -322,7 +844,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..714fdd944037f67b8eebf8b87f7b13ed
              }
  
              break;
-@@ -1127,7 +1133,7 @@ static void OptionProc_DrawControllerRow(
+@@ -1127,7 +1203,7 @@ static void OptionProc_DrawControllerRow(
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[16].sprites;
                  xform.x = spr->left + option_arrow_swing.dx;
                  xform.y = spr->top;
@@ -331,7 +853,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..714fdd944037f67b8eebf8b87f7b13ed
              }
  
              break;
-@@ -1173,7 +1179,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
+@@ -1173,7 +1249,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[18].sprites;
                  xform.x = spr->left;
                  xform.y = spr->top;
@@ -340,7 +862,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..714fdd944037f67b8eebf8b87f7b13ed
              }
  
              break;
-@@ -1199,7 +1205,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
+@@ -1199,7 +1275,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
                  sprite = &MenuLayout_GetGroups(LAYOUT_RES)[16].sprites[1];
                  xform.x = spr->left + option_arrow_swing.dx_neg;
                  xform.y = spr->top;
@@ -349,7 +871,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..714fdd944037f67b8eebf8b87f7b13ed
              }
  
              break;
-@@ -1208,7 +1214,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
+@@ -1208,7 +1284,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[16].sprites;
                  xform.x = spr->left + option_arrow_swing.dx;
                  xform.y = spr->top;
@@ -358,7 +880,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..714fdd944037f67b8eebf8b87f7b13ed
              }
  
              break;
-@@ -1255,7 +1261,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
+@@ -1255,7 +1331,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[18].sprites;
                  xform.x = spr->left;
                  xform.y = spr->top;
@@ -367,7 +889,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..714fdd944037f67b8eebf8b87f7b13ed
              }
  
              break;
-@@ -1275,7 +1281,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
+@@ -1275,7 +1351,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
                  sprite = &MenuLayout_GetGroups(LAYOUT_RES)[16].sprites[1];
                  xform.x = spr->left + option_arrow_swing.dx_neg;
                  xform.y = spr->top;
@@ -376,7 +898,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..714fdd944037f67b8eebf8b87f7b13ed
              }
  
              break;
-@@ -1284,7 +1290,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
+@@ -1284,7 +1360,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[16].sprites;
                  xform.x = spr->left + option_arrow_swing.dx;
                  xform.y = spr->top;
@@ -385,17 +907,183 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..714fdd944037f67b8eebf8b87f7b13ed
              }
  
              break;
-@@ -1332,7 +1338,7 @@ static void OptionProc_DrawMainRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiAn
+@@ -1332,7 +1408,39 @@ static void OptionProc_DrawMainRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiAn
      }
  }
  
 -static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, s32 value) {
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void OptionProc_DrawMainRow_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    OptionProc_DrawMainRow(s, id, mode, (UiAnimEntry *)arg);
++}
++#endif
++
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void OptionProc_DrawSoundRow_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    OptionProc_DrawSoundRow(s, id, mode, (UiAnimEntry *)arg);
++}
++#endif
++
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void OptionProc_DrawScreenRow_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    OptionProc_DrawScreenRow(s, id, mode, (UiAnimEntry *)arg);
++}
++#endif
++
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void OptionProc_DrawControllerRow_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    OptionProc_DrawControllerRow(s, id, mode, (UiAnimEntry *)arg);
++}
++#endif
++
 +static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, sptr value) {
      UiColor color;
      Mtx2 xform;
      Float4 saved_uv;
+@@ -1398,21 +1506,41 @@ Mtx2 option_controller_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
+ Mtx2 option_key_assign_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
+ s32 option_main_ids[] = { 0, 1, 2, 3 };
+ 
++#if PLATFORM_PS2
+ UiAnimDraw option_main_draw = { 5, 0, 0, option_main_keys, 5, 0.0f, 0,
+     (UiDrawProc *)OptionProc_DrawMainRow };
++#else
++UiAnimDraw option_main_draw = { 5, 0, 0, option_main_keys, 5, 0.0f, 0,
++    OptionProc_DrawMainRow_Proc };
++#endif
+ 
+ s32 option_sound_ids[] = { 0, 1, 2, 0 };
+ 
++#if PLATFORM_PS2
+ UiAnimDraw option_sound_draw = { 5, 1, 0, option_page_keys, 8, 0.0f, 0,
+     (UiDrawProc *)OptionProc_DrawSoundRow };
++#else
++UiAnimDraw option_sound_draw = { 5, 1, 0, option_page_keys, 8, 0.0f, 0,
++    OptionProc_DrawSoundRow_Proc };
++#endif
+ 
+ s32 option_screen_ids[] = { 0, 1, 2, 0 };
+ 
++#if PLATFORM_PS2
+ UiAnimDraw option_screen_draw = { 5, 3, 0, option_page_keys, 8, 0.0f, 0,
+     (UiDrawProc *)OptionProc_DrawScreenRow };
++#else
++UiAnimDraw option_screen_draw = { 5, 3, 0, option_page_keys, 8, 0.0f, 0,
++    OptionProc_DrawScreenRow_Proc };
++#endif
+ 
++#if PLATFORM_PS2
+ UiAnimDraw option_controller_draw = { 5, 2, 0, option_page_keys, 8, 0.0f, 0,
+     (UiDrawProc *)OptionProc_DrawControllerRow };
++#else
++UiAnimDraw option_controller_draw = { 5, 2, 0, option_page_keys, 8, 0.0f, 0,
++    OptionProc_DrawControllerRow_Proc };
++#endif
+ 
+ Qword option_dim_rect[] = { { .f = { 0.0f, 0.0f, 640.0f, 480.0f } } };
+ Qword option_dim_uv[] = { { .f = { 0.0f, 0.0f, 128.0f, 128.0f } } };
+diff --git a/src/game/ui/pause_menu.c b/src/game/ui/pause_menu.c
+index 8e433b53c47642cd6eaf3550f9a98ec7f96a5ae3..895a82157320b7c9ab8d5b8ab9e935a33f8a00ba 100644
+--- a/src/game/ui/pause_menu.c
++++ b/src/game/ui/pause_menu.c
+@@ -66,6 +66,13 @@ static void Status_DrawStats(f32 angle, MenuEvent *ev) {
+     Menu_DrawFrame(angle, 1, 5, pause_menu_state.cursor);
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *PauseMenu_GetEntryLookup(s32 key) {
++    return (void *)PauseMenu_GetEntry(key);
++}
++#endif
++
+ f32 status_angle = -2.99f;
+ PauseMenuState pause_menu_state;
+ s32 pause_menu_list_mode;
+@@ -82,7 +89,11 @@ void PauseMenu_Update(MenuEvent *ev) {
+         draw = pause_menu_draw;
+         list.keys = pause_menu_ids;
+         list.count = 5;
++#if PLATFORM_PS2
+         list.lookup = (void *(*)(s32))PauseMenu_GetEntry;
++#else
++        list.lookup = PauseMenu_GetEntryLookup;
++#endif
+         list.pos = -3.0f;
+         list.elem_of = 0;
+         list.step = 0;
+diff --git a/src/game/ui/press_start.c b/src/game/ui/press_start.c
+index b7c90a4944af0794c73373b8e3a5a18d668333a3..812ec368607bc84c9a9952d8f85b79d4267f16d3 100644
+--- a/src/game/ui/press_start.c
++++ b/src/game/ui/press_start.c
+@@ -18,6 +18,15 @@ s16 press_start_glow;
+ f32 press_start_exit_time;
+ f32 press_start_time;
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void PressStartProc_DrawPrompt_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    (void)arg;
++    PressStartProc_DrawPrompt(s, id, (s32)mode);
++}
++#endif
++
+ void PressStart_Draw(MenuEvent *ev) {
+     u32 i;
+     UiList *list;
+@@ -77,8 +86,13 @@ void PressStart_Draw(MenuEvent *ev) {
+     }
+ 
+     for (i = 0; i < list->count; i++) {
++#if PLATFORM_PS2
+         Ui_DrawList(&list->elems[i], &groups[list->elems[i].group],
+                 (UiDrawProc *)PressStartProc_DrawPrompt, 0);
++#else
++        Ui_DrawList(&list->elems[i], &groups[list->elems[i].group],
++                PressStartProc_DrawPrompt_Proc, 0);
++#endif
+     }
+ }
+ 
+@@ -146,6 +160,15 @@ void PressStart_Update(MenuEvent *ev) {
+     press_start_time += 1.0f;
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void PressStartProc_DrawBg_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    (void)arg;
++    PressStartProc_DrawBg(s, id, mode);
++}
++#endif
++
+ void PressStart_DrawBg(MenuEvent *ev) {
+     u32 i;
+     UiList *list;
+@@ -166,7 +189,11 @@ void PressStart_DrawBg(MenuEvent *ev) {
+ 
+     for (i = 0; i < list->count; i++) {
+         elem = &list->elems[i];
++#if PLATFORM_PS2
+         Ui_DrawList(elem, &groups[elem->group], (UiDrawProc *)PressStartProc_DrawBg, 0);
++#else
++        Ui_DrawList(elem, &groups[elem->group], PressStartProc_DrawBg_Proc, 0);
++#endif
+     }
+ 
+     Text_DrawGlyphs(0);
 diff --git a/src/game/ui/save_menu.c b/src/game/ui/save_menu.c
-index 1fab90844668db78206d3b781810bda1a28fee05..ff51d7c6cd7f551d3f9e037108b2287a7d796e72 100644
+index 1fab90844668db78206d3b781810bda1a28fee05..0b16743c29293f6fdd92cface8f3b07a4b61fd54 100644
 --- a/src/game/ui/save_menu.c
 +++ b/src/game/ui/save_menu.c
 @@ -134,7 +134,7 @@ static void SaveMenu_ConfirmFormat(MenuEvent *ev);
@@ -407,7 +1095,37 @@ index 1fab90844668db78206d3b781810bda1a28fee05..ff51d7c6cd7f551d3f9e037108b2287a
      Mtx2 xform;
      UiColor color;
      PlayerSummary *summary;
-@@ -672,7 +672,7 @@ static void SaveMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
+@@ -575,6 +575,15 @@ void SaveMenu_SetClearData(s32 clear) {
+     save_card_menu.flags.f.b1 = 1;
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void SaveMenu_DrawPort_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    (void)arg;
++    SaveMenu_DrawPort(s, id, mode);
++}
++#endif
++
+ void SaveMenu_DrawCardSelect(MenuEvent *ev) {
+     u32 i;
+     UiList *list;
+@@ -590,8 +599,13 @@ void SaveMenu_DrawCardSelect(MenuEvent *ev) {
+ 
+     Ui_SetAlphaClamped(save_card_menu.alpha);
+     for (i = 0; i < list->count; i++) {
++#if PLATFORM_PS2
+         Ui_DrawList(&list->elems[i], &groups[list->elems[i].group], (UiDrawProc *)SaveMenu_DrawPort,
+                 save_card_menu.port);
++#else
++        Ui_DrawList(&list->elems[i], &groups[list->elems[i].group], SaveMenu_DrawPort_Proc,
++                save_card_menu.port);
++#endif
+     }
+ 
+     Text_DrawGlyphs(0);
+@@ -672,7 +686,7 @@ static void SaveMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
          *px = spr->left;
          *py = spr->top;
          color.w = (port == save_card_menu.port) ? 0x40808000 : 0x30808080;
@@ -416,8 +1134,48 @@ index 1fab90844668db78206d3b781810bda1a28fee05..ff51d7c6cd7f551d3f9e037108b2287a
          {
              char buf[16] = { 0 };
  
+diff --git a/src/game/ui/shop_draw.c b/src/game/ui/shop_draw.c
+index 688e115fa800497bbcc36542806e9134fcb0ed4e..050f44b18e1904929aa62ff2c2c54ef6c983d8ba 100644
+--- a/src/game/ui/shop_draw.c
++++ b/src/game/ui/shop_draw.c
+@@ -275,12 +275,23 @@ static inline s32 Shop_NextCategoryInline(s32 page) {
+     return category;
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *DbItem_GetNameLookup(s32 key) {
++    return (void *)DbItem_GetName(key);
++}
++#endif
++
+ static inline void Shop_ShowListCountInline(s32 count) {
+     UiAnimDraw draw;
+     UiAnimList list;
+ 
+     draw = shop_list_draw;
++#if PLATFORM_PS2
+     list.lookup = (void *(*)(s32))DbItem_GetName;
++#else
++    list.lookup = DbItem_GetNameLookup;
++#endif
+     list.count = count;
+     list.pos = -3.0f;
+     list.place = ShopProc_Place;
+@@ -298,7 +309,11 @@ static inline void Shop_ShowListInline(void) {
+     UiAnimList list;
+ 
+     draw = shop_list_draw;
++#if PLATFORM_PS2
+     list.lookup = (void *(*)(s32))DbItem_GetName;
++#else
++    list.lookup = DbItem_GetNameLookup;
++#endif
+     list.pos = -3.0f;
+     list.place = ShopProc_Place;
+     list.elem_of = 0;
 diff --git a/src/game/ui/shop_menu.c b/src/game/ui/shop_menu.c
-index 1a2c370b056f5878c233178043cd01259b879d84..78451b1386857ae4ea28ec4e85792bce6c966523 100644
+index 1a2c370b056f5878c233178043cd01259b879d84..2316639961ff24a9eddc323fd981bfa8eaa27ec6 100644
 --- a/src/game/ui/shop_menu.c
 +++ b/src/game/ui/shop_menu.c
 @@ -12,8 +12,8 @@
@@ -532,7 +1290,36 @@ index 1a2c370b056f5878c233178043cd01259b879d84..78451b1386857ae4ea28ec4e85792bce
  
          return;
      }
-@@ -671,7 +671,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -543,6 +543,14 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+     }
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void ShopProc_DrawCategory_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    ShopProc_DrawCategory(s, id, mode, (u32)arg);
++}
++#endif
++
+ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
+     u32 i;
+     UiList *list;
+@@ -584,8 +592,13 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
+             elem.x = 108.0f + dist * sinf(rot);
+             elem.y = 72.0f + dist * cosf(rot);
+         }
++#if PLATFORM_PS2
+         Ui_DrawList(&elem, &groups[list->elems[i].group], (UiDrawProc *)ShopProc_DrawCategory,
+                 category);
++#else
++        Ui_DrawList(&elem, &groups[list->elems[i].group], ShopProc_DrawCategory_Proc,
++                category);
++#endif
+     }
+ }
+ 
+@@ -671,7 +684,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          xform.m[3] = 1.0f;
          xform.m[0] = 1.0f;
          Color_Pulse(ui_clock, spr->color.b);
@@ -541,7 +1328,7 @@ index 1a2c370b056f5878c233178043cd01259b879d84..78451b1386857ae4ea28ec4e85792bce
      }
  
      if (category == mode - 500) {
-@@ -706,7 +706,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -706,7 +719,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          xform.m[3] = 1.0f;
          xform.m[0] = 1.0f;
          Color_Pulse(ui_clock, spr->color.b);
@@ -550,8 +1337,67 @@ index 1a2c370b056f5878c233178043cd01259b879d84..78451b1386857ae4ea28ec4e85792bce
      }
  
      if (mode == 5000) {
+@@ -787,6 +800,16 @@ void Menu_ResetItemDescFade(void) {
+     item_desc_alpha = 0;
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void MenuProc_DrawLabel_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    MsgId label = { (s32)arg };
++
++    MenuProc_DrawLabel(s, id, mode, label);
++}
++#endif
++
+ void Menu_DrawSlotLabel(f32 slide, s32 slot) {
+     UiElem elem;
+     u32 i;
+@@ -798,7 +821,11 @@ void Menu_DrawSlotLabel(f32 slide, s32 slot) {
+     for (i = 0; i < list->count; i++) {
+         elem = list->elems[i];
+         elem.x -= 80.0f * slide;
++#if PLATFORM_PS2
+         Ui_DrawList(&elem, &groups[list->elems[i].group], (UiDrawProc *)MenuProc_DrawLabel, slot);
++#else
++        Ui_DrawList(&elem, &groups[list->elems[i].group], MenuProc_DrawLabel_Proc, slot);
++#endif
+     }
+ }
+ 
+diff --git a/src/game/ui/title.c b/src/game/ui/title.c
+index 7ae8a66da8f9564dbe9299e308ca3dbcffcdd91b..7320ea94b83221bc35f1a1405fcb5aa18a2fa3eb 100644
+--- a/src/game/ui/title.c
++++ b/src/game/ui/title.c
+@@ -443,6 +443,13 @@ static void TitleMenu_Select(MenuEvent *ev) {
+     }
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the lookup as UiList calls it (calling it through a cast pointer of another type is undefined) */
++static void *TitleMenu_GetLabelLookup(s32 key) {
++    return (void *)TitleMenu_GetLabel(key);
++}
++#endif
++
+ static void TitleMenu_Open(MenuEvent *ev) {
+     UiAnimDraw draw;
+     UiAnimList list;
+@@ -461,7 +468,11 @@ static void TitleMenu_Open(MenuEvent *ev) {
+         draw = title_menu_draw;
+         list.keys = title_menu_ids;
+         list.count = 2;
++#if PLATFORM_PS2
+         list.lookup = (void *(*)(s32))TitleMenu_GetLabel;
++#else
++        list.lookup = TitleMenu_GetLabelLookup;
++#endif
+         list.pos = -3.0f;
+         list.elem_of = 0;
+         list.step = 0;
 diff --git a/src/game/ui/ui_anim.c b/src/game/ui/ui_anim.c
-index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..713d20e52c71e6ede9c2534f2b6208d66f494d58 100644
+index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..644035e0c017d8b11e21aa3bd45f66de86076439 100644
 --- a/src/game/ui/ui_anim.c
 +++ b/src/game/ui/ui_anim.c
 @@ -6,16 +6,18 @@
@@ -580,7 +1426,34 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..713d20e52c71e6ede9c2534f2b6208d6
  static void Ui_DrawScrollBar(f32 *track, s32 first, s32 last, s32 row);
  static void UiAnim_Step(s32 i);
  static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entry);
-@@ -518,7 +520,7 @@ void UiProc_SetMarkedKeys(s32 key_a, s32 key_b) {
+@@ -272,6 +274,14 @@ void UiAnim_Set(s32 i, UiAnimDraw *draw, UiAnimList *list) {
+     }
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void UiProc_DrawText_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    UiProc_DrawText(s, id, mode, (UiAnimEntry *)arg);
++}
++#endif
++
+ static void UiAnim_Draw(UiAnimDraw *draw) {
+     UiElem elem;
+     UiColor col;
+@@ -363,7 +373,11 @@ static void UiAnim_Draw(UiAnimDraw *draw) {
+ 
+     elem.color = col;
+     if (draw->proc == 0) {
++#if PLATFORM_PS2
+         Ui_DrawList(&elem, &groups[elem.group], (UiDrawProc *)UiProc_DrawText, (sptr)draw->entry);
++#else
++        Ui_DrawList(&elem, &groups[elem.group], UiProc_DrawText_Proc, (sptr)draw->entry);
++#endif
+     } else {
+         Ui_DrawList(&elem, &groups[elem.group], draw->proc, (sptr)draw->entry);
+     }
+@@ -518,7 +532,7 @@ void UiProc_SetMarkedKeys(s32 key_a, s32 key_b) {
      ui_marked_key_b = key_b;
  }
  
@@ -589,7 +1462,7 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..713d20e52c71e6ede9c2534f2b6208d6
      Mtx2 m;
      UiColor col;
      UiSprite *sprite;
-@@ -554,13 +556,13 @@ static void UiProc_DrawIcon(UiSpriteDraw *s, s32 unused, u32 mode, s32 show_arro
+@@ -554,13 +568,13 @@ static void UiProc_DrawIcon(UiSpriteDraw *s, s32 unused, u32 mode, s32 show_arro
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[17].sprites[1];
          m.x = s->left;
          m.y = s->top + ui_arrow_swing.dx_neg;
@@ -605,7 +1478,7 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..713d20e52c71e6ede9c2534f2b6208d6
          break;
      }
  }
-@@ -612,41 +614,37 @@ static void Ui_DrawScrollBar(f32 *track, s32 first, s32 last, s32 row) {
+@@ -612,41 +626,37 @@ static void Ui_DrawScrollBar(f32 *track, s32 first, s32 last, s32 row) {
      bottom[2] = track[2];
      bottom[3] = (f32)(s32)thumb_h + (4.0f + ((f32)(s32)ui_scroll_bar_pos + track[1]));
      Text_DrawGlyphs(0);
@@ -658,7 +1531,7 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..713d20e52c71e6ede9c2534f2b6208d6
              if (dist <= step) {
                  *cur = *dst;
              } else if (!(dist <= 0.0f)) {
-@@ -659,7 +657,7 @@ static void UiAnim_Step(s32 i) {
+@@ -659,7 +669,7 @@ static void UiAnim_Step(s32 i) {
          break;
      case 1:
          if (!(dist <= 0.01f)) {
@@ -667,7 +1540,7 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..713d20e52c71e6ede9c2534f2b6208d6
              if (dist <= step) {
                  *cur = *dst;
              } else if (!(dist <= 0.0f)) {
-@@ -667,12 +665,12 @@ static void UiAnim_Step(s32 i) {
+@@ -667,12 +677,12 @@ static void UiAnim_Step(s32 i) {
              }
          } else {
              if (!(*cur <= 0.0f)) {
@@ -683,7 +1556,7 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..713d20e52c71e6ede9c2534f2b6208d6
                  *dst = (f32)*count - 1.0f;
              }
  
-@@ -682,7 +680,7 @@ static void UiAnim_Step(s32 i) {
+@@ -682,7 +692,7 @@ static void UiAnim_Step(s32 i) {
          break;
      case 2:
          if (!(dist <= 1.0f)) {
@@ -692,7 +1565,7 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..713d20e52c71e6ede9c2534f2b6208d6
              if (dist <= step) {
                  *cur = *dst;
              } else {
-@@ -696,7 +694,7 @@ static void UiAnim_Step(s32 i) {
+@@ -696,7 +706,7 @@ static void UiAnim_Step(s32 i) {
          break;
      case 3:
          if (!(dist <= 1.0f)) {
@@ -701,7 +1574,7 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..713d20e52c71e6ede9c2534f2b6208d6
              if (dist <= step) {
                  *cur = *dst;
              } else if (!(dist <= 0.0f)) {
-@@ -748,7 +746,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
+@@ -748,7 +758,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
          s->color.b[1] = 0x80;
          s->color.b[2] = 0x40;
          Color_PulseB(ui_clock, s->color.b);
@@ -710,7 +1583,7 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..713d20e52c71e6ede9c2534f2b6208d6
  
          return;
      }
-@@ -759,7 +757,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
+@@ -759,7 +769,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
              sprite = MenuLayout_GetGroups(LAYOUT_RES)[19].sprites;
              m.x = s->left;
              m.y = s->top;
@@ -844,7 +1717,7 @@ index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..2f7aa079c6e4cb426a174b9f35ba106b
      q.w[3] = 0;
      out[8] = q;
 diff --git a/src/game/ui/ui_gauge.c b/src/game/ui/ui_gauge.c
-index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..2e3f3d87f60ee5fbfc92c2e72474f6e6e79b7d97 100644
+index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..6e1616679f0231a96f3a33865ffdad718b936ebb 100644
 --- a/src/game/ui/ui_gauge.c
 +++ b/src/game/ui/ui_gauge.c
 @@ -100,7 +100,7 @@ void Ui_DrawElem(UiElem *elem, UiSpriteGroup *group) {
@@ -1080,16 +1953,69 @@ index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..2e3f3d87f60ee5fbfc92c2e72474f6e6
          break;
      case 0x261:
          if (id > 0) {
-@@ -788,7 +788,7 @@ s32 Item_GetMaxDurability(s32 id) {
+@@ -787,8 +787,17 @@ s32 Item_GetMaxDurability(s32 id) {
+     return max;
  }
  
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void MenuProc_DrawItemImage_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    (void)arg;
++    MenuProc_DrawItemImage(s, id, mode);
++}
++#endif
++
  void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
 -    s32 arg = (sptr)arg_in;
 +    sptr arg = (sptr)arg_in;
      u32 i;
      UiList *list;
      UiSpriteGroup *groups;
-@@ -947,7 +947,7 @@ static inline void MenuProc_DrawPulse(UiSpriteDraw *s, UiSprite *sprite, Mtx2 *m
+@@ -829,8 +838,13 @@ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
+             elem.x = 108.0f + dist * sinf(turned);
+             elem.y = 72.0f + dist * cosf(turned);
+         }
++#if PLATFORM_PS2
+         Ui_DrawList(
+                 &elem, &groups[list->elems[i].group], (UiDrawProc *)MenuProc_DrawItemImage, arg);
++#else
++        Ui_DrawList(
++                &elem, &groups[list->elems[i].group], MenuProc_DrawItemImage_Proc, arg);
++#endif
+     }
+ 
+     Ui_FlushSprites();
+@@ -891,6 +905,14 @@ static void MenuProc_DrawItemImage(UiSpriteDraw *s, s32 id, u32 mode) {
+     }
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void MenuProc_DrawSlotCursor_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    MenuProc_DrawSlotCursor(s, id, mode, (u32)arg);
++}
++#endif
++
+ void Menu_DrawSlotCursorRing(s32 slot, f32 angle) {
+     u32 i;
+     UiList *list;
+@@ -931,8 +953,13 @@ void Menu_DrawSlotCursorRing(s32 slot, f32 angle) {
+             elem.x = 108.0f + dist * sinf(turned);
+             elem.y = 72.0f + dist * cosf(turned);
+         }
++#if PLATFORM_PS2
+         Ui_DrawList(
+                 &elem, &groups[list->elems[i].group], (UiDrawProc *)MenuProc_DrawSlotCursor, slot);
++#else
++        Ui_DrawList(
++                &elem, &groups[list->elems[i].group], MenuProc_DrawSlotCursor_Proc, slot);
++#endif
+     }
+ }
+ 
+@@ -947,7 +974,7 @@ static inline void MenuProc_DrawPulse(UiSpriteDraw *s, UiSprite *sprite, Mtx2 *m
      s->color.b[0] = s->color.b[0] * level / 128;
      s->color.b[1] = s->color.b[1] * level / 128;
      s->color.b[2] = s->color.b[2] * level / 128;
@@ -1098,7 +2024,65 @@ index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..2e3f3d87f60ee5fbfc92c2e72474f6e6
  }
  
  static void MenuProc_DrawSlotCursor(UiSpriteDraw *s, s32 elem_id, u32 mode, u32 slot) {
-@@ -1303,7 +1303,7 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
+@@ -1039,6 +1066,14 @@ static inline f32 Menu_Distance(f32 x, f32 y, f32 cx, f32 cy) {
+     return sqrtf(dx * dx + dy * dy);
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void MenuProc_DrawHpMp_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    MenuProc_DrawHpMp(s, id, mode, (s16 *)arg);
++}
++#endif
++
+ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
+     UiElem elem;
+     u32 i;
+@@ -1079,8 +1114,13 @@ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
+             elem.x = -70.0f + dist * sinf(dy);
+             elem.y = 276.0f + dist * cosf(dy);
+         }
++#if PLATFORM_PS2
+         Ui_DrawList(
+                 &elem, &groups[list->elems[i].group], (UiDrawProc *)MenuProc_DrawHpMp, (sptr)hp_mp);
++#else
++        Ui_DrawList(
++                &elem, &groups[list->elems[i].group], MenuProc_DrawHpMp_Proc, (sptr)hp_mp);
++#endif
+     }
+ }
+ 
+@@ -1175,6 +1215,14 @@ void Menu_SetHpMpDiff(s32 hp_diff, s32 mp_diff) {
+     menu_mp_diff = mp_diff;
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void MenuProc_DrawWeight_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    MenuProc_DrawWeight(s, id, mode, (ActorCtl *)arg);
++}
++#endif
++
+ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
+     UiElem elem;
+     u32 i;
+@@ -1215,8 +1263,13 @@ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
+             elem.x = -70.0f + dist * sinf(dy);
+             elem.y = 276.0f + dist * cosf(dy);
+         }
++#if PLATFORM_PS2
+         Ui_DrawList(
+                 &elem, &groups[list->elems[i].group], (UiDrawProc *)MenuProc_DrawWeight, (sptr)ctl);
++#else
++        Ui_DrawList(
++                &elem, &groups[list->elems[i].group], MenuProc_DrawWeight_Proc, (sptr)ctl);
++#endif
+     }
+ }
+ 
+@@ -1303,7 +1356,7 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
          col.w = 0x30808080;
          m.x = s->left;
          m.y = s->top;
@@ -1107,7 +2091,7 @@ index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..2e3f3d87f60ee5fbfc92c2e72474f6e6
          break;
      case 302:
          if ((s16)ctl->weight < 0) {
-@@ -1360,7 +1360,7 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
+@@ -1360,11 +1413,19 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
          m.m[3] = 1.0f;
          m.x = 30.0f + s->left;
          m.y = s->top;
@@ -1116,7 +2100,33 @@ index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..2e3f3d87f60ee5fbfc92c2e72474f6e6
          break;
      }
  }
-@@ -1507,7 +1507,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
+ 
++#if !PLATFORM_PS2
++/* PC: the draw procedure as Ui_DrawList calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void MenuProc_DrawStatValue_Proc(UiSpriteDraw *s, s32 id, u32 mode, sptr arg) {
++    MenuProc_DrawStatValue(s, id, mode, (u32)arg);
++}
++#endif
++
+ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16 *damage_diff) {
+     UiElem elem;
+     u32 i;
+@@ -1405,8 +1466,13 @@ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16
+             elem.x = -70.0f + dist * sinf(dy);
+             elem.y = 276.0f + dist * cosf(dy);
+         }
++#if PLATFORM_PS2
+         Ui_DrawList(&elem, &groups[list->elems[i].group], (UiDrawProc *)MenuProc_DrawStatValue,
+                 Menu_PackStatValue(elem.id, stats, damage, stats_diff, damage_diff));
++#else
++        Ui_DrawList(&elem, &groups[list->elems[i].group], MenuProc_DrawStatValue_Proc,
++                Menu_PackStatValue(elem.id, stats, damage, stats_diff, damage_diff));
++#endif
+     }
+ }
+ 
+@@ -1507,7 +1573,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
          col.w = (0x30808080);
          m3.x = s->left;
          m3.y = s->top;
@@ -1125,7 +2135,7 @@ index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..2e3f3d87f60ee5fbfc92c2e72474f6e6
          break;
      }
      case 101: {
-@@ -1519,7 +1519,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
+@@ -1519,7 +1585,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
          m.m[3] = 1.0f;
          m.x = s->left - 5.0f;
          m.y = s->top - 4.0f;

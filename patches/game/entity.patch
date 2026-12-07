@@ -13,3 +13,37 @@ index 47018e465cdf370041819d0929dc64d13016bddd..9d19567962b617f9b90d88b21c63c57c
                          if (sfx != 0) {
                              sceVu0CopyMatrix(&mtx, &mtx_identity);
                              sceVu0CopyVector(&mtx.m[3], &ctl->pos);
+diff --git a/src/game/entity/actor_update.c b/src/game/entity/actor_update.c
+index 4963136f3a0a1ec59d5114da8ba2e6b29e2c25d0..1e5a7cd2246e0fde18c7d3e931715ac0ea9a85ae 100644
+--- a/src/game/entity/actor_update.c
++++ b/src/game/entity/actor_update.c
+@@ -206,6 +206,15 @@ void Actor_UpdatePhysics(Actor *actor, f32 dt) {
+     }
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the motion event handler as Mdl_RunMotionEvents calls it (its last parameter is a u8 there; calling
++   it through a cast pointer of another type is undefined) */
++static void Combat_DispatchAttack_Event(MdlInst *inst, s32 motion, u8 bone, MdlMotionEvent *ev, f32 t, MdlMotionParam *params,
++        u8 starting) {
++    Combat_DispatchAttack(inst, motion, bone, ev, t, params, starting);
++}
++#endif
++
+ void Actor_UpdateCollision(Actor *actor, f32 dt, s32 skip) {
+     ActorCtl *ctl;
+     Vec delta;
+@@ -221,8 +230,13 @@ void Actor_UpdateCollision(Actor *actor, f32 dt, s32 skip) {
+         Mdl_RunMotionEvents(ctl->inst, ctl->inst->motion, ctl->inst->frame, ctl->inst->prev_frame,
+                 actor->motion_event);
+     } else {
++#if PLATFORM_PS2
+         Mdl_RunMotionEvents(ctl->inst, ctl->inst->motion, ctl->inst->frame, ctl->inst->prev_frame,
+                 (MdlMotionEventFn)Combat_DispatchAttack);
++#else
++        Mdl_RunMotionEvents(ctl->inst, ctl->inst->motion, ctl->inst->frame, ctl->inst->prev_frame,
++                Combat_DispatchAttack_Event);
++#endif
+     }
+ 
+     if (!Actor_IsPlayer(actor)) {

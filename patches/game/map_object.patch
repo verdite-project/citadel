@@ -31,10 +31,40 @@ index 02730fba968b06166267c2f7ba15b48af67e3a2b..cb79fdbd059c1b0a87d80bd93b797533
              if (node->type != 2) {
                  return 0;
 diff --git a/src/game/map_object/map_object_all.c b/src/game/map_object/map_object_all.c
-index 9084f69509b66ce617fe716a5ca43528aba613ed..b465d4fafb69584fa792ae5f51c850ddb712ada1 100644
+index 9084f69509b66ce617fe716a5ca43528aba613ed..8ee02dacfb0a5bf2281c2faf415bdedeaf9554d5 100644
 --- a/src/game/map_object/map_object_all.c
 +++ b/src/game/map_object/map_object_all.c
-@@ -335,7 +335,7 @@ void MapObj_SpawnContainedItem(
+@@ -14,6 +14,15 @@ void MapObj_SpawnContainedItem(
+ s32 Inventory_CanObtain(s16, s32);
+ void ItemObj_SpawnFromMap(MapObjArea **, s32, Vec *, Vec *, u16);
+ 
++#if !PLATFORM_PS2
++/* PC: the motion event handler as Mdl_RunMotionEvents calls it (its last parameter is a u8 there; calling
++   it through a cast pointer of another type is undefined) */
++static void MapObj_OnMotionEvent_Event(MdlInst *inst, s32 motion, u8 bone, MdlMotionEvent *ev, f32 t, MdlMotionParam *params,
++        u8 starting) {
++    MapObj_OnMotionEvent(inst, motion, bone, ev, t, params, starting);
++}
++#endif
++
+ void MapObj_UpdateAll(MapObjArea *area, f32 dt) {
+     s32 i;
+     MapObjEntry *entry;
+@@ -161,8 +170,13 @@ void MapObj_UpdateAll(MapObjArea *area, f32 dt) {
+ 
+         if (run_events) {
+             map_obj_event_area = area;
++#if PLATFORM_PS2
+             Mdl_RunMotionEvents(model, model->motion, model->frame, model->prev_frame,
+                     (MdlMotionEventFn)MapObj_OnMotionEvent);
++#else
++            Mdl_RunMotionEvents(model, model->motion, model->frame, model->prev_frame,
++                    MapObj_OnMotionEvent_Event);
++#endif
+         }
+ 
+         frame = Mdl_GetFrameData(handle);
+@@ -335,7 +349,7 @@ void MapObj_SpawnContainedItem(
  
  #define MAX(a, b) ((a) < (b) ? (b) : (a))
  

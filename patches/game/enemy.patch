@@ -1,8 +1,35 @@
 diff --git a/src/game/enemy/enemy_list.c b/src/game/enemy/enemy_list.c
-index 7fce9e10b0b0018c34a77ddc0c259d1e465d0b8a..d4ee2ffe547e96fbd409ac05ebb5c56e12f369f3 100644
+index 7fce9e10b0b0018c34a77ddc0c259d1e465d0b8a..6df83b30e4e16b1a3e6c77652d4f19209a6feeab 100644
 --- a/src/game/enemy/enemy_list.c
 +++ b/src/game/enemy/enemy_list.c
-@@ -292,7 +292,7 @@ u8 Enemy_GetAttachMatrix(Actor *actor, ActorCtl *ctl, Mtx *out) {
+@@ -28,6 +28,14 @@ s32 enemy_list_unused;
+ MemPool *enemy_pool;
+ s32 actor_list_cursor;
+ 
++#if !PLATFORM_PS2
++/* PC: the poller as Res_Update calls it (calling it through a cast pointer of another type is undefined) */
++static void EnemyMgr_UpdatePoll(s32 arg) {
++    (void)arg;
++    EnemyMgr_Update();
++}
++#endif
++
+ void EnemyMgr_Init(void) {
+     s32 i;
+ 
+@@ -37,7 +45,11 @@ void EnemyMgr_Init(void) {
+     }
+ 
+     enemy_data_loading = -1;
++#if PLATFORM_PS2
+     Res_RegisterPoller((void (*)(s32))EnemyMgr_Update);
++#else
++    Res_RegisterPoller(EnemyMgr_UpdatePoll);
++#endif
+     memset((void *)&enemy_data_table, 0, sizeof(EnemyDataTable));
+     for (i = 10; i >= 0; i--) {
+         enemy_data_table.entries[i].key = -1;
+@@ -292,7 +304,7 @@ u8 Enemy_GetAttachMatrix(Actor *actor, ActorCtl *ctl, Mtx *out) {
          }
  
          if (actor->id == 0) {
@@ -11,7 +38,7 @@ index 7fce9e10b0b0018c34a77ddc0c259d1e465d0b8a..d4ee2ffe547e96fbd409ac05ebb5c56e
                      TRIGGER_STEP);
          }
      }
-@@ -1067,17 +1067,17 @@ void EnemyData_Parse(Actor **handle, MdlRes **model) {
+@@ -1067,17 +1079,17 @@ void EnemyData_Parse(Actor **handle, MdlRes **model) {
              switch (child->tag) {
              case TAG_CBDA:
                  block = &child->block;
@@ -77,3 +104,34 @@ index 41d9684f23656aa270ab9d17706cdbe38f54eb41..55e01420dc4b4c827c1b1c3944e22bab
 -    return (sptr)hit->group_counts;
 +    return hit->group_counts != NULL; /* PC: was the pointer as s32 (non-zero once hit) */
  }
+diff --git a/src/game/enemy/enemy_script.c b/src/game/enemy/enemy_script.c
+index 6765bf34122012660b6e8824f4a85d85237ed708..f74c37b0d34dff0e8a09092135aab3a6791604bc 100644
+--- a/src/game/enemy/enemy_script.c
++++ b/src/game/enemy/enemy_script.c
+@@ -2131,6 +2131,14 @@ void EnemyCmd_SetOverlayAlpha(ScriptCmd *cmd) {
+     Menu_SetOverlayColor(&color);
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the command as the script interpreter calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void EnemyCmd_GetItemCount_Op(ScriptCmd *cmd) {
++    EnemyCmd_GetItemCount((u16 *)cmd);
++}
++#endif
++
+ void EnemyCmd_ResetVectors(ScriptCmd *cmd) {
+     Enemy_ResetVectors(script_cur_slot->owner, cmd->args[0].v.uc);
+ }
+@@ -2148,7 +2156,11 @@ ScriptOpFn enemy_cmd_table[] = { EnemyCmd_ResetVectors, EnemyCmd_Nop, EnemyCmd_N
+     EnemyCmd_SetInMotion, EnemyCmd_HealPercent, EnemyCmd_SetMotionSet, EnemyCmd_BreakPart,
+     EnemyCmd_SetImmovable, EnemyCmd_SetNoObjectCollision, EnemyCmd_BroadcastMessage,
+     EnemyCmd_SetNoActorCollision, EnemyCmd_Remove, EnemyCmd_StartDying, EnemyCmd_RunReceiveItem,
++#if PLATFORM_PS2
+     (ScriptOpFn)EnemyCmd_GetItemCount, EnemyCmd_RunGiveItem, EnemyCmd_GetPosition,
++#else
++    EnemyCmd_GetItemCount_Op, EnemyCmd_RunGiveItem, EnemyCmd_GetPosition,
++#endif
+     EnemyCmd_SetOneHitKill, EnemyCmd_ChooseAttack, EnemyCmd_SetUnk1Bit4, EnemyCmd_StoreHpToFlag,
+     EnemyCmd_ClampHpFromFlag, EnemyCmd_SetUnk0Bit2, EnemyCmd_SetNoWallCollision,
+     EnemyCmd_SetAlwaysActive, EnemyCmd_SetAirState, EnemyCmd_ReturnToTitle, EnemyCmd_DisableRewards,

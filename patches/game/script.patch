@@ -1,5 +1,5 @@
 diff --git a/src/game/script/map_command.c b/src/game/script/map_command.c
-index a7a2f9354d751335d5d4a1fa81544be47340144f..ad070e4b2c33906428cdd56b209cf8a48ad9f808 100644
+index a7a2f9354d751335d5d4a1fa81544be47340144f..6f2888175bb2add21647a0818ba0286873c5532e 100644
 --- a/src/game/script/map_command.c
 +++ b/src/game/script/map_command.c
 @@ -848,7 +848,7 @@ void MapCmd_PlaySeOnObject(ScriptCmd *cmd) {
@@ -34,6 +34,49 @@ index a7a2f9354d751335d5d4a1fa81544be47340144f..ad070e4b2c33906428cdd56b209cf8a4
  }
  
  void MapCmd_GetPlayerRotation(ScriptCmd *cmd) {
+@@ -2287,6 +2287,23 @@ void MapCmd_SetSfxScale(ScriptCmd *cmd) {
+     }
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the command as the script interpreter calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void MapCmd_RequestMapBgmBank_Op(ScriptCmd *cmd) {
++    (void)cmd;
++    MapCmd_RequestMapBgmBank();
++}
++#endif
++
++#if !PLATFORM_PS2
++/* PC: the command as the script interpreter calls it (calling it through a cast pointer of another type is
++   undefined) */
++static void MapCmd_GetGlow_Op(ScriptCmd *cmd) {
++    MapCmd_GetGlow((s32 *)cmd);
++}
++#endif
++
+ void MapCmd_GetSfxScale(ScriptCmd *cmd) {
+     s32 id = cmd->args[0].v.i;
+     s32 key = cmd->args[1].v.i;
+@@ -2324,10 +2341,18 @@ ScriptOpFn map_cmd_table[] = { MapCmd_ShowMapMessage, MapCmd_ShowMessage, MapCmd
+     MapCmd_LerpLight, MapCmd_SetPartLight, MapCmd_GetEnemyPosition, MapCmd_GetEnemyRotation,
+     MapCmd_GetBgColor, MapCmd_SetBgColor, MapCmd_AdjustBusy, MapCmd_GetTimer, MapCmd_SetFog,
+     MapCmd_GetFog, MapCmd_LerpFog, MapCmd_PlaySeOnObjectB, MapCmd_PlaySeAtXYZ,
++#if PLATFORM_PS2
+     MapCmd_PlaySeOnObject, MapCmd_PlaySeAt, MapCmd_StopSe, (ScriptOpFn)MapCmd_RequestMapBgmBank,
++#else
++    MapCmd_PlaySeOnObject, MapCmd_PlaySeAt, MapCmd_StopSe, MapCmd_RequestMapBgmBank_Op,
++#endif
+     MapCmd_SetPartFlag, MapCmd_SetObjectIdleAnim, MapCmd_SetObjectAnimLoop, MapCmd_GetPlayerAreaId,
+     MapCmd_SetObjectLight, MapCmd_GetObjectLight, MapCmd_SetLightDefB, MapCmd_LerpLightDef,
++#if PLATFORM_PS2
+     MapCmd_SetGlow, (ScriptOpFn)MapCmd_GetGlow, MapCmd_SetLight, MapCmd_GetLight, MapCmd_NopB,
++#else
++    MapCmd_SetGlow, MapCmd_GetGlow_Op, MapCmd_SetLight, MapCmd_GetLight, MapCmd_NopB,
++#endif
+     MapCmd_NopA, MapCmd_GetLightDef, MapCmd_SetLightDef, MapCmd_GetButtonPressed,
+     MapCmd_TestOrMoveItem, MapCmd_SetFlagByte, MapCmd_GetFlagByte, MapCmd_SetGroupOverride,
+     MapCmd_NotifyEnemies, MapCmd_FadeTo, MapCmd_SetUnusedByte };
 diff --git a/src/game/script/script_event.c b/src/game/script/script_event.c
 index 88d9a7b29fad12c553bc142f09a833a39b65c43c..4fd9cc11e249fa3c91618e7a390fe62455b91ad7 100644
 --- a/src/game/script/script_event.c

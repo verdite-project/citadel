@@ -1,0 +1,61 @@
+diff --git a/src/game/item/item_object.c b/src/game/item/item_object.c
+index 261b87245b3b9f54e2406261e0948b64ac076687..fe2acc8e8f765f40733efecaac42a3e21c2e7eb4 100644
+--- a/src/game/item/item_object.c
++++ b/src/game/item/item_object.c
+@@ -754,6 +754,15 @@ static inline void ItemObj_UpdateMatrixB(Obj3D *o) {
+     }
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the motion event handler as Mdl_RunMotionEvents calls it (its last parameter is a u8 there; calling
++   it through a cast pointer of another type is undefined) */
++static void ItemObj_SpawnProjectile_Event(MdlInst *inst, s32 motion, u8 bone, MdlMotionEvent *ev, f32 t, MdlMotionParam *params,
++        u8 starting) {
++    ItemObj_SpawnProjectile(inst, motion, bone, ev, t, params, starting);
++}
++#endif
++
+ static void ItemObj_Animate(Obj3D *obj, f32 dt) {
+     s32 i;
+     MdlInst *inst;
+@@ -836,8 +845,13 @@ static void ItemObj_Animate(Obj3D *obj, f32 dt) {
+ 
+     if (played && o->state.f.visible) {
+         item_event_obj = o;
++#if PLATFORM_PS2
+         Mdl_RunMotionEvents(inst, inst->motion, inst->frame, inst->prev_frame,
+                 (MdlMotionEventFn)ItemObj_SpawnProjectile);
++#else
++        Mdl_RunMotionEvents(inst, inst->motion, inst->frame, inst->prev_frame,
++                ItemObj_SpawnProjectile_Event);
++#endif
+     }
+ 
+     if (o->sfx) {
+diff --git a/src/game/item/item_object_spawn.c b/src/game/item/item_object_spawn.c
+index ade2ad5bc39d8c982b3979b1fcfb52ffd0a9dead..e181b1866f7d830239f8a78607d01f5917d51b53 100644
+--- a/src/game/item/item_object_spawn.c
++++ b/src/game/item/item_object_spawn.c
+@@ -548,10 +548,22 @@ void ItemObj_SetPools(MemPool *pool, MdlPool *models) {
+     ItemObj_ClearTables();
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the poller as Res_Update calls it (calling it through a cast pointer of another type is undefined) */
++static void ItemMdl_UpdatePoll(s32 arg) {
++    (void)arg;
++    ItemMdl_Update();
++}
++#endif
++
+ void ItemObj_Init(void) {
+     ItemObj_ClearTables();
+     memset(&item_mdl_load, 0, 0x1C);
++#if PLATFORM_PS2
+     Res_RegisterPoller((void (*)(s32))ItemMdl_Update);
++#else
++    Res_RegisterPoller(ItemMdl_UpdatePoll);
++#endif
+     if (item_mdl_load.buf != 0) {
+         Pool_Free(item_mem_pool, item_mdl_load.buf);
+     }

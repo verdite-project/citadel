@@ -128,10 +128,36 @@ index 972d20f7be135b09296aedab6ccf7d139f4183bf..8406ce760bcdab6ae5fcadda17676064
  
  void Dma_ClearBuffer(void) {
 diff --git a/src/game/core/image_loader.c b/src/game/core/image_loader.c
-index c557c86bb741db696351472d8ca625247cd6bbae..2a7adb9273c76039f588f791ec486a9546986788 100644
+index c557c86bb741db696351472d8ca625247cd6bbae..ee3de33f3ba9819a3c6f552ae01074efff77ddfa 100644
 --- a/src/game/core/image_loader.c
 +++ b/src/game/core/image_loader.c
-@@ -149,10 +149,10 @@ void MapSe_BindBank(StamChunk *root, void *file) {
+@@ -116,13 +116,25 @@ void ImageLoader_SetPool(MemPool *pool) {
+     image_pool = pool;
+ }
+ 
++#if !PLATFORM_PS2
++/* PC: the poller as Res_Update calls it (calling it through a cast pointer of another type is undefined) */
++static void ImageLoader_UpdatePoll(s32 arg) {
++    (void)arg;
++    ImageLoader_Update();
++}
++#endif
++
+ void ImageLoader_Init(void) {
+     s32 i;
+     ImageLoadJob *job;
+ 
+     memset(image_load_jobs, 0, sizeof(image_load_jobs));
+     memset(image_slots, 0, sizeof(image_slots));
++#if PLATFORM_PS2
+     Res_RegisterPoller((void (*)(s32))ImageLoader_Update);
++#else
++    Res_RegisterPoller(ImageLoader_UpdatePoll);
++#endif
+     job = image_load_jobs;
+     for (i = 0; i < 16; i++, job++) {
+         if (job->task) {
+@@ -149,10 +161,10 @@ void MapSe_BindBank(StamChunk *root, void *file) {
                  for (j = 0; j < child->child_count; j++) {
                      switch (sub->tag) {
                      case TAG_SNDA:
