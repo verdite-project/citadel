@@ -291,6 +291,9 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
+- Save after walking, then load (08:55): turn and walk in the first area, save to slot 1 through the save menu
+  (SAVEDATA 1, 0:11, the place), then a fresh run loads it from the title: the area comes back at the same spot and
+  facing (mean difference 2.76 from the last picture before saving, against 13.89 from the area's start).
 - The long walk with the player walking (08:40), 22,300 vblanks: under ASan + UBSan no ASan report and no UBSan
   report but the script interpreter's aligned-member ones (see Known problems), after the attach-matrix, enemy-draw
   and effects fixes (each found by an earlier pass of the same walk). `--compare-renderers` every 499th vblank: odd
