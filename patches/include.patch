@@ -1153,10 +1153,23 @@ index ba5b0152c821e7cac2617724fc65d03eaaf12507..d9148c604e5872b030bf72d496cf1ba6
      int size;
      union {
 diff --git a/include/sdk/time.h b/include/sdk/time.h
-index a2bc23f1f9fef4b88b5d3a8f12894be1fb98147d..ec0b62f356575a4a9f4c0444f2c63bad6b8f5e7d 100644
+index a2bc23f1f9fef4b88b5d3a8f12894be1fb98147d..e8b33f44f87f34574c833a49e4167be2f1ba9996 100644
 --- a/include/sdk/time.h
 +++ b/include/sdk/time.h
-@@ -15,7 +15,8 @@ struct tm {
+@@ -1,7 +1,12 @@
+ #ifndef TIME_H
+ #define TIME_H
+ 
++#if defined(_WIN32)
++/* PC on Windows: the C runtime's own headers declare time_t, as a 64-bit integer where long is 32 bits: that one */
++#include <corecrt.h>
++#else
+ typedef long time_t;
++#endif
+ 
+ struct tm {
+     int tm_sec;
+@@ -15,7 +20,8 @@ struct tm {
      int tm_isdst;
  };
  
