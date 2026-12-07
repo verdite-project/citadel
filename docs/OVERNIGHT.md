@@ -255,6 +255,11 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
+- `PORTING:` notes (07:15): all 11 left in the patched game code were read again; each is handled by the PC
+  layer or a patch (host0 archive path, heap in game RAM below 4 GB, SPR DMA, EE timer, display flip, VU1 entry
+  offsets, inline asm as no-ops, UiSprite's texture kept as a 4-byte EE address so layout records stay 0x30 bytes).
+  The packet allocator's note (nothing bounds a frame's packets) needs no change: a qword is 16 bytes on both, so
+  the PC's packets are the PS2's size and the game's own budget holds. The notes stay in the read-only decomp.
 - Unit tests (ctest, linux-clang): gs_swizzle (against paraLLEl-GS), gs_front, ads, pss, ee_address, ee_heap, vu0_macro, png, input, mc_path, se_bank, bgm_player, layout_check: all pass.
 - Sound effects (06:30): se_bank_test builds small .sq and .hd files and checks the notes found, lookups that run off
   the files' ends or through bad offsets finding nothing, and ADPCM blocks decoded (filters, shift, clamping); it
