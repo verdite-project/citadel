@@ -326,7 +326,7 @@ target_link_libraries(sta_native PRIVATE granite-volk granite-volk-headers sta_p
 
 target_link_libraries(sta_port PRIVATE sta_chdr sta_gs sta_native)
 if(WIN32)
-    target_link_libraries(sta_port PRIVATE winmm) # timeBeginPeriod (port/platform/host_time.c)
+    target_link_libraries(sta_port PRIVATE winmm pdh powrprof) # timeBeginPeriod (host_time.c); pdh, powrprof (host_load.c)
 endif()
 # the window, keyboard and gamepad on SDL3 (without it: headless only)
 find_package(SDL3 CONFIG)
