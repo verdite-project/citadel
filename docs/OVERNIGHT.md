@@ -97,9 +97,51 @@ version ○ confirms and × cancels.
 
 1. Native renderer: compare more scenes (menus, saves screen, other areas, the ending), then mipmapping and dithering;
    speed (do not wait at each vblank).
-2. Sound effects and sequenced music: read the driver's bank and sequence formats on the disc, play them with an
-   SPU2 emulator (Holyland's third_party/ico-audio).
+2. Sound effects: see "Sound effects: what the driver does" below. Port Holyland's audio core (ico-audio, sd.c,
+   modhsyn.c, output.c) and mix the music stream into its output; then write modsesq and modhsyn's sound-effect
+   port mode from the game's modules, and the driver's glue (the command map below).
 3. The remaining function-type casts; the Windows build (needs a Windows machine or a cross compiler).
+
+## Sound effects: what the driver does (05:30)
+
+Read from the IOP modules the game loads (dumped from a running game into a scratch folder, never committed). The
+sound driver is From Software's: a dispatcher (`fsiopsdRegister`) and a synth module that kept its symbols. The
+synth module is a thin layer over three Sony modules the game also loads: **libsd 2500, modhsyn 2500 (the CSL
+synthesizer) and modsesq 2500 (the CSL sound-effect sequencer)**. Holyland has MIT versions of libsd and modhsyn
+(2240), but its modhsyn leaves out the sound-effect message ports (port mode 1) that this game needs, and it has no
+modsesq. Both Sony modules here are stripped (no symbols): modhsyn is about 47 KB of code, modsesq about 11 KB.
+
+The SE target's commands (include/game/sound.h names → the synth module's functions → Sony's calls):
+
+| Command | Game name | Synth module | Sony call |
+|---|---|---|---|
+| 0x100 / 0x200 | SE_CMD_INIT / – | synthInit / synthQuit | sceHSyn_Init, sceSESq_Init, timer |
+| 0x400 | SE_CMD_SET_VOLUME | synthSetMasterVolume(u16) | |
+| 0x500 / 0x600 | OUTPUT_ON / OFF | synthSystemStart / Stop | |
+| 0x800 / 0x900 | DMA_WAIT / TRANSFER | synthVoiceTransStatus / synthVoiceTrans | sceSdVoiceTrans (bank samples into SPU RAM) |
+| 0xA00 / 0xB00 | ALLOC_HEAP / DMA_STEP | synthGetIopPacketAddress / synthCopyFromPacket | |
+| 0xC00 | SE_CMD_RESET | synthSwitchStereo(u16) | sceHSyn_SetOutputMode |
+| 0x1100 | SE_CMD_QUEUE | synthCmdFlush → synthCmdExec | see below |
+| 0x10000 | – | hsynHSynVoiceTrans | sceHSyn_VoiceTrans |
+| 0x10100 | SET_CHANNEL | hsynHSynLoad(port, …) | sceHSyn_Load (the .hd bank on a port) |
+| 0x10300 | STOP_GROUP | hsynHSynAllNoteOff | sceHSyn_AllNoteOff |
+| 0x10400 / 0x10500 / 0x10600 | – | hsynHSynSetPriority / SetVoiceNum / SetVolume | |
+| 0x10900 | – | hsynHSynGetChStat | sceHSyn_GetChStat |
+| 0x10700 / 0x10800 | SEND / – | hsynSetReserveVoice / hsynCancelReserveVoice | sceHSyn_SetReservVoice |
+| 0x10A00 | UNLOAD | hsynHSynUnload | sceHSyn_Unload |
+| 0x20000 | BIND_BANK | sesqLoad | sceSESq_Load (the .sq sequences) |
+| 0x20100 / 0x20200 | – | sesqPlay / sesqStop | sceSESq_SelectSeq, SeqPlaySwitch |
+| 0x20500 / 0x20600 | – | sesqIsPlay / sesqSeqIsPlay | sceSESq_SeqIsInPlay |
+| 0x20700 / 0x20A00 | UPDATE_STATUS / PORT_VOLUME | sesqGetSeqStat / sesqSetSeqMasterVolume | |
+| 0x810200 | READ_STATUS | hsynHSynGetVoiceStat | |
+| 0x411C00 | VOICES | hsynSetSurroundVolumePack | |
+| 0x400700 / 0x400800 | – / EFFECT | synthSetReberb / synthReserveReberb | sceHSyn_SetEffectAttr |
+
+SE_CMD_QUEUE (synthCmdExec): a count byte, then commands. **1 = play** (5 bytes: id0, id1, a, b, c):
+`sesqPlay(c & 0xF, a, b, c >> 4)`, and the reply gets id0, id1 and sesqPlay's result (3 bytes, as
+Se_ParseVoiceMap reads). **2 = stop** (2 bytes x, y): `sesqStop(y, x)`. **3 = volume** (2 bytes x, y):
+`hsynHSynSetVolume(y, x)`. The banks are Sony HardSynth files: .hd (IECS "Vers"/"Head"/…), .bd (ADPCM samples,
+moved into SPU RAM by SE_CMD_TRANSFER) and .sq (modsesq's "Sesq"/"Sesg" chunks).
 
 ## Fixed along the way (64-bit and undefined behaviour in the game code, all in patches/)
 
