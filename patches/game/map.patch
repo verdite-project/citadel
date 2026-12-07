@@ -30,10 +30,36 @@ index 8957d1417e2993c260e4d294a62bbea4e2dc8bd1..63ad1a731d768ef5c070442cf3074fd7
      map_stream.id = -1;
      map_stream.request = -1;
 diff --git a/src/game/map/map_area.c b/src/game/map/map_area.c
-index 24785a1da7f4bc1ba2b5874f8771982175e7a739..5f1ed81f5977cbab08fcc2155324f80f44977bb1 100644
+index 24785a1da7f4bc1ba2b5874f8771982175e7a739..5fac9b924fc03f0c523364806b192a9aa9db6fe7 100644
 --- a/src/game/map/map_area.c
 +++ b/src/game/map/map_area.c
-@@ -792,11 +792,17 @@ void Map_ResetArea(MapObjArea *area) {
+@@ -710,6 +710,13 @@ void Map_ResetArea(MapObjArea *area) {
+     u8 *base;
+     sptr ptr;
+     s32 i;
++#if !PLATFORM_PS2
++    /* PC: the pool compaction may have moved the file. The player's floor part and entry point
++     * into it and are only set again by the player's update, after this frame's map scripts
++     * read them (MapObj_GetFloorPart): keep them at their index in the moved file. */
++    ptrdiff_t floor_part_index = area->floor_part ? area->floor_part - area->parts : -1;
++    ptrdiff_t floor_entry_index = area->floor_entry ? area->floor_entry - area->entries : -1;
++#endif
+ 
+     base = (*area->res)->file->addr;
+     if (area->part_count) {
+@@ -720,6 +727,11 @@ void Map_ResetArea(MapObjArea *area) {
+         area->entries = (MapObjEntry *)(base + area->obj_offset);
+     }
+ 
++#if !PLATFORM_PS2
++    area->floor_part = floor_part_index >= 0 ? area->parts + floor_part_index : NULL;
++    area->floor_entry = floor_entry_index >= 0 ? area->entries + floor_entry_index : NULL;
++#endif
++
+     if (area->spawn_count) {
+         area->spawns = (MapSpawn *)(base + area->chr_offset);
+     }
+@@ -792,11 +804,17 @@ void Map_ResetArea(MapObjArea *area) {
      }
  
      ptr += area->ltp_count * 4;
