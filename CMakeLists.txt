@@ -162,3 +162,13 @@ foreach(target ${STA_GAME_TARGETS})
     target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/port/include ${STA_SRC}/include)
 endforeach()
 add_custom_target(game_code DEPENDS ${STA_GAME_TARGETS})
+
+# ---- The PS2 side (port/) -------------------------------------------------------------------------
+add_library(sta_port STATIC port/platform/memory.c port/platform/ee_address.c)
+target_include_directories(sta_port PUBLIC port/include)
+
+# ---- Tests ------------------------------------------------------------------------------------------
+enable_testing()
+add_executable(ee_address_test tests/ee_address_test.c)
+target_link_libraries(ee_address_test PRIVATE sta_port)
+add_test(NAME ee_address COMMAND ee_address_test)
