@@ -14,10 +14,19 @@
 /* the targets and commands the answers depend on (include/game/sound.h) */
 #define TARGET_DRV 0
 #define TARGET_SE 4
+#define TARGET_STRM 5
 #define DRV_ALLOC_BUFFER 0x30000
 #define SE_DMA_WAIT 0x800
 #define SE_TRANSFER 0x900
 #define SE_ALLOC_HEAP 0xA00
+#define SE_QUEUE 0x1100
+#define STRM_GET_STATUS 0x03030000
+
+/* SE_QUEUE's commands (Se_QueueCommand): a count, then each command's byte and its argument bytes */
+#define QUEUE_KEY_ON 1 /* voice, port, two parameters, loop and channel (Se_PlayVoice) */
+#define QUEUE_KEY_ON_ARGS 5
+#define QUEUE_KEY_OFF 2
+#define QUEUE_KEY_OFF_ARGS 2
 
 #define SPU_HEAP_IOP_BYTES 0x4000 /* Se_UploadBank's chunks (se_dma.c) */
 
@@ -32,7 +41,37 @@ static int32_t arg(const void *send, int ssize, int i) {
     return value;
 }
 
+/* SE_QUEUE: the voice map Se_ParseVoiceMap reads, a count and then voice, port, SPU bit for each key-on. Each
+   sound is given no SPU voice (bit -1), so the game sees it end at once. */
+static void voice_map(const uint8_t *queue, int ssize, uint8_t *reply, int rsize) {
+    int at = 1, written = 1, count = 0;
+    int commands = ssize > 0 ? queue[0] : 0;
+
+    for (int i = 0; i < commands && at < ssize; i++) {
+        uint8_t command = queue[at++];
+        int args = command == QUEUE_KEY_ON ? QUEUE_KEY_ON_ARGS : command == QUEUE_KEY_OFF ? QUEUE_KEY_OFF_ARGS : -1;
+
+        if (args < 0 || at + args > ssize) {
+            PORT_TODO("the sound driver: an SE queue command it does not know");
+            break;
+        }
+        if (command == QUEUE_KEY_ON && written + 3 <= rsize) {
+            reply[written++] = queue[at];     /* voice */
+            reply[written++] = queue[at + 1]; /* port */
+            reply[written++] = 0xFF;          /* no SPU voice */
+            count++;
+        }
+        at += args;
+    }
+    if (rsize > 0) {
+        reply[0] = (uint8_t)count;
+    }
+}
+
 static int32_t answer(uint32_t target, uint32_t cmd, const void *send, int ssize) {
+    if (target == TARGET_STRM && cmd == STRM_GET_STATUS) {
+        return 1; /* the stream is ready (and Strm_Update applies its fades) */
+    }
     if (target == TARGET_DRV && cmd == DRV_ALLOC_BUFFER) {
         return 0x100000; /* the IOP has room for any buffer */
     }
@@ -51,8 +90,16 @@ static int32_t answer(uint32_t target, uint32_t cmd, const void *send, int ssize
 }
 
 static void serve(uint32_t fno, const void *send, int ssize, void *recv, int rsize) {
-    int32_t reply = answer(fno >> 28, fno & 0x0FFFFFFFu, send, ssize);
+    uint32_t target = fno >> 28, cmd = fno & 0x0FFFFFFFu;
+    int32_t reply;
 
+    if (target == TARGET_SE && cmd == SE_QUEUE) {
+        if (recv != NULL) {
+            voice_map(send, ssize, recv, rsize);
+        }
+        return;
+    }
+    reply = answer(target, cmd, send, ssize);
     if (recv != NULL && rsize >= 4) {
         memcpy(recv, &reply, 4);
     }
