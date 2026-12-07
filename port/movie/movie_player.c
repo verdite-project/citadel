@@ -202,7 +202,7 @@ static void pump_audio(Player *p) {
     while (p->audio.count < AUDIO_AHEAD_BYTES && p->video.capacity - p->video.count >= MAX_PACKET_BYTES &&
            demux_packet(p)) {
     }
-    while (p->audio.count >= pair_bytes && port_audio_out_queued_frames() < AUDIO_LEAD_FRAMES) {
+    while (p->audio.count >= pair_bytes && port_audio_out_queued_frames(AUDIO_LINE_MUSIC) < AUDIO_LEAD_FRAMES) {
         size_t count;
 
         ring_take(&p->audio, pair, pair_bytes);
@@ -210,7 +210,7 @@ static void pump_audio(Player *p) {
         for (size_t i = 0; i < count * 2; i++) {
             frames[i] = (int16_t)(frames[i] * p->volume / VOLUME_FULL);
         }
-        port_audio_out_put(frames, count);
+        port_audio_out_put(AUDIO_LINE_MUSIC, frames, count);
     }
 }
 
@@ -372,7 +372,7 @@ PortMovieResult port_movie_play(const char *path, int (*cancel)(void), int volum
     mpeg2_init(&p->decoder, read_video, p);
     port_log("movie: %s", path);
     result = play(p, cancel);
-    port_audio_out_clear();
+    port_audio_out_clear(AUDIO_LINE_MUSIC);
     free_player(p);
     return result;
 }

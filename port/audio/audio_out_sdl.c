@@ -1,11 +1,25 @@
-/* The sound output on SDL3 (port/include/port/audio_out.h): an audio stream on the default device, fed by the game's
-   thread (SDL_PutAudioStreamData is safe against SDL's own audio thread). */
+/* The sound output on SDL3 (port/include/port/audio_out.h): the default device, with an audio stream bound to it for
+   each line (SDL mixes the streams bound to a device). The game's thread feeds them; SDL_PutAudioStreamData is safe
+   against SDL's own audio thread. */
 #include <SDL3/SDL.h>
 
 #include "port/audio_out.h"
 #include "port/platform.h"
 
-static SDL_AudioStream *stream;
+static SDL_AudioDeviceID device;
+static SDL_AudioStream *lines[AUDIO_LINES];
+
+static void close_all(void) {
+    for (int i = 0; i < AUDIO_LINES; i++) {
+        SDL_DestroyAudioStream(lines[i]); /* (NULL is ignored) */
+        lines[i] = NULL;
+    }
+    if (device != 0) {
+        SDL_CloseAudioDevice(device);
+        device = 0;
+    }
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+}
 
 int port_audio_out_open(void) {
     const SDL_AudioSpec spec = {SDL_AUDIO_S16LE, 2, AUDIO_OUT_RATE_HZ};
@@ -14,40 +28,45 @@ int port_audio_out_open(void) {
         port_log("audio: SDL's audio did not start: %s", SDL_GetError());
         return 0;
     }
-    stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
-    if (stream == NULL) {
+    device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec);
+    if (device == 0) {
         port_log("audio: no output: %s", SDL_GetError());
-        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        close_all();
         return 0;
     }
-    if (!SDL_ResumeAudioStreamDevice(stream)) {
-        port_log("audio: the output did not start: %s", SDL_GetError());
+    for (int i = 0; i < AUDIO_LINES; i++) {
+        lines[i] = SDL_CreateAudioStream(&spec, &spec);
+        if (lines[i] == NULL || !SDL_BindAudioStream(device, lines[i])) {
+            port_log("audio: a line did not open: %s", SDL_GetError());
+            close_all();
+            return 0;
+        }
     }
     return 1;
 }
 
 int port_audio_out_is_open(void) {
-    return stream != NULL;
+    return device != 0;
 }
 
-size_t port_audio_out_queued_frames(void) {
+size_t port_audio_out_queued_frames(AudioLine line) {
     int bytes;
 
-    if (stream == NULL) {
+    if (device == 0) {
         return 0;
     }
-    bytes = SDL_GetAudioStreamQueued(stream);
+    bytes = SDL_GetAudioStreamQueued(lines[line]);
     return bytes > 0 ? (size_t)bytes / 4 : 0;
 }
 
-void port_audio_out_put(const int16_t *frames, size_t count) {
-    if (stream != NULL && count != 0 && !SDL_PutAudioStreamData(stream, frames, (int)(count * 4))) {
+void port_audio_out_put(AudioLine line, const int16_t *frames, size_t count) {
+    if (device != 0 && count != 0 && !SDL_PutAudioStreamData(lines[line], frames, (int)(count * 4))) {
         port_log("audio: %s", SDL_GetError());
     }
 }
 
-void port_audio_out_clear(void) {
-    if (stream != NULL && !SDL_ClearAudioStream(stream)) {
+void port_audio_out_clear(AudioLine line) {
+    if (device != 0 && !SDL_ClearAudioStream(lines[line])) {
         port_log("audio: %s", SDL_GetError());
     }
 }

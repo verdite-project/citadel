@@ -27,6 +27,7 @@
 
 #include "port/host.h"
 #include "port/music_stream.h"
+#include "port/se_player.h"
 #include "port/platform.h"
 #include "sdk/eekernel.h"
 
@@ -317,6 +318,7 @@ static void vblank_start(void) {
     port_pad_poll(vblank_count);
     port_dev_events_vblank(vblank_count);
     music_stream_vblank();
+    se_player_vblank();
     port_host_float_end(mode);
 }
 

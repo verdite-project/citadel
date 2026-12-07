@@ -61,7 +61,7 @@ void music_stream_set_volume(int left, int right) {
 
 void music_stream_close(void) {
     if (stream.open) {
-        port_audio_out_clear();
+        port_audio_out_clear(AUDIO_LINE_MUSIC);
     }
     stream.open = 0;
 }
@@ -95,7 +95,7 @@ static enum chunk queue_chunk(void) {
         count += ads_deinterleave(bytes + at, stream.interleave_bytes, frames + count * 2);
     }
     apply_volume(frames, count);
-    port_audio_out_put(frames, count);
+    port_audio_out_put(AUDIO_LINE_MUSIC, frames, count);
     stream.at_bytes += chunk;
     return CHUNK_QUEUED;
 }
@@ -104,7 +104,7 @@ void music_stream_vblank(void) {
     if (!stream.open || !port_audio_out_is_open()) {
         return;
     }
-    for (int i = 0; i < CHUNKS_PER_VBLANK && port_audio_out_queued_frames() < LEAD_FRAMES; i++) {
+    for (int i = 0; i < CHUNKS_PER_VBLANK && port_audio_out_queued_frames(AUDIO_LINE_MUSIC) < LEAD_FRAMES; i++) {
         enum chunk result = queue_chunk();
 
         if (result == CHUNK_QUEUED) {

@@ -1,0 +1,48 @@
+/* The sound effects as the PC plays them (port/audio/se_player.c): what the game's IOP sound driver does with
+   Sony's sequencer and synthesizer, done directly. Each channel (0 to 7) has a bank: its .hd and .sq files in IOP
+   RAM and its .bd samples in the SPU's memory. A sound is a sequence of the channel's bank; it plays on a slot of the
+   channel (0 to 31), whose bit the game reads back to see it end, and whose volume and pitch the game sets each
+   frame. Mixed at 48 kHz on the game's clock, once a vblank, into the sound output's effects line.
+
+   Not done: the envelopes (ADSR) of the timbres, reverb, the timbres' other fields. Game thread only. */
+#ifndef PORT_SE_PLAYER_H
+#define PORT_SE_PLAYER_H
+
+#include <stdint.h>
+
+#define SE_PLAYER_CHANNELS 8
+#define SE_PLAYER_SLOTS 32 /* per channel: a bit of the channel's status word */
+#define SE_PLAYER_SPU_RAM_BYTES 0x200000u
+#define SE_PLAYER_NO_SLOT 0xFF
+
+/* sceSdVoiceTrans: copies IOP RAM to the SPU's memory. Returns the bytes moved (rounded up to 64, as libsd's DMA
+   moves them), or 0 when the range leaves either memory. */
+uint32_t se_player_load_samples(uint32_t iop_src, uint32_t spu_dst, uint32_t bytes);
+
+/* A channel's bank: where its .bd samples start in the SPU's memory and its .hd file in IOP RAM (SET_CHANNEL), and its
+   .sq file in IOP RAM (BIND_BANK). The files are read when a sound starts, so they may be loaded after. */
+void se_player_set_samples(int channel, uint32_t bd_spu_addr, uint32_t hd_iop_addr);
+void se_player_set_sequences(int channel, uint32_t sq_iop_addr);
+
+/* Starts sequence `seq` of set `set` on the channel, repeating it until stopped when `repeat` is set. Returns the
+   slot it plays on, or SE_PLAYER_NO_SLOT when it plays nothing (no such sound, or every slot busy). */
+int se_player_start(int channel, uint32_t set, uint32_t seq, int repeat);
+void se_player_stop(int channel, int slot);
+void se_player_stop_channel(int channel);
+void se_player_stop_all(void);
+
+/* The slot's volume on each side (0 to 0x3FFF, full until the game sets it) and pitch (0x100: the sample's own
+   rate). */
+void se_player_set_voice(int channel, int slot, int volume_l, int volume_r, int pitch);
+/* The volume over all sound effects: 0 to 0x3FFF. */
+void se_player_set_master_volume(int volume);
+/* The volume of a channel's sounds: 0 to 0x7F. */
+void se_player_set_channel_volume(int channel, int volume);
+
+/* The channel's slots that are playing, a bit each. */
+uint32_t se_player_playing(int channel);
+
+/* Once a vblank: mixes one vblank of sound and queues it. */
+void se_player_vblank(void);
+
+#endif

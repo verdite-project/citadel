@@ -1,0 +1,172 @@
+/* The sound effects' banks (port/audio/se_bank.c) and the SPU's ADPCM (port/audio/spu_adpcm.c), on small made-up
+   files: notes found through the sequence, timbre and sample tables, lookups that leave a file finding nothing, and
+   blocks decoded. */
+#include <stdio.h>
+#include <string.h>
+
+#include "port/se_bank.h"
+#include "port/spu_adpcm.h"
+
+static int failures;
+
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #cond);                                                 \
+            failures++;                                                                                                \
+        }                                                                                                              \
+    } while (0)
+
+static void put16(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static void put32(uint8_t *p, uint32_t v) {
+    put16(p, v);
+    put16(p + 2, v >> 16);
+}
+
+static uint8_t sq[0x100], hd[0x300];
+
+/* Set 0 has two sequences: the first plays key 1 at once and key 2 500 ticks (of 1000 a second) later, with a
+   controller event and the end; the second plays a note on channel 2, which the bank has no timbres for. Set 1 is
+   missing. */
+static void make_sq(void) {
+    static const uint8_t first[] = {0x00, 0x90, 0x00, 0x01, 0x7F, 0x83, 0x74, 0x90, 0x00, 0x02, 0x40,
+                                    0x00, 0xB0, 0x00, 0x00, 0x07, 0x10, 0x00, 0xFF};
+    static const uint8_t second[] = {0x00, 0x92, 0x00, 0x00, 0x7F, 0x00, 0xFF};
+
+    memset(sq, 0, sizeof(sq));
+    put32(sq + 0x28, 0x30); /* the chunk */
+    put32(sq + 0x30 + 0x0C, 1);
+    sq[0x30 + 0x14] = 127;
+    sq[0x30 + 0x15] = 64;
+    put16(sq + 0x30 + 0x16, 1000);
+    put32(sq + 0x30 + 0x20, 0x40);        /* set 0, at 0x70 */
+    put32(sq + 0x30 + 0x24, 0xFFFFFFFFu); /* set 1 */
+    put32(sq + 0x70, 1);
+    sq[0x70 + 8] = 127;
+    sq[0x70 + 9] = 64;
+    put32(sq + 0x70 + 0x10, 0x60); /* sequence 0, at 0x90 */
+    put32(sq + 0x70 + 0x14, 0x70); /* sequence 1, at 0xA0 */
+    put32(sq + 0x90, 0x20);        /* its events at 0xB0 */
+    sq[0x90 + 4] = 127;
+    sq[0x90 + 5] = 64;
+    put32(sq + 0x90 + 8, sizeof(first));
+    memcpy(sq + 0xB0, first, sizeof(first));
+    put32(sq + 0xA0, 0x30); /* its events at 0xD0 */
+    sq[0xA0 + 4] = 127;
+    sq[0xA0 + 5] = 64;
+    put32(sq + 0xA0 + 8, sizeof(second));
+    memcpy(sq + 0xD0, second, sizeof(second));
+}
+
+/* Three samples; channel 0's one timbre covers keys 0 to 2, key k playing sample k. */
+static void make_hd(void) {
+    memset(hd, 0, sizeof(hd));
+    put32(hd + 0x30, 0x50);  /* the sample table */
+    put32(hd + 0x34, 0x100); /* the timbre chunk */
+    put32(hd + 0x50 + 0x0C, 2);
+    for (uint32_t i = 0; i < 3; i++) {
+        static const uint32_t rates[3] = {16000, 22050, 44100};
+
+        put32(hd + 0x50 + 0x10 + 4 * i, 0x20 + 8 * i);
+        put32(hd + 0x70 + 8 * i, 0x100 * i);
+        put16(hd + 0x70 + 8 * i + 4, rates[i]);
+    }
+    put32(hd + 0x100 + 0x0C, 0);
+    put32(hd + 0x100 + 0x10, 0x14); /* channel 0's set, at 0x114 */
+    put32(hd + 0x114, 0);
+    put32(hd + 0x114 + 4, 0x1C); /* timbre 0's list, at 0x11C */
+    hd[0x11C + 5] = 0;
+    hd[0x11C + 6] = 2;
+    for (int k = 0; k < 3; k++) {
+        put16(hd + 0x11C + 0x32 * k + 8, (uint32_t)k);
+    }
+}
+
+static void test_bank(void) {
+    SeBankFile sq_file = {sq, sizeof(sq)}, hd_file = {hd, sizeof(hd)};
+    SeNote notes[SE_BANK_MAX_NOTES];
+
+    make_sq();
+    make_hd();
+    CHECK(se_bank_notes(sq_file, hd_file, 0, 0, notes, SE_BANK_MAX_NOTES) == 2);
+    CHECK(notes[0].start_ms == 0 && notes[0].bd_offset == 0x100 && notes[0].rate_hz == 22050);
+    CHECK(notes[0].volume_l == 0x3FFF && notes[0].volume_r == 0x3FFF);
+    CHECK(notes[1].start_ms == 500 && notes[1].bd_offset == 0x200 && notes[1].rate_hz == 44100);
+    CHECK(notes[1].volume_l == 0x3FFF * 0x40 / 127 && notes[1].volume_r == notes[1].volume_l);
+    CHECK(se_bank_notes(sq_file, hd_file, 0, 0, notes, 1) == 1);
+
+    CHECK(se_bank_notes(sq_file, hd_file, 0, 1, notes, SE_BANK_MAX_NOTES) == 0); /* no channel 2 */
+    CHECK(se_bank_notes(sq_file, hd_file, 1, 0, notes, SE_BANK_MAX_NOTES) == 0); /* no set 1 */
+    CHECK(se_bank_notes(sq_file, hd_file, 2, 0, notes, SE_BANK_MAX_NOTES) == 0);
+    CHECK(se_bank_notes(sq_file, hd_file, 0, 2, notes, SE_BANK_MAX_NOTES) == 0);
+    CHECK(se_bank_notes(sq_file, hd_file, 0, 0xFFFFFFFFu, notes, SE_BANK_MAX_NOTES) == 0);
+
+    /* cut short: the events, the tables */
+    sq_file.size = 0xB8;
+    CHECK(se_bank_notes(sq_file, hd_file, 0, 0, notes, SE_BANK_MAX_NOTES) == 0);
+    sq_file.size = 0x2A;
+    CHECK(se_bank_notes(sq_file, hd_file, 0, 0, notes, SE_BANK_MAX_NOTES) == 0);
+    sq_file.size = sizeof(sq);
+    hd_file.size = 0x11C + 0x32 + 10; /* key 1's sample number is there, key 2's is not */
+    CHECK(se_bank_notes(sq_file, hd_file, 0, 0, notes, SE_BANK_MAX_NOTES) == 1);
+
+    /* offsets that point out of the files */
+    hd_file.size = sizeof(hd);
+    put32(hd + 0x34, 0xFFFFFF00u);
+    CHECK(se_bank_notes(sq_file, hd_file, 0, 0, notes, SE_BANK_MAX_NOTES) == 0);
+    make_hd();
+    put32(sq + 0x90 + 8, 0x7FFFFFFFu); /* the events' size */
+    CHECK(se_bank_notes(sq_file, hd_file, 0, 0, notes, SE_BANK_MAX_NOTES) == 0);
+    make_sq();
+    put32(sq + 0x30 + 0x0C, 0xFFFFFFFFu); /* a set count past the file */
+    CHECK(se_bank_notes(sq_file, hd_file, 0, 0, notes, SE_BANK_MAX_NOTES) == 2);
+    CHECK(se_bank_notes(sq_file, hd_file, 0x3FFFFFFFu, 0, notes, SE_BANK_MAX_NOTES) == 0);
+}
+
+static void test_adpcm(void) {
+    uint8_t block[SPU_ADPCM_BLOCK_BYTES] = {0x0C, SPU_ADPCM_END | SPU_ADPCM_REPEAT, 0x21, 0xF0};
+    SpuAdpcmHistory history = {0, 0};
+    int16_t out[SPU_ADPCM_BLOCK_SAMPLES];
+
+    /* shift 12, no filter: the nibbles themselves */
+    CHECK(spu_adpcm_decode(block, &history, out) == (SPU_ADPCM_END | SPU_ADPCM_REPEAT));
+    CHECK(out[0] == 1 && out[1] == 2 && out[2] == 0 && out[3] == -1 && out[27] == 0);
+    CHECK(history.old == 0 && history.older == 0);
+
+    /* filter 1: 60/64 of the sample before */
+    memset(block, 0, sizeof(block));
+    block[0] = 0x1C;
+    history.old = 64;
+    history.older = 0;
+    spu_adpcm_decode(block, &history, out);
+    CHECK(out[0] == 60 && out[1] == 56);
+
+    /* clamped to 16 bits */
+    block[0] = 0x10;
+    block[2] = 0x07;
+    history.old = 32767;
+    spu_adpcm_decode(block, &history, out);
+    CHECK(out[0] == 32767);
+
+    /* past the table: filter 5 as 0, shift 13 as 9 */
+    block[0] = 0x5D;
+    block[2] = 0x01;
+    history.old = 1000;
+    spu_adpcm_decode(block, &history, out);
+    CHECK(out[0] == 4096 >> 9);
+}
+
+int main(void) {
+    test_bank();
+    test_adpcm();
+    if (failures) {
+        fprintf(stderr, "%d failures\n", failures);
+        return 1;
+    }
+    puts("se_bank: ok");
+    return 0;
+}

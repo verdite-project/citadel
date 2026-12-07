@@ -1,5 +1,6 @@
 /* The sound the PC plays (port/audio/audio_out_sdl.c; audio_out_none.c without SDL3): 48 kHz stereo 16-bit frames,
-   queued by the game's thread. */
+   queued by the game's thread on lines the output mixes: each line's queue is its own, so one can be cleared or run
+   ahead without touching the other. */
 #ifndef PORT_AUDIO_OUT_H
 #define PORT_AUDIO_OUT_H
 
@@ -8,15 +9,21 @@
 
 #define AUDIO_OUT_RATE_HZ 48000
 
-/* Opens the default output; 0 when there is none (it says why). */
+typedef enum {
+    AUDIO_LINE_MUSIC,   /* the streamed music and the movies' sound */
+    AUDIO_LINE_EFFECTS, /* the sound effects (port/audio/se_player.c) */
+    AUDIO_LINES
+} AudioLine;
+
+/* Opens the default output and its lines; 0 when there is none (it says why). */
 int port_audio_out_open(void);
 /* 1 while it is open. */
 int port_audio_out_is_open(void);
-/* The frames queued and not played yet. */
-size_t port_audio_out_queued_frames(void);
-/* Queues frames (left then right). */
-void port_audio_out_put(const int16_t *frames, size_t count);
-/* Drops the frames queued and not played yet. */
-void port_audio_out_clear(void);
+/* The frames queued on the line and not played yet. */
+size_t port_audio_out_queued_frames(AudioLine line);
+/* Queues frames (left then right) on the line. */
+void port_audio_out_put(AudioLine line, const int16_t *frames, size_t count);
+/* Drops the frames queued on the line and not played yet. */
+void port_audio_out_clear(AudioLine line);
 
 #endif

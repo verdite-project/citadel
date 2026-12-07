@@ -9,14 +9,17 @@ int port_audio_out_is_open(void) {
     return 0;
 }
 
-size_t port_audio_out_queued_frames(void) {
+size_t port_audio_out_queued_frames(AudioLine line) {
+    (void)line;
     return 0;
 }
 
-void port_audio_out_put(const int16_t *frames, size_t count) {
+void port_audio_out_put(AudioLine line, const int16_t *frames, size_t count) {
+    (void)line;
     (void)frames;
     (void)count;
 }
 
-void port_audio_out_clear(void) {
+void port_audio_out_clear(AudioLine line) {
+    (void)line;
 }

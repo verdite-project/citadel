@@ -23,7 +23,9 @@ the folder `saves/mc0` (`--saves DIR`); a save made from the save menu loads bac
 into the area it was made in. Since 04:15: **the streamed music plays** (title, game over, staff roll: the disc's
 `\TARGET\STA_*.ADX`, which are Sony ADS streams of plain 16-bit PCM despite the name) through SDL3, with a window.
 Since 04:40: **the movies play** (opening, prologue, ending), picture and sound, and can be skipped with a button
-as on the PS2. Sound effects and the in-game sequenced music are still silent.
+as on the PS2. Since 06:30: **the sound effects play** (menu sounds, the area's ambient sounds), through a second
+SDL3 audio stream mixed with the music's (see "Sound effects: how the PC plays them"). The in-game music (the BGM
+target) is still silent.
 
 Since 04:50: **the native renderer draws the game and is the default** (`--renderer native`; paraLLEl-GS is
 `--renderer gs`). Checked against paraLLEl-GS with `--compare-renderers`, which gives both renderers every packet
@@ -96,18 +98,21 @@ version ○ confirms and × cancels.
 - [x] Saves (memory card as a folder of files; save and load checked)
 - [x] Native renderer (Vulkan 1.1 compute, no Granite), the default, checked against paraLLEl-GS (--compare-renderers)
 - [x] Streamed music (ADS PCM through SDL3; port/audio/music_stream.c)
-- [ ] Sound effects and sequenced music (the IOP sound driver's SE banks and BGM: the driver's formats are unknown)
+- [x] Sound effects (port/audio/se_player.c: the banks read directly, SPU ADPCM decoded and mixed; no envelopes or reverb)
+- [ ] In-game music (the BGM target: samples streamed from EE memory; no area tested so far has any)
 - [x] Movies (own player: PSS demuxer, Holyland's MPEG-2 decoder, upload to the frame buffer, sound)
 - [x] gcc build (linux-gcc): builds, runs into the first area with the same pictures as the clang build
-- [ ] Windows build (not tried: this machine has no Windows cross compiler, see Known problems)
+- [x] Windows build: cross-built here with llvm-mingw and run under Wine into the first area (native renderer);
+      not yet run on real Windows
 
 ## Next steps
 
 1. Native renderer: compare more scenes (saves screen, other areas, the ending).
-2. Sound effects: see "Sound effects: what the driver does" below. Port Holyland's audio core (ico-audio, sd.c,
-   modhsyn.c, output.c) and mix the music stream into its output; then write modsesq and modhsyn's sound-effect
-   port mode from the game's modules, and the driver's glue (the command map below).
-3. The Windows build (needs a Windows machine or a cross compiler).
+2. Windows: run it on a real Windows machine (window, gamepad, sound, saves); look for more pointers kept in
+   32-bit fields (see Known problems).
+3. Sound effects, closer to the PS2: the timbres' envelopes (ADSR, at bytes 0x16 and 0x18 of each 0x32-byte timbre),
+   reverb (SE_CMD_EFFECT), and a check by ear of the left/right order and of the pitch.
+4. In-game music (the BGM target), once an area with music is reached.
 
 ## Sound effects: what the driver does (05:10)
 
@@ -150,6 +155,33 @@ Se_ParseVoiceMap reads). **2 = stop** (2 bytes x, y): `sesqStop(y, x)`. **3 = vo
 `hsynHSynSetVolume(y, x)`. The banks are Sony HardSynth files: .hd (IECS "Vers"/"Head"/…), .bd (ADPCM samples,
 moved into SPU RAM by SE_CMD_TRANSFER) and .sq (modsesq's "Sesq"/"Sesg" chunks).
 
+## Sound effects: how the PC plays them (06:30)
+
+Not by emulating Sony's modules: the stand-in (port/audio/sound_driver.c) does what the driver's commands come to,
+and port/audio/se_player.c plays the sounds.
+
+- **Banks.** SE_CMD_DMA_STEP copies each chunk the EE sent to the heap's buffer to where the game asked
+  (the .hd and .sq files land in IOP RAM); SE_CMD_TRANSFER copies .bd samples from IOP RAM into a 2 MB SPU memory
+  of the player's. SET_CHANNEL and BIND_BANK give each channel (0 = system sounds, 1 = the area's, 3 = another
+  area set) its files' addresses.
+- **Lookup** (port/audio/se_bank.c, as the game's own Bgm_Play and Bgm_FindTrack read the same Sony formats):
+  .sq chunk → set → sequence → its events (delta time, 0x9n note-on: timbre, key, velocity; 1000 ticks a second,
+  from the chunk) → .hd "Setb" set n → timbre list → the key's 0x32-byte entry → sample number → "Vagi" sample
+  (offset in .bd, rate: 11025 or 22050 Hz here). Volume and pan: Bgm_Play's arithmetic, times velocity.
+- **Playing.** SE_CMD_QUEUE's play starts the sequence on a free slot of the channel (32 a channel) and replies its
+  number; stop fades it out over 128 samples. Each note is a line that starts at its time, decodes the SPU ADPCM
+  as it goes, follows the blocks' loop flags, and is resampled to 48 kHz (linear). A sequence played with the
+  repeat bit starts again when all its notes end. SE_CMD_UPDATE_STATUS replies each channel's playing slots, so
+  the game sees sounds end. SE_CMD_VOICES sets each slot's left and right volume (Se_CalcVoiceParam: volume × cos
+  and × sin of the pan, 45° being the middle) and pitch (0x100 = the sample's rate). Master and channel volumes
+  (SE_CMD_SET_VOLUME, SE_CMD_PORT_VOLUME) apply.
+- **Output.** The sound output now has two lines (port/include/port/audio_out.h): music (stream and movies) and
+  effects, each an SDL audio stream bound to the same device, so stopping the music does not cut the effects.
+  The effects are mixed once a vblank on the game's clock, about 0.1 s ahead at most.
+- **Not done:** the timbres' envelopes (attack, decay, sustain, release) and their other fields, reverb, the
+  driver's reserve-voice and voice-status calls (answered as before). Left and right may be swapped and has not
+  been checked by ear.
+
 ## In-game music: what the BGM target is (06:00)
 
 The game's "BGM" target (3) is not sequenced music: Bgm_Play reads the first note of a sequence in an area's
@@ -182,10 +214,16 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 - The movie's PS2 set-up (Movie_Init: sceMpeg callbacks, the vblank and DMA interrupt handlers) still casts functions
   to other types; the PC never runs it (its player is port/movie), so it is left as retail wrote it.
-- **No Windows build has been tried.** This machine has the mingw-w64 libraries (with SDL3) but no mingw compiler
-  or lld; installing one (Fedora: `mingw64-gcc-c++`) is a system change left to the owner. Code already handles
-  _WIN32 where it touches the host (libmc's mkdir and gmtime_s, MSVC's MXCSR intrinsics), and the native
-  renderer's build needs glslangValidator, which the Vulkan SDK has.
+- **Windows has been tried only under Wine.** Cross-built with llvm-mingw 20260616 (the release CI uses, unpacked in
+  a scratch folder) and SDL3's mingw files: it builds, its 11 unit tests pass under Wine, and it runs from boot into
+  the first area with the native renderer (Wine's Vulkan on this machine's GPU). Fixed on the way: libmc's
+  `fnmatch` (Windows has none: mc_name_matches in port/sdk/mc_path.c, unit-tested), `long` being 32 bits there
+  (sdk/time.h's time_t, the GS registers in sdk/eeregs.h, sceGsSyncV's field), winmm not linked, and a texture
+  table keeping a pointer's low 32 bits (Tex_SetTex0): that only worked because the Linux build is not
+  position-independent and loads below 4 GB, while Windows loads the program at 0x140000000. Other such
+  truncations may remain where the game keeps a pointer in a 32-bit field without EE_WORD; Linux will not show
+  them. The Linux and Windows pictures at the same vblank differ a little (0.3% of bytes at the title, 9% in the
+  area), most likely the C runtimes' float functions (sinf, cosf...) giving different last bits.
 - gcc warns (-Wstringop-overflow) at core/mc.c's save block checksum write; the index cannot pass 0x401 in the
   1096-byte buffer, so it is a false positive and the game code is left alone.
 - The host's libm is used, not PS2-exact float functions (Holyland has libm_ps2 to bring over if results differ).
@@ -193,7 +231,14 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
-- Unit tests (ctest, linux-clang): gs_swizzle (against paraLLEl-GS), gs_front, ads, pss, ee_address, ee_heap, vu0_macro, png, input, mc_path, layout_check: all pass.
+- Unit tests (ctest, linux-clang): gs_swizzle (against paraLLEl-GS), gs_front, ads, pss, ee_address, ee_heap, vu0_macro, png, input, mc_path, se_bank, layout_check: all pass.
+- Sound effects (06:30): se_bank_test builds small .sq and .hd files and checks the notes found, lookups that run off
+  the files' ends or through bad offsets finding nothing, and ADPCM blocks decoded (filters, shift, clamping); it
+  passes under ASan + UBSan. A run from boot into the first area (with a temporary probe, since removed): every
+  sound the game asked for was found and started (system sounds on the title and menus; on entering the area two
+  panned ambient sounds on channel 1 and a looping one on channel 0, which the game later stops); the mixed output
+  has sounds of 0.06 to 1.7 s that fade out, at 1.5 to 4 kHz, not noise. clang-tidy (bugprone-*, clang-analyzer-*)
+  on the new and changed audio files: one finding left, on the stand-in's older `arg` helper. Not checked by ear.
 - Music: the title's 25 s captured through SDL's disk output: STA_TI.ADX starts 8.5 s in, no gap of 10 ms or more.
   The same run under ASan + UBSan is clean.
 - Movies: New Game with the frames dumped shows the opening (cancelled by the scripted press) and the whole prologue,
@@ -238,4 +283,10 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 - gcc build (linux-gcc): builds after one fix (platform.h used <xmmintrin.h>, which under gcc pulls in the
   decomp's own stdlib.h; now the compiler's MXCSR builtins); its 10 tests pass (layout_check is clang-only); the
   New Game run into the first area gives the same comparison numbers as the clang build.
-- Not yet run: the Windows build.
+- Windows (07:00): cross-built (llvm-mingw, `-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=AMD64`), the 11
+  unit tests pass under Wine; `citadel.exe` runs boot → New Game → the first area under Wine with `--renderer none`
+  and with the native renderer (frames dumped and looked at). Every C file of the build compiles for the Windows
+  target with no error (a syntax-only pass with the same flags).
+- Sound effects under ASan + UBSan (07:00): boot → New Game → 9320 vblanks with walking in the first area, sound
+  effects playing: no report.
+- Not yet run: the program on real Windows; CI's Windows job on the latest commit (see the PR).

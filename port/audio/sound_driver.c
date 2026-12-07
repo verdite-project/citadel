@@ -1,15 +1,17 @@
 /* The game's sound driver on the IOP (its own module, RPC server 0x101A), as a stand-in: each command is
    answered as a driver that did it at once would answer, so the game's sound code (src/game/sound) runs its
-   state machines to the end. The streamed music plays (port/audio/music_stream.c); sound effects and the
-   sequenced music are silent yet. Requests are 8 words of arguments (SndDrv_CallArgs); the function number is
+   state machines to the end. The streamed music plays (port/audio/music_stream.c), and so do the sound effects
+   (port/audio/se_player.c); the in-game music (target 3, streamed from EE memory) is silent yet. Requests are 8 words of arguments (SndDrv_CallArgs); the function number is
    the target in its top 4 bits and the command below (include/game/sound.h). */
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "port/host.h"
 #include "port/iop.h"
 #include "port/music_stream.h"
 #include "port/platform.h"
+#include "port/se_player.h"
 #include "port/sound_driver.h"
 
 /* the targets and commands the answers depend on (include/game/sound.h) */
@@ -17,10 +19,19 @@
 #define TARGET_SE 4
 #define TARGET_STRM 5
 #define DRV_ALLOC_BUFFER 0x30000
+#define SE_SET_VOLUME 0x400 /* the master volume, 0 to 0x3FFF */
 #define SE_DMA_WAIT 0x800
-#define SE_TRANSFER 0x900
+#define SE_TRANSFER 0x900   /* channel, 0, IOP source, SPU destination, bytes */
 #define SE_ALLOC_HEAP 0xA00
+#define SE_DMA_STEP 0xB00   /* IOP destination, bytes: a chunk the EE sent to the heap's buffer, moved there */
 #define SE_QUEUE 0x1100
+#define SE_SET_CHANNEL 0x10100 /* channel, .bd's SPU address, .hd's IOP address */
+#define SE_STOP_GROUP 0x10300  /* channel */
+#define SE_UNLOAD 0x10A00      /* channel */
+#define SE_BIND_BANK 0x20000   /* channel, .sq's IOP address */
+#define SE_UPDATE_STATUS 0x20700 /* replies a word per channel: its slots that play */
+#define SE_PORT_VOLUME 0x20A00   /* channel, 0 to 0x7F */
+#define SE_VOICES 0x411C00       /* SeVoiceBatch: each slot's volume and pitch */
 #define STRM_INIT 0x30000
 #define STRM_CLOSE 0x40000
 #define STRM_OPEN 0x03020000 /* channel, first sector, buffer bytes */
@@ -31,14 +42,26 @@
 #define STRM_SET_VOLUME 0x03090000 /* channel, left, right */
 
 /* SE_QUEUE's commands (Se_QueueCommand): a count, then each command's byte and its argument bytes */
-#define QUEUE_KEY_ON 1 /* voice, port, two parameters, loop and channel (Se_PlayVoice) */
+#define QUEUE_KEY_ON 1 /* voice, port, set, sequence, repeat << 4 | channel (Se_SetVoiceParams) */
 #define QUEUE_KEY_ON_ARGS 5
-#define QUEUE_KEY_OFF 2
+#define QUEUE_KEY_OFF 2 /* slot, channel (Se_StopVoice) */
 #define QUEUE_KEY_OFF_ARGS 2
+#define QUEUE_VOLUME 3 /* two bytes the driver gives the synthesizer's volume call; not played */
+#define QUEUE_VOLUME_ARGS 2
+
+/* SE_VOICES' batch (SeVoiceBatch): four rows of 63 halfwords, then the count. Row 0 and 1 are the left and right
+   volumes (Se_CalcVoiceParam: the volume times the cosine and sine of the pan, 0x100 of 0x800 being the middle; past
+   either side one goes negative, which the SPU plays inverted), row 2 the slot << 8 | channel, row 3 the pitch
+   (0x100: the sample's rate). */
+#define VOICES_ROW 63
+#define VOICES_COUNT_AT 0x1F8 /* after the four rows */
+#define VOICES_BYTES (VOICES_COUNT_AT + 4)
 
 #define SPU_HEAP_IOP_BYTES 0x4000 /* Se_UploadBank's chunks (se_dma.c) */
 
 int sceSifAllocIopHeap(int size);
+
+static uint32_t heap_buffer; /* SE_ALLOC_HEAP's buffer, where SE_DMA_STEP's chunks are */
 
 static int32_t arg(const void *send, int ssize, int i) {
     int32_t value = 0;
@@ -49,30 +72,73 @@ static int32_t arg(const void *send, int ssize, int i) {
     return value;
 }
 
-/* SE_QUEUE: the voice map Se_ParseVoiceMap reads, a count and then voice, port, SPU bit for each key-on. Each
-   sound is given no SPU voice (bit -1), so the game sees it end at once. */
-static void voice_map(const uint8_t *queue, int ssize, uint8_t *reply, int rsize) {
+/* SE_QUEUE: plays and stops the sounds, and replies the voice map Se_ParseVoiceMap reads: a count and then voice,
+   port and slot for each key-on (slot 0xFF: nothing plays, and the game sees the sound end at once). */
+static void run_queue(const uint8_t *queue, int ssize, uint8_t *reply, int rsize) {
     int at = 1, written = 1, count = 0;
     int commands = ssize > 0 ? queue[0] : 0;
 
     for (int i = 0; i < commands && at < ssize; i++) {
         uint8_t command = queue[at++];
-        int args = command == QUEUE_KEY_ON ? QUEUE_KEY_ON_ARGS : command == QUEUE_KEY_OFF ? QUEUE_KEY_OFF_ARGS : -1;
+        int args = command == QUEUE_KEY_ON    ? QUEUE_KEY_ON_ARGS
+                   : command == QUEUE_KEY_OFF ? QUEUE_KEY_OFF_ARGS
+                   : command == QUEUE_VOLUME  ? QUEUE_VOLUME_ARGS
+                                              : -1;
 
         if (args < 0 || at + args > ssize) {
             PORT_TODO("the sound driver: an SE queue command it does not know");
             break;
         }
         if (command == QUEUE_KEY_ON && written + 3 <= rsize) {
-            reply[written++] = queue[at];     /* voice */
-            reply[written++] = queue[at + 1]; /* port */
-            reply[written++] = 0xFF;          /* no SPU voice */
+            const uint8_t *on = &queue[at];
+
+            reply[written++] = on[0]; /* voice */
+            reply[written++] = on[1]; /* port */
+            reply[written++] = (uint8_t)se_player_start(on[4] & 0x0F, on[2], on[3], on[4] >> 4);
             count++;
+        } else if (command == QUEUE_KEY_OFF) {
+            se_player_stop(queue[at + 1], queue[at]);
         }
         at += args;
     }
     if (rsize > 0) {
         reply[0] = (uint8_t)count;
+    }
+}
+
+/* SE_DMA_STEP: the chunk in the heap's buffer, moved to where the game asked */
+static void move_chunk(uint32_t dst, uint32_t bytes) {
+    uint8_t *ram = port_iop_ram();
+
+    if (heap_buffer == 0 || bytes > SPU_HEAP_IOP_BYTES || heap_buffer > IOP_RAM_SIZE - SPU_HEAP_IOP_BYTES ||
+        dst > IOP_RAM_SIZE || bytes > IOP_RAM_SIZE - dst) {
+        port_log("sound effects: a bank chunk the IOP has no room for (0x%x, %u bytes)", dst, bytes);
+        return;
+    }
+    memmove(ram + dst, ram + heap_buffer, bytes);
+}
+
+static int16_t halfword(const uint8_t *bytes, int index) {
+    int16_t value;
+
+    memcpy(&value, bytes + (size_t)index * 2, 2);
+    return value;
+}
+
+/* SE_VOICES: each slot's volume and pitch. An inverted side is played as it is loud, not inverted. */
+static void set_voices(const uint8_t *batch, int ssize) {
+    int32_t count;
+
+    if (ssize < VOICES_BYTES) {
+        return;
+    }
+    memcpy(&count, batch + VOICES_COUNT_AT, 4);
+    count = count < 0 ? 0 : count > VOICES_ROW ? VOICES_ROW : count;
+    for (int i = 0; i < count; i++) {
+        int left = abs(halfword(batch, i)), right = abs(halfword(batch, VOICES_ROW + i));
+        int id = (uint16_t)halfword(batch, 2 * VOICES_ROW + i), pitch = halfword(batch, 3 * VOICES_ROW + i);
+
+        se_player_set_voice(id & 0xFF, id >> 8, left, right, pitch);
     }
 }
 
@@ -95,8 +161,9 @@ static int32_t answer_stream(uint32_t cmd, const void *send, int ssize) {
     case STRM_INIT:
         music_stream_close();
         return 1;
+    default:
+        return 0;
     }
-    return 0;
 }
 
 static int32_t answer(uint32_t target, uint32_t cmd, const void *send, int ssize) {
@@ -112,9 +179,35 @@ static int32_t answer(uint32_t target, uint32_t cmd, const void *send, int ssize
             return 1; /* the SPU's DMA is done */
         case SE_TRANSFER:
             /* the bytes sent to the SPU: the chunk, rounded up to 64 */
-            return (arg(send, ssize, 4) + 0x3F) & ~0x3F;
+            return (int32_t)se_player_load_samples((uint32_t)arg(send, ssize, 2), (uint32_t)arg(send, ssize, 3),
+                                                   (uint32_t)arg(send, ssize, 4));
         case SE_ALLOC_HEAP:
-            return sceSifAllocIopHeap(SPU_HEAP_IOP_BYTES);
+            heap_buffer = (uint32_t)sceSifAllocIopHeap(SPU_HEAP_IOP_BYTES);
+            return (int32_t)heap_buffer;
+        case SE_DMA_STEP:
+            move_chunk((uint32_t)arg(send, ssize, 0), (uint32_t)arg(send, ssize, 1));
+            return 0;
+        case SE_SET_CHANNEL:
+            se_player_set_samples(arg(send, ssize, 0), (uint32_t)arg(send, ssize, 1), (uint32_t)arg(send, ssize, 2));
+            return 0;
+        case SE_BIND_BANK:
+            se_player_set_sequences(arg(send, ssize, 0), (uint32_t)arg(send, ssize, 1));
+            return 0;
+        case SE_STOP_GROUP:
+        case SE_UNLOAD:
+            se_player_stop_channel(arg(send, ssize, 0));
+            return 0;
+        case SE_SET_VOLUME:
+            se_player_set_master_volume(arg(send, ssize, 0));
+            return 0;
+        case SE_PORT_VOLUME:
+            se_player_set_channel_volume(arg(send, ssize, 0), arg(send, ssize, 1));
+            return 0;
+        case SE_VOICES:
+            set_voices(send, ssize);
+            return 0;
+        default:
+            break;
         }
     }
     return 0;
@@ -126,7 +219,15 @@ static void serve(uint32_t fno, const void *send, int ssize, void *recv, int rsi
 
     if (target == TARGET_SE && cmd == SE_QUEUE) {
         if (recv != NULL) {
-            voice_map(send, ssize, recv, rsize);
+            run_queue(send, ssize, recv, rsize);
+        }
+        return;
+    }
+    if (target == TARGET_SE && cmd == SE_UPDATE_STATUS) {
+        for (int i = 0; recv != NULL && i < SE_PLAYER_CHANNELS && (i + 1) * 4 <= rsize; i++) {
+            uint32_t bits = se_player_playing(i);
+
+            memcpy((uint8_t *)recv + (size_t)i * 4, &bits, 4);
         }
         return;
     }

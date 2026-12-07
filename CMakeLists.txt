@@ -213,6 +213,9 @@ add_library(sta_port STATIC
     port/sdk/mc_path.c
     port/audio/ads.c
     port/audio/music_stream.c
+    port/audio/se_bank.c
+    port/audio/se_player.c
+    port/audio/spu_adpcm.c
     port/audio/sound_driver.c
     port/movie/mpeg2.c
     port/movie/movie_player.c
@@ -285,6 +288,9 @@ enable_testing()
 add_executable(ads_test tests/ads_test.c port/audio/ads.c)
 target_include_directories(ads_test PRIVATE port/include)
 add_test(NAME ads COMMAND ads_test)
+add_executable(se_bank_test tests/se_bank_test.c port/audio/se_bank.c port/audio/spu_adpcm.c)
+target_include_directories(se_bank_test PRIVATE port/include)
+add_test(NAME se_bank COMMAND se_bank_test)
 # the native renderer's front end and memory layout (the layout checked against paraLLEl-GS's, which only the
 # test includes)
 add_executable(gs_front_test tests/gs_front_test.c port/gs/native/gs_front.c port/gs/native/gs_swizzle.c)
