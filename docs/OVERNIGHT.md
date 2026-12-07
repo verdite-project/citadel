@@ -99,7 +99,7 @@ version ○ confirms and × cancels.
 - [x] Scripted input (`--press`)
 - [x] Title screen
 - [x] In game (first area)
-- [x] Window (SDL3) with keyboard and gamepad (walking with the d-pad or keys needs the pressure report: 08:20)
+- [x] Window (SDL3) with keyboard and gamepad (walking with the d-pad or keys needs the pressure report: 07:55)
 - [x] Saves (memory card as a folder of files; save and load checked)
 - [x] Native renderer (Vulkan 1.1 compute, no Granite), the default, checked against paraLLEl-GS (--compare-renderers)
 - [x] Streamed music (ADS PCM through SDL3; port/audio/music_stream.c)
@@ -262,7 +262,7 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
-- Pad pressure (08:20): input_test checks the analog and pressure reports (clang, gcc, ASan + UBSan). Holding up
+- Pad pressure (07:55): input_test checks the analog and pressure reports (clang, gcc, ASan + UBSan). Holding up
   after New Game now walks the player forward (pictures); turning then walking moves too. A walking route under ASan +
   UBSan: clean. The changed files compile for Windows (llvm-mingw, -Wall -Wextra, no warnings); clang-tidy
   (bugprone-*, clang-analyzer-*) on them: nothing on the new code (libpad's fixed Sony signatures and InfoMode's
