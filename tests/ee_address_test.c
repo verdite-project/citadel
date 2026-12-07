@@ -48,6 +48,14 @@ static void test_globals(void) {
     CHECK(word >= 0x40000000u);
     CHECK(EE_PTR(int *, word) == &a_global[2]);
     CHECK(ee_word_try(a_constant, &word) && EE_PTR(const char *, word) == a_constant);
+    CHECK(ee_word_try(&a_global[2], &word) && ee_bytes_from(word) >= sizeof(a_global) - 2 * sizeof(a_global[0]));
+}
+
+static void test_bytes_from(void) {
+    CHECK(ee_bytes_from(0) == EE_RAM_SIZE);
+    CHECK(ee_bytes_from(EE_RAM_SIZE - 16) == 16);
+    CHECK(ee_bytes_from(EE_SCRATCHPAD_ADDRESS + 0x3FF0) == 0x10);
+    CHECK(ee_bytes_from(0x3FFFFFF0u) == 0); /* handed out to nothing */
 }
 
 static void test_outside(void) {
@@ -69,6 +77,7 @@ int main(void) {
     test_scratchpad();
     test_globals();
     test_outside();
+    test_bytes_from();
     if (failures) {
         fprintf(stderr, "ee_address_test: %d failed\n", failures);
         return 1;

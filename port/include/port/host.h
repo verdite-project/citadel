@@ -42,6 +42,9 @@ static inline void *ee_ptr_of(EEWord word) {
     }
     return word < EE_RAM_SIZE ? (void *)(ee_ram + word) : ee_static_ptr_of(word);
 }
+/* How many bytes from an EE address to the end of the memory it is in (game RAM, the scratchpad, a window); 0 for an
+   address the PC never handed out. For checking a range the game names before reading it. */
+size_t ee_bytes_from(EEWord word);
 EEWord ee_word_of(const void *ptr, const char *file, int line);
 /* The same, without the trap: 1 and the EEWord, or 0 for a pointer with none (the stack, the heap). */
 int ee_word_try(const void *ptr, EEWord *word);

@@ -160,9 +160,59 @@ static void test_adpcm(void) {
     CHECK(out[0] == 4096 >> 9);
 }
 
+/* Block i of a made-up sound: shift 12, no filter, every sample i + 1; with the given flags */
+static void make_block(uint8_t *block, int i, int flags) {
+    memset(block, (i + 1) * 0x11, SPU_ADPCM_BLOCK_BYTES);
+    block[0] = 0x0C;
+    block[1] = (uint8_t)flags;
+}
+
+/* The block each of the next `count` samples came from (its value - 1), or -1 once the sound has ended. */
+static int take_blocks(SpuAdpcmReader *reader, int count, int *blocks) {
+    int16_t sample;
+
+    for (int i = 0; i < count; i++) {
+        blocks[i] = spu_adpcm_reader_take(reader, &sample) ? sample - 1 : -1;
+    }
+    return count;
+}
+
+static void test_reader(void) {
+    uint8_t memory[4 * SPU_ADPCM_BLOCK_BYTES];
+    int blocks[5 * SPU_ADPCM_BLOCK_SAMPLES];
+    SpuAdpcmReader reader;
+
+    /* blocks 1 and 2 repeat: 0 1 2 1 2 ... */
+    make_block(memory, 0, 0);
+    make_block(memory + 16, 1, SPU_ADPCM_LOOP_START);
+    make_block(memory + 32, 2, SPU_ADPCM_END | SPU_ADPCM_REPEAT);
+    make_block(memory + 48, 3, 0);
+    spu_adpcm_reader_start(&reader, memory, sizeof(memory), 0);
+    take_blocks(&reader, 5 * SPU_ADPCM_BLOCK_SAMPLES, blocks);
+    CHECK(blocks[0] == 0 && blocks[27] == 0 && blocks[28] == 1 && blocks[56] == 2 && blocks[84] == 1 &&
+          blocks[112] == 2);
+
+    /* END alone: two blocks, then nothing */
+    make_block(memory + 16, 1, SPU_ADPCM_END);
+    spu_adpcm_reader_start(&reader, memory, sizeof(memory), 0);
+    take_blocks(&reader, 3 * SPU_ADPCM_BLOCK_SAMPLES, blocks);
+    CHECK(blocks[55] == 1 && blocks[56] == -1 && blocks[83] == -1);
+
+    /* no END: up to the memory's end; a start past it ends at once */
+    make_block(memory + 16, 1, 0);
+    make_block(memory + 32, 2, 0);
+    spu_adpcm_reader_start(&reader, memory, sizeof(memory), 32);
+    take_blocks(&reader, 3 * SPU_ADPCM_BLOCK_SAMPLES, blocks);
+    CHECK(blocks[0] == 2 && blocks[28] == 3 && blocks[56] == -1);
+    spu_adpcm_reader_start(&reader, memory, sizeof(memory), sizeof(memory) - 8);
+    take_blocks(&reader, 1, blocks);
+    CHECK(blocks[0] == -1);
+}
+
 int main(void) {
     test_bank();
     test_adpcm();
+    test_reader();
     if (failures) {
         fprintf(stderr, "%d failures\n", failures);
         return 1;

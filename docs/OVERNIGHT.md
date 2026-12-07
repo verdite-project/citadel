@@ -25,7 +25,8 @@ into the area it was made in. Since 04:15: **the streamed music plays** (title, 
 Since 04:40: **the movies play** (opening, prologue, ending), picture and sound, and can be skipped with a button
 as on the PS2. Since 06:30: **the sound effects play** (menu sounds, the area's ambient sounds), through a second
 SDL3 audio stream mixed with the music's (see "Sound effects: how the PC plays them"). The in-game music (the BGM
-target) is still silent.
+target) plays since 06:55 (see "In-game music"); no scripted run reaches a place that asks for it, so it was
+checked by asking for it from a temporary hook.
 
 Since 04:50: **the native renderer draws the game and is the default** (`--renderer native`; paraLLEl-GS is
 `--renderer gs`). Checked against paraLLEl-GS with `--compare-renderers`, which gives both renderers every packet
@@ -99,7 +100,8 @@ version ○ confirms and × cancels.
 - [x] Native renderer (Vulkan 1.1 compute, no Granite), the default, checked against paraLLEl-GS (--compare-renderers)
 - [x] Streamed music (ADS PCM through SDL3; port/audio/music_stream.c)
 - [x] Sound effects (port/audio/se_player.c: the banks read directly, SPU ADPCM decoded and mixed; no envelopes or reverb)
-- [ ] In-game music (the BGM target: samples streamed from EE memory; no area tested so far has any)
+- [x] In-game music (the BGM target: port/audio/bgm_player.c; checked by asking for the first area's music from a
+      temporary hook, as no scripted run reaches a map script that asks for it)
 - [x] Movies (own player: PSS demuxer, Holyland's MPEG-2 decoder, upload to the frame buffer, sound)
 - [x] gcc build (linux-gcc): builds, runs into the first area with the same pictures as the clang build
 - [x] Windows build: cross-built here with llvm-mingw and run under Wine into the first area (native renderer);
@@ -112,7 +114,7 @@ version ○ confirms and × cancels.
    32-bit fields (see Known problems).
 3. Sound effects, closer to the PS2: the timbres' envelopes (ADSR, at bytes 0x16 and 0x18 of each 0x32-byte timbre),
    reverb (SE_CMD_EFFECT), and a check by ear of the left/right order and of the pitch.
-4. In-game music (the BGM target), once an area with music is reached.
+4. In-game music: hear it where a map script starts it (MapCmd_RequestMapBgmBank) in normal play.
 
 ## Sound effects: what the driver does (05:10)
 
@@ -184,6 +186,21 @@ and port/audio/se_player.c plays the sounds.
   (SndCh_Update3D: a sound on the camera's right, view-space x, gets the second row, played on the right);
   nothing has been checked by ear.
 
+## In-game music: how the PC plays it (06:55)
+
+port/audio/bgm_player.c plays the BGM target. The game sets each port's track (BGM_CMD_SET_TRACK: port, IOP
+buffer, bytes, rate, buffer size, right and left volume), has it loaded (APPLY_VOLUME, then waits for status 3),
+then starts them all (RESUME) and waits for status 8 (finished). On the PS2 the IOP pulled the samples from EE
+memory through an RPC back to the EE; on the PC the game's Bgm_SetTrackParam (patches/game/sound.patch) also
+passes the samples' EE address in the request's last word, and the stand-in copies them at once (the game reuses
+its buffer for the next port), bounds-checked with the new ee_bytes_from (port/platform/ee_address.c). The copy is
+decoded as an SPU voice plays it (the ADPCM reader now in port/audio/spu_adpcm.c, shared with the sound effects) and
+mixed on a third line of the sound output.
+
+The first area has music: asked for (Snd_RequestMapBgmBank, as a map script would), it is a stereo pair of 12 s
+tracks at 24 kHz (port 0 right, port 1 left) whose data ends without a loop, so the player reports it finished and
+the game stops it, as the PS2's SPU would end it. Not known: which places' scripts ask for it in normal play.
+
 ## In-game music: what the BGM target is (06:00)
 
 The game's "BGM" target (3) is not sequenced music: Bgm_Play reads the first note of a sequence in an area's
@@ -233,7 +250,7 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
-- Unit tests (ctest, linux-clang): gs_swizzle (against paraLLEl-GS), gs_front, ads, pss, ee_address, ee_heap, vu0_macro, png, input, mc_path, se_bank, layout_check: all pass.
+- Unit tests (ctest, linux-clang): gs_swizzle (against paraLLEl-GS), gs_front, ads, pss, ee_address, ee_heap, vu0_macro, png, input, mc_path, se_bank, bgm_player, layout_check: all pass.
 - Sound effects (06:30): se_bank_test builds small .sq and .hd files and checks the notes found, lookups that run off
   the files' ends or through bad offsets finding nothing, and ADPCM blocks decoded (filters, shift, clamping); it
   passes under ASan + UBSan. A run from boot into the first area (with a temporary probe, since removed): every
@@ -289,6 +306,14 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
   unit tests pass under Wine; `citadel.exe` runs boot → New Game → the first area under Wine with `--renderer none`
   and with the native renderer (frames dumped and looked at). Every C file of the build compiles for the Windows
   target with no error (a syntax-only pass with the same flags).
+- In-game music (06:55): bgm_player_test (tracks refused out of range; status idle → ready → playing → finished;
+  a looping track playing on, its fade taking a second); se_bank_test also checks the ADPCM reader's loop, end and
+  memory-end; ee_address_test checks ee_bytes_from. A run asking for the first area's music (temporary hook)
+  plays both tracks to their end (the mixed output dumped and measured: two different channels, fading), the game
+  then stopping them. clang-tidy: one finding fixed. The Windows build's three tests touched pass under Wine.
+  Under ASan + UBSan the same run (7500 vblanks) found one more function-type call: answering the music driver's
+  start-up makes the game start its RPC server thread, whose function had the wrong type for a thread entry; it
+  now goes through a PC wrapper (patches/game/sound.patch), and the rerun has no report.
 - Sound effects through SDL (06:35): a windowed run (SDL's offscreen video and disk audio drivers) to the title
   menu; the effects line's waveform (taken from an effects-only dump of the same presses) is found in the device's
   captured output over the title music (normalised correlation 0.58, against 0.008 elsewhere).

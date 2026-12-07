@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "port/host.h"
+#include "port/bgm_player.h"
 #include "port/music_stream.h"
 #include "port/se_player.h"
 #include "port/platform.h"
@@ -319,6 +320,7 @@ static void vblank_start(void) {
     port_dev_events_vblank(vblank_count);
     music_stream_vblank();
     se_player_vblank();
+    bgm_player_vblank();
     port_host_float_end(mode);
 }
 

@@ -1,13 +1,14 @@
 /* The game's sound driver on the IOP (its own module, RPC server 0x101A), as a stand-in: each command is
    answered as a driver that did it at once would answer, so the game's sound code (src/game/sound) runs its
    state machines to the end. The streamed music plays (port/audio/music_stream.c), and so do the sound effects
-   (port/audio/se_player.c); the in-game music (target 3, streamed from EE memory) is silent yet. Requests are 8 words of arguments (SndDrv_CallArgs); the function number is
+   (port/audio/se_player.c), and the areas' music (port/audio/bgm_player.c). Requests are 8 words of arguments (SndDrv_CallArgs); the function number is
    the target in its top 4 bits and the command below (include/game/sound.h). */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "port/host.h"
+#include "port/bgm_player.h"
 #include "port/iop.h"
 #include "port/music_stream.h"
 #include "port/platform.h"
@@ -16,6 +17,7 @@
 
 /* the targets and commands the answers depend on (include/game/sound.h) */
 #define TARGET_DRV 0
+#define TARGET_BGM 3
 #define TARGET_SE 4
 #define TARGET_STRM 5
 #define DRV_ALLOC_BUFFER 0x30000
@@ -40,6 +42,16 @@
 #define STRM_SET_MODE 0x03060000 /* channel, loop */
 #define STRM_STOP 0x03070000
 #define STRM_SET_VOLUME 0x03090000 /* channel, left, right */
+
+#define BGM_INIT 0x10000
+#define BGM_RESUME 0x02010000         /* start the tracks set */
+#define BGM_STOP 0x02060000
+#define BGM_GET_STATUS 0x02070000
+#define BGM_SET_VOLUME 0x02080000     /* left, right */
+#define BGM_APPLY_VOLUME 0x020A0000   /* two buffer sizes, left, right: and load the tracks set */
+#define BGM_SET_TRACK 0x020B0000      /* port, IOP buffer, bytes, rate, buffer size, right, left; PC: the data's EE address */
+#define BGM_STOP_AFTER_FADE 0x020E0000
+#define BGM_VOLUME_SIDE 0x3FFF        /* a volume's size; 0x4000 marks it inverted, played as it is loud */
 
 /* SE_QUEUE's commands (Se_QueueCommand): a count, then each command's byte and its argument bytes */
 #define QUEUE_KEY_ON 1 /* voice, port, set, sequence, repeat << 4 | channel (Se_SetVoiceParams) */
@@ -142,6 +154,48 @@ static void set_voices(const uint8_t *batch, int ssize) {
     }
 }
 
+/* BGM_SET_TRACK: the port's track, copied from EE memory now (the game reuses its buffer for the next port's) */
+static int32_t set_bgm_track(const void *send, int ssize) {
+    uint32_t bytes = (uint32_t)arg(send, ssize, 2), ee_data = (uint32_t)arg(send, ssize, 7);
+
+    if (ee_data == 0 || bytes > ee_bytes_from(ee_data)) {
+        port_log("music: a track outside EE memory (0x%x, %u bytes)", ee_data, bytes);
+        return 0;
+    }
+    return bgm_player_set_track(arg(send, ssize, 0), EE_PTR(const uint8_t *, ee_data), bytes, (uint32_t)arg(send, ssize, 3) & 0xFFFF,
+                                arg(send, ssize, 6) & BGM_VOLUME_SIDE, arg(send, ssize, 5) & BGM_VOLUME_SIDE);
+}
+
+/* The areas' music: the BGM player plays it. */
+static int32_t answer_bgm(uint32_t cmd, const void *send, int ssize) {
+    switch (cmd) {
+    case BGM_INIT:
+        return 1;
+    case BGM_GET_STATUS:
+        return (int32_t)bgm_player_status();
+    case BGM_SET_TRACK:
+        return set_bgm_track(send, ssize);
+    case BGM_APPLY_VOLUME:
+        bgm_player_set_volume(arg(send, ssize, 2), arg(send, ssize, 3));
+        bgm_player_prepare();
+        return 1;
+    case BGM_SET_VOLUME:
+        bgm_player_set_volume(arg(send, ssize, 0), arg(send, ssize, 1));
+        return 1;
+    case BGM_RESUME:
+        bgm_player_start();
+        return 1;
+    case BGM_STOP:
+        bgm_player_stop();
+        return 1;
+    case BGM_STOP_AFTER_FADE:
+        bgm_player_fade_out();
+        return 1;
+    default:
+        return 0; /* the reverb, the DMA's end */
+    }
+}
+
 /* The stream channel's commands: the music stream plays them. */
 static int32_t answer_stream(uint32_t cmd, const void *send, int ssize) {
     switch (cmd) {
@@ -169,6 +223,9 @@ static int32_t answer_stream(uint32_t cmd, const void *send, int ssize) {
 static int32_t answer(uint32_t target, uint32_t cmd, const void *send, int ssize) {
     if (target == TARGET_STRM) {
         return answer_stream(cmd, send, ssize);
+    }
+    if (target == TARGET_BGM) {
+        return answer_bgm(cmd, send, ssize);
     }
     if (target == TARGET_DRV && cmd == DRV_ALLOC_BUFFER) {
         return 0x100000; /* the IOP has room for any buffer */

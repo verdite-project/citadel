@@ -20,20 +20,10 @@
 #define FRAC_ONE 65536u
 
 typedef struct {
-    uint32_t block;      /* the SPU address of the block being played */
-    uint32_t loop_start; /* where a repeat goes back to */
-    int16_t pcm[SPU_ADPCM_BLOCK_SAMPLES];
-    int next;  /* the next sample of pcm to take */
-    int flags; /* the block's */
-    SpuAdpcmHistory history;
-    int ended;
-} SampleReader;
-
-typedef struct {
     SeNote note;
     uint32_t start_frame; /* frames into the slot's sound */
     int started, ended;
-    SampleReader reader;
+    SpuAdpcmReader reader;
     int16_t s0, s1; /* the samples either side of the play position */
     uint32_t frac;  /* how far from s0 to s1, in 65536ths */
 } Line;
@@ -114,52 +104,16 @@ static SeBankFile iop_file(uint32_t address) {
     return file;
 }
 
-static void reader_start(SampleReader *reader, uint32_t address) {
-    memset(reader, 0, sizeof(*reader));
-    reader->block = address;
-    reader->loop_start = address;
-    reader->next = SPU_ADPCM_BLOCK_SAMPLES; /* decode the first block on the first take */
-    reader->flags = -1;
-}
-
-/* The next sample, or 0 once the sound has ended. */
-static int reader_take(SampleReader *reader, int16_t *out) {
-    if (reader->ended) {
-        return 0;
-    }
-    if (reader->next == SPU_ADPCM_BLOCK_SAMPLES) {
-        if (reader->flags >= 0) { /* the block just played: where the next is */
-            if ((reader->flags & SPU_ADPCM_END) == 0) {
-                reader->block += SPU_ADPCM_BLOCK_BYTES;
-            } else if ((reader->flags & SPU_ADPCM_REPEAT) != 0) {
-                reader->block = reader->loop_start;
-            } else {
-                reader->ended = 1;
-                return 0;
-            }
-        }
-        if (reader->block > SE_PLAYER_SPU_RAM_BYTES - SPU_ADPCM_BLOCK_BYTES) {
-            reader->ended = 1;
-            return 0;
-        }
-        reader->flags = spu_adpcm_decode(spu_ram + reader->block, &reader->history, reader->pcm);
-        if ((reader->flags & SPU_ADPCM_LOOP_START) != 0) {
-            reader->loop_start = reader->block;
-        }
-        reader->next = 0;
-    }
-    *out = reader->pcm[reader->next++];
-    return 1;
-}
-
 static void line_start(Line *line, uint32_t bd_spu) {
     uint64_t address = (uint64_t)bd_spu + line->note.bd_offset;
 
     line->started = 1;
     line->frac = 0;
     line->s0 = line->s1 = 0;
-    reader_start(&line->reader, address > SE_PLAYER_SPU_RAM_BYTES ? SE_PLAYER_SPU_RAM_BYTES : (uint32_t)address);
-    line->ended = !reader_take(&line->reader, &line->s0) || !reader_take(&line->reader, &line->s1);
+    spu_adpcm_reader_start(&line->reader, spu_ram, sizeof(spu_ram),
+                           address > SE_PLAYER_SPU_RAM_BYTES ? SE_PLAYER_SPU_RAM_BYTES : (size_t)address);
+    line->ended =
+        !spu_adpcm_reader_take(&line->reader, &line->s0) || !spu_adpcm_reader_take(&line->reader, &line->s1);
 }
 
 static void slot_restart(Slot *slot) {
@@ -277,7 +231,7 @@ static void mix_line(Line *line, uint32_t from, size_t frames, uint32_t step, in
         while (line->frac >= FRAC_ONE && !line->ended) {
             line->frac -= FRAC_ONE;
             line->s0 = line->s1;
-            line->ended = !reader_take(&line->reader, &line->s1);
+            line->ended = !spu_adpcm_reader_take(&line->reader, &line->s1);
         }
     }
 }

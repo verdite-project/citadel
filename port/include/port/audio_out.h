@@ -12,6 +12,7 @@
 typedef enum {
     AUDIO_LINE_MUSIC,   /* the streamed music and the movies' sound */
     AUDIO_LINE_EFFECTS, /* the sound effects (port/audio/se_player.c) */
+    AUDIO_LINE_AREA_MUSIC, /* the areas' music (port/audio/bgm_player.c) */
     AUDIO_LINES
 } AudioLine;
 

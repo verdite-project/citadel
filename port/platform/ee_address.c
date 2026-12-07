@@ -152,6 +152,21 @@ void *ee_static_ptr_try(EEWord word) {
     return NULL;
 }
 
+size_t ee_bytes_from(EEWord word) {
+    if (word < EE_RAM_SIZE) {
+        return EE_RAM_SIZE - word;
+    }
+    if (word - EE_SCRATCHPAD_ADDRESS < sizeof(ee_scratchpad)) {
+        return sizeof(ee_scratchpad) - (word - EE_SCRATCHPAD_ADDRESS);
+    }
+    for (int i = 0; i < region_count; i++) {
+        if (word >= regions[i].ee_base && word - regions[i].ee_base < regions[i].end - regions[i].start) {
+            return regions[i].end - regions[i].start - (word - regions[i].ee_base);
+        }
+    }
+    return 0;
+}
+
 void *ee_static_ptr_of(EEWord word) {
     void *pointer = ee_static_ptr_try(word);
 
