@@ -20,7 +20,9 @@ out/linux-clang/citadel --disc ../sta-decomp/baserom/sta_jp.iso --fast --frames 
 
 Since then: an SDL3 window with keyboard and gamepad (run without `--headless`), and saves: the memory card is
 the folder `saves/mc0` (`--saves DIR`); a save made from the save menu loads back from the title's LOAD GAME
-into the area it was made in. No sound or movies yet.
+into the area it was made in. Since 04:15: **the streamed music plays** (title, game over, staff roll: the disc's
+`\TARGET\STA_*.ADX`, which are Sony ADS streams of plain 16-bit PCM despite the name) through SDL3, with a window.
+Sound effects, the in-game sequenced music and movies are still silent or skipped.
 
 Keyboard: arrows = d-pad, WASD = left stick, IJKL = right stick, Enter = ○, Backspace = ×, T = △, F = □,
 Q/E = L1/R1, Z/C = L2/R2, Esc = START, Tab = SELECT (port/platform/window_sdl.c's tables). In this Japanese
@@ -41,6 +43,8 @@ version ○ confirms and × cancels.
   did the work at once would (allocations succeed, DMA done, the stream ready, each sound ends at once).
 - **Renderers:** paraLLEl-GS is in (`--renderer gs`, currently the default because the native renderer does not
   exist yet). The native Vulkan 1.1 renderer without Granite, to become the default, is still to be written.
+- **Sound needs the window**: the output opens with the window, so a headless run is silent. To capture what it
+  plays without speakers: `SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=out.raw` (S16LE, stereo, 48 kHz).
 - **Movies are skipped** on the PC (core/movie.c) until there is an MPEG decoder: their display code builds packets
   at raw PS2 addresses and needs porting along with it.
 
@@ -59,7 +63,8 @@ version ○ confirms and × cancels.
 - [x] Window (SDL3) with keyboard and gamepad
 - [x] Saves (memory card as a folder of files; save and load checked)
 - [ ] Native renderer (Vulkan 1.1, no Granite), checked against paraLLEl-GS frame by frame
-- [ ] Audio (the IOP sound driver's SE banks, BGM, ADX stream)
+- [x] Streamed music (ADS PCM through SDL3; port/audio/music_stream.c)
+- [ ] Sound effects and sequenced music (the IOP sound driver's SE banks and BGM: the driver's formats are unknown)
 - [ ] Movies (MPEG-2/IPU)
 - [ ] Windows build
 
@@ -67,7 +72,8 @@ version ○ confirms and × cancels.
 
 1. Movies: Holyland's MPEG decoder (port/sdk/libmpeg.c, mpeg2.c) and the movie display path.
 2. Native renderer (Vulkan 1.1, no Granite).
-3. Audio.
+3. Sound effects and sequenced music: read the driver's bank and sequence formats on the disc, play them with an
+   SPU2 emulator (Holyland's third_party/ico-audio).
 4. The remaining function-type casts; the gcc and Windows builds.
 
 ## Fixed along the way (64-bit and undefined behaviour in the game code, all in patches/)
@@ -98,7 +104,13 @@ version ○ confirms and × cancels.
 
 ## Checks
 
-- Unit tests (ctest, linux-clang): ee_address, ee_heap, vu0_macro, png, input, mc_path, layout_check: all pass.
+- Unit tests (ctest, linux-clang): ads, ee_address, ee_heap, vu0_macro, png, input, mc_path, layout_check: all pass.
+- Music: the title's 25 s captured through SDL's disk output: STA_TI.ADX starts 8.5 s in, no gap of 10 ms or more.
+  The same run under ASan + UBSan is clean.
+- **The system's Vulkan validation layer crashes under ASan** (inside libSPIRV-Tools, from paraLLEl-GS's shader
+  compile thread; not port code). Run the ASan build with `VK_LOADER_LAYERS_DISABLE='*validation*'`.
+- clang-tidy (bugprone-*, clang-analyzer-*) on the new audio files: no findings. The project has no .clang-format;
+  new files follow the existing style (4 spaces, 120 columns).
 - ASan + UBSan build (linux-clang-asan): boot, title, New Game and 9200 vblanks of walking in the first area run
   clean apart from the function-type reports above and paraLLEl-GS's own UBSan reports (third party, left alone).
   Saves and loads have not been run under it yet.

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/audio_out.h"
 #include "port/ee_heap.h"
 #include "port/host.h"
 #include "port/input.h"
@@ -112,8 +113,12 @@ int main(int argc, char **argv) {
     port_disc_open(port_options.disc);
     port_sound_driver_init();
     port_gs_init();
-    if (!port_options.headless && port_options.renderer != PORT_RENDERER_NONE && !port_window_open()) {
-        port_log("no window: running headless");
+    if (!port_options.headless && port_options.renderer != PORT_RENDERER_NONE) {
+        if (port_window_open()) {
+            port_audio_out_open(); /* sound with the window only: a headless run is silent */
+        } else {
+            port_log("no window: running headless");
+        }
     }
     port_kernel_init();
     return port_kernel_run(sta_game_main);

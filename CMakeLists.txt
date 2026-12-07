@@ -211,6 +211,8 @@ add_library(sta_port STATIC
     port/sdk/libpad.c
     port/sdk/libmc.c
     port/sdk/mc_path.c
+    port/audio/ads.c
+    port/audio/music_stream.c
     port/audio/sound_driver.c)
 target_include_directories(sta_port PUBLIC port/include)
 # the port's SDK stand-ins implement the decomp's SDK headers (sdk/libcdvd.h and the rest)
@@ -231,11 +233,11 @@ target_link_libraries(sta_port PRIVATE sta_chdr sta_gs)
 # the window, keyboard and gamepad on SDL3 (without it: headless only)
 find_package(SDL3 CONFIG)
 if(SDL3_FOUND)
-    target_sources(sta_port PRIVATE port/platform/window_sdl.c)
+    target_sources(sta_port PRIVATE port/platform/window_sdl.c port/audio/audio_out_sdl.c)
     target_link_libraries(sta_port PRIVATE SDL3::SDL3)
 else()
     message(STATUS "SDL3 not found: no window (headless only)")
-    target_sources(sta_port PRIVATE port/platform/window_none.c)
+    target_sources(sta_port PRIVATE port/platform/window_none.c port/audio/audio_out_none.c)
 endif()
 
 # ---- The program --------------------------------------------------------------------------------
@@ -251,6 +253,9 @@ target_link_libraries(citadel PRIVATE sta_port m)
 
 # ---- Tests ------------------------------------------------------------------------------------------
 enable_testing()
+add_executable(ads_test tests/ads_test.c port/audio/ads.c)
+target_include_directories(ads_test PRIVATE port/include)
+add_test(NAME ads COMMAND ads_test)
 add_executable(ee_address_test tests/ee_address_test.c)
 target_link_libraries(ee_address_test PRIVATE sta_port)
 add_test(NAME ee_address COMMAND ee_address_test)

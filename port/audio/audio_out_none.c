@@ -1,0 +1,22 @@
+/* Built without SDL3: no sound output (port/include/port/audio_out.h). */
+#include "port/audio_out.h"
+
+int port_audio_out_open(void) {
+    return 0;
+}
+
+int port_audio_out_is_open(void) {
+    return 0;
+}
+
+size_t port_audio_out_queued_frames(void) {
+    return 0;
+}
+
+void port_audio_out_put(const int16_t *frames, size_t count) {
+    (void)frames;
+    (void)count;
+}
+
+void port_audio_out_clear(void) {
+}

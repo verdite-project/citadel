@@ -1,13 +1,14 @@
-/* The game's sound driver on the IOP (its own module, RPC server 0x101A), as a SILENT stand-in: each
-   command is answered as a driver that did it at once would answer, so the game's sound code (src/game/
-   sound) runs its state machines to the end and boots. Nothing is played yet. Requests are 8 words of
-   arguments (SndDrv_CallArgs); the function number is the target in its top 4 bits and the command below
-   (include/game/sound.h). */
+/* The game's sound driver on the IOP (its own module, RPC server 0x101A), as a stand-in: each command is
+   answered as a driver that did it at once would answer, so the game's sound code (src/game/sound) runs its
+   state machines to the end. The streamed music plays (port/audio/music_stream.c); sound effects and the
+   sequenced music are silent yet. Requests are 8 words of arguments (SndDrv_CallArgs); the function number is
+   the target in its top 4 bits and the command below (include/game/sound.h). */
 #include <stdint.h>
 #include <string.h>
 
 #include "port/host.h"
 #include "port/iop.h"
+#include "port/music_stream.h"
 #include "port/platform.h"
 #include "port/sound_driver.h"
 
@@ -20,7 +21,14 @@
 #define SE_TRANSFER 0x900
 #define SE_ALLOC_HEAP 0xA00
 #define SE_QUEUE 0x1100
+#define STRM_INIT 0x30000
+#define STRM_CLOSE 0x40000
+#define STRM_OPEN 0x03020000 /* channel, first sector, buffer bytes */
 #define STRM_GET_STATUS 0x03030000
+#define STRM_CLOSE_FILE 0x03040000
+#define STRM_SET_MODE 0x03060000 /* channel, loop */
+#define STRM_STOP 0x03070000
+#define STRM_SET_VOLUME 0x03090000 /* channel, left, right */
 
 /* SE_QUEUE's commands (Se_QueueCommand): a count, then each command's byte and its argument bytes */
 #define QUEUE_KEY_ON 1 /* voice, port, two parameters, loop and channel (Se_PlayVoice) */
@@ -68,9 +76,32 @@ static void voice_map(const uint8_t *queue, int ssize, uint8_t *reply, int rsize
     }
 }
 
-static int32_t answer(uint32_t target, uint32_t cmd, const void *send, int ssize) {
-    if (target == TARGET_STRM && cmd == STRM_GET_STATUS) {
+/* The stream channel's commands: the music stream plays them. */
+static int32_t answer_stream(uint32_t cmd, const void *send, int ssize) {
+    switch (cmd) {
+    case STRM_GET_STATUS:
         return 1; /* the stream is ready (and Strm_Update applies its fades) */
+    case STRM_OPEN:
+        return music_stream_open((uint32_t)arg(send, ssize, 1));
+    case STRM_SET_MODE:
+        music_stream_set_loop(arg(send, ssize, 1) != 0);
+        return 1;
+    case STRM_SET_VOLUME:
+        music_stream_set_volume(arg(send, ssize, 1), arg(send, ssize, 2));
+        return 1;
+    case STRM_STOP:
+    case STRM_CLOSE_FILE:
+    case STRM_CLOSE:
+    case STRM_INIT:
+        music_stream_close();
+        return 1;
+    }
+    return 0;
+}
+
+static int32_t answer(uint32_t target, uint32_t cmd, const void *send, int ssize) {
+    if (target == TARGET_STRM) {
+        return answer_stream(cmd, send, ssize);
     }
     if (target == TARGET_DRV && cmd == DRV_ALLOC_BUFFER) {
         return 0x100000; /* the IOP has room for any buffer */
