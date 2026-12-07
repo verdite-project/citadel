@@ -145,7 +145,7 @@ index c557c86bb741db696351472d8ca625247cd6bbae..2a7adb9273c76039f588f791ec486a95
                      }
  
 diff --git a/src/game/core/iop.c b/src/game/core/iop.c
-index 30f30aaf27478a5d31fd408fb79a2a74448f0d9f..8a763dcba3daad1a3d3a559d0389157002dfee54 100644
+index 30f30aaf27478a5d31fd408fb79a2a74448f0d9f..c865721b1ffe94d4fde6e5f04d944fe531a7d7d6 100644
 --- a/src/game/core/iop.c
 +++ b/src/game/core/iop.c
 @@ -28,7 +28,7 @@ void Iop_LoadModulesFromArc(s32 hash) {
@@ -166,21 +166,34 @@ index 30f30aaf27478a5d31fd408fb79a2a74448f0d9f..8a763dcba3daad1a3d3a559d03891570
              sceSifFreeSysMemory(iop_addr);
              entry = (IrxPackEntry *)((s8 *)entry + entry->next);
          }
-@@ -67,7 +67,7 @@ static inline s32 Iop_SubInline(s32 a, s32 b) {
+@@ -62,16 +62,8 @@ void Iop_LoadModulesFromArc(s32 hash) {
+     free(pack);
  }
  
- static inline s32 Iop_ImageBaseInline(void) {
+-static inline s32 Iop_SubInline(s32 a, s32 b) {
+-    return a - b;
+-}
+-
+-static inline s32 Iop_ImageBaseInline(void) {
 -    return (sptr)text_start + 0x1000;
-+    return (s32)((sptr)text_start + 0x1000);
- }
- 
- /* PORTING: reboots the IOP from the disc image and measures free EE memory for the PS2 memory
-@@ -89,7 +89,7 @@ void Iop_Reboot(void) {
+-}
+-
+-/* PORTING: reboots the IOP from the disc image and measures free EE memory for the PS2 memory
+-   layout. A host has no IOP: skip it and set mem_free_size to what the game's regions need. */
++/* Reboots the IOP from the disc image and measures free EE memory for the PS2 memory layout. PC: the
++   IOP calls are the port's stand-ins (port/sdk), and the measure is retail's. */
+ void Iop_Reboot(void) {
+     s32 size;
+     s32 *probe;
+@@ -89,7 +81,10 @@ void Iop_Reboot(void) {
      sceSifLoadFileReset();
      sceFsReset();
      Cd_Init(0x200, 1);
 -    size = Iop_SubInline(0x2000000, (sptr)_end + Iop_ImageBaseInline() + 0x1000) - 0x10;
-+    size = Iop_SubInline(0x2000000, (s32)((sptr)_end + Iop_ImageBaseInline() + 0x1000)) - 0x10;
++    /* PC: retail's measure, 32 MB less the program image: _end (0x4BE180), text_start (0x100000) and
++       two 0x1000 pages, from the retail executable. The game's heap is placed in game RAM above the
++       image (port/platform/ee_heap.c), as on the PS2. */
++    size = 0x2000000 - (0x4BE180 + 0x100000 + 0x1000 + 0x1000) - 0x10;
      probe = malloc(size);
      if (probe != 0) {
          free(probe);

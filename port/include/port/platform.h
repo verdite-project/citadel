@@ -1,0 +1,104 @@
+/* The host side of the PC port: what port/platform provides to the rest of port/ (not to the game).
+   Modelled on Holyland's port/include/port/platform.h, cut down to what Citadel has so far. */
+#ifndef PORT_PLATFORM_H
+#define PORT_PLATFORM_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* ---- Start-up -------------------------------------------------------------------------------- */
+
+/* The game's main (src/game/core/game_main.c's main, renamed by the build). */
+int sta_game_main(void);
+
+/* What the command line asked for (port/platform/main_host.c). */
+typedef struct {
+    const char *disc;     /* --disc: the disc image (.iso) or the extracted disc's folder */
+    long long frames;     /* --frames: stop after this many vblanks (0: run on) */
+    int fast;             /* --fast: do not hold the game to 59.94 vblanks a second */
+    int headless;         /* --headless: no window */
+    int trace_kernel;     /* --trace-kernel: log thread and semaphore calls */
+} PortOptions;
+extern PortOptions port_options;
+
+/* ---- Host time (port/platform/host_time.c) --------------------------------------------------- */
+
+/* Seconds on a monotonic clock. */
+double port_wall_seconds(void);
+/* Sleeps about that many seconds. */
+void port_sleep(double seconds);
+
+/* ---- Fibers (port/platform/fiber.c) ---------------------------------------------------------
+   Each EE thread is a fiber of the host's main thread: one runs at a time, and a switch happens
+   only where the kernel makes one. */
+typedef struct PortFiber PortFiber;
+
+/* The calling host thread as a fiber (the EE's main thread). */
+PortFiber *port_fiber_main(void);
+/* A fiber that will run entry(arg) when first switched to. entry must not return. */
+PortFiber *port_fiber_create(size_t stack_size, void (*entry)(void *), void *arg);
+/* Frees a fiber that is not running. */
+void port_fiber_delete(PortFiber *fiber);
+/* Saves the running fiber in from and runs to. */
+void port_fiber_switch(PortFiber *from, PortFiber *to);
+
+/* ---- The EE's integer division (port/platform/int_divide.c) --------------------------------
+   INT_MIN / -1 gives INT_MIN and remainder 0, as the EE's DIV does, where x86's IDIV traps; a division
+   by zero says where it was before the program ends (the PS2 stops there too). */
+void port_int_divide_init(void);
+
+/* ---- The EE's float unit -------------------------------------------------------------------
+   The EE's FPU rounds toward zero, reads denormals as zero and flushes results that would be one to
+   zero. The EE threads' fibers run with the SSE unit set the same way (MXCSR, which each fiber keeps as
+   its own), so the game's float C computes as on the PS2. Host code that formats or parses numbers on
+   the game's fibers switches to the host's mode around it (port_host_float_begin/end). */
+#define PORT_MXCSR_EE 0xFFC0u   /* exceptions masked, round toward zero, FTZ, DAZ */
+#define PORT_MXCSR_HOST 0x1F80u /* exceptions masked, round to nearest */
+/* The MXCSR an EE thread's fiber starts with. */
+uint32_t port_ee_mxcsr(void);
+#if defined(__x86_64__) || defined(__i386__)
+#include <xmmintrin.h>
+static inline uint32_t port_host_float_begin(void) {
+    uint32_t saved = _mm_getcsr();
+
+    _mm_setcsr(PORT_MXCSR_HOST);
+    return saved;
+}
+static inline void port_host_float_end(uint32_t saved) {
+    _mm_setcsr(saved);
+}
+#else
+static inline uint32_t port_host_float_begin(void) {
+    return 0;
+}
+static inline void port_host_float_end(uint32_t saved) {
+    (void)saved;
+}
+#endif
+
+/* ---- The EE kernel and its clock (port/platform/kernel.c) -----------------------------------
+   Time is the EE's bus clock (147.456 MHz), counted by the host: it moves only at vblank waits and
+   at the calls a game polls in a loop, so the same input gives the same run. */
+#define EE_BUS_HZ 147456000u
+void port_kernel_init(void);
+/* Runs game_main as the EE's main thread; returns its result when it returns. */
+int port_kernel_run(int (*game_main)(void));
+uint64_t port_ee_cycles(void);
+uint64_t port_vblank_count(void);
+/* Moves EE time on by that many bus cycles (and runs what comes due): for calls the game polls. */
+void port_kernel_spend(uint32_t cycles);
+/* Runs interrupt handlers that are due, without moving time. */
+void port_kernel_poll(void);
+/* Waits for the next vblank (the game's sceGsSyncV and the like). */
+void port_vsync(void);
+
+/* ---- What the kernel calls once a vblank (each defined where its part lives) ----------------- */
+void port_dmac_wake(void);   /* port/platform/dmac.c: let channels the game started run */
+void port_gs_vblank(void);   /* port/platform/gs.c: the field turns over, the picture is shown */
+void port_pad_poll(void);    /* port/sdk/libpad.c: read the controller */
+
+/* ---- Logging --------------------------------------------------------------------------------- */
+/* One line to stderr with a "[port] " prefix, formatted in the host's float mode. */
+void port_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+#endif

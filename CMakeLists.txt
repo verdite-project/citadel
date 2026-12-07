@@ -160,11 +160,20 @@ endforeach()
 foreach(target ${STA_GAME_TARGETS})
     target_compile_options(${target} PRIVATE ${STA_GAME_FLAGS} ${STA_GAME_ERRORS})
     target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/port/include ${STA_SRC}/include)
+    # the PS2 runtime's names, pointed at the port's (port/include/port/game_names.h)
+    target_compile_options(${target} PRIVATE -include ${CMAKE_SOURCE_DIR}/port/include/port/game_names.h)
 endforeach()
 add_custom_target(game_code DEPENDS ${STA_GAME_TARGETS})
 
 # ---- The PS2 side (port/) -------------------------------------------------------------------------
-add_library(sta_port STATIC port/platform/memory.c port/platform/ee_address.c)
+add_library(sta_port STATIC
+    port/platform/memory.c
+    port/platform/ee_address.c
+    port/platform/ee_heap.c
+    port/platform/fiber.c
+    port/platform/host_time.c
+    port/platform/int_divide.c
+    port/sdk/libc_ps2.c)
 target_include_directories(sta_port PUBLIC port/include)
 
 # ---- Tests ------------------------------------------------------------------------------------------
@@ -172,6 +181,9 @@ enable_testing()
 add_executable(ee_address_test tests/ee_address_test.c)
 target_link_libraries(ee_address_test PRIVATE sta_port)
 add_test(NAME ee_address COMMAND ee_address_test)
+add_executable(ee_heap_test tests/ee_heap_test.c)
+target_link_libraries(ee_heap_test PRIVATE sta_port)
+add_test(NAME ee_heap COMMAND ee_heap_test)
 add_executable(vu0_macro_test tests/vu0_macro_test.c)
 target_link_libraries(vu0_macro_test PRIVATE sta_port m)
 add_test(NAME vu0_macro COMMAND vu0_macro_test)

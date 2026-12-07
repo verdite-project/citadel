@@ -891,3 +891,19 @@ index ba5b0152c821e7cac2617724fc65d03eaaf12507..1664e0751b66d8a2c8965ec9b412b6d4
      unsigned int dest;
      int size;
      union {
+diff --git a/include/sdk/time.h b/include/sdk/time.h
+index a2bc23f1f9fef4b88b5d3a8f12894be1fb98147d..ec0b62f356575a4a9f4c0444f2c63bad6b8f5e7d 100644
+--- a/include/sdk/time.h
++++ b/include/sdk/time.h
+@@ -15,7 +15,8 @@ struct tm {
+     int tm_isdst;
+ };
+ 
+-/* PORTING: the game links the SDK's mktime and its struct tm. A host libc's mktime takes a larger
+-   struct tm and writes past the game's: give the game the SDK's version under another name. */
+-time_t mktime(struct tm *tim_p);
++/* The game links the SDK's mktime and its struct tm. PC: a host libc's mktime takes a larger struct tm
++   and writes past the game's, so port/include/port/game_names.h makes the game's calls the SDK's
++   version (ps2_mktime); the parentheses keep that macro off this declaration. */
++time_t(mktime)(struct tm *tim_p);
+ #endif

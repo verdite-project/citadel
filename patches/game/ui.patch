@@ -512,10 +512,27 @@ index 1a2c370b056f5878c233178043cd01259b879d84..78451b1386857ae4ea28ec4e85792bce
  
      if (mode == 5000) {
 diff --git a/src/game/ui/ui_anim.c b/src/game/ui/ui_anim.c
-index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..f7b5760e129d5f35e91b9301e0d4bb62d5d92656 100644
+index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..713d20e52c71e6ede9c2534f2b6208d66f494d58 100644
 --- a/src/game/ui/ui_anim.c
 +++ b/src/game/ui/ui_anim.c
-@@ -15,7 +15,7 @@ extern f32 ui_anims_delta[];
+@@ -6,16 +6,18 @@
+ #include "sdk/math.h"
+ #include "sdk/eekernel.h"
+ 
+-/* Members of ui_anims as symbols (config/linker_syms.txt): retail addresses each from its own. */
+-extern f32 ui_anims_target[];
+-extern Float2 *ui_anims_keys[];
+-extern s32 ui_anims_count[];
+-extern f32 ui_anims_pos[];
+-extern f32 ui_anims_delta[];
++/* PC: retail reaches ui_anims' members through linker symbols indexed i * 19 (UiAnim_Step); here they
++   are the entry's own fields, whatever size the entry has. */
++#define ui_anims_target(i) (ui_anims[i].target)
++#define ui_anims_keys(i) (ui_anims[i].draw.keys)
++#define ui_anims_key_count(i) (ui_anims[i].draw.key_count)
++#define ui_anims_count(i) (ui_anims[i].list.count)
++#define ui_anims_pos(i) (ui_anims[i].list.pos)
++#define ui_anims_delta(i) (ui_anims[i].delta)
  
  static void UiAnim_Bind(UiAnimDraw *draw, UiAnimList *list);
  static void UiAnim_Draw(UiAnimDraw *draw);
@@ -524,7 +541,7 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..f7b5760e129d5f35e91b9301e0d4bb62
  static void Ui_DrawScrollBar(f32 *track, s32 first, s32 last, s32 row);
  static void UiAnim_Step(s32 i);
  static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entry);
-@@ -518,7 +518,7 @@ void UiProc_SetMarkedKeys(s32 key_a, s32 key_b) {
+@@ -518,7 +520,7 @@ void UiProc_SetMarkedKeys(s32 key_a, s32 key_b) {
      ui_marked_key_b = key_b;
  }
  
@@ -533,7 +550,7 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..f7b5760e129d5f35e91b9301e0d4bb62
      Mtx2 m;
      UiColor col;
      UiSprite *sprite;
-@@ -554,13 +554,13 @@ static void UiProc_DrawIcon(UiSpriteDraw *s, s32 unused, u32 mode, s32 show_arro
+@@ -554,13 +556,13 @@ static void UiProc_DrawIcon(UiSpriteDraw *s, s32 unused, u32 mode, s32 show_arro
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[17].sprites[1];
          m.x = s->left;
          m.y = s->top + ui_arrow_swing.dx_neg;
@@ -549,7 +566,7 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..f7b5760e129d5f35e91b9301e0d4bb62
          break;
      }
  }
-@@ -612,7 +612,7 @@ static void Ui_DrawScrollBar(f32 *track, s32 first, s32 last, s32 row) {
+@@ -612,41 +614,37 @@ static void Ui_DrawScrollBar(f32 *track, s32 first, s32 last, s32 row) {
      bottom[2] = track[2];
      bottom[3] = (f32)(s32)thumb_h + (4.0f + ((f32)(s32)ui_scroll_bar_pos + track[1]));
      Text_DrawGlyphs(0);
@@ -558,7 +575,94 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..f7b5760e129d5f35e91b9301e0d4bb62
      Ui_DrawSpriteRotated(tex, top, groups[13].sprites[0].uv.v, &col, 0.0f, 0);
      Ui_DrawSpriteRotated(tex, body, groups[13].sprites[1].uv.v, &col, 0.0f, 0);
      Ui_DrawSpriteRotated(tex, bottom, groups[13].sprites[2].uv.v, &col, 0.0f, 0);
-@@ -748,7 +748,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
+ }
+ 
+-/* PORTING: retail reaches ui_anims' members through linker symbols (config/linker_syms.txt) indexed
+-   i * 19, the entry's size in words, and the flags at a fixed 0x48. A host whose UiAnim has wider
+-   fields must address them as ordinary struct members. */
+ static void UiAnim_Step(s32 i) {
+     f32 *cur;
+     f32 *dst;
+     f32 dist;
+     f32 step;
+     UiAnimFlags *flags;
+-    s32 word = i * 19;
+ 
+-    cur = &ui_anims_pos[word];
+-    dst = &ui_anims_target[word];
++    cur = &ui_anims_pos(i);
++    dst = &ui_anims_target(i);
+     dist = fabsf(*dst - *cur);
+-    ui_anims_delta[word] = 0.25f * (*dst - *cur);
+-    flags = (UiAnimFlags *)((u8 *)&((s32 *)ui_anims)[word] + 0x48);
++    ui_anims_delta(i) = 0.25f * (*dst - *cur);
++    flags = &ui_anims[i].flags;
+     switch (flags->state) {
+     case 0:
+-        if (!(dist <= ui_anims_key_count[word] / 2.0f) && !flags->direct) {
+-            if (ui_anims_delta[word] < 0.0f) {
+-                *dst = (f32)ui_anims_count[word] +
+-                       ui_anims_keys[word][ui_anims_key_count[word] - 1].a - 1.0f;
++        if (!(dist <= ui_anims_key_count(i) / 2.0f) && !flags->direct) {
++            if (ui_anims_delta(i) < 0.0f) {
++                *dst = (f32)ui_anims_count(i) +
++                       ((Float2 *)ui_anims_keys(i))[ui_anims_key_count(i) - 1].a - 1.0f;
+             } else {
+-                ui_anims_target[word] = ui_anims_target[word] = ui_anims_keys[word][0].a;
++                ui_anims_target(i) = ui_anims_target(i) = ((Float2 *)ui_anims_keys(i))[0].a;
+             }
+ 
+             flags->state = 1;
+         } else if (!(dist <= 0.01f)) {
+-            step = ui_anims_delta[word];
++            step = ui_anims_delta(i);
+             if (dist <= step) {
+                 *cur = *dst;
+             } else if (!(dist <= 0.0f)) {
+@@ -659,7 +657,7 @@ static void UiAnim_Step(s32 i) {
+         break;
+     case 1:
+         if (!(dist <= 0.01f)) {
+-            step = ui_anims_delta[word];
++            step = ui_anims_delta(i);
+             if (dist <= step) {
+                 *cur = *dst;
+             } else if (!(dist <= 0.0f)) {
+@@ -667,12 +665,12 @@ static void UiAnim_Step(s32 i) {
+             }
+         } else {
+             if (!(*cur <= 0.0f)) {
+-                *cur = ui_anims_keys[word][0].a;
++                *cur = ((Float2 *)ui_anims_keys(i))[0].a;
+                 *dst = 0.0f;
+             } else {
+-                s32 *count = &ui_anims_count[word];
++                s32 *count = &ui_anims_count(i);
+ 
+-                *cur = (f32)*count + ui_anims_keys[word][ui_anims_key_count[word] - 1].a - 1.0f;
++                *cur = (f32)*count + ((Float2 *)ui_anims_keys(i))[ui_anims_key_count(i) - 1].a - 1.0f;
+                 *dst = (f32)*count - 1.0f;
+             }
+ 
+@@ -682,7 +680,7 @@ static void UiAnim_Step(s32 i) {
+         break;
+     case 2:
+         if (!(dist <= 1.0f)) {
+-            step = ui_anims_delta[word];
++            step = ui_anims_delta(i);
+             if (dist <= step) {
+                 *cur = *dst;
+             } else {
+@@ -696,7 +694,7 @@ static void UiAnim_Step(s32 i) {
+         break;
+     case 3:
+         if (!(dist <= 1.0f)) {
+-            step = ui_anims_delta[word];
++            step = ui_anims_delta(i);
+             if (dist <= step) {
+                 *cur = *dst;
+             } else if (!(dist <= 0.0f)) {
+@@ -748,7 +746,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
          s->color.b[1] = 0x80;
          s->color.b[2] = 0x40;
          Color_PulseB(ui_clock, s->color.b);
@@ -567,7 +671,7 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..f7b5760e129d5f35e91b9301e0d4bb62
  
          return;
      }
-@@ -759,7 +759,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
+@@ -759,7 +757,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
              sprite = MenuLayout_GetGroups(LAYOUT_RES)[19].sprites;
              m.x = s->left;
              m.y = s->top;
