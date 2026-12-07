@@ -289,6 +289,35 @@ index 437bca092c9349edabdb4e521e458476ca4738ce..a2e3a16274f646956c703e5fd1061be0
      tag.w[3] = 0x6C010059;
      dst->q = tag.q;
      GsPkt_Commit();
+diff --git a/src/game/gfx/screen_fx.c b/src/game/gfx/screen_fx.c
+index c759223acea4cc01b751e615aef9d223a6bb2abe..84307b1b4da043a71973f2a6edf00cacd0656678 100644
+--- a/src/game/gfx/screen_fx.c
++++ b/src/game/gfx/screen_fx.c
+@@ -2,6 +2,9 @@
+ #include "sdk/math.h"
+ #include "sdk/string.h"
+ #include "game/math.h"
++#if !PLATFORM_PS2
++#include "port/platform.h"
++#endif
+ 
+ Qword screen_fx_origin[] = { { .f = { 0.0f, 0.0f, 0.0f, 1.0f } } };
+ Qword depth_clear_color = { .w = { 0, 0, 0, 0x3f800000 } };
+@@ -758,7 +761,14 @@ void ScreenFx_DrawAll(void) {
+ 
+     if (screen_effects.flags.shift) {
+         ScreenFx_ProjectPoint(&dx, &dy);
++#if PLATFORM_PS2
+         if (screen_effects.shift_holdoff != 1) {
++#else
++        /* PC: the shift is a picture between for an interlaced TV's next field; a PC screen shows both fields
++           at once, so it is a hatching while the view turns (port_whole_frame(), --ps2-scanout). The point is
++           still projected above, so the view kept for the next frame stays current. */
++        if (screen_effects.shift_holdoff != 1 && !port_whole_frame()) {
++#endif
+             ScreenFx_DrawShift(dx, dy);
+         }
+     }
 diff --git a/src/game/gfx/screen_fx_draw.c b/src/game/gfx/screen_fx_draw.c
 index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..c227f4853bfdda7db74b4bb4430f32701a3c3024 100644
 --- a/src/game/gfx/screen_fx_draw.c

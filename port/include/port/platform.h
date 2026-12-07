@@ -25,6 +25,7 @@ typedef struct {
     long long dump_every;    /* --dump-every N: every Nth vblank's picture (1) */
     long long dump_from;     /* --dump-from V: none before vblank V (0) */
     const char *saves;       /* --saves DIR: where the memory card's folder is (saves) */
+    int ps2_scanout;         /* --ps2-scanout: the game's pictures for an interlaced TV (port_whole_frame() 0) */
 } PortOptions;
 enum {
     PORT_RENDERER_NONE, /* the GIF packets are dropped: nothing is drawn */
@@ -32,6 +33,13 @@ enum {
     PORT_RENDERER_NATIVE, /* the native renderer (port/gs/native) */
 };
 extern PortOptions port_options;
+
+/* port_whole_frame(): 1 (the default) while the game draws whole frames only; --ps2-scanout makes it 0.
+   On, ScreenFx_DrawAll leaves out ScreenFx_DrawShift: the frame before, moved by the view's turn, drawn
+   over the even lines (SCANMSK), a picture between for the field an interlaced TV shows next. On a PC
+   screen, which shows both fields at once, it is a hatching of horizontal lines over the picture while
+   the camera turns. The same switch as Holyland's port_whole_frame(). port/platform/main_host.c. */
+int port_whole_frame(void);
 
 /* ---- Host time (port/platform/host_time.c) --------------------------------------------------- */
 

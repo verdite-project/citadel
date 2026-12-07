@@ -50,10 +50,15 @@ static void usage(void) {
           "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every, from\n"
           "                     vblank V with --dump-from)\n"
           "  --saves DIR        the memory card is the folder DIR/mc0 (saves/mc0)\n"
+          "  --ps2-scanout      draw for an interlaced TV, as the PS2 did (the even-line shift as the view turns)\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --trace-player N   (developers) log the player's position every N vblanks\n"
           "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n",
             stderr);
+}
+
+int port_whole_frame(void) {
+    return !port_options.ps2_scanout;
 }
 
 static void parse_options(int argc, char **argv) {
@@ -105,6 +110,8 @@ static void parse_options(int argc, char **argv) {
                 fprintf(stderr, "--press %s: not VBLANK:BUTTON[+BUTTON...][:HOLD]\n", argv[i]);
                 exit(2);
             }
+        } else if (strcmp(arg, "--ps2-scanout") == 0) {
+            port_options.ps2_scanout = 1;
         } else if (strcmp(arg, "--trace-kernel") == 0) {
             port_options.trace_kernel = 1;
         } else if (strcmp(arg, "--trace-player") == 0 && i + 1 < argc) {
