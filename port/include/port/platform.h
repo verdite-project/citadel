@@ -104,6 +104,24 @@ void port_vif1_reset(void);
 void port_vu1_reset(void);
 /* VIF1's input: count 32-bit words of VIF codes and data. */
 void port_vif1_feed(const uint32_t *words, size_t count);
+
+/* VIF1 and VU1 (port/platform/vif1.c, vu1.c), run as DMA channel 1 feeds them */
+/* Takes VIF codes and their data, in 32-bit words (any split: a command may span two calls). */
+void port_vif1_feed(const uint32_t *words, size_t count);
+/* XGKICK: sends the GIF packet at a VU1 data address (in qwords) by PATH1. */
+void port_gif_path1_kick(uint32_t address);
+/* The bytes of the GIF packet XGKICK would send from address, into out (32 KB); returns its size. */
+size_t port_gif_path1_read(uint32_t address, uint8_t *out);
+
+/* MPG wrote micro memory: decode it again. */
+void port_vu1_micro_written(void);
+uint8_t *port_vu1_micro(void);
+uint8_t *port_vu1_data(void);
+/* Runs a microprogram from an address (in instructions) to its end, with VIF1's TOP and ITOP. */
+void port_vu1_start(uint32_t address, uint32_t top, uint32_t itop);
+/* MSCNT: runs on from where the last one ended. */
+void port_vu1_continue(uint32_t top, uint32_t itop);
+
 /* A GIF packet on PATH1, 2 or 3: whole qwords. */
 void port_gs_gif(int path, const void *data, size_t bytes);
 

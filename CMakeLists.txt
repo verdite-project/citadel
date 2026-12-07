@@ -183,6 +183,8 @@ foreach(lib ${STA_SCE_LIBS})
 endforeach()
 
 # ---- The PS2 side (port/) -------------------------------------------------------------------------
+# VU1's arithmetic rounds as the mode it sets says (vu1_internal.h)
+set_source_files_properties(port/platform/vu1.c PROPERTIES COMPILE_OPTIONS "-frounding-math")
 add_library(sta_port STATIC
     port/platform/memory.c
     port/platform/ee_address.c
@@ -196,6 +198,8 @@ add_library(sta_port STATIC
     port/platform/disc_image.c
     port/platform/iso9660.c
     port/platform/graphics_stub.c
+    port/platform/vif1.c
+    port/platform/vu1.c
     port/math/libvu0.c
     port/sdk/libc_ps2.c
     port/sdk/libcdvd.c
