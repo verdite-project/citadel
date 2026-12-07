@@ -18,7 +18,14 @@ typedef struct {
     int fast;             /* --fast: do not hold the game to 59.94 vblanks a second */
     int headless;         /* --headless: no window */
     int trace_kernel;     /* --trace-kernel: log thread and semaphore calls */
+    int renderer;         /* --renderer: PORT_RENDERER_* */
+    const char *dump_frames; /* --dump-frames DIR: the scanned-out pictures as PNG files there */
+    long long dump_every;    /* --dump-every N: every Nth vblank's picture (1) */
 } PortOptions;
+enum {
+    PORT_RENDERER_NONE, /* the GIF packets are dropped: nothing is drawn */
+    PORT_RENDERER_GS,   /* paraLLEl-GS (port/gs/gs_parallel.cpp) */
+};
 extern PortOptions port_options;
 
 /* ---- Host time (port/platform/host_time.c) --------------------------------------------------- */
@@ -126,6 +133,8 @@ void port_vu1_continue(uint32_t top, uint32_t itop);
 void port_gs_gif(int path, const void *data, size_t bytes);
 
 /* ---- What the kernel calls once a vblank (each defined where its part lives) ----------------- */
+/* Starts the renderer --renderer names (after the disc and before the game). */
+void port_gs_init(void);
 void port_gs_vblank(void);   /* port/platform/gs.c: the field turns over, the picture is shown */
 void port_pad_poll(void);    /* port/sdk/libpad.c: read the controller */
 

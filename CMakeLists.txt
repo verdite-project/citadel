@@ -18,7 +18,7 @@ endif()
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "The build type (the presets': RelWithDebInfo)" FORCE)
 endif()
-project(citadel C)
+project(citadel C CXX)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_EXTENSIONS ON)
@@ -197,9 +197,10 @@ add_library(sta_port STATIC
     port/platform/disc.c
     port/platform/disc_image.c
     port/platform/iso9660.c
-    port/platform/graphics_stub.c
+    port/platform/gs.c
     port/platform/vif1.c
     port/platform/vu1.c
+    port/platform/png.c
     port/math/libvu0.c
     port/sdk/libc_ps2.c
     port/sdk/libcdvd.c
@@ -212,7 +213,17 @@ target_include_directories(sta_port PUBLIC port/include)
 target_include_directories(sta_port PRIVATE ${STA_SRC}/include)
 include(cmake/libchdr.cmake) # CHD disc images (port/platform/disc_image.c)
 sta_add_libchdr(${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(sta_port PRIVATE sta_chdr)
+# paraLLEl-GS (third_party/parallel-gs, on Granite): --renderer gs
+set(PARALLEL_GS_STANDALONE ON CACHE BOOL "" FORCE)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
+add_subdirectory(third_party/parallel-gs EXCLUDE_FROM_ALL)
+unset(CMAKE_POLICY_VERSION_MINIMUM)
+add_library(sta_gs STATIC port/gs/gs_parallel.cpp)
+target_include_directories(sta_gs PRIVATE port/include)
+target_link_libraries(sta_gs PRIVATE parallel-gs)
+set_target_properties(sta_gs PROPERTIES CXX_STANDARD 14)
+
+target_link_libraries(sta_port PRIVATE sta_chdr sta_gs)
 
 # ---- The program --------------------------------------------------------------------------------
 # the game's main is the EE main thread's entry (port/platform/main_host.c runs it)
@@ -233,6 +244,9 @@ add_test(NAME ee_address COMMAND ee_address_test)
 add_executable(ee_heap_test tests/ee_heap_test.c)
 target_link_libraries(ee_heap_test PRIVATE sta_port)
 add_test(NAME ee_heap COMMAND ee_heap_test)
+add_executable(png_test tests/png_test.c port/platform/png.c)
+target_include_directories(png_test PRIVATE port/include)
+add_test(NAME png COMMAND png_test ${CMAKE_CURRENT_BINARY_DIR}/png_test.png)
 add_executable(vu0_macro_test tests/vu0_macro_test.c)
 target_link_libraries(vu0_macro_test PRIVATE sta_port m)
 add_test(NAME vu0_macro COMMAND vu0_macro_test)

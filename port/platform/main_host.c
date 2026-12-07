@@ -35,17 +35,22 @@ void port_log(const char *fmt, ...) {
 }
 
 static void usage(void) {
-    fputs("usage: citadel --disc PATH [--frames N] [--fast] [--headless] [--trace-kernel]\n"
-          "  --disc PATH    your Shadow Tower Abyss disc (SLPS-25217) as an .iso or .chd\n"
-          "  --frames N     stop after N vblanks\n"
-          "  --fast         do not hold the game to 59.94 vblanks a second\n"
-          "  --headless     no window\n",
+    fputs("usage: citadel --disc PATH [--frames N] [--fast] [--headless] [--renderer gs|none]\n"
+          "               [--dump-frames DIR [--dump-every N]] [--trace-kernel]\n"
+          "  --disc PATH        your Shadow Tower Abyss disc (SLPS-25217) as an .iso or .chd\n"
+          "  --frames N         stop after N vblanks\n"
+          "  --fast             do not hold the game to 59.94 vblanks a second\n"
+          "  --headless         no window\n"
+          "  --renderer NAME    gs: paraLLEl-GS (the default); none: draw nothing\n"
+          "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every)\n",
             stderr);
 }
 
 static void parse_options(int argc, char **argv) {
     int i;
 
+    port_options.renderer = PORT_RENDERER_GS;
+    port_options.dump_every = 1;
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
 
@@ -57,6 +62,21 @@ static void parse_options(int argc, char **argv) {
             port_options.fast = 1;
         } else if (strcmp(arg, "--headless") == 0) {
             port_options.headless = 1;
+        } else if (strcmp(arg, "--renderer") == 0 && i + 1 < argc) {
+            const char *name = argv[++i];
+
+            if (strcmp(name, "gs") == 0) {
+                port_options.renderer = PORT_RENDERER_GS;
+            } else if (strcmp(name, "none") == 0) {
+                port_options.renderer = PORT_RENDERER_NONE;
+            } else {
+                usage();
+                exit(2);
+            }
+        } else if (strcmp(arg, "--dump-frames") == 0 && i + 1 < argc) {
+            port_options.dump_frames = argv[++i];
+        } else if (strcmp(arg, "--dump-every") == 0 && i + 1 < argc) {
+            port_options.dump_every = strtoll(argv[++i], NULL, 10);
         } else if (strcmp(arg, "--trace-kernel") == 0) {
             port_options.trace_kernel = 1;
         } else {
@@ -74,6 +94,7 @@ int main(int argc, char **argv) {
     port_int_divide_init();
     port_disc_open(port_options.disc);
     port_sound_driver_init();
+    port_gs_init();
     port_kernel_init();
     return port_kernel_run(sta_game_main);
 }

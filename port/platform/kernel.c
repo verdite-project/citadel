@@ -924,10 +924,23 @@ void InvalidDCache(void *start, void *end) {
 /* ---- The GS's syscalls and the vblank wait (libgraph's sceGsResetGraph and sceGsSyncV) ------------ */
 static short crt_interlace, crt_omode, crt_ffmd;
 
+/* the video mode, in SMODE1 and SMODE2 as the BIOS sets them (from Holyland's port/sdk/libgraph.c) */
 void SetGsCrt(short interlace, short omode, short ffmd) {
     crt_interlace = interlace;
     crt_omode = omode;
     crt_ffmd = ffmd;
+    switch (omode) {
+    case 2: /* NTSC */
+        *EE_HW(volatile uint64_t *, 0x12000010) = 0x740834504ull;
+        break;
+    case 3: /* PAL */
+        *EE_HW(volatile uint64_t *, 0x12000010) = 0x740814504ull;
+        break;
+    default:
+        PORT_TODO("SetGsCrt: a video mode other than NTSC or PAL");
+        break;
+    }
+    *EE_HW(volatile uint64_t *, 0x12000020) = (uint64_t)(interlace & 1) | ((uint64_t)(ffmd & 1) << 1);
 }
 
 /* IMR, the GS's interrupt mask: the GS raises none on the PC, so it is only kept */
