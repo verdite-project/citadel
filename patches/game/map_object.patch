@@ -1,5 +1,5 @@
 diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
-index 02730fba968b06166267c2f7ba15b48af67e3a2b..12af4f9fd612efc7e7fa15390648a88575b985ca 100644
+index 02730fba968b06166267c2f7ba15b48af67e3a2b..cb79fdbd059c1b0a87d80bd93b7975338c4e62c9 100644
 --- a/src/game/map_object/map_object.c
 +++ b/src/game/map_object/map_object.c
 @@ -35,7 +35,7 @@ static void Map_OnAreaLoaded(MapObjArea *area, MapObjArea **handle) {
@@ -11,7 +11,17 @@ index 02730fba968b06166267c2f7ba15b48af67e3a2b..12af4f9fd612efc7e7fa15390648a885
      s32 size;
      s32 saved_buf;
      s32 buf;
-@@ -824,7 +824,7 @@ s32 MapObj_Hit(Attack *attack, CollHit *hit) {
+@@ -56,6 +56,9 @@ static void Map_OnAreaLoaded(MapObjArea *area, MapObjArea **handle) {
+     size += area->ltd_count * sizeof(MdlLights);
+     size += area->animation_count * sizeof(MapObjAnimationMap) +
+             (area->ltp_count * 4 + area->sfx_count * sizeof(MapSfxSlot));
++#if !PLATFORM_PS2
++    size += 16; /* PC: Map_ResetArea aligns the slots and maps, which hold pointers, to 8 bytes */
++#endif
+     area->work = Pool_Alloc(map_area_pool, size);
+     memset(*area->work, 0, size);
+     Map_ResetArea(area);
+@@ -824,7 +827,7 @@ s32 MapObj_Hit(Attack *attack, CollHit *hit) {
          if (hit->state != NULL) {
              area = hit->object;
              area_id = area->id;

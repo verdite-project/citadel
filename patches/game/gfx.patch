@@ -312,7 +312,7 @@ index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..c227f4853bfdda7db74b4bb4430f3270
      }
  }
 diff --git a/src/game/gfx/texture.c b/src/game/gfx/texture.c
-index 189c8d4df634c8afdcac9b6fc846c15c57265c09..438c3dcf6bab47e3b1cc1d0db537dc525893c23e 100644
+index 189c8d4df634c8afdcac9b6fc846c15c57265c09..ab7de6409f13e471f794a5d11ac72f73e4808975 100644
 --- a/src/game/gfx/texture.c
 +++ b/src/game/gfx/texture.c
 @@ -57,7 +57,7 @@ void Tex_Upload(TexUpload *entry) {
@@ -360,6 +360,18 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..438c3dcf6bab47e3b1cc1d0db537dc52
                  tag.d[1] = 0;
                  *dst = tag;
                  GsPkt_Nop();
+@@ -593,7 +593,11 @@ s16 Vram_ReleaseBlock(s32 block_in) {
+         Vram_BlockGrow(prev_blk, block);
+         /* the successor is read through a byte offset: retail recomputes this
+          * address here instead of reusing the one `prev_blk` was read from */
++#if PLATFORM_PS2
+         block = *(s16 *)((char *)&vram_blocks->prev + block * 16);
++#else
++        block = vram_blocks[block].prev; /* PC: a VramBlock is 24 bytes, not 16 (its owner is a pointer) */
++#endif
+         Vram_FreeBlock(self);
+     } else if (Vram_BlockOwner(vram_blocks[block].next) == NULL &&
+                block != vram_blocks[block].next) {
 diff --git a/src/game/gfx/texture_anim.c b/src/game/gfx/texture_anim.c
 index 3f644381b2d456ef2271e25043afd978beee92de..abc2b0beb0c16403337707bdd69ce2b8852c3b94 100644
 --- a/src/game/gfx/texture_anim.c

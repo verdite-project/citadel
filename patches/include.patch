@@ -243,10 +243,22 @@ index a407425f3988eaae72e434d21f624bf679eb9716..12c2d42e990773a087293fa0aff8e77b
      s32 track_size;
      u16 vol_r;
 diff --git a/include/game/ui.h b/include/game/ui.h
-index 35b9d47c087481aa41725f10edbddefe4ed92190..d44263c7008ea22f7cc94db910f8504bede310da 100644
+index 35b9d47c087481aa41725f10edbddefe4ed92190..315b93199e42b50469f454bdb340185a8582b75a 100644
 --- a/include/game/ui.h
 +++ b/include/game/ui.h
-@@ -395,7 +395,7 @@ extern Texture *ui_sprite_tex;
+@@ -243,7 +243,11 @@ extern s32 option_key_assign_id;
+ extern Mtx2 option_key_assign_identity;
+ extern const char *option_key_names[24];
+ extern s32 option_list_mode;
++#if PLATFORM_PS2
+ extern f32 option_list_pos[4];
++#else
++extern f32 option_list_pos[5]; /* PC: room for the fifth (option.c) */
++#endif
+ extern UiAnimDraw option_main_draw;
+ extern Mtx2 option_main_identity;
+ extern s32 option_main_ids[4];
+@@ -395,7 +399,7 @@ extern Texture *ui_sprite_tex;
  void Databook_Draw(MenuEvent *ev);
  void Databook_LoadRes(MemPool *pool);
  void Databook_UpdateWrap(MenuEvent *ev);
@@ -255,7 +267,7 @@ index 35b9d47c087481aa41725f10edbddefe4ed92190..d44263c7008ea22f7cc94db910f8504b
  void DbCharProc_Place(s32 row, UiAnimDraw *draw, UiAnimList *list);
  void DbChar_CalcStatBars(
          u16 *stats, u16 *damage, u16 *stats_diff, u16 *damage_diff, DbCharEntry *entry);
-@@ -552,7 +552,7 @@ void SaveMenu_CloseNotice(MenuEvent *ev);
+@@ -552,7 +556,7 @@ void SaveMenu_CloseNotice(MenuEvent *ev);
  void SaveMenu_ConfirmQuit(MenuEvent *ev);
  void SaveMenu_DrawCardSelect(MenuEvent *ev);
  void SaveMenu_DrawSlotList(MenuEvent *ev);

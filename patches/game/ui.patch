@@ -278,7 +278,7 @@ index 36f54f301a047ea0d1a2da219a8cb2c9eee7cece..a6d58851b737365cf8ff2572bed44c69
      memcpy(dst + strlen(dst), src, len + 1);
  }
 diff --git a/src/game/ui/option.c b/src/game/ui/option.c
-index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..7fdc2048694b32dd2d11217d645b4339904fc3fd 100644
+index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..714fdd944037f67b8eebf8b87f7b13eded32ffb4 100644
 --- a/src/game/ui/option.c
 +++ b/src/game/ui/option.c
 @@ -38,7 +38,7 @@ static const char *Option_GetScreenLabel(s32 row);
@@ -290,7 +290,21 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..7fdc2048694b32dd2d11217d645b4339
  
  UiAnimKey option_main_keys[] = { { -2.0f, 4000 }, { -1.0f, 4001 }, { 0.0f, 4002 }, { 1.0f, 4003 },
      { 2.0f, 4004 }, { 0.0f, 0 } };
-@@ -1092,7 +1092,7 @@ static void OptionProc_DrawControllerRow(
+@@ -57,7 +57,13 @@ s32 option_back_done;
+ OptionRows option_rows;
+ OptionMenu option_menu;
+ ArrowSwing option_arrow_swing;
++#if PLATFORM_PS2
+ f32 option_list_pos[4];
++#else
++/* PC: Option_SaveListPosInline writes one per key of option_main_draw, 5: on the PS2 the fifth went over the
++   next variable */
++f32 option_list_pos[5];
++#endif
+ MenuDialog option_dialog;
+ GameOptions option_edit;
+ CardMenuState load_card_menu;
+@@ -1092,7 +1098,7 @@ static void OptionProc_DrawControllerRow(
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[18].sprites;
                  xform.x = spr->left;
                  xform.y = spr->top;
@@ -299,7 +313,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..7fdc2048694b32dd2d11217d645b4339
              }
  
              break;
-@@ -1118,7 +1118,7 @@ static void OptionProc_DrawControllerRow(
+@@ -1118,7 +1124,7 @@ static void OptionProc_DrawControllerRow(
                  sprite = &MenuLayout_GetGroups(LAYOUT_RES)[16].sprites[1];
                  xform.x = spr->left + option_arrow_swing.dx_neg;
                  xform.y = spr->top;
@@ -308,7 +322,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..7fdc2048694b32dd2d11217d645b4339
              }
  
              break;
-@@ -1127,7 +1127,7 @@ static void OptionProc_DrawControllerRow(
+@@ -1127,7 +1133,7 @@ static void OptionProc_DrawControllerRow(
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[16].sprites;
                  xform.x = spr->left + option_arrow_swing.dx;
                  xform.y = spr->top;
@@ -317,7 +331,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..7fdc2048694b32dd2d11217d645b4339
              }
  
              break;
-@@ -1173,7 +1173,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
+@@ -1173,7 +1179,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[18].sprites;
                  xform.x = spr->left;
                  xform.y = spr->top;
@@ -326,7 +340,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..7fdc2048694b32dd2d11217d645b4339
              }
  
              break;
-@@ -1199,7 +1199,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
+@@ -1199,7 +1205,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
                  sprite = &MenuLayout_GetGroups(LAYOUT_RES)[16].sprites[1];
                  xform.x = spr->left + option_arrow_swing.dx_neg;
                  xform.y = spr->top;
@@ -335,7 +349,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..7fdc2048694b32dd2d11217d645b4339
              }
  
              break;
-@@ -1208,7 +1208,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
+@@ -1208,7 +1214,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[16].sprites;
                  xform.x = spr->left + option_arrow_swing.dx;
                  xform.y = spr->top;
@@ -344,7 +358,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..7fdc2048694b32dd2d11217d645b4339
              }
  
              break;
-@@ -1255,7 +1255,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
+@@ -1255,7 +1261,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[18].sprites;
                  xform.x = spr->left;
                  xform.y = spr->top;
@@ -353,7 +367,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..7fdc2048694b32dd2d11217d645b4339
              }
  
              break;
-@@ -1275,7 +1275,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
+@@ -1275,7 +1281,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
                  sprite = &MenuLayout_GetGroups(LAYOUT_RES)[16].sprites[1];
                  xform.x = spr->left + option_arrow_swing.dx_neg;
                  xform.y = spr->top;
@@ -362,7 +376,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..7fdc2048694b32dd2d11217d645b4339
              }
  
              break;
-@@ -1284,7 +1284,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
+@@ -1284,7 +1290,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[16].sprites;
                  xform.x = spr->left + option_arrow_swing.dx;
                  xform.y = spr->top;
@@ -371,7 +385,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..7fdc2048694b32dd2d11217d645b4339
              }
  
              break;
-@@ -1332,7 +1332,7 @@ static void OptionProc_DrawMainRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiAn
+@@ -1332,7 +1338,7 @@ static void OptionProc_DrawMainRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiAn
      }
  }
  
@@ -705,6 +719,130 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..713d20e52c71e6ede9c2534f2b6208d6
          }
  
          break;
+diff --git a/src/game/ui/ui_draw.c b/src/game/ui/ui_draw.c
+index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..2f7aa079c6e4cb426a174b9f35ba106b9b3b2a91 100644
+--- a/src/game/ui/ui_draw.c
++++ b/src/game/ui/ui_draw.c
+@@ -137,43 +137,43 @@ void Ui_DrawSprite(Texture *tex, const f32 *rect, const f32 *uv, const UiColor *
+     q.w[2] = 1;
+     q.w[3] = 0;
+     out[0] = q;
+-    q.w[0] = (u32)(16.0f * uv[0]) + 8;
+-    q.w[1] = (u32)(16.0f * uv[1]) + 8;
++    q.w[0] = (u32)(s32)(16.0f * uv[0]) + 8;
++    q.w[1] = (u32)(s32)(16.0f * uv[1]) + 8;
+     q.w[2] = 0;
+     q.w[3] = 0;
+     out[1] = q;
+-    q.w[0] = (u32)(16.0f * p0.x) + 0x6C00;
+-    q.w[1] = (u32)(16.0f * p0.y) + 0x7200;
++    q.w[0] = (u32)(s32)(16.0f * p0.x) + 0x6C00;
++    q.w[1] = (u32)(s32)(16.0f * p0.y) + 0x7200;
+     q.w[2] = 0x10;
+     q.w[3] = -1;
+     out[2] = q;
+-    q.w[0] = (u32)(16.0f * uv[0]) + 8;
+-    q.w[1] = (u32)(16.0f * (uv[1] + uv[3])) - 8;
++    q.w[0] = (u32)(s32)(16.0f * uv[0]) + 8;
++    q.w[1] = (u32)(s32)(16.0f * (uv[1] + uv[3])) - 8;
+     q.w[2] = 0;
+     q.w[3] = 0;
+     out[3] = q;
+-    q.w[0] = (u32)(16.0f * p1.x) + 0x6C00;
+-    q.w[1] = (u32)(16.0f * p1.y) + 0x7200;
++    q.w[0] = (u32)(s32)(16.0f * p1.x) + 0x6C00;
++    q.w[1] = (u32)(s32)(16.0f * p1.y) + 0x7200;
+     q.w[2] = 0x10;
+     q.w[3] = -1;
+     out[4] = q;
+-    q.w[0] = (u32)(16.0f * (uv[2] + uv[0])) - 8;
+-    q.w[1] = (u32)(16.0f * uv[1]) + 8;
++    q.w[0] = (u32)(s32)(16.0f * (uv[2] + uv[0])) - 8;
++    q.w[1] = (u32)(s32)(16.0f * uv[1]) + 8;
+     q.w[2] = 0;
+     q.w[3] = 0;
+     out[5] = q;
+-    q.w[0] = (u32)(16.0f * p2.x) + 0x6C00;
+-    q.w[1] = (u32)(16.0f * p2.y) + 0x7200;
++    q.w[0] = (u32)(s32)(16.0f * p2.x) + 0x6C00;
++    q.w[1] = (u32)(s32)(16.0f * p2.y) + 0x7200;
+     q.w[2] = 0x10;
+     q.w[3] = 0;
+     out[6] = q;
+-    q.w[0] = (u32)(16.0f * (uv[2] + uv[0])) - 8;
+-    q.w[1] = (u32)(16.0f * (uv[3] + uv[1])) - 8;
++    q.w[0] = (u32)(s32)(16.0f * (uv[2] + uv[0])) - 8;
++    q.w[1] = (u32)(s32)(16.0f * (uv[3] + uv[1])) - 8;
+     q.w[2] = 0;
+     q.w[3] = 0;
+     out[7] = q;
+-    q.w[0] = (u32)(16.0f * p3.x) + 0x6C00;
+-    q.w[1] = (u32)(16.0f * p3.y) + 0x7200;
++    q.w[0] = (u32)(s32)(16.0f * p3.x) + 0x6C00;
++    q.w[1] = (u32)(s32)(16.0f * p3.y) + 0x7200;
+     q.w[2] = 0x10;
+     q.w[3] = 0;
+     out[8] = q;
+@@ -220,43 +220,43 @@ void Ui_DrawSpriteRotated(
+     q.w[2] = 1;
+     q.w[3] = 0;
+     out[0] = q;
+-    q.w[0] = (u32)(16.0f * uv[0]) + 8;
+-    q.w[1] = (u32)(16.0f * uv[1]) + 8;
++    q.w[0] = (u32)(s32)(16.0f * uv[0]) + 8;
++    q.w[1] = (u32)(s32)(16.0f * uv[1]) + 8;
+     q.w[2] = 0;
+     q.w[3] = 0;
+     out[1] = q;
+-    q.w[0] = (u32)(16.0f * (cx + (cos_a * -half_w - sin_a * -half_h))) + 0x6C00;
+-    q.w[1] = (u32)(16.0f * (cy + (sin_a * -half_w + cos_a * -half_h))) + 0x7200;
++    q.w[0] = (u32)(s32)(16.0f * (cx + (cos_a * -half_w - sin_a * -half_h))) + 0x6C00;
++    q.w[1] = (u32)(s32)(16.0f * (cy + (sin_a * -half_w + cos_a * -half_h))) + 0x7200;
+     q.w[2] = 0x10;
+     q.w[3] = -1;
+     out[2] = q;
+-    q.w[0] = (u32)(16.0f * uv[0]) + 8;
+-    q.w[1] = (u32)(16.0f * (uv[1] + uv[3])) + 8;
++    q.w[0] = (u32)(s32)(16.0f * uv[0]) + 8;
++    q.w[1] = (u32)(s32)(16.0f * (uv[1] + uv[3])) + 8;
+     q.w[2] = 0;
+     q.w[3] = 0;
+     out[3] = q;
+-    q.w[0] = (u32)(16.0f * (cx + (cos_a * -half_w - sin_a * half_h))) + 0x6C00;
+-    q.w[1] = (u32)(16.0f * (cy + (sin_a * -half_w + cos_a * half_h))) + 0x7200;
++    q.w[0] = (u32)(s32)(16.0f * (cx + (cos_a * -half_w - sin_a * half_h))) + 0x6C00;
++    q.w[1] = (u32)(s32)(16.0f * (cy + (sin_a * -half_w + cos_a * half_h))) + 0x7200;
+     q.w[2] = 0x10;
+     q.w[3] = -1;
+     out[4] = q;
+-    q.w[0] = (u32)(16.0f * (uv[2] + uv[0])) + 8;
+-    q.w[1] = (u32)(16.0f * uv[1]) + 8;
++    q.w[0] = (u32)(s32)(16.0f * (uv[2] + uv[0])) + 8;
++    q.w[1] = (u32)(s32)(16.0f * uv[1]) + 8;
+     q.w[2] = 0;
+     q.w[3] = 0;
+     out[5] = q;
+-    q.w[0] = (u32)(16.0f * (cx + (cos_a * half_w - sin_a * -half_h))) + 0x6C00;
+-    q.w[1] = (u32)(16.0f * (cy + (sin_a * half_w + cos_a * -half_h))) + 0x7200;
++    q.w[0] = (u32)(s32)(16.0f * (cx + (cos_a * half_w - sin_a * -half_h))) + 0x6C00;
++    q.w[1] = (u32)(s32)(16.0f * (cy + (sin_a * half_w + cos_a * -half_h))) + 0x7200;
+     q.w[2] = 0x10;
+     q.w[3] = 0;
+     out[6] = q;
+-    q.w[0] = (u32)(16.0f * (uv[2] + uv[0])) + 8;
+-    q.w[1] = (u32)(16.0f * (uv[3] + uv[1])) + 8;
++    q.w[0] = (u32)(s32)(16.0f * (uv[2] + uv[0])) + 8;
++    q.w[1] = (u32)(s32)(16.0f * (uv[3] + uv[1])) + 8;
+     q.w[2] = 0;
+     q.w[3] = 0;
+     out[7] = q;
+-    q.w[0] = (u32)(16.0f * (cx + (cos_a * half_w - sin_a * half_h))) + 0x6C00;
+-    q.w[1] = (u32)(16.0f * (cy + (sin_a * half_w + cos_a * half_h))) + 0x7200;
++    q.w[0] = (u32)(s32)(16.0f * (cx + (cos_a * half_w - sin_a * half_h))) + 0x6C00;
++    q.w[1] = (u32)(s32)(16.0f * (cy + (sin_a * half_w + cos_a * half_h))) + 0x7200;
+     q.w[2] = 0x10;
+     q.w[3] = 0;
+     out[8] = q;
 diff --git a/src/game/ui/ui_gauge.c b/src/game/ui/ui_gauge.c
 index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..2e3f3d87f60ee5fbfc92c2e72474f6e6e79b7d97 100644
 --- a/src/game/ui/ui_gauge.c

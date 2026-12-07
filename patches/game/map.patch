@@ -29,6 +29,28 @@ index 8957d1417e2993c260e4d294a62bbea4e2dc8bd1..63ad1a731d768ef5c070442cf3074fd7
      memset(&map_stream, 0, sizeof(MapStream));
      map_stream.id = -1;
      map_stream.request = -1;
+diff --git a/src/game/map/map_area.c b/src/game/map/map_area.c
+index 24785a1da7f4bc1ba2b5874f8771982175e7a739..5f1ed81f5977cbab08fcc2155324f80f44977bb1 100644
+--- a/src/game/map/map_area.c
++++ b/src/game/map/map_area.c
+@@ -792,11 +792,17 @@ void Map_ResetArea(MapObjArea *area) {
+     }
+ 
+     ptr += area->ltp_count * 4;
++#if !PLATFORM_PS2
++    ptr = (ptr + 7) & ~7; /* PC: a pointer's alignment (map_object.c leaves room) */
++#endif
+     if (area->sfx_count) {
+         area->sfx_slots = (MapSfxSlot *)ptr;
+     }
+ 
+     ptr += area->sfx_count * sizeof(MapSfxSlot);
++#if !PLATFORM_PS2
++    ptr = (ptr + 7) & ~7;
++#endif
+     if (area->animation_count) {
+         area->animations = (MapObjAnimationMap *)ptr;
+     }
 diff --git a/src/game/map/map_collision.c b/src/game/map/map_collision.c
 index 348ebcf7da7ca0f6976af8b9de24b7dccf4502e6..a52ed4f88c54a59e5078e63c6d99e280c012e452 100644
 --- a/src/game/map/map_collision.c

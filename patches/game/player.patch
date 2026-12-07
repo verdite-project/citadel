@@ -1,0 +1,16 @@
+diff --git a/src/game/player/player.c b/src/game/player/player.c
+index b696ede3e51740883a77095707eadbd2c0c4120e..6b8ef5cf805a6c2b7a6ab914ddb937e6f895628d 100644
+--- a/src/game/player/player.c
++++ b/src/game/player/player.c
+@@ -272,7 +272,11 @@ void Player_DrawArms(Actor *actor) {
+     Fog_ApplyDefault();
+     for (i = 0; i < actor->mesh_count; i++) {
+         def_idx = actor->bone_draw_parts[i];
++#if PLATFORM_PS2
+         part_def = actor->part_defs[def_idx];
++#else
++        part_def = def_idx == 0xFF ? NULL : actor->part_defs[def_idx]; /* PC: 0xFF is none, past the array */
++#endif
+         if ((u32)i <= 1 || i == 15 || i == 29) {
+             continue;
+         }
