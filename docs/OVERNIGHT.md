@@ -10,7 +10,7 @@
 
 A loop works on the port every 20 minutes. Each run reads this file, does the next step, and updates it.
 
-## Where it is (07:10)
+## Where it is (08:50)
 
 **Playable from the disc on Linux, and on Windows as far as Wine shows.** From the Japanese disc the port boots
 through the memory card check, the logo, the opening movie and the title into a new game (play-environment options,
@@ -32,7 +32,11 @@ What the night added, in order: the window, input and saves (to 04:15); the stre
 area, status menu, save and load screens (at most 0.64% of pixels off by more than 8, all on edges and text), then
 made faster than paraLLEl-GS (05:55) and given dithering (06:00); every call through a mistyped function pointer
 fixed (05:15, so the ASan + UBSan build runs clean); CI on Linux and Windows (06:10); the sound effects (06:30); the
-Windows build, cross-built and run under Wine into the first area (06:35); the areas' music (06:55).
+Windows build, cross-built and run under Wine into the first area (06:35); the areas' music (06:55). After 07:10:
+walking with the d-pad and keys (07:55: the pad's pressure report, which the game walks by, was all zeros, so every
+scripted walk until then stood still); four bugs that walking uncovered, found by the long ASan + UBSan walk (a
+crash from a 3-row matrix buffer, the pause menu's and the enemy draw's reads past their arrays, a misaligned
+effects pointer); SCANMSK in the native renderer (08:40); the area music started by normal play (08:45).
 
 Not done: the timbres' envelopes and reverb in the sound effects; running on real Windows; anything past the
 first area has not been reached by a scripted run (other areas, bosses, the ending's own scenes).
