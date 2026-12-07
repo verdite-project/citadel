@@ -283,10 +283,15 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 - gcc build (linux-gcc): builds after one fix (platform.h used <xmmintrin.h>, which under gcc pulls in the
   decomp's own stdlib.h; now the compiler's MXCSR builtins); its 10 tests pass (layout_check is clang-only); the
   New Game run into the first area gives the same comparison numbers as the clang build.
-- Windows (07:00): cross-built (llvm-mingw, `-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=AMD64`), the 11
+- Windows (06:35): cross-built (llvm-mingw, `-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=AMD64`), the 11
   unit tests pass under Wine; `citadel.exe` runs boot → New Game → the first area under Wine with `--renderer none`
   and with the native renderer (frames dumped and looked at). Every C file of the build compiles for the Windows
   target with no error (a syntax-only pass with the same flags).
-- Sound effects under ASan + UBSan (07:00): boot → New Game → 9320 vblanks with walking in the first area, sound
+- Sound effects through SDL (06:35): a windowed run (SDL's offscreen video and disk audio drivers) to the title
+  menu; the effects line's waveform (taken from an effects-only dump of the same presses) is found in the device's
+  captured output over the title music (normalised correlation 0.58, against 0.008 elsewhere).
+- Sound effects under ASan + UBSan (06:35): boot → New Game → 9320 vblanks with walking in the first area, sound
   effects playing: no report.
-- Not yet run: the program on real Windows; CI's Windows job on the latest commit (see the PR).
+- CI (06:40): run 47811762343 on the Windows fixes passes: Linux (gcc, unit tests) and Windows (llvm-mingw on a
+  Windows runner, SDL3, unit tests, `citadel.exe --help`).
+- Not yet run: the program on real Windows.
