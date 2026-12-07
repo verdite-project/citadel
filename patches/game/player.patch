@@ -197,3 +197,28 @@ index b696ede3e51740883a77095707eadbd2c0c4120e..cda0d5cbe57f4bc1f1476ec68ae9b591
      actor->light_index = -1;
      ctl->body->ctl.eye_offset = 0;
      ctl->body->ctl.status = cur_player_data;
+diff --git a/src/game/player/player_pos.c b/src/game/player/player_pos.c
+index 8fdc4bddd2b20783d17dd0077934701684a61867..b7cdbd44d5b684c68261308e6b217d65a21a4576 100644
+--- a/src/game/player/player_pos.c
++++ b/src/game/player/player_pos.c
+@@ -38,6 +38,20 @@ Vec *Player_GetPosition(void) {
+     return &player_position;
+ }
+ 
++#if !PLATFORM_PS2
++/* PC, for --trace-player (port/platform/dev_events.c): the player's position into xyz, 1; 0 while there is no
++   player (the title, a loading screen) */
++int Player_GetPositionIfAny(float xyz[3]) {
++    if (player_actor == NULL || player_actor->body == NULL) {
++        return 0;
++    }
++    xyz[0] = player_actor->body->pos.x;
++    xyz[1] = player_actor->body->pos.y;
++    xyz[2] = player_actor->body->pos.z;
++    return 1;
++}
++#endif
++
+ void Player_CopyPosition(Vec *out) {
+     Player_GetFootPos(out);
+ }

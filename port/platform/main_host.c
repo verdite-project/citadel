@@ -51,6 +51,7 @@ static void usage(void) {
           "                     vblank V with --dump-from)\n"
           "  --saves DIR        the memory card is the folder DIR/mc0 (saves/mc0)\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
+          "  --trace-player N   (developers) log the player's position every N vblanks\n"
           "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n",
             stderr);
 }
@@ -106,6 +107,8 @@ static void parse_options(int argc, char **argv) {
             }
         } else if (strcmp(arg, "--trace-kernel") == 0) {
             port_options.trace_kernel = 1;
+        } else if (strcmp(arg, "--trace-player") == 0 && i + 1 < argc) {
+            port_options.trace_player_every = strtoll(argv[++i], NULL, 10);
         } else {
             usage();
             exit(arg[0] == '-' && arg[1] == 'h' ? 0 : 2);

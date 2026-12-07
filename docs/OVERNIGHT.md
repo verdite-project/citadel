@@ -118,8 +118,8 @@ version ○ confirms and × cancels.
 
 ## Next steps
 
-1. **Reach more of the game in scripted runs.** Every run so far stays in the first area's start (a dark, closed
-   space; turning then walking meets a wall within seconds). A route out of it, to an enemy and to the next area,
+1. **Reach more of the game in scripted runs.** A route out of the first area's start now exists (Checks, 09:45:
+   found with `--trace-player` and sweeps of headings); carry it on, the same way, to an enemy and the next area,
    would put the melee hit, the camera-shake event, enemies' attacks and other areas under ASan + UBSan and
    `--compare-renderers` (field 1). Each crash found tonight came from reaching new code.
 2. **More PS2 byte offsets and 3-row matrix buffers.** Tonight's searches (raw `+ 0x` offsets from struct pointers,
@@ -306,6 +306,12 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
+- Out of the start (09:45): `--trace-player N` (new; logs the player's position) and two sweeps of headings found a
+  route out of the first area's start: New Game presses, then `--press 5400:lup:700 --press 6200:lleft:240
+  --press 6600:lup:1500 --press 8200:lup:1500` (left stick: walk, turn, walk). It climbs from (-2450, -1681, 7400)
+  to (32, -216, -700), past stone walls and a corridor no earlier run reached. Under ASan + UBSan to vblank 10300
+  (with three R3 presses, the gun): no report but the script interpreter's. `--compare-renderers` every 251st
+  vblank: field 1 at most 3.67% (a moving frame), field 0 up to 13% (paraLLEl-GS's field mixing). Still no enemy.
 - The long walk again under ASan + UBSan (09:25) after the offset fixes, with a gun press at its end: 22,300
   vblanks, no report but the script interpreter's aligned-member ones.
 - The gun (09:05): R3 to raise the M1911 in the first area and four shots: before the fix a SIGSEGV in

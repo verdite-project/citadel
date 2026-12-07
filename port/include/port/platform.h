@@ -18,6 +18,7 @@ typedef struct {
     int fast;             /* --fast: do not hold the game to 59.94 vblanks a second */
     int headless;         /* --headless: no window */
     int trace_kernel;     /* --trace-kernel: log thread and semaphore calls */
+    long long trace_player_every; /* --trace-player N: log the player's position every N vblanks (0: never) */
     int renderer;         /* --renderer: PORT_RENDERER_* */
     int compare_renderers; /* --compare-renderers: the native renderer and paraLLEl-GS both draw */
     const char *dump_frames; /* --dump-frames DIR: the scanned-out pictures as PNG files there */
