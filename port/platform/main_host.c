@@ -9,6 +9,7 @@
 #include "port/host.h"
 #include "port/input.h"
 #include "port/platform.h"
+#include "port/window.h"
 #include "port/sanitize.h"
 #include "port/sound_driver.h"
 
@@ -102,6 +103,9 @@ int main(int argc, char **argv) {
     port_disc_open(port_options.disc);
     port_sound_driver_init();
     port_gs_init();
+    if (!port_options.headless && port_options.renderer != PORT_RENDERER_NONE && !port_window_open()) {
+        port_log("no window: running headless");
+    }
     port_kernel_init();
     return port_kernel_run(sta_game_main);
 }

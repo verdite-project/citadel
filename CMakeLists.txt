@@ -202,7 +202,6 @@ add_library(sta_port STATIC
     port/platform/vu1.c
     port/platform/png.c
     port/platform/input.c
-    port/platform/window_none.c
     port/math/libvu0.c
     port/sdk/libc_ps2.c
     port/sdk/libcdvd.c
@@ -226,6 +225,15 @@ target_link_libraries(sta_gs PRIVATE parallel-gs)
 set_target_properties(sta_gs PROPERTIES CXX_STANDARD 14)
 
 target_link_libraries(sta_port PRIVATE sta_chdr sta_gs)
+# the window, keyboard and gamepad on SDL3 (without it: headless only)
+find_package(SDL3 CONFIG)
+if(SDL3_FOUND)
+    target_sources(sta_port PRIVATE port/platform/window_sdl.c)
+    target_link_libraries(sta_port PRIVATE SDL3::SDL3)
+else()
+    message(STATUS "SDL3 not found: no window (headless only)")
+    target_sources(sta_port PRIVATE port/platform/window_none.c)
+endif()
 
 # ---- The program --------------------------------------------------------------------------------
 # the game's main is the EE main thread's entry (port/platform/main_host.c runs it)
