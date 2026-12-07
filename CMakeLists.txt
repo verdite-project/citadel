@@ -256,6 +256,9 @@ target_include_directories(sta_native PRIVATE port/include port/gs/native ${CMAK
 target_link_libraries(sta_native PRIVATE granite-volk granite-volk-headers)
 
 target_link_libraries(sta_port PRIVATE sta_chdr sta_gs sta_native)
+if(WIN32)
+    target_link_libraries(sta_port PRIVATE winmm) # timeBeginPeriod (port/platform/host_time.c)
+endif()
 # the window, keyboard and gamepad on SDL3 (without it: headless only)
 find_package(SDL3 CONFIG)
 if(SDL3_FOUND)

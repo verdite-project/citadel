@@ -417,6 +417,19 @@ index 7ff90d3636271507d69c88b03dc7b4c0d0070de0..fd11912aae26252818d6e6b7cdf35d9c
      }
  
      *D2_CHCR = 0x101;
+diff --git a/src/sce/libgraph/graph011.c b/src/sce/libgraph/graph011.c
+index 91657b59452f82412cf8516e0d6f9ea76c07aa20..b11da9e7fb059fe0ac1f5278b3bd39c53f3d9b72 100644
+--- a/src/sce/libgraph/graph011.c
++++ b/src/sce/libgraph/graph011.c
+@@ -4,7 +4,7 @@
+ 
+ int sceGsSyncV(int mode) {
+     sceGsGParam *gp = sceGsGetGParam();
+-    long field;
++    long long field; /* PC: VSync2's 64 bits (the EE's long; Windows' long is 32) */
+ 
+     if (gp->sceGsVSCfunc == 0) {
+         VSync();
 diff --git a/src/sce/libgraph/graph012.c b/src/sce/libgraph/graph012.c
 index 6defe44b04d5248e29d36d3aaf5205efeedb06b9..6832c2f0e04754db16d40be7a9c911af38e5fa67 100644
 --- a/src/sce/libgraph/graph012.c
