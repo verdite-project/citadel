@@ -255,6 +255,10 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
+- Native renderer, long walk (07:15): `--compare-renderers` over the 22,300-vblank scripted walk (boot, New Game,
+  the first area, the status menu and the quit prompt opened several times), every 500th vblank compared: in-game
+  frames at most 0.26% of pixels off by more than 8, menu frames at most 0.69% (text edges, as before). The walk
+  stays near the first area's start, so no new area or combat was compared.
 - `PORTING:` notes (07:15): all 11 left in the patched game code were read again; each is handled by the PC
   layer or a patch (host0 archive path, heap in game RAM below 4 GB, SPR DMA, EE timer, display flip, VU1 entry
   offsets, inline asm as no-ops, UiSprite's texture kept as a 4-byte EE address so layout records stay 0x30 bytes).
