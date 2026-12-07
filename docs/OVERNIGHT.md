@@ -10,6 +10,38 @@
 
 A loop works on the port every 20 minutes. Each run reads this file, does the next step, and updates it.
 
+## Morning report (draft at 09:50; finished at 10:15)
+
+**How far it got.** The port is playable from the disc on Linux, and on Windows as far as Wine shows: boot, the
+opening movie, the title, a new game with its prologue, the first area, walking (d-pad, keys, left stick), the menus,
+the gun, saving to and loading from the memory card (a save made after walking comes back at the same spot), with
+sound (streamed music, movies, sound effects, and the area music, which normal play now starts). It draws with its
+own Vulkan 1.1 renderer by default; paraLLEl-GS is `--renderer gs` and the reference. 63 commits on
+`port/overnight`, all pushed to the draft PR; CI (Linux and Windows) is green.
+
+**This morning's run (07:10 to 10:15)** mostly found bugs by reaching new code: the pad's pressure report was all
+zeros, so the player could not walk with the d-pad or keys, and no scripted run had ever moved; once it could walk,
+the ASan + UBSan walk found a crash (a 3-row buffer given a 4-row matrix), reads past three arrays, and a misaligned
+pointer; firing the gun crashed (the attack code read a particle's fields at PS2 byte offsets), and a search for the
+same kind of bug fixed three more. The native renderer gained SCANMSK, and the large renderer differences on moving
+scenes turned out to be paraLLEl-GS's own field mixing (on field 1 the two agree within 3.7%). A route out of the
+first area's start was found with the new `--trace-player`.
+
+**What is left.**
+- No scripted run has met an enemy or reached a second area: the melee hit, the camera-shake fix, enemy attacks,
+  bosses and the ending are untested at run time.
+- Not run on real Windows (only Wine); pointers kept in 32-bit fields may remain that only Windows shows.
+- Sound not checked by ear; the effects have no envelopes or reverb.
+- The ADSR envelopes, the right stick in other control types, and the script interpreter's harmless UBSan
+  reports are open (Known problems).
+
+**Checks run** (details under Checks): unit tests, 13 of 13 (clang, gcc, ASan + UBSan); the long walk, the gun, the
+pause menu's screens, save and load, and the new route under ASan + UBSan; `--compare-renderers` over the long walk
+and the route; Khronos validation into the first area; clang-tidy (bugprone-*, clang-analyzer-*) on the changed
+lines; the changed files built with the Windows compiler; CI on Linux and Windows.
+**Not run:** the program on real Windows; listening by ear; a gamepad on real hardware; anything past the first
+area; a fresh sanitizer pass over the paraLLEl-GS renderer (third party).
+
 ## Where it is (08:50)
 
 **Playable from the disc on Linux, and on Windows as far as Wine shows.** From the Japanese disc the port boots
