@@ -1,6 +1,5 @@
-/* TEMPORARY stand-ins for the SDK calls the game makes whose parts are not ported yet: the MPEG movies (to be the IPU's
-   decoder, as Holyland's port/sdk/libmpeg.c), the development host's files and the sound library's
-   remote calls. Each logs once when the game first reaches it. */
+/* Stand-ins for SDK calls the PC does not need: libmpeg and libsdr, which only the movie's PS2 path calls (the PC's
+   own player in port/movie plays the movies, picture and sound), and the development host's files. */
 #include "port/host.h"
 #include "port/platform.h"
 #include "sdk/libdev.h"
@@ -8,10 +7,10 @@
 #include "sdk/libsdr.h"
 #include "sdk/sifdev.h"
 
-/* ---- MPEG movies: none plays yet (each ends at once) ---------------------------------------------- */
+/* ---- libmpeg: the PS2's movie path, which the PC does not take (port/movie plays the movies) ------- */
 int sceMpegCreate(sceMpeg *mp, void *work_area, int work_area_size) {
     (void)mp, (void)work_area, (void)work_area_size;
-    PORT_TODO("MPEG movies (they end at once)");
+    PORT_TODO("libmpeg reached: the PC's movie player should have played this movie");
     return 0;
 }
 int sceMpegDelete(sceMpeg *mp) {
@@ -75,12 +74,13 @@ void sceDevVif0Reset(void) {
 void sceDevVu0Pause(void) {
 }
 
-/* ---- libsdr's remote calls to the sound library on the IOP: no sound yet --------------------------- */
+/* ---- libsdr's remote calls to the sound library on the IOP ----------------------------------------
+   Only the movie's PS2 sound path makes them (src/game/core/movie.c: its voices, volumes and the samples played);
+   the PC's movie player plays the movies' sound itself (port/movie), so they do nothing. */
 int sceSdRemoteInit(void) {
     return 0;
 }
 int sceSdRemote(int arg, ...) {
     (void)arg;
-    PORT_TODO("libsdr's sound calls (no sound yet)");
     return 0;
 }

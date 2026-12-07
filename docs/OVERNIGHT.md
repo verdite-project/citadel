@@ -178,9 +178,11 @@ and port/audio/se_player.c plays the sounds.
 - **Output.** The sound output now has two lines (port/include/port/audio_out.h): music (stream and movies) and
   effects, each an SDL audio stream bound to the same device, so stopping the music does not cut the effects.
   The effects are mixed once a vblank on the game's clock, about 0.1 s ahead at most.
-- **Not done:** the timbres' envelopes (attack, decay, sustain, release) and their other fields, reverb, the
-  driver's reserve-voice and voice-status calls (answered as before). Left and right may be swapped and has not
-  been checked by ear.
+- **Not done:** the timbres' envelopes (ADSR1 and ADSR2 at bytes 0x16 and 0x18 of each timbre; in the banks seen,
+  185 of 211 timbres start at full volume at once and hold, 8 fade in), their other fields, reverb, the driver's
+  reserve-voice and voice-status calls (answered as before). Left and right follow the game's arithmetic
+  (Snd_UpdateChannel: a sound on the camera's right, view-space x, gets the second row, played on the right);
+  nothing has been checked by ear.
 
 ## In-game music: what the BGM target is (06:00)
 
