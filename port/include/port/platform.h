@@ -136,7 +136,7 @@ void port_gs_gif(int path, const void *data, size_t bytes);
 /* Starts the renderer --renderer names (after the disc and before the game). */
 void port_gs_init(void);
 void port_gs_vblank(void);   /* port/platform/gs.c: the field turns over, the picture is shown */
-void port_pad_poll(void);    /* port/sdk/libpad.c: read the controller */
+void port_pad_poll(long long vblank); /* port/sdk/libpad.c: read the controller */
 
 /* ---- The disc (port/platform/disc.c) ------------------------------------------------------- */
 /* Opens the user's disc image (an .iso or a .chd) and lists its files; fatal if it cannot. */

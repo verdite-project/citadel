@@ -7,6 +7,7 @@
 
 #include "port/ee_heap.h"
 #include "port/host.h"
+#include "port/input.h"
 #include "port/platform.h"
 #include "port/sanitize.h"
 #include "port/sound_driver.h"
@@ -42,7 +43,8 @@ static void usage(void) {
           "  --fast             do not hold the game to 59.94 vblanks a second\n"
           "  --headless         no window\n"
           "  --renderer NAME    gs: paraLLEl-GS (the default); none: draw nothing\n"
-          "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every)\n",
+          "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every)\n"
+          "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n",
             stderr);
 }
 
@@ -77,6 +79,11 @@ static void parse_options(int argc, char **argv) {
             port_options.dump_frames = argv[++i];
         } else if (strcmp(arg, "--dump-every") == 0 && i + 1 < argc) {
             port_options.dump_every = strtoll(argv[++i], NULL, 10);
+        } else if (strcmp(arg, "--press") == 0 && i + 1 < argc) {
+            if (!port_input_script_add(argv[++i])) {
+                fprintf(stderr, "--press %s: not VBLANK:BUTTON[+BUTTON...][:HOLD]\n", argv[i]);
+                exit(2);
+            }
         } else if (strcmp(arg, "--trace-kernel") == 0) {
             port_options.trace_kernel = 1;
         } else {

@@ -1,9 +1,9 @@
-/* libpad for the PC port (sdk/libpad.h): for now one DualShock 2 in port 0 that is connected, in analog
-   mode and stable, with nothing pressed. The host's controller and keyboard come with SDL (Holyland's
-   port/sdk/libpad.c and port/sdk/controls.c are the model). */
+/* libpad for the PC port (sdk/libpad.h): one DualShock 2 in port 0, connected, in analog mode and stable,
+   reporting what port/platform/input.c says is held at each vblank. */
 #include <string.h>
 
 #include "port/host.h"
+#include "port/input.h"
 #include "port/platform.h"
 #include "sdk/libpad.h"
 
@@ -12,22 +12,28 @@
 
 static unsigned char held[32];
 
-/* the next read's report: a DualShock 2 in analog mode (0x73), buttons active low, sticks centred */
-static void pad_report(unsigned char *data) {
+/* the next read's report: a DualShock 2 in analog mode (0x73), buttons active low, then the right stick
+   and the left */
+static void pad_report(unsigned char *data, PortPadState state) {
+    uint16_t released = (uint16_t)~state.buttons;
+
     memset(data, 0, 32);
     data[1] = 0x73;
-    data[2] = 0xFF;
-    data[3] = 0xFF;
-    data[4] = data[5] = data[6] = data[7] = 0x80;
+    data[2] = (unsigned char)released;
+    data[3] = (unsigned char)(released >> 8);
+    data[4] = state.rx;
+    data[5] = state.ry;
+    data[6] = state.lx;
+    data[7] = state.ly;
 }
 
-void port_pad_poll(void) {
-    pad_report(held);
+void port_pad_poll(long long vblank) {
+    pad_report(held, port_input_state(vblank));
 }
 
 int scePadInit(int mode) {
     (void)mode;
-    pad_report(held);
+    port_pad_poll(0);
     return 1;
 }
 

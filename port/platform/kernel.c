@@ -313,7 +313,7 @@ static void vblank_start(void) {
             port_sleep(due - now);
         }
     }
-    port_pad_poll();
+    port_pad_poll(vblank_count);
     port_host_float_end(mode);
 }
 

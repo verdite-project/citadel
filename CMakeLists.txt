@@ -201,6 +201,8 @@ add_library(sta_port STATIC
     port/platform/vif1.c
     port/platform/vu1.c
     port/platform/png.c
+    port/platform/input.c
+    port/platform/window_none.c
     port/math/libvu0.c
     port/sdk/libc_ps2.c
     port/sdk/libcdvd.c
@@ -244,6 +246,9 @@ add_test(NAME ee_address COMMAND ee_address_test)
 add_executable(ee_heap_test tests/ee_heap_test.c)
 target_link_libraries(ee_heap_test PRIVATE sta_port)
 add_test(NAME ee_heap COMMAND ee_heap_test)
+add_executable(input_test tests/input_test.c port/platform/input.c)
+target_include_directories(input_test PRIVATE port/include)
+add_test(NAME input COMMAND input_test)
 add_executable(png_test tests/png_test.c port/platform/png.c)
 target_include_directories(png_test PRIVATE port/include)
 add_test(NAME png COMMAND png_test ${CMAKE_CURRENT_BINARY_DIR}/png_test.png)
