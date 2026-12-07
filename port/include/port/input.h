@@ -33,7 +33,8 @@ typedef struct {
 
 /* One --press: "VBLANK:BUTTON[+BUTTON...][:HOLD]", the buttons held from that vblank for HOLD vblanks (6),
    e.g. "700:circle" or "1500:up+cross:30". Buttons by name: select l3 r3 start up right down left l2 r2 l1
-   r1 triangle circle cross square. Returns 1 when it was understood (at most 1024 presses). */
+   r1 triangle circle cross square; and the sticks pushed all the way: lup ldown lleft lright (the left stick),
+   rup rdown rleft rright (the right). Returns 1 when it was understood (at most 1024 presses). */
 int port_input_script_add(const char *spec);
 
 /* The pad as it is at a vblank: the script's presses and the host's devices together. */

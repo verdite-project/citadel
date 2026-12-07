@@ -73,6 +73,16 @@ int main(void) {
     CHECK(port_input_state(230).buttons == 0);
     CHECK(port_input_state(100).lx == 0x80 && port_input_state(100).ry == 0x80);
 
+    /* the sticks: pushed while held, with buttons; centred again after */
+    CHECK(port_input_script_add("300:lup+rright+square:10"));
+    CHECK(port_input_script_add("305:lleft"));
+    CHECK(!port_input_script_add("300:lupp"));
+    CHECK(port_input_state(300).ly == 0x00 && port_input_state(300).rx == 0xFF);
+    CHECK(port_input_state(300).lx == 0x80 && port_input_state(300).ry == 0x80);
+    CHECK(port_input_state(300).buttons == PAD_SQUARE);
+    CHECK(port_input_state(305).lx == 0x00 && port_input_state(305).ly == 0x00);
+    CHECK(port_input_state(311).lx == 0x80 && port_input_state(311).ly == 0x80 && port_input_state(311).buttons == 0);
+
     if (failures) {
         fprintf(stderr, "%d failures\n", failures);
         return 1;
