@@ -8,16 +8,17 @@
 > **Repository:** work is pushed to `verdite-project/citadel-new` (SHA-1); the owner will delete the old
 > SHA-256 `verdite-project/citadel` and rename this one to it. `origin` points at citadel-new.
 
-A loop works on the port every 20 minutes. Each run reads this file, does the next step, and updates it.
+A loop worked on the port every 20 minutes until 10:27, when it was cancelled; the morning report is below.
 
-## Morning report (draft at 09:50; finished at 10:15)
+## Morning report (10:27, the loop's last run)
 
 **How far it got.** The port is playable from the disc on Linux, and on Windows as far as Wine shows: boot, the
 opening movie, the title, a new game with its prologue, the first area, walking (d-pad, keys, left stick), the menus,
 the gun, saving to and loading from the memory card (a save made after walking comes back at the same spot), with
 sound (streamed music, movies, sound effects, and the area music, which normal play now starts). It draws with its
-own Vulkan 1.1 renderer by default; paraLLEl-GS is `--renderer gs` and the reference. 63 commits on
-`port/overnight`, all pushed to the draft PR; CI (Linux and Windows) is green.
+own Vulkan 1.1 renderer by default; paraLLEl-GS is `--renderer gs` and the reference. 65 commits on
+`port/overnight`, all pushed to the draft PR (never merged); CI (Linux and Windows) is green on the last code change.
+The loop was cancelled at 10:27 (its run at 10:07 was the last before 10:15 and did nothing new).
 
 **This morning's run (07:10 to 10:15)** mostly found bugs by reaching new code: the pad's pressure report was all
 zeros, so the player could not walk with the d-pad or keys, and no scripted run had ever moved; once it could walk,
