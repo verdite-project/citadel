@@ -74,3 +74,27 @@ int mc_host_path(const char *card_folder, const char *card_path, char *out, size
     return append(out, size, &used, card_folder, strlen(card_folder)) &&
            append(out, size, &used, card_path, strlen(card_path));
 }
+
+int mc_name_matches(const char *pattern, const char *name) {
+    const char *star = NULL, *resume = NULL;
+
+    /* one star is retried at a time: on a mismatch the last star takes one more character */
+    while (*name != '\0') {
+        if (*pattern == '*') {
+            star = ++pattern;
+            resume = name;
+        } else if (*pattern == '?' || *pattern == *name) {
+            pattern++;
+            name++;
+        } else if (star != NULL) {
+            pattern = star;
+            name = ++resume;
+        } else {
+            return 0;
+        }
+    }
+    while (*pattern == '*') {
+        pattern++;
+    }
+    return *pattern == '\0';
+}

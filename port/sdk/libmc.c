@@ -11,7 +11,6 @@
    becomes a host path. Game's thread only. */
 #include <dirent.h>
 #include <errno.h>
-#include <fnmatch.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -384,7 +383,7 @@ int sceMcGetDir(int port, int slot, char *name, int mode, int maxent, sceMcTblGe
         if (is_dot && strcmp(folder_card, "/") == 0) {
             continue;
         }
-        if (fnmatch(pattern, item->d_name, 0) != 0) {
+        if (!mc_name_matches(pattern, item->d_name)) {
             continue;
         }
         n = snprintf(entry_host, sizeof(entry_host), "%s/%s", folder_host, item->d_name);

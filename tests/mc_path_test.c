@@ -56,6 +56,19 @@ int main(void) {
     CHECK(mc_host_path("saves/mc0", "/", out, sizeof(out)) && strcmp(out, "saves/mc0") == 0);
     CHECK(!mc_host_path("saves/mc0", "/abc", small, sizeof(small)));
 
+    CHECK(mc_name_matches("BISLPS-25217STA*", "BISLPS-25217STA00"));
+    CHECK(mc_name_matches("BISLPS-25217STA*", "BISLPS-25217STA"));
+    CHECK(!mc_name_matches("BISLPS-25217STA*", "BISLPS-25217ST"));
+    CHECK(mc_name_matches("*", "icon.sys"));
+    CHECK(mc_name_matches("*", ""));
+    CHECK(mc_name_matches("a?c", "abc"));
+    CHECK(!mc_name_matches("a?c", "ac"));
+    CHECK(mc_name_matches("*.sys", "icon.sys"));
+    CHECK(mc_name_matches("a*b*c", "aXbYbZc"));
+    CHECK(!mc_name_matches("a*b*c", "aXbYbZ"));
+    CHECK(!mc_name_matches("abc", "abcd"));
+    CHECK(!mc_name_matches("", "a"));
+
     if (failures) {
         fprintf(stderr, "%d failures\n", failures);
         return 1;

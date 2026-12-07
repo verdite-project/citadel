@@ -15,4 +15,8 @@ int mc_card_path(const char *current_dir, const char *name, char *out, size_t si
 /* The host path of a card path (from mc_card_path): card_folder followed by it. Returns 1, or 0 if too long. */
 int mc_host_path(const char *card_folder, const char *card_path, char *out, size_t size);
 
+/* 1 when a file's name matches a pattern of one path part: '*' stands for any run of characters (none too),
+   '?' for any one, and every other character for itself, as libmc's sceMcGetDir reads its last part. */
+int mc_name_matches(const char *pattern, const char *name);
+
 #endif
