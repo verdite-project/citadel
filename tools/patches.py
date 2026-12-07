@@ -29,7 +29,7 @@ Commands:
 
   upgrade  Move decomp/ to another commit and carry the patches along.
            Renames of files (from `git diff -M`) and of symbols (matched by
-           address in config/symbol_addrs.txt) are applied to the old tree.
+           address in config/symbol_addrs.txt, when the decomp has it) are applied to the old tree.
            The old tree plus patches plus renames (B) is diffed against the
            old tree plus renames (A), and that diff is replayed with
            `git apply -3` onto the new pristine tree (C). Without conflicts,
@@ -337,6 +337,13 @@ def symbol_table(text):
     return table
 
 
+def symbols_text(decomp, commit):
+    """The symbol list at commit, or "" when the decomp has none there (sta-decomp dropped it with splat):
+    renames are then not carried, and a renamed symbol shows up as a conflict instead."""
+    proc = git(decomp, "show", f"{commit}:{SYMBOLS}", check=False)
+    return proc.stdout.decode(errors="replace") if proc.returncode == 0 else ""
+
+
 def symbol_renames(root, old, new):
     """Old name -> new name for symbols that moved to a new name at the same address.
 
@@ -344,8 +351,8 @@ def symbol_renames(root, old, new):
     still in use at new (ambiguous), and non-identifiers are skipped and counted.
     """
     decomp = root / "decomp"
-    old_table = symbol_table(git(decomp, "show", f"{old}:{SYMBOLS}").stdout.decode(errors="replace"))
-    new_table = symbol_table(git(decomp, "show", f"{new}:{SYMBOLS}").stdout.decode(errors="replace"))
+    old_table = symbol_table(symbols_text(decomp, old))
+    new_table = symbol_table(symbols_text(decomp, new))
     new_names = set().union(*new_table.values()) if new_table else set()
 
     candidates = {}

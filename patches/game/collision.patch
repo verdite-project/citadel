@@ -1,5 +1,5 @@
 diff --git a/src/game/collision/collision_test.c b/src/game/collision/collision_test.c
-index 87658ae3c05e52d97b063e6c685fdf8c7892edbc..f833dc30ca1477942da2fd11d3b1b98d685cf36b 100644
+index 1665ed00520c1e7c18b7a6a7e721e05886c53265..ad1b0d59bfb3ab6eba0d94bdacf4e9e3c41235cc 100644
 --- a/src/game/collision/collision_test.c
 +++ b/src/game/collision/collision_test.c
 @@ -59,8 +59,14 @@ void Coll_QueryMapCells(CollHit *hit, MdlInst *inst, CollSegment *ray, u8 mask,

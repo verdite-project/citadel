@@ -1,5 +1,5 @@
 diff --git a/src/game/map/map.c b/src/game/map/map.c
-index 8957d1417e2993c260e4d294a62bbea4e2dc8bd1..63ad1a731d768ef5c070442cf3074fd737468579 100644
+index 55520420913873571bbac3749477ef1c0793c046..ed9dac0e8087f57c0166c48ea45551ea9e2c9945 100644
 --- a/src/game/map/map.c
 +++ b/src/game/map/map.c
 @@ -106,6 +106,14 @@ static void Map_StreamUpdate(void) {
@@ -17,7 +17,7 @@ index 8957d1417e2993c260e4d294a62bbea4e2dc8bd1..63ad1a731d768ef5c070442cf3074fd7
  void Map_StreamFlush(void) {
      if (map_stream.task != 0) {
          Res_Release(map_stream.task);
-@@ -228,7 +236,11 @@ void Map_StreamInit(void) {
+@@ -229,7 +237,11 @@ void Map_StreamInit(void) {
      map_stream.origin.y = 0.0f;
      map_stream.origin.z = 0.0f;
      map_stream.origin.w = 0.0f;
@@ -30,10 +30,10 @@ index 8957d1417e2993c260e4d294a62bbea4e2dc8bd1..63ad1a731d768ef5c070442cf3074fd7
      map_stream.id = -1;
      map_stream.request = -1;
 diff --git a/src/game/map/map_area.c b/src/game/map/map_area.c
-index 24785a1da7f4bc1ba2b5874f8771982175e7a739..5fac9b924fc03f0c523364806b192a9aa9db6fe7 100644
+index ea67da0c341e8e247f9a2949674d4434eec74b5e..803b333d8f1d4b5fd99315e9d1cba6cbd55b733a 100644
 --- a/src/game/map/map_area.c
 +++ b/src/game/map/map_area.c
-@@ -710,6 +710,13 @@ void Map_ResetArea(MapObjArea *area) {
+@@ -712,6 +712,13 @@ void Map_ResetArea(MapObjArea *area) {
      u8 *base;
      sptr ptr;
      s32 i;
@@ -47,7 +47,7 @@ index 24785a1da7f4bc1ba2b5874f8771982175e7a739..5fac9b924fc03f0c523364806b192a9a
  
      base = (*area->res)->file->addr;
      if (area->part_count) {
-@@ -720,6 +727,11 @@ void Map_ResetArea(MapObjArea *area) {
+@@ -722,6 +729,11 @@ void Map_ResetArea(MapObjArea *area) {
          area->entries = (MapObjEntry *)(base + area->obj_offset);
      }
  
@@ -59,7 +59,7 @@ index 24785a1da7f4bc1ba2b5874f8771982175e7a739..5fac9b924fc03f0c523364806b192a9a
      if (area->spawn_count) {
          area->spawns = (MapSpawn *)(base + area->chr_offset);
      }
-@@ -792,11 +804,17 @@ void Map_ResetArea(MapObjArea *area) {
+@@ -794,11 +806,17 @@ void Map_ResetArea(MapObjArea *area) {
      }
  
      ptr += area->ltp_count * 4;
@@ -78,7 +78,7 @@ index 24785a1da7f4bc1ba2b5874f8771982175e7a739..5fac9b924fc03f0c523364806b192a9a
          area->animations = (MapObjAnimationMap *)ptr;
      }
 diff --git a/src/game/map/map_collision.c b/src/game/map/map_collision.c
-index 348ebcf7da7ca0f6976af8b9de24b7dccf4502e6..a52ed4f88c54a59e5078e63c6d99e280c012e452 100644
+index f090995df6547c59e742ec0a52bd73ace3022955..067c8f42f9416500cbc9184039b62edba34363e1 100644
 --- a/src/game/map/map_collision.c
 +++ b/src/game/map/map_collision.c
 @@ -249,11 +249,11 @@ s32 MapColl_RayVsObjects(MapObjArea *area, CollHit *hit, CollLine *line, s32 mas
@@ -105,7 +105,7 @@ index 348ebcf7da7ca0f6976af8b9de24b7dccf4502e6..a52ed4f88c54a59e5078e63c6d99e280
  
  s32 MapColl_RayCast(
 diff --git a/src/game/map/map_load.c b/src/game/map/map_load.c
-index a409768c5064e097407860c44ddc70a88491ce00..ffff6fa5cd757e955979fd3cbbf4227477db2c69 100644
+index 214940a9439ffeaa29f97a2e7e23397091333a4d..5cfe736006cc0d8dc730f81cc97bf3cb57a612a8 100644
 --- a/src/game/map/map_load.c
 +++ b/src/game/map/map_load.c
 @@ -361,7 +361,7 @@ void Map_InitObjects(MapObjArea *area) {

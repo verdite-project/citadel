@@ -1,5 +1,5 @@
 diff --git a/src/game/entity/actor.c b/src/game/entity/actor.c
-index 47018e465cdf370041819d0929dc64d13016bddd..d369db58c913edffed58430572427aab58b5378e 100644
+index d1187b8997128eb80098a0e49133ba00d230c673..e5798490a75558b892e6ff3c61720e5ebc4f072f 100644
 --- a/src/game/entity/actor.c
 +++ b/src/game/entity/actor.c
 @@ -989,7 +989,11 @@ void Combat_UpdateProjectile(f32 t, MdlInst *inst, s32 motion, u8 bone, MdlMotio
@@ -41,7 +41,7 @@ index 47018e465cdf370041819d0929dc64d13016bddd..d369db58c913edffed58430572427aab
                              sceVu0CopyMatrix(&mtx, &mtx_identity);
                              sceVu0CopyVector(&mtx.m[3], &ctl->pos);
 diff --git a/src/game/entity/actor_update.c b/src/game/entity/actor_update.c
-index 4963136f3a0a1ec59d5114da8ba2e6b29e2c25d0..1e5a7cd2246e0fde18c7d3e931715ac0ea9a85ae 100644
+index 524318477ad80e5576ab24a616490f8eac570709..819492590f96e798f85864e620453d27a1e06ae0 100644
 --- a/src/game/entity/actor_update.c
 +++ b/src/game/entity/actor_update.c
 @@ -206,6 +206,15 @@ void Actor_UpdatePhysics(Actor *actor, f32 dt) {

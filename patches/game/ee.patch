@@ -1,5 +1,5 @@
 diff --git a/src/game/ee/credits_node.c b/src/game/ee/credits_node.c
-index 00502c119f195ea5ac3ed73f496b2f168c2c2e3a..a37efce70a639415f7ae666312d891d79d3f294a 100644
+index 8526cc590255d93ecef47c83978f362a933e002d..db52a0b4cb94580d278808573acb435eadbd950e 100644
 --- a/src/game/ee/credits_node.c
 +++ b/src/game/ee/credits_node.c
 @@ -242,7 +242,7 @@ s32 Credits_EvalAnim(u32 time, CreditsEntry *entry, CreditsVertex *v) {
@@ -49,19 +49,19 @@ index 0886caa49ac14137ebb20e9286f9246f1f9395a6..acb44b82a74c4326d99c775d17bbf9a2
      } while (*GIF_STAT & 0xC00);
  }
 diff --git a/src/game/ee/gs_text.c b/src/game/ee/gs_text.c
-index 2d485d6b47d88d08db64dd730e44537cce65ef4e..e677b540ecef72011172a2745b8183f0b09dc536 100644
+index d19dd0a4d599649945421052a77506fa5f1bec49..6b5570244e04233f28b8e504812058df3eea56ab 100644
 --- a/src/game/ee/gs_text.c
 +++ b/src/game/ee/gs_text.c
-@@ -132,7 +132,7 @@ void GsText_FlushPacket(void) {
+@@ -129,7 +129,7 @@ void GsText_FlushPacket(void) {
  
          gs_text->cursor.q->q = 0;
          gs_text->cursor.q->w[0] = qwc | 0x20000000;
 -        gs_text->cursor.q->w[1] = (uptr)(gs_text->cursor.q + qwc + 1);
 +        gs_text->cursor.q->w[1] = EE_WORD(gs_text->cursor.q + qwc + 1);
          gs_text->cursor.q++;
-         if (!(gs_text->u.flags & BIT)) {
+         if (!(gs_text->u.flags & GS_TEXT_FLAG_AUTO_FLUSH)) {
              gs_text->cursor.q->q = 0;
-@@ -734,24 +734,24 @@ s32 GsText_EmitGlyph(GsGlyph *glyph) {
+@@ -727,24 +727,24 @@ s32 GsText_EmitGlyph(GsGlyph *glyph) {
      return 1;
  }
  
@@ -92,12 +92,12 @@ index 2d485d6b47d88d08db64dd730e44537cce65ef4e..e677b540ecef72011172a2745b8183f0
      } while (*GIF_STAT & 0xC00);
  }
  
-@@ -776,7 +776,7 @@ s32 GsText_EmitQuad(GsTextPacket *packet) {
+@@ -766,7 +766,7 @@ s32 GsText_EmitQuad(GsTextPacket *packet) {
  
      gs_text->cursor.q->q = 0;
      gs_text->cursor.q->w[0] = qwc | 0x20000000;
 -    gs_text->cursor.q->w[1] = (uptr)(gs_text->cursor.q + qwc + 1);
 +    gs_text->cursor.q->w[1] = EE_WORD(gs_text->cursor.q + qwc + 1);
      gs_text->cursor.q++;
-     if (!(gs_text->u.flags & BIT)) {
+     if (!(gs_text->u.flags & GS_TEXT_FLAG_AUTO_FLUSH)) {
          gs_text->cursor.q->q = 0;

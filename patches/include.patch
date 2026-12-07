@@ -22,7 +22,7 @@ index 57bd41e8a8001394ea51c6e322da0e722cf95d0c..65f7926410a3d4cd3aca1bbc2541447a
  /* A file chunk's FOURCC: the four characters as the little-endian u32 the file stores. */
  #define CHUNK_ID(a, b, c, d) ((a) | ((b) << 8) | ((c) << 16) | ((d) << 24))
 diff --git a/include/game/core.h b/include/game/core.h
-index f637782307f5ab231c895e09dc031d3d73d574ce..70bb1f4350e86caca49efebb87c1dfe171288903 100644
+index 9b32dd20a0f9216d428d5370ed514621b865c4c6..004472963cb9e40f04ae97097b3562a68bf67620 100644
 --- a/include/game/core.h
 +++ b/include/game/core.h
 @@ -100,8 +100,8 @@ typedef struct {
@@ -90,10 +90,10 @@ index b3b716b2d584e6850877feff116ad72cf6ab001f..fd253fdc990f7f224d5f3013b13fd848
 +#define DMA_WAIT_CPCOND0() ((void)0) /* PC: no DMA to wait for */
  #endif
 diff --git a/include/game/ee.h b/include/game/ee.h
-index b5900387c89dbea06ae21cf8d13cc7b47e81fe9e..078337657c984386288822a654c04ccce8a937e3 100644
+index 42ff9bd91d73cd688a69be7ea962de9b4908200c..582024f0672c3dd831297dd4665fbfe920dc8674 100644
 --- a/include/game/ee.h
 +++ b/include/game/ee.h
-@@ -191,7 +191,8 @@ typedef struct {
+@@ -262,7 +262,8 @@ typedef struct {
      u8 type;
      u8 align; /* low nibble: 0 centre, 1 left, 2 right; high nibble: 0 centre vertically */
      u8 pad_6[2];
@@ -104,7 +104,7 @@ index b5900387c89dbea06ae21cf8d13cc7b47e81fe9e..078337657c984386288822a654c04ccc
      u32 start; /* the time the entry appears at */
      u8 pad_18[8];
 diff --git a/include/game/gfx.h b/include/game/gfx.h
-index 5781ddfa961d6c42b45cfd85f8abf120e2a18f86..76577b7fd3df8419790ed507bac75b635b9f086d 100644
+index 9d4acf3327d3509343091f6c29ac52300d82ed26..41622ba2036dadbff0fdcb634b11a61c01e49aa1 100644
 --- a/include/game/gfx.h
 +++ b/include/game/gfx.h
 @@ -211,9 +211,8 @@ typedef union {
@@ -133,33 +133,33 @@ index 5781ddfa961d6c42b45cfd85f8abf120e2a18f86..76577b7fd3df8419790ed507bac75b63
  extern Mtx view_mtx;
  extern s32 vu1_billboard_addr;
 -extern u8 vu1_billboard_entry[];
-+#define vu1_billboard_entry 0x2770u /* PC: the linker's absolute symbol (config/linker_syms.txt), a VU1 micro-memory byte address */
++#define vu1_billboard_entry 0x2770u /* PC: vu1_program.s's absolute symbol, a VU1 micro-memory byte address */
  extern Mtx vu1_clip_screen;
 -extern u8 vu1_entry_2710[];
-+#define vu1_entry_2710 0x2710u /* PC: the linker's absolute symbol (config/linker_syms.txt), a VU1 micro-memory byte address */
++#define vu1_entry_2710 0x2710u /* PC: vu1_program.s's absolute symbol, a VU1 micro-memory byte address */
  extern u32 vu1_entry_2710_addr;
 -extern u8 vu1_entry_3C70[];
-+#define vu1_entry_3C70 0x3C70u /* PC: the linker's absolute symbol (config/linker_syms.txt), a VU1 micro-memory byte address */
++#define vu1_entry_3C70 0x3C70u /* PC: vu1_program.s's absolute symbol, a VU1 micro-memory byte address */
  extern u32 vu1_entry_3C70_addr;
  extern u32 vu1_mesh_clip_addr;
 -extern u8 vu1_mesh_clip_entry[];
-+#define vu1_mesh_clip_entry 0x4B0u /* PC: the linker's absolute symbol (config/linker_syms.txt), a VU1 micro-memory byte address */
++#define vu1_mesh_clip_entry 0x4B0u /* PC: vu1_program.s's absolute symbol, a VU1 micro-memory byte address */
  extern u32 vu1_mesh_light_tex_addr;
  /* Entry points of the VU1 microprogram Gfx_UploadVu1Program loads: byte addresses in VU1
-  * micro memory, defined by the linker (MSCAL takes them >> 3). */
+  * micro memory, absolute symbols of vu1_program.s (MSCAL takes them >> 3). */
 -extern u8 vu1_mesh_light_tex_entry[];
-+#define vu1_mesh_light_tex_entry 0x4A0u /* PC: the linker's absolute symbol (config/linker_syms.txt), a VU1 micro-memory byte address */
++#define vu1_mesh_light_tex_entry 0x4A0u /* PC: vu1_program.s's absolute symbol, a VU1 micro-memory byte address */
  extern s32 vu1_mesh_noclip_addr;
 -extern u8 vu1_mesh_noclip_entry[];
-+#define vu1_mesh_noclip_entry 0x1B90u /* PC: the linker's absolute symbol (config/linker_syms.txt), a VU1 micro-memory byte address */
++#define vu1_mesh_noclip_entry 0x1B90u /* PC: vu1_program.s's absolute symbol, a VU1 micro-memory byte address */
  extern u32 vu1_mesh_setup_addr;
  extern s32 vu1_prim_addr;
 -extern u8 vu1_prim_entry[];
-+#define vu1_prim_entry 0x3C30u /* PC: the linker's absolute symbol (config/linker_syms.txt), a VU1 micro-memory byte address */
++#define vu1_prim_entry 0x3C30u /* PC: vu1_program.s's absolute symbol, a VU1 micro-memory byte address */
  extern u32 vu1_program[0xf40];
  extern Mtx vu1_proj_view_screen;
 -extern u8 vu1_screen_model_entry[];
-+#define vu1_screen_model_entry 0x33C0u /* PC: the linker's absolute symbol (config/linker_syms.txt), a VU1 micro-memory byte address */
++#define vu1_screen_model_entry 0x33C0u /* PC: vu1_program.s's absolute symbol, a VU1 micro-memory byte address */
  extern f32 vu1_wave0_phase, vu1_wave1_phase;
  extern f32 vu1_wave0_pi, vu1_wave0_freq, vu1_wave0_amp, vu1_wave1_pi, vu1_wave1_freq, vu1_wave1_amp;
  extern Mtx vu1_world_clip;
@@ -188,7 +188,7 @@ index 195bb268da0ac13a4ea25c48ca7d5c8bb4128fa4..a853f4bf9cfd34991569af0e439c13de
          u32 drawn_groups, s16 group);
  MapObjArea *MapObj_Find(s32 area_id);
 diff --git a/include/game/mdl.h b/include/game/mdl.h
-index 9c47968b9b24c5793410d03131f341d8416d3fd1..b4e9364fcf793da0f9e6f4d9120e113fa5ebfb1f 100644
+index 6c7b42555de1b5cb764fc30864f11ce55567ae7d..5e0f9ad27a02cdfc6d7368827b99de62ac690513 100644
 --- a/include/game/mdl.h
 +++ b/include/game/mdl.h
 @@ -8,7 +8,7 @@
@@ -201,10 +201,10 @@ index 9c47968b9b24c5793410d03131f341d8416d3fd1..b4e9364fcf793da0f9e6f4d9120e113f
  /* An MdlInst holds two frames back to back after its header, each of bone_count + 1 bones. */
  #define MDL_FRAME_SIZE(n) ((n) * sizeof(MdlBone) + sizeof(MdlFrame))
 diff --git a/include/game/sound.h b/include/game/sound.h
-index 3e237314a04e62794dd30c8c078c1bf2960ac081..43ca2511aedd2a7313f3b25ff4b250bd664b699e 100644
+index 4627d23e326d1da5ab2d70834b1ee947a031fd31..ce615b8f241c99ac4c85ce58e0565c9a1a080dc0 100644
 --- a/include/game/sound.h
 +++ b/include/game/sound.h
-@@ -279,7 +279,15 @@ s32 SndDrv_AllocIopBuffer(s32 size);
+@@ -287,7 +287,15 @@ s32 SndDrv_AllocIopBuffer(s32 size);
  s32 SndDrv_Bind(void);
  s32 SndDrv_Call(s32 target, s32 blocking, s32 cmd);
  s32 SndDrv_Call1(s32 target, s32 blocking, s32 cmd, s32 arg);
@@ -221,10 +221,10 @@ index 3e237314a04e62794dd30c8c078c1bf2960ac081..43ca2511aedd2a7313f3b25ff4b250bd
  s32 SndDrv_FlushEffects(void);
  s32 *SndDrv_GetRecvBuffer(void);
 diff --git a/include/game/sound_types.h b/include/game/sound_types.h
-index a407425f3988eaae72e434d21f624bf679eb9716..12c2d42e990773a087293fa0aff8e77bafdfe69c 100644
+index a39d4183b5b8c32c37a9127d75415d26eb1ace27..b4d37969d5e6772f5e8d7a77fe79f16dc14f0a0b 100644
 --- a/include/game/sound_types.h
 +++ b/include/game/sound_types.h
-@@ -234,7 +234,7 @@ typedef struct {
+@@ -294,7 +294,7 @@ typedef enum SeUploadState {
   * Se_DmaStep sends each piece through the IOP buffer until remaining runs out. */
  typedef struct {
      s32 iop_addr;
@@ -233,7 +233,7 @@ index a407425f3988eaae72e434d21f624bf679eb9716..12c2d42e990773a087293fa0aff8e77b
      s32 remaining;
      s32 size_aligned;
      s32 size;
-@@ -324,7 +324,7 @@ typedef struct {
+@@ -397,7 +397,7 @@ typedef struct {
  typedef struct {
      s32 iop_addr;
      s32 iop_size;
@@ -243,7 +243,7 @@ index a407425f3988eaae72e434d21f624bf679eb9716..12c2d42e990773a087293fa0aff8e77b
      s32 track_size;
      u16 vol_r;
 diff --git a/include/game/ui.h b/include/game/ui.h
-index 35b9d47c087481aa41725f10edbddefe4ed92190..315b93199e42b50469f454bdb340185a8582b75a 100644
+index be8ad95da629ed0d0cb245618238a1b34b7c9019..3a158234f7e3f5de3ac7b6d0aed5c38dc2f639bd 100644
 --- a/include/game/ui.h
 +++ b/include/game/ui.h
 @@ -243,7 +243,11 @@ extern s32 option_key_assign_id;
@@ -258,7 +258,7 @@ index 35b9d47c087481aa41725f10edbddefe4ed92190..315b93199e42b50469f454bdb340185a
  extern UiAnimDraw option_main_draw;
  extern Mtx2 option_main_identity;
  extern s32 option_main_ids[4];
-@@ -395,7 +399,7 @@ extern Texture *ui_sprite_tex;
+@@ -394,7 +398,7 @@ extern Texture *ui_sprite_tex;
  void Databook_Draw(MenuEvent *ev);
  void Databook_LoadRes(MemPool *pool);
  void Databook_UpdateWrap(MenuEvent *ev);
@@ -267,7 +267,7 @@ index 35b9d47c087481aa41725f10edbddefe4ed92190..315b93199e42b50469f454bdb340185a
  void DbCharProc_Place(s32 row, UiAnimDraw *draw, UiAnimList *list);
  void DbChar_CalcStatBars(
          u16 *stats, u16 *damage, u16 *stats_diff, u16 *damage_diff, DbCharEntry *entry);
-@@ -552,7 +556,7 @@ void SaveMenu_CloseNotice(MenuEvent *ev);
+@@ -551,7 +555,7 @@ void SaveMenu_CloseNotice(MenuEvent *ev);
  void SaveMenu_ConfirmQuit(MenuEvent *ev);
  void SaveMenu_DrawCardSelect(MenuEvent *ev);
  void SaveMenu_DrawSlotList(MenuEvent *ev);
@@ -277,10 +277,10 @@ index 35b9d47c087481aa41725f10edbddefe4ed92190..315b93199e42b50469f454bdb340185a
  void SaveMenu_ScanCard(MenuEvent *ev);
  void SaveMenu_SetClearData(s32 clear);
 diff --git a/include/game/ui_types.h b/include/game/ui_types.h
-index 6a45541e0bb359beed563a8616c59c98182f3acd..5d51a62a1de76b5ccf4036a2a529bfb13cb9fe10 100644
+index b086123745e4cdafacab1a655a5dea74abe8541f..64738247c6268de2ebb355d539acb83ec92289d0 100644
 --- a/include/game/ui_types.h
 +++ b/include/game/ui_types.h
-@@ -289,7 +289,8 @@ typedef struct {
+@@ -347,7 +347,8 @@ typedef struct {
  /* One sprite of a layout group: the part of a texture drawn into a rectangle. */
  typedef struct {
      s32 mode; /* Ui_DrawSprite's mode; Ui_DrawList passes it to the proc */

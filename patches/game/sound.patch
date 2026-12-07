@@ -63,7 +63,7 @@ index a7d499b280d0804caebfbd721c98409c5d9ba78f..eef9898750793048275a561bf36793ac
          return 0;
      }
 diff --git a/src/game/sound/map_se_load.c b/src/game/sound/map_se_load.c
-index 47f45e3f7ebd5a9364c1c177f57a640ea2775bb6..8309d9a0733b36a47e7aabfe55e83c54b6958df0 100644
+index 9da5bd6e441443be5077f8dbaee5a1bba9e90730..b6eb519e5f4c748aab29f293ae65b6afaecf41aa 100644
 --- a/src/game/sound/map_se_load.c
 +++ b/src/game/sound/map_se_load.c
 @@ -130,6 +130,14 @@ block_4:
@@ -94,7 +94,7 @@ index 47f45e3f7ebd5a9364c1c177f57a640ea2775bb6..8309d9a0733b36a47e7aabfe55e83c54
      map_se_load_state.id = -1;
      map_se_load_state.request = -1;
 diff --git a/src/game/sound/se.c b/src/game/sound/se.c
-index 385923418f5bc9d78d7046198b6a5a345cfba36f..f6797841cd49833b7373fc9933a78a6d31782a30 100644
+index 6f61c0555c6884180c5fbafe9caa691163c39feb..45b94008542aff129051af72f6e61868735ccff5 100644
 --- a/src/game/sound/se.c
 +++ b/src/game/sound/se.c
 @@ -9,7 +9,7 @@ extern u32 se_voice_status[16];
@@ -125,7 +125,7 @@ index 385923418f5bc9d78d7046198b6a5a345cfba36f..f6797841cd49833b7373fc9933a78a6d
 +#else
 +                voice = voice_base;
 +#endif
-                 if (voice->state == 1) {
+                 if (voice->state == SE_VOICE_PLAYING) {
                      Se_CalcVoiceParam(
                              &se_calc_vol_l, &se_calc_vol_r, param->volume, -param->pan, 0x7FF);
 @@ -635,7 +643,7 @@ s32 Se_TransferBank(s32 bank, void *buf, u32 size) {
@@ -138,7 +138,7 @@ index 385923418f5bc9d78d7046198b6a5a345cfba36f..f6797841cd49833b7373fc9933a78a6d
          se_bank_dma.remaining -= se_sif_dma.size;
          if ((s32)se_bank_dma.remaining > 0) {
 diff --git a/src/game/sound/se_dma.c b/src/game/sound/se_dma.c
-index 95a7c569b92542cfb0eda728445cd05c2c6640b5..80d563efb2a4d4c064e9cf4e73f58c2b8fc43c82 100644
+index 91d5f5a5f1f89c413952f62d4692587f55b2a402..43b1f50fe9ce5407741c35be26a75540693e66d4 100644
 --- a/src/game/sound/se_dma.c
 +++ b/src/game/sound/se_dma.c
 @@ -3,9 +3,9 @@
@@ -178,10 +178,10 @@ index 95a7c569b92542cfb0eda728445cd05c2c6640b5..80d563efb2a4d4c064e9cf4e73f58c2b
  }
  
 diff --git a/src/game/sound/sound.c b/src/game/sound/sound.c
-index 4d8d4a4104c33609ebb001bac5a328d5d7ec8b5e..01f3bfc2e69996adfa0cc9c994a2e008a62653dc 100644
+index 8f0d8c115f55d7eedb5075ef8250ae74350c4a69..914b7a6b73bd27aa56dae30732cc257ce5d05e2a 100644
 --- a/src/game/sound/sound.c
 +++ b/src/game/sound/sound.c
-@@ -636,7 +636,7 @@ s32 Snd_RequestHandBank(void) {
+@@ -639,7 +639,7 @@ s32 Snd_RequestHandBank(void) {
                      case TAG_SNDA:
                          block = (StamBlock *)sub;
                          if (*(s32 *)(Stam_GetData(block) + 4) != 0) {

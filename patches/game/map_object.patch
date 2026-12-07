@@ -1,5 +1,5 @@
 diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
-index 02730fba968b06166267c2f7ba15b48af67e3a2b..cb79fdbd059c1b0a87d80bd93b7975338c4e62c9 100644
+index fa4651ff6d84c1683015600c8fb89c5f32194f45..1ffefa11f5bb1a842c274f1eb428269a448e1bd3 100644
 --- a/src/game/map_object/map_object.c
 +++ b/src/game/map_object/map_object.c
 @@ -35,7 +35,7 @@ static void Map_OnAreaLoaded(MapObjArea *area, MapObjArea **handle) {
@@ -28,10 +28,10 @@ index 02730fba968b06166267c2f7ba15b48af67e3a2b..cb79fdbd059c1b0a87d80bd93b797533
 -            index = hit_entry - area->entries;
 +            index = (s32)(hit_entry - area->entries);
              node = MapObj_HitNodeInline(area, index);
-             if (node->type != 2) {
+             if (node->type != MAP_OBJ_BREAKABLE) {
                  return 0;
 diff --git a/src/game/map_object/map_object_all.c b/src/game/map_object/map_object_all.c
-index 9084f69509b66ce617fe716a5ca43528aba613ed..8ee02dacfb0a5bf2281c2faf415bdedeaf9554d5 100644
+index e0f94ab45ca54e22b39ea4a66728ad7128e33a61..3b7a98f752b791a1f225293b8f0ebca9475b15a8 100644
 --- a/src/game/map_object/map_object_all.c
 +++ b/src/game/map_object/map_object_all.c
 @@ -14,6 +14,15 @@ void MapObj_SpawnContainedItem(
@@ -64,7 +64,7 @@ index 9084f69509b66ce617fe716a5ca43528aba613ed..8ee02dacfb0a5bf2281c2faf415bdede
          }
  
          frame = Mdl_GetFrameData(handle);
-@@ -335,7 +349,7 @@ void MapObj_SpawnContainedItem(
+@@ -337,7 +351,7 @@ void MapObj_SpawnContainedItem(
  
  #define MAX(a, b) ((a) < (b) ? (b) : (a))
  
@@ -74,7 +74,7 @@ index 9084f69509b66ce617fe716a5ca43528aba613ed..8ee02dacfb0a5bf2281c2faf415bdede
      Vec rot;
      Vec scale;
 diff --git a/src/game/map_object/map_object_sfx.c b/src/game/map_object/map_object_sfx.c
-index 46364ec476f0bed74dce334727db935093a43e9f..6e558fa39a89a909d54c4449c0edde086cf7e61a 100644
+index 4d0ae68bee78a12c6c485b83b12a9091956ee30a..ce7a4d14aa1229e819fe022f328ccedd50aa3700 100644
 --- a/src/game/map_object/map_object_sfx.c
 +++ b/src/game/map_object/map_object_sfx.c
 @@ -252,7 +252,7 @@ static inline s32 MapObj_FloorPartIndexInline(s32 *out_area_id) {

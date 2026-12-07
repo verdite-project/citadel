@@ -1,5 +1,5 @@
 diff --git a/src/game/script/map_command.c b/src/game/script/map_command.c
-index a7a2f9354d751335d5d4a1fa81544be47340144f..6f2888175bb2add21647a0818ba0286873c5532e 100644
+index b14f4138dc4ee412a6aee7c60969810eb19d04b1..07adc25b148098c60b61802c395caf82f2ec1dc9 100644
 --- a/src/game/script/map_command.c
 +++ b/src/game/script/map_command.c
 @@ -848,7 +848,7 @@ void MapCmd_PlaySeOnObject(ScriptCmd *cmd) {
@@ -91,10 +91,10 @@ index 88d9a7b29fad12c553bc142f09a833a39b65c43c..4fd9cc11e249fa3c91618e7a390fe624
          slot->frames[slot->depth].stack_base = slot->stack_base;
          slot->frames[slot->depth].stack_top = slot->stack_top;
 diff --git a/src/game/script/script_op.c b/src/game/script/script_op.c
-index 54a714c60d4d50b00c1cbf4e8c5608e2ac623d29..373d7530c6cef3414a4ea540f030c4e8824f09d3 100644
+index 64add1ff2a0d77049c61c4c8bc94ee4c40d9691d..af2fa52c6852cdc8a962e908327547e7d9ee9e28 100644
 --- a/src/game/script/script_op.c
 +++ b/src/game/script/script_op.c
-@@ -245,7 +245,7 @@ static inline s8 Script_PopFrame(ScriptMgr *mgr, ScriptSlot *slot) {
+@@ -274,7 +274,7 @@ static inline s8 Script_PopFrame(ScriptMgr *mgr, ScriptSlot *slot) {
  
  static inline void Script_PushFrame(ScriptMgr *mgr, ScriptSlot *slot) {
      if (slot->depth != 16) {
@@ -103,7 +103,7 @@ index 54a714c60d4d50b00c1cbf4e8c5608e2ac623d29..373d7530c6cef3414a4ea540f030c4e8
          slot->frames[slot->depth].label = slot->label;
          slot->frames[slot->depth].stack_base = slot->stack_base;
          slot->frames[slot->depth].stack_top = slot->stack_top;
-@@ -484,7 +484,7 @@ s32 Script_FindLabel(ScriptMgr *mgr, u16 key) {
+@@ -513,7 +513,7 @@ s32 Script_FindLabel(ScriptMgr *mgr, u16 key) {
          }
      }
  

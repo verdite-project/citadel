@@ -1,8 +1,8 @@
 diff --git a/src/game/item/item_object.c b/src/game/item/item_object.c
-index 261b87245b3b9f54e2406261e0948b64ac076687..fe2acc8e8f765f40733efecaac42a3e21c2e7eb4 100644
+index 8a7cd801b99c08a78ac0b90a1b1d0cee78acd8e2..3ac4b96c7fac5cb007f4d3289cfb3aa3c42eae80 100644
 --- a/src/game/item/item_object.c
 +++ b/src/game/item/item_object.c
-@@ -754,6 +754,15 @@ static inline void ItemObj_UpdateMatrixB(Obj3D *o) {
+@@ -756,6 +756,15 @@ static inline void ItemObj_UpdateMatrixB(Obj3D *o) {
      }
  }
  
@@ -18,7 +18,7 @@ index 261b87245b3b9f54e2406261e0948b64ac076687..fe2acc8e8f765f40733efecaac42a3e2
  static void ItemObj_Animate(Obj3D *obj, f32 dt) {
      s32 i;
      MdlInst *inst;
-@@ -836,8 +845,13 @@ static void ItemObj_Animate(Obj3D *obj, f32 dt) {
+@@ -838,8 +847,13 @@ static void ItemObj_Animate(Obj3D *obj, f32 dt) {
  
      if (played && o->state.f.visible) {
          item_event_obj = o;
@@ -33,7 +33,7 @@ index 261b87245b3b9f54e2406261e0948b64ac076687..fe2acc8e8f765f40733efecaac42a3e2
  
      if (o->sfx) {
 diff --git a/src/game/item/item_object_spawn.c b/src/game/item/item_object_spawn.c
-index ade2ad5bc39d8c982b3979b1fcfb52ffd0a9dead..e181b1866f7d830239f8a78607d01f5917d51b53 100644
+index ff01b6625fb205bfee34f7081086d913ce186deb..9fe93b4a69d7833b29b44979c7cf7a4ad27a7ee7 100644
 --- a/src/game/item/item_object_spawn.c
 +++ b/src/game/item/item_object_spawn.c
 @@ -548,10 +548,22 @@ void ItemObj_SetPools(MemPool *pool, MdlPool *models) {

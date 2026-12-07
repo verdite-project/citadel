@@ -1,5 +1,5 @@
 diff --git a/src/game/enemy/enemy_list.c b/src/game/enemy/enemy_list.c
-index 7fce9e10b0b0018c34a77ddc0c259d1e465d0b8a..4d4eb9ae884f382709653715d90d60fe15035a2a 100644
+index ddec7bbf4b9005895e5f7692a7713ae7bfbaa92b..c9dd717497d4a758848338218e4c54cf11f1fe3d 100644
 --- a/src/game/enemy/enemy_list.c
 +++ b/src/game/enemy/enemy_list.c
 @@ -28,6 +28,14 @@ s32 enemy_list_unused;
@@ -75,7 +75,7 @@ index 7fce9e10b0b0018c34a77ddc0c259d1e465d0b8a..4d4eb9ae884f382709653715d90d60fe
  
          if (part->sfx == NULL) {
              continue;
-@@ -1067,17 +1093,17 @@ void EnemyData_Parse(Actor **handle, MdlRes **model) {
+@@ -1068,17 +1094,17 @@ void EnemyData_Parse(Actor **handle, MdlRes **model) {
              switch (child->tag) {
              case TAG_CBDA:
                  block = &child->block;
@@ -115,7 +115,7 @@ index 111ff1935db6943a3997858e1b44da89773f79bb..e2cff7e1bed398596451cf31ade0dd39
  
                  i++;
 diff --git a/src/game/enemy/enemy_motion.c b/src/game/enemy/enemy_motion.c
-index 41d9684f23656aa270ab9d17706cdbe38f54eb41..55e01420dc4b4c827c1b1c3944e22babf07140c9 100644
+index ddf88d0ece2392db67f60d2153bd748f2199479c..96ebe06b6fec0549f4573f5f0044c80a6dfd9447 100644
 --- a/src/game/enemy/enemy_motion.c
 +++ b/src/game/enemy/enemy_motion.c
 @@ -389,7 +389,7 @@ s32 Enemy_RaycastMapA(MapObjArea *area, CollHit *hit, CollSegment *seg, u8 mask,
@@ -159,10 +159,10 @@ index 41d9684f23656aa270ab9d17706cdbe38f54eb41..55e01420dc4b4c827c1b1c3944e22bab
 +    return hit->group_counts != NULL; /* PC: was the pointer as s32 (non-zero once hit) */
  }
 diff --git a/src/game/enemy/enemy_script.c b/src/game/enemy/enemy_script.c
-index 6765bf34122012660b6e8824f4a85d85237ed708..f74c37b0d34dff0e8a09092135aab3a6791604bc 100644
+index 6d1bca61cf0fe7e92ab353532d4eec58de556244..e61f4a0bd525aeff155b6c8b0a31fc270fff8f58 100644
 --- a/src/game/enemy/enemy_script.c
 +++ b/src/game/enemy/enemy_script.c
-@@ -2131,6 +2131,14 @@ void EnemyCmd_SetOverlayAlpha(ScriptCmd *cmd) {
+@@ -2138,6 +2138,14 @@ void EnemyCmd_SetOverlayAlpha(ScriptCmd *cmd) {
      Menu_SetOverlayColor(&color);
  }
  
@@ -177,7 +177,7 @@ index 6765bf34122012660b6e8824f4a85d85237ed708..f74c37b0d34dff0e8a09092135aab3a6
  void EnemyCmd_ResetVectors(ScriptCmd *cmd) {
      Enemy_ResetVectors(script_cur_slot->owner, cmd->args[0].v.uc);
  }
-@@ -2148,7 +2156,11 @@ ScriptOpFn enemy_cmd_table[] = { EnemyCmd_ResetVectors, EnemyCmd_Nop, EnemyCmd_N
+@@ -2155,7 +2163,11 @@ ScriptOpFn enemy_cmd_table[] = { EnemyCmd_ResetVectors, EnemyCmd_Nop, EnemyCmd_N
      EnemyCmd_SetInMotion, EnemyCmd_HealPercent, EnemyCmd_SetMotionSet, EnemyCmd_BreakPart,
      EnemyCmd_SetImmovable, EnemyCmd_SetNoObjectCollision, EnemyCmd_BroadcastMessage,
      EnemyCmd_SetNoActorCollision, EnemyCmd_Remove, EnemyCmd_StartDying, EnemyCmd_RunReceiveItem,

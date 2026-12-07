@@ -36,7 +36,7 @@ index 209acb568c226d90e6fd0bc1e826c9d365fc41f0..8767a35da138a78e50dc393132bed831
              dst->q = tag.q;
              i++;
 diff --git a/src/game/gfx/gs_packet.c b/src/game/gfx/gs_packet.c
-index 557e0885a7daee63a6e029a18d8e6fd20f0f9f78..6ad13d9b388852a2db3f0ac1c13b14c6f4130a16 100644
+index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..5c9b51995b34b700065b3da11e277c6fb36df6d2 100644
 --- a/src/game/gfx/gs_packet.c
 +++ b/src/game/gfx/gs_packet.c
 @@ -69,7 +69,7 @@ static inline void GsPkt_EndADInline(void) {
@@ -400,7 +400,7 @@ index 3f644381b2d456ef2271e25043afd978beee92de..abc2b0beb0c16403337707bdd69ce2b8
                                  mdl_giftags[(i << 5) | (iip << 4) | (tme << 3) | (fge << 2) |
                                              (abe_in << 1) | aa1_in][1] = giftag;
 diff --git a/src/game/gfx/texture_hash.c b/src/game/gfx/texture_hash.c
-index af0d4f0ba0270a0afadb50f8bb27305115751df9..27d53788b9e1f3951cf341f79b9c554cea896c3b 100644
+index f59e57a9b4082182900894e161db30975d4c55cc..c396269c5e2e8788ae1dc00b237c63aa32009be5 100644
 --- a/src/game/gfx/texture_hash.c
 +++ b/src/game/gfx/texture_hash.c
 @@ -45,7 +45,7 @@ static inline s32 Tex_TableOffset(s32 *data) {
@@ -412,7 +412,7 @@ index af0d4f0ba0270a0afadb50f8bb27305115751df9..27d53788b9e1f3951cf341f79b9c554c
      }
  
      return -1;
-@@ -139,7 +139,7 @@ static Texture *Tex_Lookup(u64 key, MemPoolBlock *file, s32 off) {
+@@ -130,7 +130,7 @@ static Texture *Tex_Lookup(u64 key, MemPoolBlock *file, s32 off) {
          if (i != table->count) {
              if (entries->refs) {
                  entries->refs++;
