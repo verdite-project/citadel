@@ -213,7 +213,10 @@ add_library(sta_port STATIC
     port/sdk/mc_path.c
     port/audio/ads.c
     port/audio/music_stream.c
-    port/audio/sound_driver.c)
+    port/audio/sound_driver.c
+    port/movie/mpeg2.c
+    port/movie/movie_player.c
+    port/movie/pss.c)
 target_include_directories(sta_port PUBLIC port/include)
 # the port's SDK stand-ins implement the decomp's SDK headers (sdk/libcdvd.h and the rest)
 target_include_directories(sta_port PRIVATE ${STA_SRC}/include)
@@ -256,6 +259,9 @@ enable_testing()
 add_executable(ads_test tests/ads_test.c port/audio/ads.c)
 target_include_directories(ads_test PRIVATE port/include)
 add_test(NAME ads COMMAND ads_test)
+add_executable(pss_test tests/pss_test.c port/movie/pss.c)
+target_include_directories(pss_test PRIVATE port/include)
+add_test(NAME pss COMMAND pss_test)
 add_executable(ee_address_test tests/ee_address_test.c)
 target_link_libraries(ee_address_test PRIVATE sta_port)
 add_test(NAME ee_address COMMAND ee_address_test)

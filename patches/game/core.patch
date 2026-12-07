@@ -198,7 +198,7 @@ index 30f30aaf27478a5d31fd408fb79a2a74448f0d9f..c865721b1ffe94d4fde6e5f04d944fe5
      if (probe != 0) {
          free(probe);
 diff --git a/src/game/core/movie.c b/src/game/core/movie.c
-index a6e302f6b75bc14b6cac1e4439da9c683a003f6d..8fec1cf7afaf217cfd2e0fe456c5bd175bf8de04 100644
+index a6e302f6b75bc14b6cac1e4439da9c683a003f6d..99888feb4d3eca658738ed85b3749ab1d996f9da 100644
 --- a/src/game/core/movie.c
 +++ b/src/game/core/movie.c
 @@ -7,6 +7,9 @@
@@ -206,7 +206,7 @@ index a6e302f6b75bc14b6cac1e4439da9c683a003f6d..8fec1cf7afaf217cfd2e0fe456c5bd17
  #include "sdk/sifdev.h"
  #include "sdk/libsdr.h"
 +#if !PLATFORM_PS2
-+void port_log(const char *fmt, ...); /* port/include/port/platform.h, which this file cannot include */
++#include "port/movie.h"
 +#endif
  #include "sdk/eeregs.h"
  #include "game/mdl.h"
@@ -454,19 +454,21 @@ index a6e302f6b75bc14b6cac1e4439da9c683a003f6d..8fec1cf7afaf217cfd2e0fe456c5bd17
      vo_buf.size = 5;
      vo_buf.tag = movie_bufs.vo_tags;
      vo_buf.tag[0].status = 0;
-@@ -1843,7 +1844,16 @@ s32 Movie_Start(const char *path, u8 *buf, s32 size, s32 (*cancel)(void), s32 vo
+@@ -1843,7 +1844,18 @@ s32 Movie_Start(const char *path, u8 *buf, s32 size, s32 (*cancel)(void), s32 vo
      }
  
      movie_params.volume = volume;
 +#if PLATFORM_PS2
      Movie_PlayFile(path, cancel);
 +#else
-+    /* PC: TODO the movies (an MPEG-2 decoder in place of the IPU, and the display packets, which use PS2
-+       addresses): until then each one is skipped as if it had ended */
-+    (void)path;
-+    (void)cancel;
++    /* PC: the port's player (port/movie/movie_player.c) decodes the movie in place of the IPU and uploads each
++       picture to the frame buffer at 0, which a frame-mode display 0x280 by 0x1C0 shows whole (this player's
++       display shows half-height fields that its vblank handler copies, with packets at PS2 addresses). */
 +    (void)Movie_PlayFile;
-+    port_log("movie %s skipped (no movies yet)", path);
++    sceGsResetGraph(0, 1, movie_params.omode, 0);
++    sceGsSetDefDispEnv(&movie_display.disp, 0, 0x280, 0x1C0, movie_params.dx, movie_params.dy);
++    sceGsPutDispEnv(&movie_display.disp);
++    port_movie_play(path, cancel, volume);
 +#endif
      Movie_ClearScreen(&movie_display, 0);
      movie_fade.r = 0;
