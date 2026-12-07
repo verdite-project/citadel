@@ -1,0 +1,82 @@
+# Structs whose PC layout may differ from the PS2's (tools/layout_check.py): name, then why.
+# A struct belongs here only if the game never lays it over data from the disc or a save.
+
+ActorList runtime state the game allocates itself (sizeof), never read from the disc
+BgmPort runtime state the game allocates itself (sizeof), never read from the disc
+BgmTrack runtime state the game allocates itself (sizeof), never read from the disc
+CreditsNode runtime state the game allocates itself (sizeof), never read from the disc
+CreditsState runtime state the game allocates itself (sizeof), never read from the disc
+EnemyDataEntry runtime state the game allocates itself (sizeof), never read from the disc
+EnemyDataTable runtime state the game allocates itself (sizeof), never read from the disc
+FxInstance runtime state the game allocates itself (sizeof), never read from the disc
+FxNode runtime state the game allocates itself (sizeof), never read from the disc
+FxParticle runtime state the game allocates itself (sizeof), never read from the disc
+FxPrim runtime state the game allocates itself (sizeof), never read from the disc
+FxProcState runtime state the game allocates itself (sizeof), never read from the disc
+GameSettings runtime state the game allocates itself (sizeof), never read from the disc
+ImageLoadJob runtime state the game allocates itself (sizeof), never read from the disc
+ImageSlot runtime state the game allocates itself (sizeof), never read from the disc
+ItemLoad runtime state the game allocates itself (sizeof), never read from the disc
+ItemSpawnLists runtime state the game allocates itself (sizeof), never read from the disc
+MapItemState runtime state the game allocates itself (sizeof), never read from the disc
+MapObjAnimationMap runtime state the game allocates itself (sizeof), never read from the disc
+MapObjArea runtime state the game allocates itself (sizeof), never read from the disc
+MapObjState runtime state the game allocates itself (sizeof), never read from the disc
+MapPartState runtime state the game allocates itself (sizeof), never read from the disc
+MapSeLoad runtime state the game allocates itself (sizeof), never read from the disc
+MapSfxSlot runtime state the game allocates itself (sizeof), never read from the disc
+MapSpawnState runtime state the game allocates itself (sizeof), never read from the disc
+MapStream runtime state the game allocates itself (sizeof), never read from the disc
+MdlInst runtime state the game allocates itself (sizeof), never read from the disc
+MdlOverlay runtime state the game allocates itself (sizeof), never read from the disc
+MdlPool runtime state the game allocates itself (sizeof), never read from the disc
+MdlRes runtime state the game allocates itself (sizeof), never read from the disc
+MdlSections runtime state the game allocates itself (sizeof), never read from the disc
+Obj3D runtime state the game allocates itself (sizeof), never read from the disc
+ScriptMgr runtime state the game allocates itself (sizeof), never read from the disc
+ScriptSlot runtime state the game allocates itself (sizeof), never read from the disc
+SndCh runtime state the game allocates itself (sizeof), never read from the disc
+TexAnim runtime state the game allocates itself (sizeof), never read from the disc
+TexAnimLayer runtime state the game allocates itself (sizeof), never read from the disc
+TexAnimState runtime state the game allocates itself (sizeof), never read from the disc
+TextGlyph runtime state the game allocates itself (sizeof), never read from the disc
+TextParam runtime state the game allocates itself (sizeof), never read from the disc
+Texture runtime state the game allocates itself (sizeof), never read from the disc
+TtixFile runtime state the game allocates itself (sizeof), never read from the disc
+UiAnim runtime state the game allocates itself (sizeof), never read from the disc
+UiAnimDraw runtime state the game allocates itself (sizeof), never read from the disc
+UiAnimEntry runtime state the game allocates itself (sizeof), never read from the disc
+UiAnimList runtime state the game allocates itself (sizeof), never read from the disc
+UiSpriteDraw runtime state the game allocates itself (sizeof), never read from the disc
+UiSpriteGroup runtime state the game allocates itself (sizeof), never read from the disc
+VramBlock runtime state the game allocates itself (sizeof), never read from the disc
+FileHandle memory, file and resource bookkeeping (pools, handles, the resource queue, LZ state)
+LzStream memory, file and resource bookkeeping (pools, handles, the resource queue, LZ state)
+MemPool memory, file and resource bookkeeping (pools, handles, the resource queue, LZ state)
+MemPoolBlock memory, file and resource bookkeeping (pools, handles, the resource queue, LZ state)
+MemRegions memory, file and resource bookkeeping (pools, handles, the resource queue, LZ state)
+PoolList memory, file and resource bookkeeping (pools, handles, the resource queue, LZ state)
+ResIo memory, file and resource bookkeeping (pools, handles, the resource queue, LZ state)
+ResQueue memory, file and resource bookkeeping (pools, handles, the resource queue, LZ state)
+ResTask memory, file and resource bookkeeping (pools, handles, the resource queue, LZ state)
+SeUpload memory, file and resource bookkeeping (pools, handles, the resource queue, LZ state)
+CollClosestPair collision query records on the stack
+CollHit collision query records on the stack
+CollSegmentPair collision query records on the stack
+GsPacket drawing and text packet state (the PC port reads the packets, not these)
+GsTextState drawing and text packet state (the PC port reads the packets, not these)
+MenuDialog menu state built at run time
+MenuEvent menu state built at run time
+MenuLayout menu state built at run time
+DemoStreamFile movie player state (ezmpeg's decoders and the arena they are cut from)
+MovieArena movie player state (ezmpeg's decoders and the arena they are cut from)
+MovieAudioDec movie player state (ezmpeg's decoders and the arena they are cut from)
+MovieBufs movie player state (ezmpeg's decoders and the arena they are cut from)
+MovieFade movie player state (ezmpeg's decoders and the arena they are cut from)
+MovieViBuf movie player state (ezmpeg's decoders and the arena they are cut from)
+MovieVideoDec movie player state (ezmpeg's decoders and the arena they are cut from)
+VoBuf movie player state (ezmpeg's decoders and the arena they are cut from)
+McState memory card state (the PC writes its own save files)
+ThreadParam the SDK's thread parameters, handed to the port's kernel
+FxProc FxProc: a table of function pointers in the program
+UiList in the layout file, but its 16-byte header holds the PC's count and 8-byte elems (Menu_LoadLayout writes elems in place)

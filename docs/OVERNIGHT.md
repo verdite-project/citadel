@@ -17,6 +17,9 @@ A loop works on the port every 20 minutes. Each run reads this file, does the ne
 - [x] tools/patches.py (Holyland's patch workflow; patches/game/<folder>.patch, _top.patch, include.patch)
 - [x] CMake build that copies the decomp, applies patches/, compiles the game C for 64-bit hosts (presets: linux-clang, linux-gcc, windows-clang, linux-clang-asan)
 - [x] Game code compiles for 64-bit: all 217 files (clang, -Werror=shorten-64-to-32 and the other 64-bit rules)
+- [x] 64-bit layout check (tools/layout_check.py, ctest layout_check): 320 header structs compared PS2 vs PC;
+      the two laid over disc data that differed are fixed (CreditsEntry.keys as 32-bit offsets, UiSprite.tex as
+      an EEWord); the 79 runtime-only ones that differ are listed with reasons in tools/layout_allow.txt
 - [ ] PS2 platform layer brought over from Holyland (kernel/threads, memory, DMA, VIF1/VU1, GS, disc, pad, sound)
 - [ ] Links
 - [ ] Boots from the disc image
@@ -24,11 +27,7 @@ A loop works on the port every 20 minutes. Each run reads this file, does the ne
 
 ## Next step
 
-1. Struct layout check (the 64-bit ABI check): compile every struct in the decomp's headers with the PS2's
-   ee-gcc and with the host compiler, compare sizes and field offsets, and list the ones that differ. A struct
-   that is laid over disc data and differs is a bug the compiler cannot see (example: CreditsEntry's
-   `u8 *keys[2]` holds file offsets).
-2. Link: bring the rest of Holyland's PS2 layer (kernel and threads, DMA, VIF1/VU1, GS, disc and ISO 9660,
+1. Link: bring the rest of Holyland's PS2 layer (kernel and threads, DMA, VIF1/VU1, GS, disc and ISO 9660,
    pad, SIF/IOP stand-ins) and stub what is left, until the program links.
 
 ## Findings
@@ -52,4 +51,6 @@ A loop works on the port every 20 minutes. Each run reads this file, does the ne
 ## Checks
 
 - Unit tests: ee_address_test, vu0_macro_test (ctest, linux-clang): pass.
-- Not yet run: sanitizer build, gcc build, Windows build, layout check.
+- layout_check (ctest): passes. It covers struct typedefs in the decomp's headers only; structs defined
+  inside .c files and data read through casts are not covered.
+- Not yet run: sanitizer build, gcc build, Windows build.

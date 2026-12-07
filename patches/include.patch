@@ -89,6 +89,20 @@ index b3b716b2d584e6850877feff116ad72cf6ab001f..fd253fdc990f7f224d5f3013b13fd848
 -                     "nop\n")
 +#define DMA_WAIT_CPCOND0() ((void)0) /* PC: no DMA to wait for */
  #endif
+diff --git a/include/game/ee.h b/include/game/ee.h
+index b5900387c89dbea06ae21cf8d13cc7b47e81fe9e..078337657c984386288822a654c04ccce8a937e3 100644
+--- a/include/game/ee.h
++++ b/include/game/ee.h
+@@ -191,7 +191,8 @@ typedef struct {
+     u8 type;
+     u8 align; /* low nibble: 0 centre, 1 left, 2 right; high nibble: 0 centre vertically */
+     u8 pad_6[2];
+-    u8 *keys[2]; /* the rectangle and the colour keys, relative to the entry */
++    u32 keys[2]; /* the rectangle and the colour keys, relative to the entry. PC: offsets in 32 bits
++                    (the record is the credits file's), not pointers */
+     s32 data_offset; /* the text or the image, from the entry */
+     u32 start; /* the time the entry appears at */
+     u8 pad_18[8];
 diff --git a/include/game/gfx.h b/include/game/gfx.h
 index 5781ddfa961d6c42b45cfd85f8abf120e2a18f86..568d6471b0e3d436c79b7669c45e9f0b6bc6987c 100644
 --- a/include/game/gfx.h
@@ -218,6 +232,20 @@ index 35b9d47c087481aa41725f10edbddefe4ed92190..d44263c7008ea22f7cc94db910f8504b
  void SaveMenu_LerpSlotRow(f32 *out_x, f32 *out_y, u8 *out_rgba, f32 pos);
  void SaveMenu_ScanCard(MenuEvent *ev);
  void SaveMenu_SetClearData(s32 clear);
+diff --git a/include/game/ui_types.h b/include/game/ui_types.h
+index 6a45541e0bb359beed563a8616c59c98182f3acd..5d51a62a1de76b5ccf4036a2a529bfb13cb9fe10 100644
+--- a/include/game/ui_types.h
++++ b/include/game/ui_types.h
+@@ -289,7 +289,8 @@ typedef struct {
+ /* One sprite of a layout group: the part of a texture drawn into a rectangle. */
+ typedef struct {
+     s32 mode; /* Ui_DrawSprite's mode; Ui_DrawList passes it to the proc */
+-    Texture *tex; /* Tex_Find(hash) */
++    EEWord tex; /* Tex_Find(hash). PC: a (Texture *) as an EE address, so the record keeps the layout
++                   file's 0x30 bytes: the sprites are used in place in the file (Menu_LoadLayout) */
+     u64 hash;
+     f32 rect[4]; /* left, top, right, bottom */
+     Float4 uv;
 diff --git a/include/game/vu0.h b/include/game/vu0.h
 index 7335fd16c9b4cee031f123a5a55416d8d2ba9525..e3b0c866bf6e7342eed743d819b60300f784f9c7 100644
 --- a/include/game/vu0.h

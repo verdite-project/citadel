@@ -1,5 +1,5 @@
 diff --git a/src/game/ui/databook_char_update.c b/src/game/ui/databook_char_update.c
-index 4ea6b2e829d79cf44894cec4e387a5cef5b135d5..7af2284328fe06fbd7a47da0f854274d91b6acaf 100644
+index 4ea6b2e829d79cf44894cec4e387a5cef5b135d5..305fce53ced0e9061216beba6a093c930784d9ab 100644
 --- a/src/game/ui/databook_char_update.c
 +++ b/src/game/ui/databook_char_update.c
 @@ -24,7 +24,7 @@ s32 dbchar_count;
@@ -11,6 +11,33 @@ index 4ea6b2e829d79cf44894cec4e387a5cef5b135d5..7af2284328fe06fbd7a47da0f854274d
      Mtx2 xform = dbchar_info_identity;
      char buf[256] = { 0 };
      UiColor color;
+@@ -48,7 +48,7 @@ void DbCharProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg) {
+         color.w = 0x30808080;
+         xform.x = spr->left;
+         xform.y = spr->top;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, mode);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, mode);
+     }
+ 
+     if (mode == 501) {
+@@ -74,7 +74,7 @@ void DbCharProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg) {
+         color.w = 0x30808080;
+         xform.x = spr->left;
+         xform.y = spr->top;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, mode);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, mode);
+         break;
+     case 301:
+         sprite = &MenuLayout_GetGroups(LAYOUT_RES)[11].sprites[pane + 15];
+@@ -83,7 +83,7 @@ void DbCharProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg) {
+         xform.m[3] = 1.0f;
+         xform.x = spr->left - 5.0f;
+         xform.y = spr->top - 4.0f;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, mode);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, mode);
+         break;
+     }
+ 
 @@ -107,9 +107,9 @@ void DbCharProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg) {
              color.w = 0x80808080;
              if (arg > 0) {
@@ -24,7 +51,7 @@ index 4ea6b2e829d79cf44894cec4e387a5cef5b135d5..7af2284328fe06fbd7a47da0f854274d
  
                      switch (type) {
 diff --git a/src/game/ui/databook_item_draw.c b/src/game/ui/databook_item_draw.c
-index 5facc174bd0bb62356d8c3dd96f14bb653dd19fd..9d68787fa37c2e38364b9670d63121e277a2d7ec 100644
+index 5facc174bd0bb62356d8c3dd96f14bb653dd19fd..6b3298c00e5934afcac883710ac79301c62e92cd 100644
 --- a/src/game/ui/databook_item_draw.c
 +++ b/src/game/ui/databook_item_draw.c
 @@ -85,7 +85,7 @@ void DbItem_Draw(MenuEvent *ev) {
@@ -45,8 +72,48 @@ index 5facc174bd0bb62356d8c3dd96f14bb653dd19fd..9d68787fa37c2e38364b9670d63121e2
      s32 item = (s16)arg;
      Mtx2 xform = dbitem_info_identity;
      char buf[256] = { 0 };
+@@ -204,7 +204,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
+         color.w = 0x30808080;
+         xform.x = spr->left;
+         xform.y = spr->top;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, mode);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, mode);
+     }
+ 
+     if (mode == 0x1F5) {
+@@ -219,7 +219,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
+         color.w = 0x30808080;
+         xform.x = spr->left;
+         xform.y = spr->top;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, mode);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, mode);
+         break;
+     case 0x12D:
+         sprite = &MenuLayout_GetGroups(LAYOUT_RES)[11].sprites[pane + 15];
+@@ -228,7 +228,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
+         xform.m[3] = 1.0f;
+         xform.x = spr->left - 5.0f;
+         xform.y = spr->top - 4.0f;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, mode);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, mode);
+         break;
+     }
+ 
+diff --git a/src/game/ui/databook_map.c b/src/game/ui/databook_map.c
+index 4382d9efc4bf523dbf05868116f001d3e5cbfadd..cbee3bf6ab0a37de53b81381daf6baad9a8d1981 100644
+--- a/src/game/ui/databook_map.c
++++ b/src/game/ui/databook_map.c
+@@ -243,7 +243,7 @@ static void DbMapProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode) {
+             color.w = 0x30808080;
+             xform.x = spr->left;
+             xform.y = spr->top;
+-            Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, mode);
++            Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, mode);
+         }
+ 
+         if (mode == 501) {
 diff --git a/src/game/ui/item_menu_draw.c b/src/game/ui/item_menu_draw.c
-index 4ab711d4fd1709352f44d844daf8f969e23b5c0b..2c8bcf0755e428ba9359980aa5e5b2d5234f60b6 100644
+index 4ab711d4fd1709352f44d844daf8f969e23b5c0b..ebf0a338fe5d7e726c5bc3746d7439956e70d528 100644
 --- a/src/game/ui/item_menu_draw.c
 +++ b/src/game/ui/item_menu_draw.c
 @@ -21,7 +21,7 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev);
@@ -67,6 +134,28 @@ index 4ab711d4fd1709352f44d844daf8f969e23b5c0b..2c8bcf0755e428ba9359980aa5e5b2d5
      Mtx2 xform;
      UiColor count_color;
      UiColor weight_color;
+@@ -268,7 +268,7 @@ static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+         sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[17];
+         xform.x = spr->left;
+         xform.y = spr->top;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &spr->color, &xform, 0);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &spr->color, &xform, 0);
+         break;
+     }
+ }
+diff --git a/src/game/ui/load_menu.c b/src/game/ui/load_menu.c
+index 8da5bdff466c643f3f480f3ea3b13d6400e155f1..0ccd119952bead73029fa553812b44fded774e06 100644
+--- a/src/game/ui/load_menu.c
++++ b/src/game/ui/load_menu.c
+@@ -124,7 +124,7 @@ static void LoadMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
+         xform.x = spr->left;
+         xform.y = spr->top;
+         color.w = (port == load_card_menu.port) ? 0x40808000 : 0x30808080;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, kind);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, kind);
+         {
+             char buf[16] = { 0 };
+ 
 diff --git a/src/game/ui/load_menu_slot.c b/src/game/ui/load_menu_slot.c
 index cdc5b3817cf218283ceb43882082708fb9799bf3..9e76c96857aa0947c6fb9ee832356922a46805bb 100644
 --- a/src/game/ui/load_menu_slot.c
@@ -90,9 +179,45 @@ index cdc5b3817cf218283ceb43882082708fb9799bf3..9e76c96857aa0947c6fb9ee832356922
      PlayerSummary *summary = &card_options[SaveSys_GetPort()].slots[slot];
      s32 interrupted = Save_GetSlotInfo(0)[slot];
 diff --git a/src/game/ui/menu.c b/src/game/ui/menu.c
-index 8d68eb68ce0ade4d2c1837bec4bf691537c7e5b6..9af49bcd84b506586118b95caaef07ba5d46a933 100644
+index 8d68eb68ce0ade4d2c1837bec4bf691537c7e5b6..de781e845c89e5025498c6df017be15a99bc5c15 100644
 --- a/src/game/ui/menu.c
 +++ b/src/game/ui/menu.c
+@@ -109,7 +109,7 @@ void Menu_FreeSystemRes(void) {
+                     group = &groups[list->elems[j].group];
+                     for (k = 0; k < group->count; k++) {
+                         if (group->sprites[k].tex != 0) {
+-                            Tex_Release(group->sprites[k].tex);
++                            Tex_Release(EE_PTR(Texture *, group->sprites[k].tex));
+                         }
+                     }
+                 }
+@@ -169,7 +169,7 @@ void Menu_FreeTitleRes(void) {
+                         group = &groups[list->elems[j].group];
+                         for (k = 0; k < group->count; k++) {
+                             if (group->sprites[k].tex != 0) {
+-                                Tex_Release(group->sprites[k].tex);
++                                Tex_Release(EE_PTR(Texture *, group->sprites[k].tex));
+                             }
+                         }
+                     }
+@@ -202,7 +202,7 @@ void Menu_FreeTitleRes(void) {
+                         group = &groups[list->elems[j].group];
+                         for (k = 0; k < group->count; k++) {
+                             if (group->sprites[k].tex != 0) {
+-                                Tex_Release(group->sprites[k].tex);
++                                Tex_Release(EE_PTR(Texture *, group->sprites[k].tex));
+                             }
+                         }
+                     }
+@@ -235,7 +235,7 @@ void Menu_FreeTitleRes(void) {
+                         group = &groups[list->elems[j].group];
+                         for (k = 0; k < group->count; k++) {
+                             if (group->sprites[k].tex != 0) {
+-                                Tex_Release(group->sprites[k].tex);
++                                Tex_Release(EE_PTR(Texture *, group->sprites[k].tex));
+                             }
+                         }
+                     }
 @@ -335,7 +335,7 @@ static void Menu_LoadLayout(MenuLayout *layout, u64 key) {
  
      size = 0;
@@ -102,6 +227,18 @@ index 8d68eb68ce0ade4d2c1837bec4bf691537c7e5b6..9af49bcd84b506586118b95caaef07ba
      p = *file;
      group_count = *(u32 *)p;
      p += 0x10;
+@@ -452,9 +452,9 @@ static s32 MenuLayout_BindTextures(UiList *list, UiSpriteGroup *groups, MemPoolB
+             sprite->tex = 0;
+             if (sprite->hash != -1 && sprite->hash != 0) {
+                 if (file) {
+-                    sprite->tex = Tex_Find(sprite->hash, file);
++                    sprite->tex = EE_WORD(Tex_Find(sprite->hash, file));
+                 } else {
+-                    sprite->tex = Tex_FindByHash(sprite->hash);
++                    sprite->tex = EE_WORD(Tex_FindByHash(sprite->hash));
+                 }
+             }
+         }
 diff --git a/src/game/ui/menu_dialog_box.c b/src/game/ui/menu_dialog_box.c
 index 36f54f301a047ea0d1a2da219a8cb2c9eee7cece..36d874092e50ffa11389a807ba61c62c15da3b4f 100644
 --- a/src/game/ui/menu_dialog_box.c
@@ -116,7 +253,7 @@ index 36f54f301a047ea0d1a2da219a8cb2c9eee7cece..36d874092e50ffa11389a807ba61c62c
      memcpy(dst + strlen(dst), src, len + 1);
  }
 diff --git a/src/game/ui/option.c b/src/game/ui/option.c
-index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..ed75c404635f9650c956ee4c0d7b959c5c4cbe7c 100644
+index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..7fdc2048694b32dd2d11217d645b4339904fc3fd 100644
 --- a/src/game/ui/option.c
 +++ b/src/game/ui/option.c
 @@ -38,7 +38,7 @@ static const char *Option_GetScreenLabel(s32 row);
@@ -128,6 +265,87 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..ed75c404635f9650c956ee4c0d7b959c
  
  UiAnimKey option_main_keys[] = { { -2.0f, 4000 }, { -1.0f, 4001 }, { 0.0f, 4002 }, { 1.0f, 4003 },
      { 2.0f, 4004 }, { 0.0f, 0 } };
+@@ -1092,7 +1092,7 @@ static void OptionProc_DrawControllerRow(
+                 sprite = MenuLayout_GetGroups(LAYOUT_RES)[18].sprites;
+                 xform.x = spr->left;
+                 xform.y = spr->top;
+-                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &spr->color, &xform, 0);
++                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &spr->color, &xform, 0);
+             }
+ 
+             break;
+@@ -1118,7 +1118,7 @@ static void OptionProc_DrawControllerRow(
+                 sprite = &MenuLayout_GetGroups(LAYOUT_RES)[16].sprites[1];
+                 xform.x = spr->left + option_arrow_swing.dx_neg;
+                 xform.y = spr->top;
+-                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, 1);
++                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, 1);
+             }
+ 
+             break;
+@@ -1127,7 +1127,7 @@ static void OptionProc_DrawControllerRow(
+                 sprite = MenuLayout_GetGroups(LAYOUT_RES)[16].sprites;
+                 xform.x = spr->left + option_arrow_swing.dx;
+                 xform.y = spr->top;
+-                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, 1);
++                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, 1);
+             }
+ 
+             break;
+@@ -1173,7 +1173,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
+                 sprite = MenuLayout_GetGroups(LAYOUT_RES)[18].sprites;
+                 xform.x = spr->left;
+                 xform.y = spr->top;
+-                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &spr->color, &xform, 0);
++                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &spr->color, &xform, 0);
+             }
+ 
+             break;
+@@ -1199,7 +1199,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
+                 sprite = &MenuLayout_GetGroups(LAYOUT_RES)[16].sprites[1];
+                 xform.x = spr->left + option_arrow_swing.dx_neg;
+                 xform.y = spr->top;
+-                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, 1);
++                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, 1);
+             }
+ 
+             break;
+@@ -1208,7 +1208,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
+                 sprite = MenuLayout_GetGroups(LAYOUT_RES)[16].sprites;
+                 xform.x = spr->left + option_arrow_swing.dx;
+                 xform.y = spr->top;
+-                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, 1);
++                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, 1);
+             }
+ 
+             break;
+@@ -1255,7 +1255,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
+                 sprite = MenuLayout_GetGroups(LAYOUT_RES)[18].sprites;
+                 xform.x = spr->left;
+                 xform.y = spr->top;
+-                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &spr->color, &xform, 0);
++                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &spr->color, &xform, 0);
+             }
+ 
+             break;
+@@ -1275,7 +1275,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
+                 sprite = &MenuLayout_GetGroups(LAYOUT_RES)[16].sprites[1];
+                 xform.x = spr->left + option_arrow_swing.dx_neg;
+                 xform.y = spr->top;
+-                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, 1);
++                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, 1);
+             }
+ 
+             break;
+@@ -1284,7 +1284,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
+                 sprite = MenuLayout_GetGroups(LAYOUT_RES)[16].sprites;
+                 xform.x = spr->left + option_arrow_swing.dx;
+                 xform.y = spr->top;
+-                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, 1);
++                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, 1);
+             }
+ 
+             break;
 @@ -1332,7 +1332,7 @@ static void OptionProc_DrawMainRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiAn
      }
  }
@@ -138,7 +356,7 @@ index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..ed75c404635f9650c956ee4c0d7b959c
      Mtx2 xform;
      Float4 saved_uv;
 diff --git a/src/game/ui/save_menu.c b/src/game/ui/save_menu.c
-index 1fab90844668db78206d3b781810bda1a28fee05..f6e91c68da357516b0cf4338a4869f2288a9a4c7 100644
+index 1fab90844668db78206d3b781810bda1a28fee05..ff51d7c6cd7f551d3f9e037108b2287a7d796e72 100644
 --- a/src/game/ui/save_menu.c
 +++ b/src/game/ui/save_menu.c
 @@ -134,7 +134,7 @@ static void SaveMenu_ConfirmFormat(MenuEvent *ev);
@@ -150,8 +368,17 @@ index 1fab90844668db78206d3b781810bda1a28fee05..f6e91c68da357516b0cf4338a4869f22
      Mtx2 xform;
      UiColor color;
      PlayerSummary *summary;
+@@ -672,7 +672,7 @@ static void SaveMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
+         *px = spr->left;
+         *py = spr->top;
+         color.w = (port == save_card_menu.port) ? 0x40808000 : 0x30808080;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, kind);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, kind);
+         {
+             char buf[16] = { 0 };
+ 
 diff --git a/src/game/ui/shop_menu.c b/src/game/ui/shop_menu.c
-index 1a2c370b056f5878c233178043cd01259b879d84..f98fa28c7952f5e9d514eb00c9120bc98cc5ed87 100644
+index 1a2c370b056f5878c233178043cd01259b879d84..78451b1386857ae4ea28ec4e85792bce6c966523 100644
 --- a/src/game/ui/shop_menu.c
 +++ b/src/game/ui/shop_menu.c
 @@ -12,8 +12,8 @@
@@ -174,6 +401,24 @@ index 1a2c370b056f5878c233178043cd01259b879d84..f98fa28c7952f5e9d514eb00c9120bc9
      char buf[256];
      Mtx2 xform;
      UiColor color;
+@@ -140,7 +140,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
+         color.w = 0x30808080;
+         xform2.x = spr->left;
+         xform2.y = spr->top;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform2, mode);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform2, mode);
+         break;
+     }
+     case 301:
+@@ -150,7 +150,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
+         xform.m[3] = 1.0f;
+         xform.x = spr->left - 5.0f;
+         xform.y = spr->top - 4.0f;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, mode);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, mode);
+         break;
+     }
+ 
 @@ -318,7 +318,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
      }
  }
@@ -183,6 +428,24 @@ index 1a2c370b056f5878c233178043cd01259b879d84..f98fa28c7952f5e9d514eb00c9120bc9
      Mtx2 xform;
      UiColor color;
      UiColor price_color;
+@@ -367,7 +367,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+         xform.x = spr->left;
+         xform.y = spr->top;
+         r = &q[16];
+-        Ui_DrawSprite(r->tex, r->rect, r->uv.v, &spr->color, &xform, 0);
++        Ui_DrawSprite(EE_PTR(Texture *, r->tex), r->rect, r->uv.v, &spr->color, &xform, 0);
+ 
+         return;
+     }
+@@ -378,7 +378,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+         xform.x = spr->left;
+         xform.y = spr->top;
+         r = &q[16];
+-        Ui_DrawSprite(r->tex, r->rect, r->uv.v, &spr->color, &xform, 0);
++        Ui_DrawSprite(EE_PTR(Texture *, r->tex), r->rect, r->uv.v, &spr->color, &xform, 0);
+ 
+         return;
+     }
 @@ -387,7 +387,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
              f32 durability;
              s32 in_stock;
@@ -212,8 +475,44 @@ index 1a2c370b056f5878c233178043cd01259b879d84..f98fa28c7952f5e9d514eb00c9120bc9
                  ItemDefinition *def = &Item_GetTable()[item];
  
                  switch (def->type) {
+@@ -472,7 +472,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+         xform.x = spr->left;
+         xform.y = spr->top;
+         r = &q[17];
+-        Ui_DrawSprite(r->tex, r->rect, r->uv.v, &spr->color, &xform, 0);
++        Ui_DrawSprite(EE_PTR(Texture *, r->tex), r->rect, r->uv.v, &spr->color, &xform, 0);
+ 
+         return;
+     }
+@@ -483,7 +483,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+         xform.x = spr->left;
+         xform.y = spr->top;
+         r = &q[17];
+-        Ui_DrawSprite(r->tex, r->rect, r->uv.v, &spr->color, &xform, 0);
++        Ui_DrawSprite(EE_PTR(Texture *, r->tex), r->rect, r->uv.v, &spr->color, &xform, 0);
+ 
+         return;
+     }
+@@ -671,7 +671,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+         xform.m[3] = 1.0f;
+         xform.m[0] = 1.0f;
+         Color_Pulse(ui_clock, spr->color.b);
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &spr->color, &xform, mode);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &spr->color, &xform, mode);
+     }
+ 
+     if (category == mode - 500) {
+@@ -706,7 +706,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+         xform.m[3] = 1.0f;
+         xform.m[0] = 1.0f;
+         Color_Pulse(ui_clock, spr->color.b);
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &spr->color, &xform, mode);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &spr->color, &xform, mode);
+     }
+ 
+     if (mode == 5000) {
 diff --git a/src/game/ui/ui_anim.c b/src/game/ui/ui_anim.c
-index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..953bd7fde11a8f823cd71f0dd8d90db903eceeef 100644
+index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..f7b5760e129d5f35e91b9301e0d4bb62d5d92656 100644
 --- a/src/game/ui/ui_anim.c
 +++ b/src/game/ui/ui_anim.c
 @@ -15,7 +15,7 @@ extern f32 ui_anims_delta[];
@@ -234,10 +533,62 @@ index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..953bd7fde11a8f823cd71f0dd8d90db9
      Mtx2 m;
      UiColor col;
      UiSprite *sprite;
+@@ -554,13 +554,13 @@ static void UiProc_DrawIcon(UiSpriteDraw *s, s32 unused, u32 mode, s32 show_arro
+         sprite = &MenuLayout_GetGroups(LAYOUT_RES)[17].sprites[1];
+         m.x = s->left;
+         m.y = s->top + ui_arrow_swing.dx_neg;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &col, &m, 1);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &col, &m, 1);
+         break;
+     case 201:
+         sprite = MenuLayout_GetGroups(LAYOUT_RES)[17].sprites;
+         m.x = s->left;
+         m.y = s->top + ui_arrow_swing.dx;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &col, &m, 1);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &col, &m, 1);
+         break;
+     }
+ }
+@@ -612,7 +612,7 @@ static void Ui_DrawScrollBar(f32 *track, s32 first, s32 last, s32 row) {
+     bottom[2] = track[2];
+     bottom[3] = (f32)(s32)thumb_h + (4.0f + ((f32)(s32)ui_scroll_bar_pos + track[1]));
+     Text_DrawGlyphs(0);
+-    tex = groups[13].sprites[0].tex;
++    tex = EE_PTR(Texture *, groups[13].sprites[0].tex);
+     Ui_DrawSpriteRotated(tex, top, groups[13].sprites[0].uv.v, &col, 0.0f, 0);
+     Ui_DrawSpriteRotated(tex, body, groups[13].sprites[1].uv.v, &col, 0.0f, 0);
+     Ui_DrawSpriteRotated(tex, bottom, groups[13].sprites[2].uv.v, &col, 0.0f, 0);
+@@ -748,7 +748,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
+         s->color.b[1] = 0x80;
+         s->color.b[2] = 0x40;
+         Color_PulseB(ui_clock, s->color.b);
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &s->color, &m, mode);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &s->color, &m, mode);
+ 
+         return;
+     }
+@@ -759,7 +759,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
+             sprite = MenuLayout_GetGroups(LAYOUT_RES)[19].sprites;
+             m.x = s->left;
+             m.y = s->top;
+-            Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &s->color, &m, mode);
++            Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &s->color, &m, mode);
+         }
+ 
+         break;
 diff --git a/src/game/ui/ui_gauge.c b/src/game/ui/ui_gauge.c
-index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..1676acd8ff07e1afde9a03a2f5d28a861dec424f 100644
+index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..2e3f3d87f60ee5fbfc92c2e72474f6e6e79b7d97 100644
 --- a/src/game/ui/ui_gauge.c
 +++ b/src/game/ui/ui_gauge.c
+@@ -100,7 +100,7 @@ void Ui_DrawElem(UiElem *elem, UiSpriteGroup *group) {
+         Mtx2_Mul(&transform, &identity, &rotation);
+         transform.x = elem->x;
+         transform.y = elem->y;
+-        Ui_DrawSprite(group->sprites[i].tex, pos, group->sprites[i].uv.v, &color, &transform,
++        Ui_DrawSprite(EE_PTR(Texture *, group->sprites[i].tex), pos, group->sprites[i].uv.v, &color, &transform,
+                 group->sprites[i].mode);
+     }
+ }
 @@ -108,7 +108,7 @@ void Ui_DrawElem(UiElem *elem, UiSpriteGroup *group) {
  static void MenuProc_DrawItemImage(UiSpriteDraw *s, s32 id, u32 mode);
  static void MenuProc_DrawSlotCursor(UiSpriteDraw *s, s32 elem_id, u32 mode, u32 slot);
@@ -247,6 +598,163 @@ index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..1676acd8ff07e1afde9a03a2f5d28a86
  static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl *ctl);
  
  Mtx2 stat_value_mtx_a = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
+@@ -135,10 +135,10 @@ void Ui_DrawSideArrows(s32 x0, s32 y0, s32 x1, s32 y1, f32 u0, f32 u1, f32 alpha
+     col.c.a = alpha / 2.0f;
+     m.x = (f32)x0 + 6.0f * sinf(ui_side_arrow_phase);
+     m.y = (f32)y0;
+-    Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &col, &m, 0);
++    Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &col, &m, 0);
+     m.x = (f32)x1 - 6.0f * sinf(ui_side_arrow_phase);
+     m.y = (f32)y1;
+-    Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &col, &m, 1);
++    Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &col, &m, 1);
+ }
+ 
+ static void Ui_DrawScrollBarB(f32 *track, s32 first, s32 last, s32 row) {
+@@ -189,7 +189,7 @@ static void Ui_DrawScrollBarB(f32 *track, s32 first, s32 last, s32 row) {
+         bottom[2] = track[2];
+         bottom[3] = thumb_h + (4.0f + (ui_scroll_bar_pos_b + track[1]));
+         Text_DrawGlyphs(0);
+-        tex = groups[13].sprites[0].tex;
++        tex = EE_PTR(Texture *, groups[13].sprites[0].tex);
+         Ui_DrawSpriteRotated(tex, top, groups[13].sprites[0].uv.v, &col, 0.0f, 0);
+         Ui_DrawSpriteRotated(tex, body, groups[13].sprites[1].uv.v, &col, 0.0f, 0);
+         Ui_DrawSpriteRotated(tex, bottom, groups[13].sprites[2].uv.v, &col, 0.0f, 0);
+@@ -242,7 +242,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
+         loader_p = Ui_ItemImageSmallSlot(slot);
+         if (*loader_p != NULL && (*loader_p)->used) {
+             if (sprite->tex != 0) {
+-                Tex_Release(sprite->tex);
++                Tex_Release(EE_PTR(Texture *, sprite->tex));
+                 sprite->tex = 0;
+                 item_image_small_ids[slot] = -1;
+                 *loader_p = NULL;
+@@ -263,7 +263,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
+         *cur_id = id;
+         if (loader != NULL && loader->used) {
+             if (sprite->tex != 0) {
+-                Tex_Release(sprite->tex);
++                Tex_Release(EE_PTR(Texture *, sprite->tex));
+                 sprite->tex = 0;
+             }
+         }
+@@ -291,7 +291,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
+ 
+         sprintf(name, ("imgs%04d"), *cur_id);
+         if ((image = (*loader_p)->image) != 0) {
+-            sprite->tex = Tex_Find(Tex_HashName(name), image);
++            sprite->tex = EE_WORD(Tex_Find(Tex_HashName(name), image));
+             (*(ImageSlot **)((s8 *)item_image_small_slots + slot * 4))->used = 1;
+         }
+     }
+@@ -332,7 +332,7 @@ void Ui_LoadMapSheet(s32 sheet) {
+ 
+     if (sheet <= 0) {
+         if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
+-            Tex_Release(ui_image_sprite.tex);
++            Tex_Release(EE_PTR(Texture *, ui_image_sprite.tex));
+             ui_image_sprite.tex = 0;
+             ui_map_sheet_id = -1;
+         }
+@@ -346,7 +346,7 @@ void Ui_LoadMapSheet(s32 sheet) {
+         }
+ 
+         if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
+-            Tex_Release(ui_image_sprite.tex);
++            Tex_Release(EE_PTR(Texture *, ui_image_sprite.tex));
+             ui_image_sprite.tex = 0;
+         }
+ 
+@@ -379,7 +379,7 @@ void Ui_LoadMapSheet(s32 sheet) {
+                 sprintf(name, "ms%04d", ui_map_sheet_id);
+                 image = ui_image_slot->image;
+                 if (image != 0) {
+-                    ui_image_sprite.tex = Tex_Find(Tex_HashName(name), image);
++                    ui_image_sprite.tex = EE_WORD(Tex_Find(Tex_HashName(name), image));
+                     ui_image_slot->used = 1;
+                 }
+             }
+@@ -392,7 +392,7 @@ void Ui_LoadAreaImage(s32 area) {
+ 
+     if (area <= 0) {
+         if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
+-            Tex_Release(ui_image_sprite.tex);
++            Tex_Release(EE_PTR(Texture *, ui_image_sprite.tex));
+             ui_image_sprite.tex = 0;
+             ui_area_image_id = -1;
+         }
+@@ -406,7 +406,7 @@ void Ui_LoadAreaImage(s32 area) {
+         }
+ 
+         if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
+-            Tex_Release(ui_image_sprite.tex);
++            Tex_Release(EE_PTR(Texture *, ui_image_sprite.tex));
+             ui_image_sprite.tex = 0;
+         }
+ 
+@@ -439,7 +439,7 @@ void Ui_LoadAreaImage(s32 area) {
+                 sprintf(name, "m%04d", ui_area_image_id);
+                 image = ui_image_slot->image;
+                 if (image != 0) {
+-                    ui_image_sprite.tex = Tex_Find(Tex_HashName(name), image);
++                    ui_image_sprite.tex = EE_WORD(Tex_Find(Tex_HashName(name), image));
+                     ui_image_slot->used = 1;
+                 }
+             }
+@@ -452,7 +452,7 @@ void Ui_LoadCharImage(s32 id) {
+ 
+     if (id == -1 || id == 0) {
+         if (ui_image_slot && ui_image_slot->used && ui_image_sprite.tex) {
+-            Tex_Release(ui_image_sprite.tex);
++            Tex_Release(EE_PTR(Texture *, ui_image_sprite.tex));
+             ui_image_sprite.tex = 0;
+             ui_char_image_id = -1;
+         }
+@@ -466,7 +466,7 @@ void Ui_LoadCharImage(s32 id) {
+         }
+ 
+         if (ui_image_slot && ui_image_slot->used && ui_image_sprite.tex) {
+-            Tex_Release(ui_image_sprite.tex);
++            Tex_Release(EE_PTR(Texture *, ui_image_sprite.tex));
+             ui_image_sprite.tex = 0;
+         }
+ 
+@@ -497,7 +497,7 @@ void Ui_LoadCharImage(s32 id) {
+         sprintf(name, ("cimg%04d"), ui_char_image_id);
+         image = ui_image_slot->image;
+         if (image) {
+-            ui_image_sprite.tex = Tex_Find(Tex_HashName(name), image);
++            ui_image_sprite.tex = EE_WORD(Tex_Find(Tex_HashName(name), image));
+             ui_image_slot->used = 1;
+         }
+     }
+@@ -508,7 +508,7 @@ void Ui_LoadItemImage(s32 id) {
+ 
+     if (id == -1 || id == 0) {
+         if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
+-            Tex_Release(ui_image_sprite.tex);
++            Tex_Release(EE_PTR(Texture *, ui_image_sprite.tex));
+             ui_image_sprite.tex = 0;
+             ui_item_image_id = -1;
+         }
+@@ -522,7 +522,7 @@ void Ui_LoadItemImage(s32 id) {
+         }
+ 
+         if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
+-            Tex_Release(ui_image_sprite.tex);
++            Tex_Release(EE_PTR(Texture *, ui_image_sprite.tex));
+             ui_image_sprite.tex = 0;
+         }
+ 
+@@ -555,7 +555,7 @@ void Ui_LoadItemImage(s32 id) {
+                 sprintf(name, "img%04d", ui_item_image_id);
+                 image = ui_image_slot->image;
+                 if (image != 0) {
+-                    ui_image_sprite.tex = Tex_Find(Tex_HashName(name), image);
++                    ui_image_sprite.tex = EE_WORD(Tex_Find(Tex_HashName(name), image));
+                     ui_image_slot->used = 1;
+                 }
+             }
 @@ -645,7 +645,7 @@ static inline void MenuProc_DrawStatText(
      Text_Render(param, *col);
  }
@@ -256,7 +764,19 @@ index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..1676acd8ff07e1afde9a03a2f5d28a86
      Mtx2 m;
      TextParam dur_param;
      TextParam max_param;
-@@ -691,9 +691,9 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+@@ -681,19 +681,19 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+         sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[16];
+         m.x = s->left;
+         m.y = s->top;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &s->color, &m, 0);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &s->color, &m, 0);
+         break;
+     case 0x25C:
+         sprite = &MenuLayout_GetGroups(LAYOUT_RES)[11].sprites[16];
+         m.x = s->left;
+         m.y = s->top;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &s->color, &m, 0);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &s->color, &m, 0);
          break;
      case 0x25D:
          if (id > 0) {
@@ -277,6 +797,22 @@ index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..1676acd8ff07e1afde9a03a2f5d28a86
              max_col.w = 0x80808080;
              if (k == 0) {
                  strcpy(menu_text_buf, ("/---"));
+@@ -733,13 +733,13 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+         sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[17];
+         m.x = s->left;
+         m.y = s->top;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &s->color, &m, 0);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &s->color, &m, 0);
+         break;
+     case 0x260:
+         sprite = &MenuLayout_GetGroups(LAYOUT_RES)[11].sprites[17];
+         m.x = s->left;
+         m.y = s->top;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &s->color, &m, 0);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &s->color, &m, 0);
+         break;
+     case 0x261:
+         if (id > 0) {
 @@ -788,7 +788,7 @@ s32 Item_GetMaxDurability(s32 id) {
  }
  
@@ -286,3 +822,61 @@ index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..1676acd8ff07e1afde9a03a2f5d28a86
      u32 i;
      UiList *list;
      UiSpriteGroup *groups;
+@@ -947,7 +947,7 @@ static inline void MenuProc_DrawPulse(UiSpriteDraw *s, UiSprite *sprite, Mtx2 *m
+     s->color.b[0] = s->color.b[0] * level / 128;
+     s->color.b[1] = s->color.b[1] * level / 128;
+     s->color.b[2] = s->color.b[2] * level / 128;
+-    Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &s->color, m, mode);
++    Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &s->color, m, mode);
+ }
+ 
+ static void MenuProc_DrawSlotCursor(UiSpriteDraw *s, s32 elem_id, u32 mode, u32 slot) {
+@@ -1303,7 +1303,7 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
+         col.w = 0x30808080;
+         m.x = s->left;
+         m.y = s->top;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &col, &m, 0);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &col, &m, 0);
+         break;
+     case 302:
+         if ((s16)ctl->weight < 0) {
+@@ -1360,7 +1360,7 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
+         m.m[3] = 1.0f;
+         m.x = 30.0f + s->left;
+         m.y = s->top;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &col, &m, 0);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &col, &m, 0);
+         break;
+     }
+ }
+@@ -1507,7 +1507,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
+         col.w = (0x30808080);
+         m3.x = s->left;
+         m3.y = s->top;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &col, &m3, mode);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &col, &m3, mode);
+         break;
+     }
+     case 101: {
+@@ -1519,7 +1519,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
+         m.m[3] = 1.0f;
+         m.x = s->left - 5.0f;
+         m.y = s->top - 4.0f;
+-        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &col, &m, mode);
++        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &col, &m, mode);
+         break;
+     }
+     case 102: {
+diff --git a/src/game/ui/ui_global.c b/src/game/ui/ui_global.c
+index e6fe8b13239ec3a0d4c92f66cdd56a3bce80d2ef..cff4d4f4fab592e6418b352850811a50bc07ce18 100644
+--- a/src/game/ui/ui_global.c
++++ b/src/game/ui/ui_global.c
+@@ -48,7 +48,7 @@ void Ui_DrawList(UiElem *elem, UiSpriteGroup *group, UiDrawProc *fn, sptr arg) {
+         sprite_draw.y = elem->y;
+         sprite_draw.left = rect.f[0] + elem->x;
+         sprite_draw.top = rect.f[1] + elem->y;
+-        sprite_draw.tex = group->sprites[i].tex;
++        sprite_draw.tex = EE_PTR(Texture *, group->sprites[i].tex);
+         sprite_draw.uv = group->sprites[i].uv;
+         sprite_draw.rect = rect;
+         sprite_draw.color = col;
