@@ -118,13 +118,17 @@ version ○ confirms and × cancels.
 
 ## Next steps
 
-1. Native renderer: compare more scenes (other areas, the ending, combat effects); the save and load screens are
-   done.
-2. Windows: run it on a real Windows machine (window, gamepad, sound, saves); look for more pointers kept in
+1. **Reach more of the game in scripted runs.** Every run so far stays in the first area's start (a dark, closed
+   space; turning then walking meets a wall within seconds). A route out of it, to an enemy and to the next area,
+   would put the melee hit, the camera-shake event, enemies' attacks and other areas under ASan + UBSan and
+   `--compare-renderers` (field 1). Each crash found tonight came from reaching new code.
+2. **More PS2 byte offsets and 3-row matrix buffers.** Tonight's searches (raw `+ 0x` offsets from struct pointers,
+   12-float or 48-byte buffers given to matrix functions) found and fixed five; other forms may remain (struct
+   pointers stepped by PS2 sizes, unions read at PS2 offsets). The long ASan walk on new ground finds them.
+3. Windows: run it on a real Windows machine (window, gamepad, sound, saves); look for more pointers kept in
    32-bit fields (see Known problems).
-3. Sound effects, closer to the PS2: the timbres' envelopes (ADSR, at bytes 0x16 and 0x18 of each 0x32-byte timbre),
-   reverb (SE_CMD_EFFECT), and a check by ear of the left/right order and of the pitch.
-4. In-game music: listen to it in a window (normal play now starts it; the log shows when).
+4. Sound: listen in a window (the effects' left and right and pitch, the area music now started by normal play);
+   the timbres' envelopes (ADSR at bytes 0x16 and 0x18 of each 0x32-byte timbre) and reverb (SE_CMD_EFFECT).
 
 ## Sound effects: what the driver does (05:10)
 
