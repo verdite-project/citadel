@@ -1,0 +1,164 @@
+# Citadel: the PC port of Shadow Tower Abyss, the sta-decomp game code compiled for the PC with the PS2 side
+# (port/) under it. Modelled on Holyland, the King's Field IV port.
+#
+# Layout:
+#   decomp/          git submodule of sta-decomp, pinned to one commit. Never edited here.
+#   patches/         the PC edits to the decomp, as git diffs with paths relative to the decomp root
+#                    (patches/game/<folder>.patch, patches/game/_top.patch, patches/include.patch).
+#   port/            the PS2 side: libraries, SDK stand-ins and the host's main.
+# At configure time the decomp's src/game and include/ are copied, the patches are applied to the copy, and
+# the copy (out/<preset>/decomp_src/) is compiled.
+cmake_minimum_required(VERSION 3.21)
+if(NOT DEFINED CMAKE_C_COMPILER AND NOT DEFINED ENV{CC})
+    find_program(STA_DEFAULT_CC clang)
+    if(STA_DEFAULT_CC)
+        set(CMAKE_C_COMPILER ${STA_DEFAULT_CC})
+    endif()
+endif()
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "The build type (the presets': RelWithDebInfo)" FORCE)
+endif()
+project(citadel C)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_EXTENSIONS ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "The PC port is 64-bit only")
+endif()
+if(MSVC AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "The game code is GNU C: build it with clang or gcc")
+endif()
+
+# ---- How the game code is compiled ---------------------------------------------------------------
+# What the PS2 compilers (CodeWarrior, and ee-gcc for src/game/ee) did that the game may depend on: no
+# type-based alias analysis, wrapping signed overflow, no fused multiply-add, signed char, GCC's bit-field
+# layout (also on Windows). No stack protector: a save state puts back EE thread stacks from another process.
+set(STA_GAME_FLAGS
+    -fno-strict-aliasing -fwrapv -ffp-contract=off -fno-fast-math -fsigned-char -fno-common
+    -fgnu89-inline -fno-delete-null-pointer-checks -fno-stack-protector)
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    list(APPEND STA_GAME_FLAGS -fno-aggressive-loop-optimizations -fno-toplevel-reorder)
+endif()
+if(WIN32)
+    list(APPEND STA_GAME_FLAGS -mno-ms-bitfields)
+endif()
+# The 64-bit rules as errors: nothing may squeeze a 64-bit pointer into 32 bits or call a function it has
+# not declared (tools/port_abi_check.py checks what the compiler cannot: declarations against definitions).
+set(STA_GAME_ERRORS
+    -Werror=pointer-to-int-cast -Werror=int-to-pointer-cast -Werror=implicit-function-declaration
+    -Werror=implicit-int -Werror=int-conversion -Werror=return-type)
+if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    list(APPEND STA_GAME_ERRORS -Werror=incompatible-function-pointer-types -Werror=shorten-64-to-32
+         -Wno-unused-but-set-variable -Wno-unused-variable -Wno-unused-function
+         -Wno-missing-braces -Wno-parentheses-equality -Wno-format-security -Wno-pointer-sign -Wno-comment
+         -Wno-array-bounds -Wno-pointer-bool-conversion -Wno-tautological-pointer-compare -Wno-unused-value)
+endif()
+
+# ---- Sanitizers ----------------------------------------------------------------------------------
+# -DSTA_SANITIZE=address,undefined builds everything with those sanitizers (the linux-clang-asan preset).
+set(STA_SANITIZE "" CACHE STRING "Build with these sanitizers (-fsanitize=...), e.g. address,undefined")
+if(STA_SANITIZE)
+    add_compile_options(-fsanitize=${STA_SANITIZE} -fsanitize-recover=all -fno-omit-frame-pointer -g)
+    add_link_options(-fsanitize=${STA_SANITIZE})
+    message(STATUS "Sanitizers: ${STA_SANITIZE}")
+endif()
+
+# ---- The decomp's game code, patched --------------------------------------------------------------
+# Everything below compiles the copy in decomp_src/, never decomp/ itself. Each configure builds the patched
+# decomp in a staging directory, then copies into decomp_src/ only the files whose content changed.
+set(STA_DECOMP ${CMAKE_SOURCE_DIR}/decomp)
+set(STA_STAGE ${CMAKE_BINARY_DIR}/decomp_stage)
+set(STA_SRC ${CMAKE_BINARY_DIR}/decomp_src)
+set(STA_COPIED src/game include)
+if(NOT EXISTS ${STA_DECOMP}/src/game)
+    message(FATAL_ERROR "decomp/src/game is missing: run git submodule update --init")
+endif()
+find_package(Git REQUIRED)
+file(GLOB_RECURSE STA_PATCHES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/patches/*.patch)
+list(SORT STA_PATCHES)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${STA_PATCHES})
+# moving the decomp pin re-runs configure: git's HEAD file of the submodule changes with it
+execute_process(COMMAND ${GIT_EXECUTABLE} -C ${STA_DECOMP} rev-parse --git-path HEAD
+    OUTPUT_VARIABLE STA_DECOMP_HEAD OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE rc)
+if(rc EQUAL 0)
+    get_filename_component(STA_DECOMP_HEAD ${STA_DECOMP_HEAD} ABSOLUTE BASE_DIR ${STA_DECOMP})
+    if(EXISTS ${STA_DECOMP_HEAD})
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${STA_DECOMP_HEAD})
+    endif()
+endif()
+# decomp/ must be at its pin, unedited: an edit there would be compiled without being in a patch
+execute_process(COMMAND ${GIT_EXECUTABLE} -C ${STA_DECOMP} status --porcelain -- ${STA_COPIED}
+    OUTPUT_VARIABLE STA_DECOMP_EDITS OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_VARIABLE out RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "git status failed in ${STA_DECOMP}:\n${out}")
+endif()
+if(NOT "${STA_DECOMP_EDITS}" STREQUAL "")
+    message(FATAL_ERROR "decomp/ has local changes:\n${STA_DECOMP_EDITS}\n"
+        "decomp/ must stay at its pin, unedited. PC edits go in patches/ (tools/patches.py).")
+endif()
+file(REMOVE_RECURSE ${STA_STAGE})
+file(MAKE_DIRECTORY ${STA_STAGE}/src)
+file(COPY ${STA_DECOMP}/src/game DESTINATION ${STA_STAGE}/src NO_SOURCE_PERMISSIONS)
+file(COPY ${STA_DECOMP}/include DESTINATION ${STA_STAGE} NO_SOURCE_PERMISSIONS)
+execute_process(COMMAND ${GIT_EXECUTABLE} init -q WORKING_DIRECTORY ${STA_STAGE} RESULT_VARIABLE rc
+    OUTPUT_VARIABLE out ERROR_VARIABLE out)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "git init failed in ${STA_STAGE}:\n${out}")
+endif()
+foreach(patch ${STA_PATCHES})
+    execute_process(COMMAND ${GIT_EXECUTABLE} apply --whitespace=nowarn ${patch}
+        WORKING_DIRECTORY ${STA_STAGE} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE out)
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "patch ${patch} does not apply to decomp/ at its pin:\n${out}")
+    endif()
+endforeach()
+# sync the staging copy into decomp_src/, leaving unchanged files (and their objects) alone
+foreach(dir ${STA_COPIED})
+    if(EXISTS ${STA_SRC}/${dir})
+        file(CHMOD_RECURSE ${STA_SRC}/${dir}
+            FILE_PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ
+            DIRECTORY_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    endif()
+endforeach()
+file(GLOB_RECURSE STA_STAGED LIST_DIRECTORIES false RELATIVE ${STA_STAGE} ${STA_STAGE}/src/* ${STA_STAGE}/include/*)
+foreach(rel ${STA_STAGED})
+    get_filename_component(dir ${STA_SRC}/${rel} DIRECTORY)
+    file(MAKE_DIRECTORY ${dir})
+    file(COPY_FILE ${STA_STAGE}/${rel} ${STA_SRC}/${rel} ONLY_IF_DIFFERENT)
+endforeach()
+file(GLOB_RECURSE STA_OLD LIST_DIRECTORIES true RELATIVE ${STA_SRC} ${STA_SRC}/src/* ${STA_SRC}/include/*)
+foreach(rel ${STA_OLD})
+    if(NOT EXISTS ${STA_STAGE}/${rel})
+        file(REMOVE_RECURSE ${STA_SRC}/${rel})
+    endif()
+endforeach()
+file(REMOVE_RECURSE ${STA_STAGE})
+# decomp_src/ is generated: an edit there is lost at the next configure, so its files are read-only.
+# Edit work/ instead (tools/patches.py).
+foreach(dir ${STA_COPIED})
+    file(CHMOD_RECURSE ${STA_SRC}/${dir}
+        FILE_PERMISSIONS OWNER_READ GROUP_READ WORLD_READ
+        DIRECTORY_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+endforeach()
+
+# ---- The game, one object library per folder of src/game ------------------------------------------
+# port/include comes first: its sdk/ headers stand in for the decomp's PS2 SDK headers on the PC.
+file(GLOB STA_GAME_FOLDERS LIST_DIRECTORIES true RELATIVE ${STA_SRC}/src/game ${STA_SRC}/src/game/*)
+set(STA_GAME_TARGETS)
+foreach(folder ${STA_GAME_FOLDERS})
+    if(IS_DIRECTORY ${STA_SRC}/src/game/${folder})
+        file(GLOB sources CONFIGURE_DEPENDS ${STA_SRC}/src/game/${folder}/*.c)
+        if(sources)
+            set(target game_${folder})
+            add_library(${target} OBJECT ${sources})
+            list(APPEND STA_GAME_TARGETS ${target})
+        endif()
+    endif()
+endforeach()
+foreach(target ${STA_GAME_TARGETS})
+    target_compile_options(${target} PRIVATE ${STA_GAME_FLAGS} ${STA_GAME_ERRORS})
+    target_include_directories(${target} PRIVATE ${CMAKE_SOURCE_DIR}/port/include ${STA_SRC}/include)
+endforeach()
+add_custom_target(game_code DEPENDS ${STA_GAME_TARGETS})
