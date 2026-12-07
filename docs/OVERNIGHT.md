@@ -102,7 +102,7 @@ version ○ confirms and × cancels.
    port mode from the game's modules, and the driver's glue (the command map below).
 3. The Windows build (needs a Windows machine or a cross compiler).
 
-## Sound effects: what the driver does (05:30)
+## Sound effects: what the driver does (05:10)
 
 Read from the IOP modules the game loads (dumped from a running game into a scratch folder, never committed). The
 sound driver is From Software's: a dispatcher (`fsiopsdRegister`) and a synth module that kept its symbols. The
@@ -188,15 +188,20 @@ moved into SPU RAM by SE_CMD_TRANSFER) and .sq (modsesq's "Sesq"/"Sesg" chunks).
   Khronos validation layer (normal build, native renderer) the run into the first area gives no validation messages;
   it found the exit handlers closing the renderer after the layer had gone (fixed: registered after the renderers
   open). clang-tidy (bugprone-*, clang-analyzer-*) on the renderer's files: no findings left.
+- Native renderer, menus (05:30): `--compare-renderers` through the first area's status menu (HP/MP, stats, the
+  ITEM/EQUIPMENT/DATABOOK list): at most 0.64% of pixels off by more than 8, all on text edges; 23 pixels off by more
+  than 16 and none by more than 32 (filter rounding, not a missing feature).
 - **The system's Vulkan validation layer crashes under ASan** (inside libSPIRV-Tools, from paraLLEl-GS's shader
   compile thread; not port code). Run the ASan build with `VK_LOADER_LAYERS_DISABLE='*validation*'`.
 - clang-tidy (bugprone-*, clang-analyzer-*) on the new audio files: no findings; on the movie files, the widening
   findings fixed, three "easily swappable parameters" left (convert_line's planes, put_ad and put_tag's words). The project has no .clang-format;
   new files follow the existing style (4 spaces, 120 columns).
 - ASan + UBSan build (linux-clang-asan): boot, title, New Game and 9200 vblanks of walking in the first area run
-  clean apart from paraLLEl-GS's own UBSan reports (third party, left alone). Saves and loads have not been run under
-  it yet.
-- Function-type casts (05:55): clang's `-Wcast-function-type-strict` over the game code listed 64 casts between
+  clean apart from paraLLEl-GS's own UBSan reports (third party, left alone). Saves and loads under it (05:40): New
+  Game → skip the prologue (START at 4300) → `--event 5000:10` (the save menu) → save to slot 1; then a new run with
+  that card: the title starts on LOAD GAME → the slot list → SAVEDATA 1 (its HP, place and time) → "load complete"
+  → the first area. No ASan or UBSan report in either run.
+- Function-type casts (05:15): clang's `-Wcast-function-type-strict` over the game code listed 64 casts between
   incompatible function types; 54 now go through PC wrappers with the exact type (the pollers, the text lookups,
   the UI draw procedures, the motion-event handlers, two actor procedures, three script commands, the BGM RPC
   callback), and the 10 left are the movie's PS2-only set-up. The ASan + UBSan build then runs boot → New Game →
