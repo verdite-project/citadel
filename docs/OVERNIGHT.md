@@ -258,6 +258,11 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
   ScreenFx_DrawShift, which at the start of a frame copies the last frame, shifted by the camera's turn, onto the
   even lines before the 3D is drawn over it (a motion trail). The front end now passes it with each primitive
   (GsPrim.flags from bit 11) and raster.comp skips the masked lines; gs_front_test checks it.
+- **Firing the gun crashed** (09:05, the first shot that hit a wall): the attack code (attack_handle.c) found a
+  particle's emitter at the PS2's byte offsets (its `inst` at 0x90, `node` at 0x94, the instance's 4-byte
+  emitter pointers at 0x210), which on the PC are other fields. It reads them by name on the PC, as
+  attack_trace.c already did. In the default controls R3 raises the gun and fires it; the right stick swings a
+  melee weapon (the player starts with the M1911).
 
 ## Known problems
 
@@ -291,6 +296,8 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
+- The gun (09:05): R3 to raise the M1911 in the first area and four shots: before the fix a SIGSEGV in
+  Attack_Ricochet; after it the shots fire (the HUD's rounds go down) and the run under ASan + UBSan has no report.
 - Sticks (08:55): `--press` now pushes the sticks too (lup, ldown, lleft, lright, rup, ...; input_test checks
   them, also under ASan + UBSan and gcc). In the first area the left stick turns and walks the player (pictures
   change 4 to 6 levels a 200 vblanks while walking). The right stick held for 100 vblanks changes nothing on screen:

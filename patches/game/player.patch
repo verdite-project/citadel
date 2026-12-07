@@ -1,3 +1,77 @@
+diff --git a/src/game/player/attack_handle.c b/src/game/player/attack_handle.c
+index da08727b3e47d8df2e7c35c8d6482de4a008ef07..3ebfed6a8b2a8e2b6ebb57f00c1b405600ab6872 100644
+--- a/src/game/player/attack_handle.c
++++ b/src/game/player/attack_handle.c
+@@ -8,6 +8,15 @@
+ #include "game/entity.h"
+ #include "sdk/math.h"
+ 
++#if !PLATFORM_PS2
++/* PC: the particle's emitter, by field. Retail reads it at the PS2's offsets (inst at 0x90, node at 0x94, the
++   instance's 4-byte emitter pointers at 0x210), which on the PC are other fields: a gun's shot crashed on its first
++   ricochet. */
++static FxEmitter *Attack_ParticleEmitter(FxParticle *o) {
++    return o->inst->emitters[o->node];
++}
++#endif
++
+ s32 Attack_SpawnHitEffect(FxParticle *o, Actor *target, s32 part, AttackHit *hit, s32 mode) {
+     FxHitRule *matched[4];
+     Mtx mtx;
+@@ -26,7 +35,11 @@ s32 Attack_SpawnHitEffect(FxParticle *o, Actor *target, s32 part, AttackHit *hit
+     sptr offset;
+ 
+     result = 0;
++#if PLATFORM_PS2
+     emitter = ((FxEmitter **)(*(s8 **)((sptr)o + 0x90) + 0x210))[*(u16 *)((sptr)o + 0x94)];
++#else
++    emitter = Attack_ParticleEmitter(o);
++#endif
+     rule = (FxHitRule *)(emitter->x6 * 12 +
+                          (emitter->x5 * 4 +
+                                  ((sptr)((u8 *)(sptr)(emitter->mod_count * 20) + (sptr)emitter))) +
+@@ -75,9 +88,13 @@ s32 Attack_SpawnHitEffect(FxParticle *o, Actor *target, s32 part, AttackHit *hit
+         rule_it = rules;
+         for (j2 = 0; j2 < 4; j2++, rule_it++) {
+             if (*rule_it) {
++#if PLATFORM_PS2
+                 emitter2 = (FxEmitter *)*(s8 **)((u8 *)o + 0x90);
+                 emitter2 =
+                         *(FxEmitter **)((u8 *)emitter2 + (*(u16 *)((u8 *)o + 0x94) << 2) + 0x210);
++#else
++                emitter2 = Attack_ParticleEmitter(o);
++#endif
+                 ev2 = (FxEvent *)((emitter2->attack ? 4 : 0) * 16 +
+                                   (emitter2->x6 * 12 +
+                                           (emitter2->x5 * 4 +
+@@ -115,7 +132,11 @@ s32 Attack_SpawnHitEffect(FxParticle *o, Actor *target, s32 part, AttackHit *hit
+             }
+         }
+ 
++#if PLATFORM_PS2
+         emitter = ((FxEmitter **)(*(s8 **)((sptr)o + 0x90) + 0x210))[*(u16 *)((sptr)o + 0x94)];
++#else
++        emitter = Attack_ParticleEmitter(o);
++#endif
+         offset = emitter->attack ? 4 : 0;
+         offset <<= 4;
+         offset +=
+@@ -138,11 +159,15 @@ s32 Attack_SpawnHitEffect(FxParticle *o, Actor *target, s32 part, AttackHit *hit
+ /* Same entry, fetched base first and updated in place: inside the loop retail
+  * adds base + index (addu base,idx), outside it index + base. */
+ static inline FxEmitter *Attack_EmitterInlineB(FxInstance **inst, u16 *node) {
++#if PLATFORM_PS2
+     FxEmitter *emitter = (FxEmitter *)*inst;
+ 
+     emitter = *(FxEmitter **)((u8 *)emitter + (*node << 2) + 0x210);
+ 
+     return emitter;
++#else
++    return (*inst)->emitters[*node]; /* PC: by field, as Attack_ParticleEmitter */
++#endif
+ }
+ 
+ static inline FxHitRule *Attack_HitRulesInline(FxEmitter *emitter) {
 diff --git a/src/game/player/equip_draw.c b/src/game/player/equip_draw.c
 index d1829abaf478d96529acf1f4528db1b052668bf0..9f8125ebf6505cdce168d2f6d6448a75bbde11a0 100644
 --- a/src/game/player/equip_draw.c
