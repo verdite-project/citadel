@@ -1,7 +1,9 @@
 /* Developers' hooks, run once a vblank on the game's thread. --event VBLANK:ID: a way to a menu the game opens from
    its map scripts (a save point's is MENU_SAVE_CARD, 10: include/game/ui_types.h); at that vblank the port asks for
    it as a script would (Game_TryRequestEvent, which records the request; the menu opens on the game's next update).
-   --trace-player N: the player's position every N vblanks, to tell how far a scripted route gets. */
+   --trace-player N: the player's position every N vblanks, to tell how far a scripted route gets. The developer menu
+   (port/ui/dev_menu_tabs.cpp) reads the player and asks for menus through the same calls. */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -11,6 +13,8 @@
 
 int Game_TryRequestEvent(int mode);           /* src/game/core/game_main.c */
 int Player_GetPositionIfAny(float xyz[3]); /* src/game/player/player_pos.c (PC) */
+short Player_GetHp(void);                  /* src/game/player (include/game/player.h) */
+extern uint32_t player_area_id;            /* src/game/map (include/game/map.h) */
 
 static struct {
     long long vblank;
@@ -45,4 +49,23 @@ void port_dev_events_vblank(long long vblank) {
                      Game_TryRequestEvent(events[i].id) ? "requested" : "refused (busy)");
         }
     }
+}
+
+PortPlayerView port_dev_player_view(void) {
+    PortPlayerView view = {0, {0.0f, 0.0f, 0.0f}, 0, 0};
+
+    if (!Player_GetPositionIfAny(view.xyz)) {
+        return view;
+    }
+    view.present = 1;
+    view.hp = Player_GetHp();
+    view.area_id = player_area_id;
+    return view;
+}
+
+int port_dev_event_request(int id) {
+    int taken = Game_TryRequestEvent(id);
+
+    port_log("event %d from the developer menu: %s", id, taken ? "requested" : "refused (busy)");
+    return taken;
 }

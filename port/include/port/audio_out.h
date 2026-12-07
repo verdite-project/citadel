@@ -26,5 +26,10 @@ size_t port_audio_out_queued_frames(AudioLine line);
 void port_audio_out_put(AudioLine line, const int16_t *frames, size_t count);
 /* Drops the frames queued on the line and not played yet. */
 void port_audio_out_clear(AudioLine line);
+/* The line's volume: 1 as the game makes it, 0 silent (the developer menu's mixer). 1 when there is no output. */
+float port_audio_out_gain(AudioLine line);
+void port_audio_out_set_gain(AudioLine line, float gain);
+/* 1: the output stops where it is, keeping every line's queue (the game paused); 0: it plays on. */
+void port_audio_out_pause(int paused);
 
 #endif

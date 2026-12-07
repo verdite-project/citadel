@@ -39,9 +39,14 @@ int port_input_script_add(const char *spec);
 
 /* The pad as it is at a vblank: the script's presses and the host's devices together. */
 PortPadState port_input_state(long long vblank);
+/* What port_input_state gave last: the pad as the game last read it (the developer menu's Input tab). */
+PortPadState port_input_last(void);
 
-/* The host's devices' part (port/platform/window.c when there is a window; none otherwise). */
+/* The host's devices' part (port/platform/window_sdl.c when there is a window; none otherwise): what they hold, less
+   what the developer menu keeps from the game (port/include/port/dev_menu.h). */
 PortPadState port_input_host_state(void);
+/* What the keyboard and the gamepad hold now, the developer menu or not. */
+PortPadState port_input_devices(void);
 
 /* The modes the pad's report comes in: analog (sticks), or pressure once the game has entered it (libpad's
    scePadEnterPressMode), which the game walks and turns by. */

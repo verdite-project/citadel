@@ -123,6 +123,18 @@ void port_kernel_poll(void);
 /* Waits for the next vblank (the game's sceGsSyncV and the like). */
 void port_vsync(void);
 
+/* An EE thread as the kernel has it, for the developer menu (port/ui/dev_menu_tabs.cpp). */
+#define PORT_KERNEL_THREAD_IDS 64 /* thread ids are 1 .. PORT_KERNEL_THREAD_IDS - 1 */
+typedef struct {
+    const char *status; /* "dormant", "ready", "running", "waiting"; NULL: no thread has the id */
+    const char *wait;   /* what a waiting thread waits for ("sleep", "semaphore", "vsync"), else "" */
+    int wait_id;        /* the semaphore's id when it waits for one */
+    int priority;       /* 0 the best */
+    int wakeups;        /* WakeupThread calls not yet taken by SleepThread */
+    size_t stack_bytes; /* its fiber's host stack */
+} PortThreadView;
+PortThreadView port_kernel_thread_view(int id);
+
 /* ---- The DMA controller (port/platform/dmac.c) ---------------------------------------------- */
 /* Runs every channel the game started, to its end (on the calling thread). */
 void port_dmac_wake(void);
@@ -160,6 +172,16 @@ void port_gs_gif(int path, const void *data, size_t bytes);
 /* --event VBLANK:ID (port/platform/dev_events.c): 1 when understood; the vblank hook asks for the events due */
 int port_dev_event_add(const char *spec);
 void port_dev_events_vblank(long long vblank);
+/* The developer menu's view of the game (port/platform/dev_events.c) */
+typedef struct {
+    int present; /* 0 while there is no player (the title, a loading screen): the rest is 0 */
+    float xyz[3];
+    int hp;
+    uint32_t area_id; /* the area the player stands in */
+} PortPlayerView;
+PortPlayerView port_dev_player_view(void);
+/* Asks for the game's menu ID now, as --event does at its vblank: 1 when the game took the request */
+int port_dev_event_request(int id);
 
 /* Starts the renderer --renderer names (after the disc and before the game). */
 void port_gs_init(void);

@@ -70,3 +70,28 @@ void port_audio_out_clear(AudioLine line) {
         port_log("audio: %s", SDL_GetError());
     }
 }
+
+float port_audio_out_gain(AudioLine line) {
+    float gain;
+
+    if (device == 0) {
+        return 1.0f;
+    }
+    gain = SDL_GetAudioStreamGain(lines[line]);
+    return gain < 0.0f ? 1.0f : gain; /* (-1: SDL could not say) */
+}
+
+void port_audio_out_set_gain(AudioLine line, float gain) {
+    if (device != 0 && !SDL_SetAudioStreamGain(lines[line], gain)) {
+        port_log("audio: %s", SDL_GetError());
+    }
+}
+
+void port_audio_out_pause(int paused) {
+    if (device == 0) {
+        return;
+    }
+    if (!(paused ? SDL_PauseAudioDevice(device) : SDL_ResumeAudioDevice(device))) {
+        port_log("audio: %s", SDL_GetError());
+    }
+}

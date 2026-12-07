@@ -220,6 +220,7 @@ add_library(sta_port STATIC
     port/platform/png.c
     port/platform/input.c
     port/platform/dev_events.c
+    port/platform/log_ring.c
     port/math/libvu0.c
     port/sdk/libc_ps2.c
     port/sdk/libcdvd.c
@@ -285,6 +286,24 @@ find_package(SDL3 CONFIG)
 if(SDL3_FOUND)
     target_sources(sta_port PRIVATE port/platform/window_sdl.c port/audio/audio_out_sdl.c)
     target_link_libraries(sta_port PRIVATE SDL3::SDL3)
+    # the F1 developer menu (port/ui, docs/DEV_MENU.md): Dear ImGui (third_party/imgui, as released) with its SDL3
+    # and SDL_Renderer backends, over the window's picture
+    add_library(sta_imgui STATIC
+        third_party/imgui/imgui.cpp
+        third_party/imgui/imgui_draw.cpp
+        third_party/imgui/imgui_tables.cpp
+        third_party/imgui/imgui_widgets.cpp
+        third_party/imgui/backends/imgui_impl_sdl3.cpp
+        third_party/imgui/backends/imgui_impl_sdlrenderer3.cpp)
+    target_include_directories(sta_imgui PUBLIC third_party/imgui)
+    target_link_libraries(sta_imgui PUBLIC SDL3::SDL3)
+    set_target_properties(sta_imgui PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON)
+    add_library(sta_ui STATIC port/ui/dev_menu.cpp port/ui/dev_menu_tabs.cpp)
+    target_include_directories(sta_ui PRIVATE port/include)
+    target_link_libraries(sta_ui PRIVATE sta_imgui)
+    set_target_properties(sta_ui PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+    target_compile_options(sta_ui PRIVATE -Wall -Wextra)
+    target_link_libraries(sta_port PRIVATE sta_ui)
 else()
     message(STATUS "SDL3 not found: no window (headless only)")
     target_sources(sta_port PRIVATE port/platform/window_none.c port/audio/audio_out_none.c)
@@ -335,6 +354,9 @@ add_test(NAME ee_heap COMMAND ee_heap_test)
 add_executable(input_test tests/input_test.c port/platform/input.c)
 target_include_directories(input_test PRIVATE port/include)
 add_test(NAME input COMMAND input_test)
+add_executable(log_ring_test tests/log_ring_test.c port/platform/log_ring.c)
+target_include_directories(log_ring_test PRIVATE port/include)
+add_test(NAME log_ring COMMAND log_ring_test)
 add_executable(mc_path_test tests/mc_path_test.c port/sdk/mc_path.c)
 target_include_directories(mc_path_test PRIVATE port/include)
 add_test(NAME mc_path COMMAND mc_path_test)

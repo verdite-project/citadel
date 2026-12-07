@@ -421,6 +421,26 @@ static void wake_vsync_waiters(void) {
     }
 }
 
+_Static_assert(MAX_THREADS == PORT_KERNEL_THREAD_IDS, "platform.h's thread ids are the kernel's");
+
+PortThreadView port_kernel_thread_view(int id) {
+    static const char *const status_names[] = {"", "dormant", "ready", "running", "waiting"};
+    static const char *const wait_names[] = {"", "sleep", "semaphore", "vsync"};
+    PortThreadView view = {NULL, "", 0, 0, 0, 0};
+    const Thread *t = thread_of(id);
+
+    if (t == NULL) {
+        return view;
+    }
+    view.status = status_names[t->status];
+    view.wait = t->status == THREAD_WAIT ? wait_names[t->wait] : "";
+    view.wait_id = t->wait == WAIT_SEMA ? t->wait_id : 0;
+    view.priority = t->priority;
+    view.wakeups = t->wakeup_count;
+    view.stack_bytes = t->stack_size;
+    return view;
+}
+
 static void dump_threads(void) {
     int id;
 
@@ -532,6 +552,7 @@ int port_kernel_run(int (*main_function)(void)) {
     PortFiber *host = port_fiber_main();
 
     game_main = main_function;
+    threads[1].stack_size = MAIN_FIBER_STACK;
     threads[1].fiber = port_fiber_create(MAIN_FIBER_STACK, main_entry, NULL);
     /* the host's thread runs the EE threads; the game's main ends the program (main_entry) */
     port_fiber_switch(host, threads[1].fiber);

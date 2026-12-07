@@ -1,10 +1,13 @@
 /* The window on SDL3 (port/include/port/window.h): the scanned-out picture in a streaming texture drawn 4:3 and
    letterboxed, and the keyboard and first gamepad as the DualShock 2 (port/include/port/input.h). The bindings
-   are tables: a new one is a new row. */
+   are tables: a new one is a new row. The developer menu (port/include/port/dev_menu.h) gets every event first,
+   draws over the picture, filters the pad while it is open, and holds the game here while it is paused. */
 #include <SDL3/SDL.h>
 #include <stdint.h>
 #include <stdlib.h>
 
+#include "port/audio_out.h"
+#include "port/dev_menu.h"
 #include "port/host.h"
 #include "port/input.h"
 #include "port/platform.h"
@@ -17,6 +20,8 @@ static SDL_Window *window;
 static SDL_Renderer *renderer;
 static SDL_Texture *texture;
 static int texture_width, texture_height;
+static int sharp; /* the texture's scale mode: nearest (1) or linear (0) */
+static PortGsFrame last_picture; /* the last picture shown (the menu's screenshot) */
 static SDL_Gamepad *gamepad;
 
 /* Keyboard: a key held holds a button */
@@ -73,6 +78,9 @@ int port_window_open(void) {
         SDL_Quit();
         return 0;
     }
+    if (dev_menu_init(window, renderer) != 0) {
+        port_log("window: no developer menu");
+    }
     return 1;
 }
 
@@ -81,6 +89,7 @@ int port_window_is_open(void) {
 }
 
 static void close_window(void) {
+    dev_menu_shutdown();
     if (gamepad != NULL) {
         SDL_CloseGamepad(gamepad);
         gamepad = NULL;
@@ -100,6 +109,9 @@ static void handle_events(void) {
     SDL_Event event;
 
     while (SDL_PollEvent(&event)) {
+        if (dev_menu_event(&event)) {
+            continue;
+        }
         switch (event.type) {
         case SDL_EVENT_QUIT:
             close_window();
@@ -144,16 +156,55 @@ static SDL_FRect picture_rect(void) {
     return rect;
 }
 
-void port_window_present(const PortGsFrame *frame) {
-    SDL_FRect rect;
+static void apply_scale_mode(void) {
+    if (texture != NULL && !SDL_SetTextureScaleMode(texture, sharp ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR)) {
+        port_log("window: %s", SDL_GetError());
+    }
+}
 
-    if (window == NULL) {
+int port_window_sharp(void) {
+    return sharp;
+}
+
+void port_window_set_sharp(int value) {
+    sharp = value != 0;
+    apply_scale_mode();
+}
+
+/* the last picture (if any) 4:3 in the window, the developer menu over it, shown */
+static void show(void) {
+    SDL_FRect rect = picture_rect();
+
+    if (!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255) || !SDL_RenderClear(renderer) ||
+        (texture != NULL && !SDL_RenderTexture(renderer, texture, NULL, &rect))) {
+        port_log("window: %s", SDL_GetError());
+    }
+    dev_menu_draw(&last_picture);
+    if (!SDL_RenderPresent(renderer)) {
+        port_log("window: %s", SDL_GetError());
+    }
+}
+
+/* While the developer menu holds the game: the picture and the menu shown about 60 times a second, the sound
+   stopped where it is. The kernel's pacing starts over once the game goes on (it fell behind). */
+static void hold_game(void) {
+    if (!dev_menu_holds_game()) {
         return;
     }
-    handle_events();
-    if (window == NULL || frame->width == 0 || frame->height == 0) {
-        return;
-    }
+    port_audio_out_pause(1);
+    do {
+        handle_events();
+        if (window == NULL) {
+            return;
+        }
+        show();
+        port_sleep(1.0 / 60.0);
+    } while (dev_menu_holds_game());
+    port_audio_out_pause(0);
+}
+
+/* the frame's pixels into the texture (made again when its size changes); 0 when they could not be */
+static int upload(const PortGsFrame *frame) {
     if (texture == NULL || texture_width != (int)frame->width || texture_height != (int)frame->height) {
         if (texture != NULL) {
             SDL_DestroyTexture(texture);
@@ -165,23 +216,35 @@ void port_window_present(const PortGsFrame *frame) {
         }
         texture_width = (int)frame->width;
         texture_height = (int)frame->height;
+        apply_scale_mode();
     }
     if (!SDL_UpdateTexture(texture, NULL, frame->rgba, (int)frame->width * 4)) {
         port_log("window: %s", SDL_GetError());
+        return 0;
+    }
+    return 1;
+}
+
+void port_window_present(const PortGsFrame *frame) {
+    if (window == NULL) {
         return;
     }
-    rect = picture_rect();
-    if (!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255) || !SDL_RenderClear(renderer) ||
-        !SDL_RenderTexture(renderer, texture, NULL, &rect) || !SDL_RenderPresent(renderer)) {
-        port_log("window: %s", SDL_GetError());
+    handle_events();
+    if (window == NULL) {
+        return;
     }
+    if (frame->width != 0 && frame->height != 0 && upload(frame)) {
+        last_picture = *frame;
+    }
+    show();
+    hold_game();
 }
 
 static uint8_t stick_byte(int16_t value) {
     return (uint8_t)((value + 32768) >> 8);
 }
 
-PortPadState port_input_host_state(void) {
+PortPadState port_input_devices(void) {
     PortPadState state = {0, 0x80, 0x80, 0x80, 0x80};
     uint8_t *sticks[4] = {&state.lx, &state.ly, &state.rx, &state.ry};
     const bool *keys;
@@ -223,5 +286,18 @@ PortPadState port_input_host_state(void) {
             }
         }
     }
+    return state;
+}
+
+PortPadState port_input_host_state(void) {
+    PortPadState state = port_input_devices();
+
+    if (dev_menu_holds_input()) {
+        PortPadState none = {0, 0x80, 0x80, 0x80, 0x80};
+
+        dev_menu_pad_filter(state.buttons); /* (it sees what is held as the menu closes) */
+        return none;
+    }
+    state.buttons = dev_menu_pad_filter(state.buttons);
     return state;
 }

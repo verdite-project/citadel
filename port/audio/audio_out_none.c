@@ -23,3 +23,17 @@ void port_audio_out_put(AudioLine line, const int16_t *frames, size_t count) {
 void port_audio_out_clear(AudioLine line) {
     (void)line;
 }
+
+float port_audio_out_gain(AudioLine line) {
+    (void)line;
+    return 1.0f;
+}
+
+void port_audio_out_set_gain(AudioLine line, float gain) {
+    (void)line;
+    (void)gain;
+}
+
+void port_audio_out_pause(int paused) {
+    (void)paused;
+}

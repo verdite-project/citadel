@@ -54,3 +54,6 @@ scn_shaders.h
 
 # --- Claude Code session files ---
 .claude/
+
+# --- The memory card (--saves, saves/mc0 by default): the player's own saves ---
+saves/

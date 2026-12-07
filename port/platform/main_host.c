@@ -6,9 +6,11 @@
 #include <string.h>
 
 #include "port/audio_out.h"
+#include "port/dev_menu.h"
 #include "port/ee_heap.h"
 #include "port/host.h"
 #include "port/input.h"
+#include "port/log_ring.h"
 #include "port/platform.h"
 #include "port/window.h"
 #include "port/sanitize.h"
@@ -25,8 +27,10 @@ const char *__asan_default_options(void) {
 
 PortOptions port_options;
 
+/* (the developer menu's Log tab keeps the line too: port/include/port/log_ring.h) */
 void port_log(const char *fmt, ...) {
     uint32_t mode = port_host_float_begin();
+    char line[LOG_RING_LINE_BYTES];
     va_list args;
 
     fputs("[port] ", stderr);
@@ -34,6 +38,10 @@ void port_log(const char *fmt, ...) {
     vfprintf(stderr, fmt, args);
     va_end(args);
     fputc('\n', stderr);
+    va_start(args, fmt);
+    vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    log_ring_add(line);
     port_host_float_end(mode);
 }
 
@@ -53,7 +61,10 @@ static void usage(void) {
           "  --ps2-scanout      draw for an interlaced TV, as the PS2 did (the even-line shift as the view turns)\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --trace-player N   (developers) log the player's position every N vblanks\n"
-          "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n",
+          "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n"
+          "  --dev-menu-shot TAB@V[,...] (developers) open the F1 menu on TAB at vblank V and write the window to\n"
+          "                     dev_TAB_V.png\n"
+          "In the window, F1 opens the developer menu (docs/DEV_MENU.md) and Pause pauses the game.\n",
             stderr);
 }
 
@@ -108,6 +119,12 @@ static void parse_options(int argc, char **argv) {
         } else if (strcmp(arg, "--press") == 0 && i + 1 < argc) {
             if (!port_input_script_add(argv[++i])) {
                 fprintf(stderr, "--press %s: not VBLANK:BUTTON[+BUTTON...][:HOLD]\n", argv[i]);
+                exit(2);
+            }
+        } else if (strcmp(arg, "--dev-menu-shot") == 0 && i + 1 < argc) {
+            if (!dev_menu_add_shots(argv[++i])) {
+                fprintf(stderr, "--dev-menu-shot %s: not TAB@VBLANK[,...] (run, game, input, audio, kernel, picture, "
+                                "log; a window is needed)\n", argv[i]);
                 exit(2);
             }
         } else if (strcmp(arg, "--ps2-scanout") == 0) {

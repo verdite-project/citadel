@@ -118,6 +118,12 @@ int port_input_script_add(const char *spec) {
     return 1;
 }
 
+static PortPadState last_state = {0, 0x80, 0x80, 0x80, 0x80};
+
+PortPadState port_input_last(void) {
+    return last_state;
+}
+
 PortPadState port_input_state(long long vblank) {
     PortPadState state = port_input_host_state();
 
@@ -133,6 +139,7 @@ PortPadState port_input_state(long long vblank) {
             }
         }
     }
+    last_state = state;
     return state;
 }
 
