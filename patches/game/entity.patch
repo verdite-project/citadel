@@ -1,8 +1,20 @@
 diff --git a/src/game/entity/actor.c b/src/game/entity/actor.c
-index 47018e465cdf370041819d0929dc64d13016bddd..2bd4ae55b097b2670d7baee3f7313e279908dc1f 100644
+index 47018e465cdf370041819d0929dc64d13016bddd..d369db58c913edffed58430572427aab58b5378e 100644
 --- a/src/game/entity/actor.c
 +++ b/src/game/entity/actor.c
-@@ -1137,7 +1137,14 @@ void Combat_DispatchAttack(MdlInst *inst, s32 motion, u8 bone, MdlMotionEvent *e
+@@ -989,7 +989,11 @@ void Combat_UpdateProjectile(f32 t, MdlInst *inst, s32 motion, u8 bone, MdlMotio
+         starting = param[1].i;
+         {
+             Vec pos;
++#if PLATFORM_PS2
+             f32 mtx[12];
++#else
++            f32 mtx[16]; /* PC: Mtx_Compose writes four rows; with three the last went past the array */
++#endif
+             Vec offset = { 0 };
+             Vec rot = { 0 };
+             Vec scale;
+@@ -1137,7 +1141,14 @@ void Combat_DispatchAttack(MdlInst *inst, s32 motion, u8 bone, MdlMotionEvent *e
  
  void Actor_UpdateAttachedColliders(Actor *actor) {
      Vec offset;
@@ -17,7 +29,7 @@ index 47018e465cdf370041819d0929dc64d13016bddd..2bd4ae55b097b2670d7baee3f7313e27
      Vec local;
      Vec world;
      ActorCtl *ctl;
-@@ -1494,8 +1501,8 @@ void Actor_ResolveGround(Actor *actor, f32 unused1) {
+@@ -1494,8 +1505,8 @@ void Actor_ResolveGround(Actor *actor, f32 unused1) {
                  floor_type = Enemy_GetFloorType(actor);
                  if (floor_type >= 0) {
                      sfx = land_sfx_by_floor[floor_type];

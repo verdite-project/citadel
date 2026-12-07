@@ -266,6 +266,9 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 - A search for other PS2 byte offsets into structs whose PC layout differs found two more: a melee hit's part
   lookup (`(u8 *)target + 0x4B4`, the actor's `part_defs` on the PS2; 0x4E0 on the PC) and the ray test's hit
   groups (`model + 0x40`, MdlRes's `meshes` on the PS2; 0x48 on the PC). Both use the fields on the PC.
+- A search for other 3-row buffers given to 4-row matrix functions found one more: an enemy motion's camera-shake
+  event composes its matrix into `f32 mtx[12]` (actor.c); 16 floats on the PC. No run has reached it yet (no
+  enemy met), so it is checked only by reading and building.
 
 ## Known problems
 
