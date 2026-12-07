@@ -293,8 +293,9 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 - Sticks (08:55): `--press` now pushes the sticks too (lup, ldown, lleft, lright, rup, ...; input_test checks
   them, also under ASan + UBSan and gcc). In the first area the left stick turns and walks the player (pictures
-  change 4 to 6 levels a 200 vblanks while walking). The right stick held for 100 vblanks changes nothing on screen
-  in the default control type (control type 0 maps it to axes 8 to 11, whose use was not looked into).
+  change 4 to 6 levels a 200 vblanks while walking). The right stick held for 100 vblanks changes nothing on screen:
+  in control types 0 and 1 it is the attack stick (axes 8 to 11: Player_HandleMeleeInput's swing direction, and
+  aiming a gun), not a look, and the walk had no attack ready.
 - Save after walking, then load (08:50): turn and walk in the first area, save to slot 1 through the save menu
   (SAVEDATA 1, 0:11, the place), then a fresh run loads it from the title: the area comes back at the same spot and
   facing (mean difference 2.76 from the last picture before saving, against 13.89 from the area's start).
