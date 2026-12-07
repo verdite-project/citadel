@@ -716,8 +716,6 @@ static void clip_polygon(Vu *v) {
 
 /* ---- 0x3B1: each marked triangle clipped and kicked again as a fan ---------------------------- */
 static void clip_triangles(Vu *v) {
-    static const int screen[4] = {24, 25, 26, 27};
-
     isw(v, 913, FW, v->vi[15]);           /* 3B1 */
     isw(v, 913, FZ, v->vi[13]);
     v->vi[11] = v->vi[13];

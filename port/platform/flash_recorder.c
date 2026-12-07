@@ -5,6 +5,7 @@
    game thread does not touch it (port_flash_keep returns at once). The writer's results come back the same way:
    written before `done` is stored with release, read after it is loaded with acquire. */
 #ifdef _WIN32
+#include <process.h>
 #include <windows.h>
 #else
 #define _POSIX_C_SOURCE 200809L
@@ -277,14 +278,16 @@ static void write_all(void) {
 }
 
 #ifdef _WIN32
-static DWORD WINAPI writer(LPVOID unused) {
+static unsigned __stdcall writer(void *unused) {
     (void)unused;
     write_all();
     return 0;
 }
 
+/* _beginthreadex, not CreateThread: the game's PS2 kernel has its own CreateThread (kernel.c), and the
+   CRT's starts the thread with the CRT set up for it */
 static int start_writer(void) {
-    flash.thread = CreateThread(NULL, 0, writer, NULL, 0, NULL);
+    flash.thread = (HANDLE)_beginthreadex(NULL, 0, writer, NULL, 0, NULL);
     return flash.thread != NULL;
 }
 
