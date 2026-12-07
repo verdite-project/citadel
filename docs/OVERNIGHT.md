@@ -261,12 +261,12 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Known problems
 
-- **`--compare-renderers` on even fields while the camera moves: up to 15% of pixels off** (since the player walks).
+- **`--compare-renderers` on field 0 while the camera moves: up to 15% of pixels off** (since the player walks).
   Not a drawing difference: the game scans out one circuit, interlaced in frame mode (PMODE 0x66, SMODE2 1), its
   registers the same on both vblanks of a game frame (it runs at 30 fps). The native renderer shows the buffer as
-  drawn on both; paraLLEl-GS (force_progressive, anti_blur) mixes the previous field into the odd lines on even
-  fields. On odd fields the long walk compares at most 2.48% (one moving frame; the rest under 0.7%). Compare on
-  odd vblanks (`--dump-every 499` alternates; `--dump-from` picks a range).
+  drawn on both; paraLLEl-GS (force_progressive, anti_blur) mixes the previous field into the odd lines on field
+  0. On field 1 the long walk compares at most 2.48% (one moving frame; the rest under 0.7%). The compare line now
+  names the field; take field 1's numbers (`--dump-every 499` alternates fields; `--dump-from` picks a range).
 
 - UBSan reports "misaligned address for type ScrVal" in the script interpreter (script.c, script_command.c): the
   scripts are packed bytes read through a 4-byte union, but each access reads a member at its own natural alignment
@@ -291,13 +291,13 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
-- Save after walking, then load (08:55): turn and walk in the first area, save to slot 1 through the save menu
+- Save after walking, then load (08:50): turn and walk in the first area, save to slot 1 through the save menu
   (SAVEDATA 1, 0:11, the place), then a fresh run loads it from the title: the area comes back at the same spot and
   facing (mean difference 2.76 from the last picture before saving, against 13.89 from the area's start).
 - The long walk with the player walking (08:40), 22,300 vblanks: under ASan + UBSan no ASan report and no UBSan
   report but the script interpreter's aligned-member ones (see Known problems), after the attach-matrix, enemy-draw
-  and effects fixes (each found by an earlier pass of the same walk). `--compare-renderers` every 499th vblank: odd
-  fields at most 2.48%, even fields up to 15.5% (paraLLEl-GS's field mixing, above). Khronos validation on a walk
+  and effects fixes (each found by an earlier pass of the same walk). `--compare-renderers` every 499th vblank: field
+  1 at most 2.48%, field 0 up to 15.5% (paraLLEl-GS's field mixing, above). Khronos validation on a walk
   into the first area with the SCANMSK shader: no messages. gs_front_test checks SCANMSK; all 13 tests pass.
 - Pad pressure (07:55): input_test checks the analog and pressure reports (clang, gcc, ASan + UBSan). Holding up
   after New Game now walks the player forward (pictures); turning then walking moves too. A walking route under ASan +

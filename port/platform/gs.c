@@ -106,13 +106,14 @@ static void dump(const PortGsFrame *frame, const char *suffix) {
 }
 
 /* How far the native picture is from paraLLEl-GS's: the share of pixels off by more than 8 in a channel, and the
-   mean difference. */
-static void compare(const PortGsFrame *native, const PortGsFrame *gs) {
+   mean difference. The field is logged too: on field 0 of the game's interlaced display paraLLEl-GS mixes the last
+   field into the odd lines, which shows as a difference while the picture moves (docs/OVERNIGHT.md). */
+static void compare(const PortGsFrame *native, const PortGsFrame *gs, int field) {
     uint64_t off = 0, sum = 0, pixels;
 
     if (native->width != gs->width || native->height != gs->height) {
-        port_log("compare %lld: native %ux%u, gs %ux%u", vblanks, native->width, native->height, gs->width,
-                 gs->height);
+        port_log("compare %lld (field %d): native %ux%u, gs %ux%u", vblanks, field, native->width, native->height,
+                 gs->width, gs->height);
         return;
     }
     pixels = (uint64_t)native->width * native->height;
@@ -128,8 +129,8 @@ static void compare(const PortGsFrame *native, const PortGsFrame *gs) {
         }
         off += worst > 8;
     }
-    port_log("compare %lld: %ux%u, %.2f%% of pixels off by more than 8, mean difference %.2f", vblanks,
-             native->width, native->height, pixels ? 100.0 * (double)off / (double)pixels : 0.0,
+    port_log("compare %lld (field %d): %ux%u, %.2f%% of pixels off by more than 8, mean difference %.2f", vblanks,
+             field, native->width, native->height, pixels ? 100.0 * (double)off / (double)pixels : 0.0,
              pixels ? (double)sum / (double)(pixels * 3) : 0.0);
 }
 
@@ -153,7 +154,7 @@ void port_gs_vblank(void) {
         if (reference->vsync(privileged, field, dumping ? &other : NULL) && got && dumping) {
             dump(&frame, "_native");
             dump(&other, "_gs");
-            compare(&frame, &other);
+            compare(&frame, &other, field);
         }
     } else if (got && dumping) {
         dump(&frame, "");
