@@ -5,7 +5,7 @@
 
 A loop works on the port every 20 minutes. Each run reads this file, does the next step, and updates it.
 
-## Where it is (03:25)
+## Where it is (04:10)
 
 **In game.** From the Japanese disc, a headless run with scripted presses goes: memory card warning → From
 Software logo → title screen → NEW GAME → the play-environment options → the first area, drawn in 3D by
@@ -18,7 +18,13 @@ out/linux-clang/citadel --disc ../sta-decomp/baserom/sta_jp.iso --fast --frames 
     --press 3000:circle --press 3300:cross --press 3600:cross
 ```
 
-No window, sound, movies or saves yet (see Next steps).
+Since then: an SDL3 window with keyboard and gamepad (run without `--headless`), and saves: the memory card is
+the folder `saves/mc0` (`--saves DIR`); a save made from the save menu loads back from the title's LOAD GAME
+into the area it was made in. No sound or movies yet.
+
+Keyboard: arrows = d-pad, WASD = left stick, IJKL = right stick, Enter = ○, Backspace = ×, T = △, F = □,
+Q/E = L1/R1, Z/C = L2/R2, Esc = START, Tab = SELECT (port/platform/window_sdl.c's tables). In this Japanese
+version ○ confirms and × cancels.
 
 ## Decisions
 
@@ -50,19 +56,19 @@ No window, sound, movies or saves yet (see Next steps).
 - [x] Scripted input (`--press`)
 - [x] Title screen
 - [x] In game (first area)
-- [ ] Window (SDL3) with keyboard and gamepad
+- [x] Window (SDL3) with keyboard and gamepad
+- [x] Saves (memory card as a folder of files; save and load checked)
 - [ ] Native renderer (Vulkan 1.1, no Granite), checked against paraLLEl-GS frame by frame
 - [ ] Audio (the IOP sound driver's SE banks, BGM, ADX stream)
-- [ ] Saves (memory card as files)
 - [ ] Movies (MPEG-2/IPU)
 - [ ] Windows build
 
 ## Next steps
 
-1. SDL3 window: show the scanned-out picture, keyboard and gamepad into port_input_host_state().
-2. Look around in game for crashes and wrong drawing (scripted walks, sanitizer build).
-3. Memory card as files (saves).
-4. Native renderer.
+1. Movies: Holyland's MPEG decoder (port/sdk/libmpeg.c, mpeg2.c) and the movie display path.
+2. Native renderer (Vulkan 1.1, no Granite).
+3. Audio.
+4. The remaining function-type casts; the gcc and Windows builds.
 
 ## Fixed along the way (64-bit and undefined behaviour in the game code, all in patches/)
 
@@ -74,6 +80,12 @@ No window, sound, movies or saves yet (see Next steps).
 - `Se_SendVoiceParams` pointed 160 voices before its array: on the PC it starts at the array.
 - Three handlers called through pointers of another type (Timer_IntrHandler, Map_StreamUpdate,
   MenuDialog_DrawSprite) get wrappers of the right type.
+- `Vram_ReleaseBlock`'s caller read the next VRAM block at a 16-byte stride (a VramBlock is 24 bytes on the PC):
+  a global overflow and wrong VRAM bookkeeping in game.
+- `ui_draw.c` converted negative floats to unsigned (undefined on the PC): now through s32, as the PS2 does.
+- `option_list_pos` got 5 writes into 4 entries (a retail overrun into the next variable): 5 entries on the PC.
+- Map area work buffers placed pointer-holding arrays at 4-byte boundaries: aligned to 8 on the PC.
+- `Player_DrawArms` read `part_defs[0xFF]` before testing for 0xFF: it no longer reads past the array.
 
 ## Known problems
 
@@ -86,8 +98,8 @@ No window, sound, movies or saves yet (see Next steps).
 
 ## Checks
 
-- Unit tests (ctest, linux-clang): ee_address, ee_heap, vu0_macro, png, input, layout_check: all pass.
-- ASan + UBSan build (linux-clang-asan): boots 600 vblanks to the title clean except the function-type
-  reports listed above; the boot to the title with a press ran under it before the movie skip.
-  Not yet re-run on the in-game path.
+- Unit tests (ctest, linux-clang): ee_address, ee_heap, vu0_macro, png, input, mc_path, layout_check: all pass.
+- ASan + UBSan build (linux-clang-asan): boot, title, New Game and 9200 vblanks of walking in the first area run
+  clean apart from the function-type reports above and paraLLEl-GS's own UBSan reports (third party, left alone).
+  Saves and loads have not been run under it yet.
 - Not yet run: gcc build, Windows build, clang-tidy on the port's new files.
