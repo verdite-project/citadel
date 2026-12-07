@@ -258,6 +258,9 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
+- Pause menu's other screens under ASan + UBSan (07:50): four routes from the first area (checked first with
+  pictures from the normal build): EQUIPMENT (its slots and lists), DATABOOK (MAP, CREATURE, ITEM), the card screen
+  (slot list, "no data" on an empty card) and OPTION, then quitting to the title. No report in any of them.
 - Long ASan + UBSan walk (07:25): 22,300 vblanks (boot, New Game, the first area, the status menu and its ITEM
   screen several times): no ASan report; one UBSan report, the pause menu's write past `pos` (fixed above). After
   the fix, a short route (menu at 5500, ITEM at 5900) is clean under ASan + UBSan and gives the report again with the
