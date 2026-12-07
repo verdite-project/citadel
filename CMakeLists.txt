@@ -65,6 +65,18 @@ if(STA_SANITIZE)
     message(STATUS "Sanitizers: ${STA_SANITIZE}")
 endif()
 
+# ---- Frame pointers --------------------------------------------------------------------------------
+# The function profiler (Shift+P's profile run, port/include/port/sampler.h) walks the stacks by frame pointers: kept
+# everywhere by default on Linux (a percent or two of speed), as -DSTA_FRAME_POINTERS=OFF leaves to the compiler.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    option(STA_FRAME_POINTERS "Keep frame pointers everywhere, for the function profiler" ON)
+else()
+    option(STA_FRAME_POINTERS "Keep frame pointers everywhere, for the function profiler" OFF)
+endif()
+if(STA_FRAME_POINTERS)
+    add_compile_options(-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer)
+endif()
+
 # ---- The decomp's game code, patched --------------------------------------------------------------
 # Everything below compiles the copy in decomp_src/, never decomp/ itself. Each configure builds the patched
 # decomp in a staging directory, then copies into decomp_src/ only the files whose content changed.
@@ -221,6 +233,12 @@ add_library(sta_port STATIC
     port/platform/input.c
     port/platform/dev_events.c
     port/platform/log_ring.c
+    port/platform/captures.c
+    port/platform/debug_at.c
+    port/platform/flash_ring.c
+    port/platform/flash_recorder.c
+    port/platform/host_load.c
+    port/platform/profile_run.c
     port/math/libvu0.c
     port/sdk/libc_ps2.c
     port/sdk/libcdvd.c
@@ -240,6 +258,32 @@ add_library(sta_port STATIC
     port/movie/movie_player.c
     port/movie/pss.c)
 target_include_directories(sta_port PUBLIC port/include)
+find_package(Threads REQUIRED)
+target_link_libraries(sta_port PRIVATE Threads::Threads) # the flash recorder's writer (port/platform/flash_recorder.c)
+# The profiler (docs/PROFILING.md), as Holyland's: its counters and the zones' rings (port/include/port/profile.h,
+# zones.h) a library of their own, which the native renderer adds to as well; the frames worked out from the rings on
+# a thread of their own (port/include/port/zone_record.hpp, frame_profiler.h); the function profiler
+# (port/include/port/sampler.h), with liblzma naming the functions of stripped libraries.
+add_library(sta_profile STATIC port/platform/profile.c port/platform/zones.c port/platform/thread_name.c)
+target_include_directories(sta_profile PUBLIC port/include)
+target_compile_options(sta_profile PRIVATE -Wall -Wextra -Wshadow)
+add_library(sta_zone_record STATIC port/platform/zone_record.cpp port/platform/frame_profiler.cpp)
+target_include_directories(sta_zone_record PUBLIC port/include)
+set_target_properties(sta_zone_record PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(sta_zone_record PRIVATE -Wall -Wextra -Wshadow)
+target_link_libraries(sta_zone_record PUBLIC sta_profile Threads::Threads)
+add_library(sta_sampler STATIC port/platform/sampler.c port/platform/sample_table.c port/platform/elf_symbols.c)
+target_include_directories(sta_sampler PUBLIC port/include)
+target_compile_options(sta_sampler PRIVATE -Wall -Wextra -Wshadow)
+target_link_libraries(sta_sampler PUBLIC Threads::Threads)
+find_package(LibLZMA QUIET)
+if(LibLZMA_FOUND)
+    target_compile_definitions(sta_sampler PRIVATE STA_HAVE_LZMA)
+    target_link_libraries(sta_sampler PRIVATE LibLZMA::LibLZMA)
+else()
+    message(STATUS "liblzma not found: the profiler names only the exported functions of stripped libraries")
+endif()
+target_link_libraries(sta_port PUBLIC sta_profile sta_zone_record sta_sampler)
 # the port's SDK stand-ins implement the decomp's SDK headers (sdk/libcdvd.h and the rest)
 target_include_directories(sta_port PRIVATE ${STA_SRC}/include)
 include(cmake/libchdr.cmake) # CHD disc images (port/platform/disc_image.c)
@@ -273,9 +317,9 @@ foreach(shader raster upload copy clut scanout)
     list(APPEND native_shader_headers ${header})
 endforeach()
 add_library(sta_native STATIC port/gs/native/gs_vulkan.c port/gs/native/gs_front.c port/gs/native/gs_swizzle.c
-    ${native_shader_headers})
+    port/gs/native/gs_gpu_time.c ${native_shader_headers})
 target_include_directories(sta_native PRIVATE port/include port/gs/native ${CMAKE_BINARY_DIR}/native_shaders)
-target_link_libraries(sta_native PRIVATE granite-volk granite-volk-headers)
+target_link_libraries(sta_native PRIVATE granite-volk granite-volk-headers sta_profile)
 
 target_link_libraries(sta_port PRIVATE sta_chdr sta_gs sta_native)
 if(WIN32)
@@ -304,6 +348,27 @@ if(SDL3_FOUND)
     set_target_properties(sta_ui PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
     target_compile_options(sta_ui PRIVATE -Wall -Wextra)
     target_link_libraries(sta_port PRIVATE sta_ui)
+    # the overlays (port/ui, port/include/port/overlay.h): the profiler (Shift+P) and the notices, in RmlUi
+    # (third_party/rmlui, with FreeType) drawn on the window's SDL_Renderer, their files (port/ui/res) carried inside
+    include(cmake/rmlui.cmake)
+    set(STA_UI_RES ${CMAKE_SOURCE_DIR}/port/ui/res)
+    file(GLOB_RECURSE STA_UI_FILES CONFIGURE_DEPENDS RELATIVE ${STA_UI_RES} ${STA_UI_RES}/*.rml ${STA_UI_RES}/*.rcss
+         ${STA_UI_RES}/*.ttf)
+    list(TRANSFORM STA_UI_FILES PREPEND ${STA_UI_RES}/ OUTPUT_VARIABLE STA_UI_FILE_PATHS)
+    add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/ui_assets.cpp
+        COMMAND ${CMAKE_COMMAND} -DROOT=${STA_UI_RES} "-DFILES=${STA_UI_FILES}" -DOUT=${CMAKE_BINARY_DIR}/ui_assets.cpp
+                -P ${CMAKE_SOURCE_DIR}/cmake/ui_assets.cmake
+        DEPENDS ${STA_UI_FILE_PATHS} ${CMAKE_SOURCE_DIR}/cmake/ui_assets.cmake
+        COMMENT "the overlays' files (port/ui/res)" VERBATIM)
+    add_library(sta_overlay STATIC port/ui/overlay.cpp port/ui/ui_render.cpp port/ui/ui_ties.cpp
+        port/ui/profiler_overlay.cpp port/ui/profiler_charts.cpp port/ui/frame_snapshot.cpp port/ui/run_snapshot.cpp
+        ${CMAKE_BINARY_DIR}/ui_assets.cpp)
+    target_include_directories(sta_overlay PRIVATE port/include port/ui)
+    # (it calls back into the port: the host's load, the profile run, the log; CMake repeats the two static libraries)
+    target_link_libraries(sta_overlay PRIVATE sta_rmlui SDL3::SDL3 sta_zone_record sta_sampler sta_port)
+    set_target_properties(sta_overlay PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+    target_compile_options(sta_overlay PRIVATE -Wall -Wextra -Wshadow)
+    target_link_libraries(sta_port PRIVATE sta_overlay)
 else()
     message(STATUS "SDL3 not found: no window (headless only)")
     target_sources(sta_port PRIVATE port/platform/window_none.c port/audio/audio_out_none.c)
@@ -357,6 +422,35 @@ add_test(NAME input COMMAND input_test)
 add_executable(log_ring_test tests/log_ring_test.c port/platform/log_ring.c)
 target_include_directories(log_ring_test PRIVATE port/include)
 add_test(NAME log_ring COMMAND log_ring_test)
+# the flash recorder's ring: how many pictures, which slot (port/include/port/flash_ring.h)
+add_executable(flash_ring_test tests/flash_ring_test.c port/platform/flash_ring.c)
+target_include_directories(flash_ring_test PRIVATE port/include)
+target_compile_options(flash_ring_test PRIVATE -Wall -Wextra -Wshadow)
+if(NOT WIN32)
+    target_link_libraries(flash_ring_test PRIVATE m)
+endif()
+add_test(NAME flash_ring COMMAND flash_ring_test)
+# The profiler, from Holyland's tests: its clock and GPU table (port/include/port/profile.h); the zones' rings read
+# while written, and the frames worked out from them (zones.h, zone_record.hpp); the function profiler's stacks and
+# symbols (sampler.h); the overlay's copy of the record (port/ui/frame_snapshot.hpp)
+add_executable(profile_test tests/profile_test.c)
+target_link_libraries(profile_test PRIVATE sta_profile)
+add_test(NAME profile COMMAND profile_test)
+add_executable(zones_test tests/zones_test.cpp)
+target_link_libraries(zones_test PRIVATE sta_zone_record)
+set_target_properties(zones_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(zones_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME zones COMMAND zones_test)
+add_executable(sampler_test tests/sampler_test.c)
+target_link_libraries(sampler_test PRIVATE sta_sampler)
+target_compile_options(sampler_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME sampler COMMAND sampler_test)
+add_executable(ui_frame_snapshot_test tests/ui_frame_snapshot_test.cpp port/ui/frame_snapshot.cpp)
+target_include_directories(ui_frame_snapshot_test PRIVATE port/ui)
+target_link_libraries(ui_frame_snapshot_test PRIVATE sta_zone_record)
+set_target_properties(ui_frame_snapshot_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(ui_frame_snapshot_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME ui_frame_snapshot COMMAND ui_frame_snapshot_test)
 add_executable(mc_path_test tests/mc_path_test.c port/sdk/mc_path.c)
 target_include_directories(mc_path_test PRIVATE port/include)
 add_test(NAME mc_path COMMAND mc_path_test)

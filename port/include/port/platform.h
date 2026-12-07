@@ -45,6 +45,9 @@ int port_whole_frame(void);
 
 /* Seconds on a monotonic clock. */
 double port_wall_seconds(void);
+/* The clock port_wall_seconds reads, raw (CLOCK_MONOTONIC's ns; Windows: QueryPerformanceCounter), and its rate */
+uint64_t port_ticks(void);
+double port_ticks_per_second(void);
 /* Sleeps about that many seconds. */
 void port_sleep(double seconds);
 

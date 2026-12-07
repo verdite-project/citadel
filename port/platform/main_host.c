@@ -6,12 +6,18 @@
 #include <string.h>
 
 #include "port/audio_out.h"
+#include "port/captures.h"
+#include "port/debug_at.h"
 #include "port/dev_menu.h"
 #include "port/ee_heap.h"
+#include "port/flash_recorder.h"
+#include "port/frame_profiler.h"
 #include "port/host.h"
 #include "port/input.h"
 #include "port/log_ring.h"
 #include "port/platform.h"
+#include "port/profile_run.h"
+#include "port/thread_name.h"
 #include "port/window.h"
 #include "port/sanitize.h"
 #include "port/sound_driver.h"
@@ -59,18 +65,28 @@ static void usage(void) {
           "                     vblank V with --dump-from)\n"
           "  --saves DIR        the memory card is the folder DIR/mc0 (saves/mc0)\n"
           "  --ps2-scanout      draw for an interlaced TV, as the PS2 did (the even-line shift as the view turns)\n"
+
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --trace-player N   (developers) log the player's position every N vblanks\n"
           "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n"
           "  --dev-menu-shot TAB@V[,...] (developers) open the F1 menu on TAB at vblank V and write the window to\n"
           "                     dev_TAB_V.png\n"
-          "In the window, F1 opens the developer menu (docs/DEV_MENU.md) and Pause pauses the game.\n",
+          "  --captures DIR     where F8's folders, profile runs and shots go (captures)\n"
+          "  --flash-recorder off|on|SECONDS  F8 writes the last SECONDS of pictures (2 with a window, else off)\n"
+          "  --profile-at V:S:FILE (developers) a profile run from vblank V for S seconds, saved to FILE\n"
+          "  --debug-at WHAT@V[,...] (developers) at vblank V as if a key were pressed: flash (F8), profiler\n"
+          "                     (Shift+P), run, slowest, save (its Shift+H, U, B), shot (the window to a PNG)\n"
+          "In the window, F1 opens the developer menu (docs/DEV_MENU.md), Pause pauses the game, Shift+P shows the\n"
+          "profiler (docs/PROFILING.md) and F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md).\n"
+          "STA_PROFILE=1, STA_PROFILE_OUT=FILE and STA_PROFILE_SPIKE=MS record the frame profiler without the window.\n",
             stderr);
 }
 
 int port_whole_frame(void) {
     return !port_options.ps2_scanout;
 }
+
+static float flash_asked = -1.0f; /* --flash-recorder's seconds (-1: not given) */
 
 static void parse_options(int argc, char **argv) {
     int i;
@@ -129,6 +145,25 @@ static void parse_options(int argc, char **argv) {
             }
         } else if (strcmp(arg, "--ps2-scanout") == 0) {
             port_options.ps2_scanout = 1;
+        } else if (strcmp(arg, "--captures") == 0 && i + 1 < argc) {
+            port_captures_set_folder(argv[++i]);
+        } else if (strcmp(arg, "--flash-recorder") == 0 && i + 1 < argc) {
+            if (!port_flash_parse(argv[++i], &flash_asked)) {
+                fprintf(stderr, "--flash-recorder %s: not off, on or SECONDS (0 to %.0f)\n", argv[i],
+                        (double)FLASH_SECONDS_MOST);
+                exit(2);
+            }
+        } else if (strcmp(arg, "--profile-at") == 0 && i + 1 < argc) {
+            if (!port_profile_run_at(argv[++i])) {
+                fprintf(stderr, "--profile-at %s: not VBLANK:SECONDS:FILE\n", argv[i]);
+                exit(2);
+            }
+        } else if (strcmp(arg, "--debug-at") == 0 && i + 1 < argc) {
+            if (!port_debug_at_add(argv[++i])) {
+                fprintf(stderr, "--debug-at %s: not WHAT@VBLANK[,...] (flash, profiler, run, slowest, save, shot; "
+                                "at most %d)\n", argv[i], DEBUG_AT_MOST);
+                exit(2);
+            }
         } else if (strcmp(arg, "--trace-kernel") == 0) {
             port_options.trace_kernel = 1;
         } else if (strcmp(arg, "--trace-player") == 0 && i + 1 < argc) {
@@ -141,7 +176,12 @@ static void parse_options(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    port_name_thread("citadel"); /* (the game's thread: the frame profiler's lane) */
     parse_options(argc, argv);
+    port_frame_profiler_start();
+    if (atexit(port_frame_profiler_stop) != 0) {
+        port_log("no exit handler for the frame profiler (its CSV may be cut short)");
+    }
     port_memory_init();
     port_address_init();
     ee_heap_reset();
@@ -156,6 +196,8 @@ int main(int argc, char **argv) {
             port_log("no window: running headless");
         }
     }
+    /* the flash recorder: on with a window unless asked otherwise, off without one unless asked for */
+    port_flash_set_seconds(flash_asked >= 0.0f ? flash_asked : port_window_is_open() ? FLASH_SECONDS_DEFAULT : 0.0f);
     port_kernel_init();
     return port_kernel_run(sta_game_main);
 }

@@ -1,5 +1,6 @@
 /* PNG files of the pictures the GS scans out (--dump-frames): RGB, uncompressed deflate (stored blocks), from
-   Holyland's port/platform/video.c. Called on the game's thread only (the CRC table is filled on first use). */
+   Holyland's port/platform/video.c. The game's thread, and the flash recorder's writer (port/platform/flash_recorder.c),
+   which starts after port_png_init has filled the CRC table: from then on the table is only read. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,22 +10,27 @@
 
 static uint32_t crc_table[256];
 
+void port_png_init(void) {
+    uint32_t k;
+
+    if (crc_table[1] != 0) {
+        return;
+    }
+    for (k = 0; k < 256; k++) {
+        uint32_t c = k;
+        int b;
+
+        for (b = 0; b < 8; b++) {
+            c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        }
+        crc_table[k] = c;
+    }
+}
+
 static uint32_t crc32_update(uint32_t crc, const uint8_t *p, size_t n) {
     size_t i;
 
-    if (crc_table[1] == 0) {
-        uint32_t k;
-
-        for (k = 0; k < 256; k++) {
-            uint32_t c = k;
-            int b;
-
-            for (b = 0; b < 8; b++) {
-                c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            }
-            crc_table[k] = c;
-        }
-    }
+    port_png_init();
     for (i = 0; i < n; i++) {
         crc = crc_table[(crc ^ p[i]) & 0xFF] ^ (crc >> 8);
     }

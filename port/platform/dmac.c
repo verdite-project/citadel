@@ -19,6 +19,7 @@
 
 #include "port/host.h"
 #include "port/platform.h"
+#include "port/zones.h"
 
 #define CHCR_DIR 0x1 /* from memory */
 #define CHCR_MOD_SHIFT 2
@@ -233,13 +234,16 @@ static void run_transfer(int channel) {
 }
 
 void port_dmac_wake(void) {
+    static ZoneId zone;
     int channel;
     int again = 1;
+    int zoned;
 
     if (running) {
         return;
     }
     running = 1;
+    zoned = port_zone_begin(port_zone_named(&zone, "dma: transfers", ZONE_WORK));
     /* a transfer's consumer (VU1's XGKICK, a GS signal) can start no channel, but the loop keeps the
        order right if one ever does */
     while (again) {
@@ -250,6 +254,9 @@ void port_dmac_wake(void) {
                 again = 1;
             }
         }
+    }
+    if (zoned) {
+        port_zone_end(zone);
     }
     running = 0;
 }

@@ -1,6 +1,8 @@
 /* Built without SDL3: no window, and the host's devices give nothing (port/include/port/window.h, input.h). */
 #include "port/dev_menu.h"
 #include "port/input.h"
+#include "port/overlay.h"
+#include "port/platform.h"
 #include "port/window.h"
 
 int port_window_open(void) {
@@ -27,6 +29,50 @@ int port_window_sharp(void) {
 
 void port_window_set_sharp(int sharp) {
     (void)sharp;
+}
+
+void port_window_request_shot(void) {
+    port_log("shot: built without a window");
+}
+
+double port_window_pictures_per_second(void) {
+    return 0.0;
+}
+
+/* (the overlays draw in the window: port/include/port/overlay.h) */
+int port_overlay_init(void *sdl_window, void *sdl_renderer) {
+    (void)sdl_window;
+    (void)sdl_renderer;
+    return -1;
+}
+
+void port_overlay_shutdown(void) {
+}
+
+int port_overlay_event(const void *sdl_event) {
+    (void)sdl_event;
+    return 0;
+}
+
+void port_overlay_draw(void) {
+}
+
+void port_overlay_notice(const char *text, double seconds) {
+    (void)seconds;
+    port_log("%s", text != NULL ? text : "");
+}
+
+int port_overlay_profiler_shown(void) {
+    return 0;
+}
+
+void port_overlay_profiler_show(int shown) {
+    (void)shown;
+    port_log("profiler: built without a window");
+}
+
+void port_overlay_profiler_key(char key) {
+    port_log("profiler: Shift+%c: built without a window", key);
 }
 
 PortPadState port_input_host_state(void) {

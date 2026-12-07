@@ -26,8 +26,11 @@
 #include "volk.h"
 
 #include "gs_front.h"
+#include "gs_gpu_time.h"
 #include "gs_swizzle.h"
 #include "port/gs_backend.h"
+#include "port/profile.h"
+#include "port/zones.h"
 
 #include "clut_spv.h"
 #include "copy_spv.h"
@@ -123,7 +126,12 @@ static struct {
     uint32_t staging_used;   /* bytes, since the last submit */
     uint32_t upload_start;   /* the transfer being received: its first byte in staging */
     Picture picture;
+    GsGpuTime *gpu_time; /* (NULL: the queue has no timestamps) */
 } vk;
+
+/* each pipeline's kind of work, for the GPU's time (gs_gpu_time.h) */
+static const GpuWork pipeline_work[PIPE_COUNT] = {GPU_WORK_DRAW, GPU_WORK_UPLOAD, GPU_WORK_COPY, GPU_WORK_CLUT,
+                                                  GPU_WORK_SCANOUT};
 
 static int check(VkResult result, const char *what) {
     if (result != VK_SUCCESS) {
@@ -199,17 +207,21 @@ static int pick_device(void) {
     return 1;
 }
 
+/* The device, with calibrated timestamps when it has them (the profiler's GPU lane: gs_gpu_time.h) */
 static int create_device(void) {
     float priority = 1.0f;
     VkDeviceQueueCreateInfo queue = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     VkDeviceCreateInfo info = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     VkPhysicalDeviceProperties props;
+    const char *calibrated = gs_gpu_time_extension(vk.physical);
 
     queue.queueFamilyIndex = vk.family;
     queue.queueCount = 1;
     queue.pQueuePriorities = &priority;
     info.queueCreateInfoCount = 1;
     info.pQueueCreateInfos = &queue;
+    info.enabledExtensionCount = calibrated != NULL ? 1 : 0;
+    info.ppEnabledExtensionNames = &calibrated;
     if (!check(vkCreateDevice(vk.physical, &info, NULL, &vk.device), "vkCreateDevice")) {
         return 0;
     }
@@ -217,6 +229,7 @@ static int create_device(void) {
     vt.vkGetDeviceQueue(vk.device, vk.family, 0, &vk.queue);
     vkGetPhysicalDeviceProperties(vk.physical, &props);
     fprintf(stderr, "[port] native renderer on %s\n", props.deviceName);
+    vk.gpu_time = gs_gpu_time_create(&vt, vk.physical, vk.device, vk.family, SLOTS, calibrated);
     return 1;
 }
 
@@ -397,6 +410,7 @@ static int begin(void) {
     }
     vt.vkCmdBindDescriptorSets(current_cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, vk.pipeline_layout, 0, 1,
                                &vk.slots[vk.current].set, 0, NULL);
+    gs_gpu_time_begin(vk.gpu_time, vk.current, current_cmd());
     vk.recording = 1;
     return 1;
 }
@@ -415,26 +429,45 @@ static void dispatch(int pipeline, const void *constants, uint32_t bytes, uint32
     if (!begin() || x == 0 || y == 0) {
         return;
     }
+    gs_gpu_time_work(vk.gpu_time, vk.current, current_cmd(), pipeline_work[pipeline]);
     vt.vkCmdBindPipeline(current_cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, vk.pipelines[pipeline]);
     vt.vkCmdPushConstants(current_cmd(), vk.pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, bytes, constants);
     vt.vkCmdDispatch(current_cmd(), x, y, 1);
     barrier();
 }
 
-/* Takes a slot back from the GPU: waits for its work if it is still running and keeps its picture. */
+/* Takes a slot back from the GPU: waits for its work if it is still running, keeps its picture and reads its
+   timestamps. */
 static void retire(Slot *slot) {
+    static ZoneId wait_zone, copy_zone;
+
+    if (wait_zone == ZONE_NONE) {
+        wait_zone = port_zone_id("native: wait for the GPU", ZONE_WAIT);
+        copy_zone = port_zone_id("native: picture copied out", ZONE_WORK);
+    }
     if (slot->in_flight) {
+        int waited = port_zone_begin(wait_zone);
+
         check(vt.vkWaitForFences(vk.device, 1, &slot->fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        if (waited) {
+            port_zone_end(wait_zone);
+        }
         check(vt.vkResetFences(vk.device, 1, &slot->fence), "vkResetFences");
         slot->in_flight = 0;
+        gs_gpu_time_collect(vk.gpu_time, (int)(slot - vk.slots));
     }
     if (slot->has_picture) {
+        int copying = port_zone_begin(copy_zone);
+
         memcpy(vk.picture.rgba, slot_mapped(BIND_PICTURE, (int)(slot - vk.slots)),
                (size_t)slot->width * slot->height * 4);
         vk.picture.width = slot->width;
         vk.picture.height = slot->height;
         vk.picture.fresh = 1;
         slot->has_picture = 0;
+        if (copying) {
+            port_zone_end(copy_zone);
+        }
     }
     check(vt.vkResetCommandPool(vk.device, slot->pool, 0), "vkResetCommandPool");
 }
@@ -448,6 +481,7 @@ static void submit(void) {
         return;
     }
     vk.recording = 0;
+    gs_gpu_time_end(vk.gpu_time, vk.current, slot->cmd);
     if (check(vt.vkEndCommandBuffer(slot->cmd), "vkEndCommandBuffer")) {
         info.commandBufferCount = 1;
         info.pCommandBuffers = &slot->cmd;
@@ -811,6 +845,7 @@ static int native_open(PortGsPacing pacing) {
     }
     /* local memory and the CLUT start cleared */
     if (begin()) {
+        gs_gpu_time_work(vk.gpu_time, vk.current, current_cmd(), GPU_WORK_CLEAR);
         vt.vkCmdFillBuffer(current_cmd(), vk.buffers[BIND_VRAM].buffer, 0, VK_WHOLE_SIZE, 0);
         vt.vkCmdFillBuffer(current_cmd(), vk.buffers[BIND_CLUT].buffer, 0, VK_WHOLE_SIZE, 0);
         {
@@ -829,6 +864,7 @@ static int native_open(PortGsPacing pacing) {
 static void native_close(void) {
     if (vk.device != VK_NULL_HANDLE) {
         vt.vkDeviceWaitIdle(vk.device);
+        gs_gpu_time_destroy(vk.gpu_time);
         for (int i = 0; i < PIPE_COUNT; i++) {
             if (vk.pipelines[i] != VK_NULL_HANDLE) {
                 vt.vkDestroyPipeline(vk.device, vk.pipelines[i], NULL);
@@ -873,6 +909,7 @@ static int native_vsync(const uint64_t *privileged, int field_parity, PortGsFram
     Slot *slot = &vk.slots[vk.current];
 
     (void)field_parity;
+    port_profile_picture();
     flush_batch();
     /* read out at every vblank, so a picture is ready for the next one whether or not this one wants it */
     if (scan_constants(privileged, &s)) {

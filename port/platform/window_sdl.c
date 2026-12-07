@@ -1,16 +1,23 @@
 /* The window on SDL3 (port/include/port/window.h): the scanned-out picture in a streaming texture drawn 4:3 and
    letterboxed, and the keyboard and first gamepad as the DualShock 2 (port/include/port/input.h). The bindings
    are tables: a new one is a new row. The developer menu (port/include/port/dev_menu.h) gets every event first,
-   draws over the picture, filters the pad while it is open, and holds the game here while it is paused. */
+   draws over the picture, filters the pad while it is open, and holds the game here while it is paused. The overlays
+   (port/include/port/overlay.h: the profiler, the notices) get the events after it and draw under it; F8 is the flash
+   recorder's (port/include/port/flash_recorder.h). */
 #include <SDL3/SDL.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "port/audio_out.h"
+#include "port/captures.h"
 #include "port/dev_menu.h"
+#include "port/flash_recorder.h"
+#include "port/overlay.h"
 #include "port/host.h"
 #include "port/input.h"
 #include "port/platform.h"
+#include "port/png.h"
 #include "port/window.h"
 
 #define WINDOW_WIDTH 1280
@@ -22,6 +29,10 @@ static SDL_Texture *texture;
 static int texture_width, texture_height;
 static int sharp; /* the texture's scale mode: nearest (1) or linear (0) */
 static PortGsFrame last_picture; /* the last picture shown (the menu's screenshot) */
+static int shot_wanted;          /* port_window_request_shot: at the next show */
+#define SHOWN_TIMES 256          /* presents' times kept, for the pictures shown a second (more than a second's) */
+static double shown_at[SHOWN_TIMES];
+static unsigned shown_count;
 static SDL_Gamepad *gamepad;
 
 /* Keyboard: a key held holds a button */
@@ -81,6 +92,9 @@ int port_window_open(void) {
     if (dev_menu_init(window, renderer) != 0) {
         port_log("window: no developer menu");
     }
+    if (port_overlay_init(window, renderer) != 0) {
+        port_log("window: no overlays (no profiler, notices only logged)");
+    }
     return 1;
 }
 
@@ -90,6 +104,7 @@ int port_window_is_open(void) {
 
 static void close_window(void) {
     dev_menu_shutdown();
+    port_overlay_shutdown();
     if (gamepad != NULL) {
         SDL_CloseGamepad(gamepad);
         gamepad = NULL;
@@ -109,10 +124,15 @@ static void handle_events(void) {
     SDL_Event event;
 
     while (SDL_PollEvent(&event)) {
-        if (dev_menu_event(&event)) {
+        if (dev_menu_event(&event) || port_overlay_event(&event)) {
             continue;
         }
         switch (event.type) {
+        case SDL_EVENT_KEY_DOWN:
+            if (event.key.scancode == SDL_SCANCODE_F8 && !event.key.repeat) {
+                port_flash_record();
+            }
+            break;
         case SDL_EVENT_QUIT:
             close_window();
             port_log("window closed");
@@ -171,7 +191,57 @@ void port_window_set_sharp(int value) {
     apply_scale_mode();
 }
 
-/* the last picture (if any) 4:3 in the window, the developer menu over it, shown */
+void port_window_request_shot(void) {
+    if (window == NULL) {
+        port_log("shot: there is no window");
+        return;
+    }
+    shot_wanted = 1;
+}
+
+double port_window_pictures_per_second(void) {
+    double now = port_wall_seconds();
+    unsigned n = 0;
+
+    while (n < shown_count && n < SHOWN_TIMES && now - shown_at[(shown_count - 1 - n) % SHOWN_TIMES] <= 1.0) {
+        n++;
+    }
+    return n;
+}
+
+/* The window as drawn so far into the captures folder (port/include/port/captures.h) */
+static void write_shot(void) {
+    char path[1024];
+    SDL_Surface *read, *rgba;
+    uint32_t *pixels;
+
+    shot_wanted = 0;
+    if (!port_capture_path("shot", port_vblank_count(), "png", path, sizeof(path))) {
+        port_log("shot: no file name in %s", port_captures_folder());
+        return;
+    }
+    read = SDL_RenderReadPixels(renderer, NULL);
+    rgba = read != NULL ? SDL_ConvertSurface(read, SDL_PIXELFORMAT_RGBA32) : NULL;
+    pixels = rgba != NULL ? malloc((size_t)rgba->w * (size_t)rgba->h * 4) : NULL;
+    if (pixels == NULL) {
+        port_log("shot: %s not written: %s", path, rgba == NULL ? SDL_GetError() : "no memory");
+    } else {
+        for (int y = 0; y < rgba->h; y++) {
+            memcpy(pixels + (size_t)y * (size_t)rgba->w, (const uint8_t *)rgba->pixels + (size_t)y * (size_t)rgba->pitch,
+                   (size_t)rgba->w * 4);
+        }
+        if (port_png_write(path, pixels, (uint32_t)rgba->w, (uint32_t)rgba->h)) {
+            port_log("shot: %dx%d, %s", rgba->w, rgba->h, path);
+        } else {
+            port_log("shot: %s not written", path);
+        }
+    }
+    free(pixels);
+    SDL_DestroySurface(rgba);
+    SDL_DestroySurface(read);
+}
+
+/* the last picture (if any) 4:3 in the window, the overlays and the developer menu over it, shown */
 static void show(void) {
     SDL_FRect rect = picture_rect();
 
@@ -179,7 +249,11 @@ static void show(void) {
         (texture != NULL && !SDL_RenderTexture(renderer, texture, NULL, &rect))) {
         port_log("window: %s", SDL_GetError());
     }
+    port_overlay_draw();
     dev_menu_draw(&last_picture);
+    if (shot_wanted) {
+        write_shot();
+    }
     if (!SDL_RenderPresent(renderer)) {
         port_log("window: %s", SDL_GetError());
     }
@@ -235,6 +309,7 @@ void port_window_present(const PortGsFrame *frame) {
     }
     if (frame->width != 0 && frame->height != 0 && upload(frame)) {
         last_picture = *frame;
+        shown_at[shown_count++ % SHOWN_TIMES] = port_wall_seconds();
     }
     show();
     hold_game();
