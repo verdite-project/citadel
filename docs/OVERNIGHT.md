@@ -299,6 +299,8 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
+- The long walk again under ASan + UBSan (09:25) after the offset fixes, with a gun press at its end: 22,300
+  vblanks, no report but the script interpreter's aligned-member ones.
 - The gun (09:05): R3 to raise the M1911 in the first area and four shots: before the fix a SIGSEGV in
   Attack_Ricochet; after it the shots fire (the HUD's rounds go down) and the run under ASan + UBSan has no report.
 - Sticks (08:55): `--press` now pushes the sticks too (lup, ldown, lleft, lright, rup, ...; input_test checks
