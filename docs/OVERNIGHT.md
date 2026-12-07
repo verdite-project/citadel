@@ -10,33 +10,32 @@
 
 A loop works on the port every 20 minutes. Each run reads this file, does the next step, and updates it.
 
-## Where it is (04:50)
+## Where it is (07:10)
 
-**In game.** From the Japanese disc, a headless run with scripted presses goes: memory card warning → From
-Software logo → title screen → NEW GAME → the play-environment options → the first area, drawn in 3D by
-paraLLEl-GS with its HUD. To see it:
+**Playable from the disc on Linux, and on Windows as far as Wine shows.** From the Japanese disc the port boots
+through the memory card check, the logo, the opening movie and the title into a new game (play-environment options,
+prologue movie) and the first area; you can walk, open the menus, save to the memory card (a folder,
+`saves/mc0`, or `--saves DIR`) and load back from the title. It draws with its own Vulkan 1.1 renderer (the default;
+paraLLEl-GS is `--renderer gs`), in an SDL3 window with keyboard and gamepad, and it has sound: the streamed music
+(title, game over, staff roll), the movies' sound, the sound effects and the areas' music.
 
 ```
-out/linux-clang/citadel --disc ../sta-decomp/baserom/sta_jp.iso --fast --frames 7000 \
-    --dump-frames /tmp/frames --dump-every 150 \
+out/linux-clang/citadel --disc ../sta-decomp/baserom/sta_jp.iso            # a window; Esc = START
+out/linux-clang/citadel --disc ../sta-decomp/baserom/sta_jp.iso --headless --fast --frames 7000 \
+    --dump-frames out/frames --dump-every 150 \
     --press 600:circle --press 1500:start --press 1800:circle --press 2400:circle \
-    --press 3000:circle --press 3300:cross --press 3600:cross
+    --press 3000:circle --press 3300:cross --press 3600:cross --press 4300:start   # scripted into the first area
 ```
 
-Since then: an SDL3 window with keyboard and gamepad (run without `--headless`), and saves: the memory card is
-the folder `saves/mc0` (`--saves DIR`); a save made from the save menu loads back from the title's LOAD GAME
-into the area it was made in. Since 04:15: **the streamed music plays** (title, game over, staff roll: the disc's
-`\TARGET\STA_*.ADX`, which are Sony ADS streams of plain 16-bit PCM despite the name) through SDL3, with a window.
-Since 04:40: **the movies play** (opening, prologue, ending), picture and sound, and can be skipped with a button
-as on the PS2. Since 06:30: **the sound effects play** (menu sounds, the area's ambient sounds), through a second
-SDL3 audio stream mixed with the music's (see "Sound effects: how the PC plays them"). The in-game music (the BGM
-target) plays since 06:55 (see "In-game music"); no scripted run reaches a place that asks for it, so it was
-checked by asking for it from a temporary hook.
+What the night added, in order: the window, input and saves (to 04:15); the streamed music (04:15) and the movies
+(04:40); the native renderer as the default (04:50), checked against paraLLEl-GS on the title, menus, prologue, first
+area, status menu, save and load screens (at most 0.64% of pixels off by more than 8, all on edges and text), then
+made faster than paraLLEl-GS (05:55) and given dithering (06:00); every call through a mistyped function pointer
+fixed (05:15, so the ASan + UBSan build runs clean); CI on Linux and Windows (06:10); the sound effects (06:30); the
+Windows build, cross-built and run under Wine into the first area (06:35); the areas' music (06:55).
 
-Since 04:50: **the native renderer draws the game and is the default** (`--renderer native`; paraLLEl-GS is
-`--renderer gs`). Checked against paraLLEl-GS with `--compare-renderers`, which gives both renderers every packet
-and compares their pictures: title, menus, the prologue and the first area differ in at most 0.26% of pixels by more
-than 8 levels (mean difference under 1), mostly texture-filter rounding on edges.
+Not done: the timbres' envelopes and reverb in the sound effects; running on real Windows; anything past the
+first area has not been reached by a scripted run (other areas, bosses, the ending's own scenes).
 
 Keyboard: arrows = d-pad, WASD = left stick, IJKL = right stick, Enter = ○, Backspace = ×, T = △, F = □,
 Q/E = L1/R1, Z/C = L2/R2, Esc = START, Tab = SELECT (port/platform/window_sdl.c's tables). In this Japanese
