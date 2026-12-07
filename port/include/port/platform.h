@@ -19,6 +19,7 @@ typedef struct {
     int headless;         /* --headless: no window */
     int trace_kernel;     /* --trace-kernel: log thread and semaphore calls */
     int renderer;         /* --renderer: PORT_RENDERER_* */
+    int compare_renderers; /* --compare-renderers: the native renderer and paraLLEl-GS both draw */
     const char *dump_frames; /* --dump-frames DIR: the scanned-out pictures as PNG files there */
     long long dump_every;    /* --dump-every N: every Nth vblank's picture (1) */
     const char *saves;       /* --saves DIR: where the memory card's folder is (saves) */
@@ -26,6 +27,7 @@ typedef struct {
 enum {
     PORT_RENDERER_NONE, /* the GIF packets are dropped: nothing is drawn */
     PORT_RENDERER_GS,   /* paraLLEl-GS (port/gs/gs_parallel.cpp) */
+    PORT_RENDERER_NATIVE, /* the native renderer (port/gs/native) */
 };
 extern PortOptions port_options;
 

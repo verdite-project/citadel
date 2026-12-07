@@ -38,13 +38,15 @@ void port_log(const char *fmt, ...) {
 }
 
 static void usage(void) {
-    fputs("usage: citadel --disc PATH [--frames N] [--fast] [--headless] [--renderer gs|none]\n"
+    fputs("usage: citadel --disc PATH [--frames N] [--fast] [--headless] [--renderer native|gs|none]\n"
           "               [--dump-frames DIR [--dump-every N]] [--trace-kernel]\n"
           "  --disc PATH        your Shadow Tower Abyss disc (SLPS-25217) as an .iso or .chd\n"
           "  --frames N         stop after N vblanks\n"
           "  --fast             do not hold the game to 59.94 vblanks a second\n"
           "  --headless         no window\n"
-          "  --renderer NAME    gs: paraLLEl-GS (the default); none: draw nothing\n"
+          "  --renderer NAME    native: the port's Vulkan 1.1 renderer (the default); gs: paraLLEl-GS, the\n"
+          "                     reference; none: draw nothing\n"
+          "  --compare-renderers draw with both; --dump-frames writes each one's picture and says how they differ\n"
           "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every)\n"
           "  --saves DIR        the memory card is the folder DIR/mc0 (saves/mc0)\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
@@ -55,7 +57,7 @@ static void usage(void) {
 static void parse_options(int argc, char **argv) {
     int i;
 
-    port_options.renderer = PORT_RENDERER_GS;
+    port_options.renderer = PORT_RENDERER_NATIVE;
     port_options.dump_every = 1;
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -73,12 +75,16 @@ static void parse_options(int argc, char **argv) {
 
             if (strcmp(name, "gs") == 0) {
                 port_options.renderer = PORT_RENDERER_GS;
+            } else if (strcmp(name, "native") == 0) {
+                port_options.renderer = PORT_RENDERER_NATIVE;
             } else if (strcmp(name, "none") == 0) {
                 port_options.renderer = PORT_RENDERER_NONE;
             } else {
                 usage();
                 exit(2);
             }
+        } else if (strcmp(arg, "--compare-renderers") == 0) {
+            port_options.compare_renderers = 1;
         } else if (strcmp(arg, "--dump-frames") == 0 && i + 1 < argc) {
             port_options.dump_frames = argv[++i];
         } else if (strcmp(arg, "--dump-every") == 0 && i + 1 < argc) {

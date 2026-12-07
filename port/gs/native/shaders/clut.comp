@@ -1,0 +1,39 @@
+#version 450
+// A CLUT load (TEX0's CLD): the colours at CBP go into the CLUT buffer, 512 halfwords as the GS keeps them (a
+// 32-bit colour's low half at its entry, its high half 256 further). CSM1's arrangement: an 8-bit CLUT is 16x16
+// with entries in 8x2 strips, a 4-bit one 8x2; CSM2 reads a row of TEXCLUT's buffer.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64) in;
+#include "common.glsl"
+
+layout(push_constant) uniform Load {
+    uint tex0_lo, tex0_hi, texclut;
+} ld;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    uint psm = bits(ld.tex0_lo, 20u, 6u);
+    uint entries = (psm == PSMT8 || psm == PSMT8H) ? 256u : 16u;
+    if (i >= entries) {
+        return;
+    }
+    uint cbp = bits(ld.tex0_hi, 5u, 14u), cpsm = bits(ld.tex0_hi, 19u, 4u), csm = bits(ld.tex0_hi, 23u, 1u);
+    uint csa = bits(ld.tex0_hi, 24u, 5u);
+    uint x, y, width = 1u;
+    if (csm == 0u) {
+        x = (i & 7u) | ((i & 0x10u) >> 1);
+        y = ((i >> 3) & 1u) | ((i >> 5) << 1);
+    } else {
+        width = bits(ld.texclut, 0u, 6u);
+        x = bits(ld.texclut, 6u, 6u) * 16u + i;
+        y = bits(ld.texclut, 12u, 10u);
+    }
+    uint c = read_pixel(cpsm == PSMCT24 ? PSMCT32 : cpsm, cbp, width, x, y);
+    if (cpsm == PSMCT32 || cpsm == PSMCT24) {
+        uint e = (csa * 16u + i) & 0xFFu;
+        clut[e] = c & 0xFFFFu;
+        clut[e + 256u] = c >> 16;
+    } else {
+        clut[(csa * 16u + i) & 0x1FFu] = c & 0xFFFFu;
+    }
+}

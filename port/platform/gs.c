@@ -1,7 +1,9 @@
 /* The GS: the GIF packets VIF1, VU1 and DMA channel 2 send it go to the renderer (--renderer), and at each
    vblank the renderer scans out a picture from the privileged registers (0x12000000, which the game and
    SetGsCrt write in the register pages). The window shows those pictures (port/platform/window_sdl.c);
-   --dump-frames writes them as PNG files.
+   --dump-frames writes them as PNG files. With --compare-renderers the native renderer and paraLLEl-GS both get
+   every packet; at each dumped vblank both pictures are written (frame_N_native.png, frame_N_gs.png) and how far
+   they differ is logged.
 
    The game's thread only: the DMA controller runs on it (port/platform/dmac.c), and so do vblanks
    (port/platform/kernel.c). */
@@ -19,45 +21,80 @@
 #define GS_CSR 0x12001000u
 #define CSR_FIELD (1u << 13)
 
-static int backend_open;
-static uint32_t *frame_pixels; /* the picture read back for the window and --dump-frames: PORT_GS_FRAME_PIXELS */
+/* the renderer that draws (and is shown), and with --compare-renderers the other one */
+static const PortGsRenderer *renderer, *reference;
+static uint32_t *frame_pixels;     /* the picture read back for the window and --dump-frames: PORT_GS_FRAME_PIXELS */
+static uint32_t *reference_pixels; /* the reference's, when comparing */
 static long long vblanks;
 
-static void close_backend(void) {
-    if (backend_open) {
-        port_gs_backend_close();
-        backend_open = 0;
+static void close_renderers(void) {
+    if (renderer != NULL) {
+        renderer->close();
+        renderer = NULL;
+    }
+    if (reference != NULL) {
+        reference->close();
+        reference = NULL;
     }
     free(frame_pixels);
-    frame_pixels = NULL;
+    free(reference_pixels);
+    frame_pixels = reference_pixels = NULL;
+}
+
+static uint32_t *alloc_picture(void) {
+    uint32_t *p = malloc((size_t)PORT_GS_FRAME_PIXELS * sizeof(uint32_t));
+
+    if (p == NULL) {
+        PORT_FATAL("no memory for the pictures");
+    }
+    return p;
 }
 
 void port_gs_init(void) {
-    if (port_options.renderer == PORT_RENDERER_NONE) {
+    if (port_options.compare_renderers) {
+        renderer = &port_gs_native;
+        reference = &port_gs_parallel;
+    } else if (port_options.renderer == PORT_RENDERER_NATIVE) {
+        renderer = &port_gs_native;
+    } else if (port_options.renderer == PORT_RENDERER_GS) {
+        renderer = &port_gs_parallel;
+    } else {
         return;
     }
-    if (!port_gs_backend_open()) {
+    if (!renderer->open()) {
+        renderer = NULL;
         PORT_FATAL("the renderer did not start (--renderer none runs without one)");
     }
-    backend_open = 1;
-    frame_pixels = malloc(PORT_GS_FRAME_PIXELS * sizeof(uint32_t));
-    if (frame_pixels == NULL) {
-        PORT_FATAL("no memory for the pictures");
+    if (reference != NULL && !reference->open()) {
+        reference = NULL;
+        PORT_FATAL("paraLLEl-GS did not start: nothing to compare with");
     }
-    if (atexit(close_backend) != 0) {
+    /* after the renderers open: the Vulkan loader's and layers' own exit handlers, registered as they load, must
+       run after these close */
+    if (atexit(close_renderers) != 0) {
         PORT_FATAL("atexit");
+    }
+    frame_pixels = alloc_picture();
+    if (reference != NULL) {
+        reference_pixels = alloc_picture();
     }
 }
 
 void port_gs_gif(int path, const void *data, size_t bytes) {
-    if (backend_open && bytes != 0) {
-        port_gs_backend_gif(path, data, bytes);
+    if (bytes == 0) {
+        return;
+    }
+    if (renderer != NULL) {
+        renderer->gif(path, data, bytes);
+    }
+    if (reference != NULL) {
+        reference->gif(path, data, bytes);
     }
 }
 
-static void dump(const PortGsFrame *frame) {
+static void dump(const PortGsFrame *frame, const char *suffix) {
     char path[4096];
-    int n = snprintf(path, sizeof(path), "%s/frame_%06lld.png", port_options.dump_frames, vblanks);
+    int n = snprintf(path, sizeof(path), "%s/frame_%06lld%s.png", port_options.dump_frames, vblanks, suffix);
 
     if (n < 0 || (size_t)n >= sizeof(path)) {
         PORT_FATAL("--dump-frames: the folder's name is too long");
@@ -67,6 +104,34 @@ static void dump(const PortGsFrame *frame) {
     }
 }
 
+/* How far the native picture is from paraLLEl-GS's: the share of pixels off by more than 8 in a channel, and the
+   mean difference. */
+static void compare(const PortGsFrame *native, const PortGsFrame *gs) {
+    uint64_t off = 0, sum = 0, pixels;
+
+    if (native->width != gs->width || native->height != gs->height) {
+        port_log("compare %lld: native %ux%u, gs %ux%u", vblanks, native->width, native->height, gs->width,
+                 gs->height);
+        return;
+    }
+    pixels = (uint64_t)native->width * native->height;
+    for (uint64_t i = 0; i < pixels; i++) {
+        int worst = 0;
+
+        for (int c = 0; c < 3; c++) {
+            int d = (int)((native->rgba[i] >> (8 * c)) & 0xFF) - (int)((gs->rgba[i] >> (8 * c)) & 0xFF);
+
+            d = d < 0 ? -d : d;
+            sum += (uint64_t)d;
+            worst = d > worst ? d : worst;
+        }
+        off += worst > 8;
+    }
+    port_log("compare %lld: %ux%u, %.2f%% of pixels off by more than 8, mean difference %.2f", vblanks,
+             native->width, native->height, pixels ? 100.0 * (double)off / (double)pixels : 0.0,
+             pixels ? (double)sum / (double)(pixels * 3) : 0.0);
+}
+
 void port_gs_vblank(void) {
     const uint64_t *privileged = EE_HW(const uint64_t *, GS_PRIVILEGED);
     int field = (*EE_HW(volatile uint64_t *, GS_CSR) & CSR_FIELD) != 0;
@@ -74,14 +139,22 @@ void port_gs_vblank(void) {
     int dumping, showing, got;
 
     vblanks++;
-    if (!backend_open) {
+    if (renderer == NULL) {
         return;
     }
     dumping = port_options.dump_frames != NULL && port_options.dump_every > 0 && vblanks % port_options.dump_every == 0;
     showing = port_window_is_open();
-    got = port_gs_backend_vsync(privileged, field, dumping || showing ? &frame : NULL);
-    if (got && dumping) {
-        dump(&frame);
+    got = renderer->vsync(privileged, field, dumping || showing ? &frame : NULL);
+    if (reference != NULL) {
+        PortGsFrame other = {0, 0, reference_pixels};
+
+        if (reference->vsync(privileged, field, dumping ? &other : NULL) && got && dumping) {
+            dump(&frame, "_native");
+            dump(&other, "_gs");
+            compare(&frame, &other);
+        }
+    } else if (got && dumping) {
+        dump(&frame, "");
     }
     if (showing) {
         if (!got) {

@@ -1,0 +1,52 @@
+#version 450
+// The picture as the PCRTC reads it out at a vblank: each enabled circuit's frame buffer (DISPFB, DISPLAY), merged
+// by PMODE (ALP or circuit 1's alpha, over circuit 2 or BGCOLOR), into RGBA rows in binding 5.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "common.glsl"
+
+layout(std430, binding = 5) writeonly buffer Picture { uint picture[]; };
+
+// a circuit, from the host (gs_vulkan.c): enabled, base block, width, format, buffer x and y, output x and y,
+// the vertical shift (1: each buffer row shown twice, in field mode)
+struct Circuit {
+    uint enabled, fbp, fbw, psm, dbx, dby, out_x, out_y, y_shift, pad0, pad1, pad2;
+};
+
+layout(push_constant) uniform Scan {
+    uint width, height, pmode, bgcolor;
+    Circuit c[2];
+} sc;
+
+uvec4 read_circuit(Circuit c, uint x, uint y, out bool inside) {
+    inside = c.enabled != 0u && x >= c.out_x && y >= c.out_y;
+    if (!inside) {
+        return uvec4(0u);
+    }
+    uint bx = (c.dbx + x - c.out_x) & 2047u, by = (c.dby + ((y - c.out_y) >> c.y_shift)) & 2047u;
+    uint raw = read_pixel(c.psm, c.fbp, c.fbw, bx, by);
+    switch (c.psm) {
+    case PSMCT32: return unpack32(raw);
+    case PSMCT24: return uvec4(unpack32(raw).rgb, 0x80u);
+    default: return unpack16(raw, 0u, 0x80u, false);
+    }
+}
+
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= sc.width || p.y >= sc.height) {
+        return;
+    }
+    bool in1, in2;
+    uvec4 c1 = read_circuit(sc.c[0], p.x, p.y, in1), c2 = read_circuit(sc.c[1], p.x, p.y, in2);
+    vec3 bg = vec3(bits(sc.bgcolor, 0u, 8u), bits(sc.bgcolor, 8u, 8u), bits(sc.bgcolor, 16u, 8u));
+    vec3 under = bits(sc.pmode, 7u, 1u) != 0u ? bg : (in2 ? vec3(c2.rgb) : bg);
+    vec3 o = under;
+    if (in1) {
+        float a = bits(sc.pmode, 5u, 1u) != 0u ? float(bits(sc.pmode, 8u, 8u)) / 255.0
+                                               : min(float(c1.a) * 2.0, 255.0) / 255.0;
+        o = mix(under, vec3(c1.rgb), a);
+    }
+    uvec3 rgb = uvec3(clamp(o + 0.5, 0.0, 255.0));
+    picture[p.y * sc.width + p.x] = rgb.r | rgb.g << 8 | rgb.b << 16 | 0xFF000000u;
+}

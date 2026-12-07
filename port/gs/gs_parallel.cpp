@@ -30,7 +30,7 @@ struct Backend {
 std::unique_ptr<Backend> backend;
 } // namespace
 
-extern "C" int port_gs_backend_open(void) {
+static int parallel_open(void) {
     if (!Context::init_loader(nullptr)) {
         fprintf(stderr, "[gs] no Vulkan loader\n");
         return 0;
@@ -62,15 +62,15 @@ extern "C" int port_gs_backend_open(void) {
 
 // Takes paraLLEl-GS down before exit: its renderer waits for the shader compiles it started on other threads,
 // which would otherwise still run in the driver while exit unloads it (Holyland's issue 340).
-extern "C" void port_gs_backend_close(void) {
+static void parallel_close(void) {
     backend.reset();
 }
 
-extern "C" void port_gs_backend_gif(int path, const void *data, size_t bytes) {
+static void parallel_gif(int path, const void *data, size_t bytes) {
     backend->gs.gif_transfer(uint32_t(path), data, bytes);
 }
 
-extern "C" int port_gs_backend_vsync(const uint64_t *privileged, int field, PortGsFrame *frame) {
+static int parallel_vsync(const uint64_t *privileged, int field, PortGsFrame *frame) {
     auto &priv = backend->gs.get_priv_register_state();
     // PMODE..BGCOLOR, each 64-bit register at a 16-byte stride, as in the register page
     memcpy(priv.qwords_lo, privileged, 0xF0);
@@ -133,3 +133,5 @@ extern "C" int port_gs_backend_vsync(const uint64_t *privileged, int field, Port
     frame->height = height;
     return 1;
 }
+
+extern "C" const PortGsRenderer port_gs_parallel = {"gs", parallel_open, parallel_close, parallel_gif, parallel_vsync};

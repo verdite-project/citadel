@@ -25,7 +25,7 @@ enum {
     GS_PSMZ16S = 0x3A
 };
 
-#define GS_VRAM_BYTES (4u * 1024u * 1024u)
+#define GS_VRAM_BYTES (4u << 20)
 #define GS_BLOCK_BYTES 256u
 #define GS_PAGE_BLOCKS 32u
 

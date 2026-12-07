@@ -1,0 +1,32 @@
+#version 450
+// An image transfer from the EE: one invocation a pixel of the rectangle, read from the staging buffer (packed at
+// the format's size, row by row) and written to local memory (GS User's Manual 4.3).
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64) in;
+#include "common.glsl"
+
+layout(std430, binding = 4) readonly buffer Staging { uint staging[]; };
+
+layout(push_constant) uniform Upload {
+    uint dbp, dbw, dpsm, dsax, dsay, rrw, pixels, staging_word;
+} up;
+
+uint staged_bits(uint bit, uint n) {
+    uint w = up.staging_word + (bit >> 5), s = bit & 31u;
+    uint v = staging[w] >> s;
+    if (s + n > 32u) {
+        v |= staging[w + 1u] << (32u - s);
+    }
+    return n == 32u ? v : v & ((1u << n) - 1u);
+}
+
+void main() {
+    uint n = gl_GlobalInvocationID.x;
+    if (n >= up.pixels) {
+        return;
+    }
+    uint bpp = up.dpsm == PSMCT24 || up.dpsm == PSMZ24 ? 24u : bits_of(up.dpsm);
+    uint value = staged_bits(n * bpp, bpp);
+    uint x = (up.dsax + n % up.rrw) & 2047u, y = (up.dsay + n / up.rrw) & 2047u;
+    write_pixel(up.dpsm, up.dbp, up.dbw, x, y, value, 0xFFFFFFFFu);
+}

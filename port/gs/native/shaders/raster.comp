@@ -1,0 +1,381 @@
+#version 450
+// The native renderer's rasterizer: one invocation a pixel of the batch's rectangle; it goes through the batch's
+// primitives in order (GsPrim, port/gs/native/gs_front.h, 64 words each), and for each one that covers the pixel
+// runs the GS's pixel pipeline (GS User's Manual 3): texture, fog, alpha test, destination alpha test, depth test,
+// alpha blending, and the writes to the frame and Z buffers in their formats.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "common.glsl"
+
+layout(std430, binding = 3) readonly buffer Prims { uint prims[]; };
+
+layout(push_constant) uniform Batch {
+    uint first_prim, prim_count;
+    uint origin_x, origin_y, width, height;
+} batch;
+
+const uint PRIM_WORDS = 64u;
+const uint P_TYPE = 30u, P_FLAGS = 31u, P_BOX_MIN = 32u, P_BOX_MAX = 33u, P_FRAME = 34u, P_ZBUF = 36u, P_TEX0 = 38u,
+           P_TEX1 = 40u, P_CLAMP = 42u, P_ALPHA = 44u, P_TEST = 46u, P_SCISSOR = 48u, P_FBA = 50u, P_TEXA = 52u,
+           P_FOGCOL = 54u, P_DIMX = 56u, P_DTHE = 58u, P_COLCLAMP = 60u, P_PABE = 62u;
+const uint F_IIP = 1u << 3, F_TME = 1u << 4, F_FGE = 1u << 5, F_ABE = 1u << 6, F_FST = 1u << 8;
+const uint T_POINT = 0u, T_LINE = 1u, T_TRIANGLE = 3u, T_SPRITE = 6u;
+
+uint base;
+uint word(uint i) { return prims[base + i]; }
+float fword(uint i) { return uintBitsToFloat(prims[base + i]); }
+
+// One vertex's attributes: colour (0..255), z, fog, and s, t, q or u, v.
+struct Attr {
+    vec4 rgba;
+    float z, fog, s, t, q;
+};
+
+Attr vertex_attr(uint k) {
+    uint v = k * 10u;
+    Attr a;
+    a.rgba = vec4(unpack32(word(v + 3u)));
+    a.z = float(word(v + 2u));
+    a.fog = float(word(v + 8u));
+    if ((word(P_FLAGS) & F_FST) != 0u) {
+        uint uv = word(v + 7u);
+        a.s = float(uv & 0x3FFFu) / 16.0;
+        a.t = float((uv >> 16) & 0x3FFFu) / 16.0;
+        a.q = 1.0;
+    } else {
+        a.s = fword(v + 4u);
+        a.t = fword(v + 5u);
+        a.q = fword(v + 6u);
+    }
+    return a;
+}
+
+Attr mix_attr(Attr a, Attr b, Attr c, vec3 w) {
+    Attr o;
+    o.rgba = a.rgba * w.x + b.rgba * w.y + c.rgba * w.z;
+    o.z = a.z * w.x + b.z * w.y + c.z * w.z;
+    o.fog = a.fog * w.x + b.fog * w.y + c.fog * w.z;
+    o.s = a.s * w.x + b.s * w.y + c.s * w.z;
+    o.t = a.t * w.x + b.t * w.y + c.t * w.z;
+    o.q = a.q * w.x + b.q * w.y + c.q * w.z;
+    return o;
+}
+
+ivec2 vxy(uint k) {
+    return ivec2(int(word(k * 10u)), int(word(k * 10u + 1u)));
+}
+
+// ---- Coverage: the primitive's attributes at pixel p (12.4), or false ---------------------------------------
+float edge(vec2 a, vec2 b, vec2 p) {
+    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+}
+
+bool top_left(vec2 a, vec2 b) {
+    vec2 d = b - a;
+    return d.y < 0.0 || (d.y == 0.0 && d.x > 0.0);
+}
+
+bool cover_triangle(vec2 p, out Attr attr) {
+    vec2 a = vec2(vxy(0u)), b = vec2(vxy(1u)), c = vec2(vxy(2u));
+    uint ib = 1u, ic = 2u;
+    float area = edge(a, b, c);
+    if (area == 0.0) {
+        return false;
+    }
+    if (area < 0.0) {
+        vec2 t = b; b = c; c = t;
+        ib = 2u; ic = 1u;
+        area = -area;
+    }
+    float w0 = edge(b, c, p), w1 = edge(c, a, p), w2 = edge(a, b, p);
+    if (w0 < 0.0 || w1 < 0.0 || w2 < 0.0) {
+        return false;
+    }
+    if ((w0 == 0.0 && !top_left(b, c)) || (w1 == 0.0 && !top_left(c, a)) || (w2 == 0.0 && !top_left(a, b))) {
+        return false;
+    }
+    vec3 w = vec3(w0, w1, w2) / area;
+    Attr va = vertex_attr(0u), vb = vertex_attr(ib), vc = vertex_attr(ic);
+    attr = mix_attr(va, vb, vc, w);
+    if ((word(P_FLAGS) & F_IIP) == 0u) {
+        attr.rgba = vertex_attr(2u).rgba; // flat: the last vertex's colour
+    }
+    return true;
+}
+
+bool cover_sprite(vec2 p, out Attr attr) {
+    vec2 a = vec2(vxy(0u)), b = vec2(vxy(1u));
+    vec2 lo = min(a, b), hi = max(a, b);
+    if (p.x < lo.x || p.x >= hi.x || p.y < lo.y || p.y >= hi.y) {
+        return false;
+    }
+    Attr va = vertex_attr(0u), vb = vertex_attr(1u);
+    vec2 f = (p - a) / (b - a);
+    attr = vb; // colour, z and fog from the second vertex
+    attr.s = mix(va.s, vb.s, f.x);
+    attr.t = mix(va.t, vb.t, f.y);
+    attr.q = mix(va.q, vb.q, f.x);
+    return true;
+}
+
+bool cover_line(vec2 p, out Attr attr) {
+    vec2 a = vec2(vxy(0u)), b = vec2(vxy(1u)), d = b - a;
+    float f;
+    if (abs(d.x) >= abs(d.y)) {
+        if (d.x == 0.0) {
+            return false;
+        }
+        f = (p.x - a.x) / d.x;
+        float y = a.y + f * d.y;
+        if (f < 0.0 || f >= 1.0 || floor((y + 8.0) / 16.0) * 16.0 != p.y) {
+            return false;
+        }
+    } else {
+        f = (p.y - a.y) / d.y;
+        float x = a.x + f * d.x;
+        if (f < 0.0 || f >= 1.0 || floor((x + 8.0) / 16.0) * 16.0 != p.x) {
+            return false;
+        }
+    }
+    Attr va = vertex_attr(0u), vb = vertex_attr(1u);
+    attr = mix_attr(va, vb, vb, vec3(1.0 - f, f, 0.0));
+    if ((word(P_FLAGS) & F_IIP) == 0u) {
+        attr.rgba = vb.rgba;
+    }
+    return true;
+}
+
+bool cover_point(vec2 p, out Attr attr) {
+    vec2 a = vec2(vxy(0u));
+    if (floor((a + 8.0) / 16.0) * 16.0 != p) {
+        return false;
+    }
+    attr = vertex_attr(0u);
+    return true;
+}
+
+// ---- Textures ------------------------------------------------------------------------------------------------
+uint wrap(int c, uint mode, uint size, uint lo, uint hi) {
+    switch (mode) {
+    case 0u: return uint(c) & (size - 1u); // repeat
+    case 1u: return uint(clamp(c, 0, int(size) - 1)); // clamp
+    case 2u: return uint(clamp(c, int(lo), int(hi))); // region clamp
+    default: return (uint(c) & lo) | hi; // region repeat
+    }
+}
+
+uvec4 clut_colour(uint index, uint tex0_hi, uvec4 texa) {
+    uint cpsm = bits(tex0_hi, 19u, 4u), csa = bits(tex0_hi, 24u, 5u);
+    if (cpsm == PSMCT32 || cpsm == PSMCT24) {
+        uint e = (index + csa * 16u) & 0xFFu;
+        return unpack32(clut[e] | clut[e + 256u] << 16);
+    }
+    return unpack16(clut[(index + csa * 16u) & 0x1FFu], texa.x, texa.z, texa.y != 0u);
+}
+
+uvec4 texel(uint u, uint v, uint tex0_lo, uint tex0_hi, uvec4 texa) {
+    uint tbp = bits(tex0_lo, 0u, 14u), tbw = bits(tex0_lo, 14u, 6u), psm = bits(tex0_lo, 20u, 6u);
+    uint raw = read_pixel(psm, tbp, tbw, u, v);
+    switch (psm) {
+    case PSMCT32: return unpack32(raw);
+    case PSMCT24: {
+        uvec4 c = unpack32(raw);
+        c.a = (texa.y != 0u && raw == 0u) ? 0u : texa.x;
+        return c;
+    }
+    case PSMCT16: case PSMCT16S: return unpack16(raw, texa.x, texa.z, texa.y != 0u);
+    }
+    return clut_colour(raw, tex0_hi, texa);
+}
+
+uvec4 sample_texture(Attr at) {
+    uint tex0_lo = word(P_TEX0), tex0_hi = word(P_TEX0 + 1u);
+    uint tw = 1u << min(bits(tex0_lo, 26u, 4u), 10u);
+    uint th = 1u << min(bits(tex0_lo, 30u, 2u) | (bits(tex0_hi, 0u, 2u) << 2), 10u);
+    uint cl_lo = word(P_CLAMP), cl_hi = word(P_CLAMP + 1u);
+    uint wms = bits(cl_lo, 0u, 2u), wmt = bits(cl_lo, 2u, 2u);
+    uint minu = bits(cl_lo, 4u, 10u), maxu = bits(cl_lo, 14u, 10u);
+    uint minv = bits(cl_lo, 24u, 8u) | (bits(cl_hi, 0u, 2u) << 8), maxv = bits(cl_hi, 2u, 10u);
+    uint texa_lo = word(P_TEXA), texa_hi = word(P_TEXA + 1u);
+    uvec4 texa = uvec4(bits(texa_lo, 0u, 8u), bits(texa_lo, 15u, 1u), bits(texa_hi, 0u, 8u), 0u);
+    uint tex1 = word(P_TEX1);
+
+    vec2 uv;
+    if ((word(P_FLAGS) & F_FST) != 0u) {
+        uv = vec2(at.s, at.t);
+    } else {
+        uv = vec2(at.s, at.t) / at.q * vec2(float(tw), float(th));
+    }
+    // the filter: magnification unless the LOD says minification (only LCM's fixed K is taken into account)
+    int k = bitfieldExtract(int(word(P_TEX1 + 1u)), 0, 12);
+    bool minify = bits(tex1, 0u, 1u) != 0u ? k > 0 : false;
+    uint mmin = bits(tex1, 6u, 3u);
+    bool linear = minify ? (mmin == 1u || mmin >= 4u) : bits(tex1, 5u, 1u) != 0u;
+
+    if (!linear) {
+        ivec2 i = ivec2(floor(uv));
+        return texel(wrap(i.x, wms, tw, minu, maxu), wrap(i.y, wmt, th, minv, maxv), tex0_lo, tex0_hi, texa);
+    }
+    vec2 c = uv - 0.5;
+    ivec2 i0 = ivec2(floor(c));
+    vec2 f = c - vec2(i0);
+    uint u0 = wrap(i0.x, wms, tw, minu, maxu), u1 = wrap(i0.x + 1, wms, tw, minu, maxu);
+    uint v0 = wrap(i0.y, wmt, th, minv, maxv), v1 = wrap(i0.y + 1, wmt, th, minv, maxv);
+    vec4 t00 = vec4(texel(u0, v0, tex0_lo, tex0_hi, texa)), t10 = vec4(texel(u1, v0, tex0_lo, tex0_hi, texa));
+    vec4 t01 = vec4(texel(u0, v1, tex0_lo, tex0_hi, texa)), t11 = vec4(texel(u1, v1, tex0_lo, tex0_hi, texa));
+    return uvec4(mix(mix(t00, t10, f.x), mix(t01, t11, f.x), f.y) + 0.5);
+}
+
+// ---- The pixel pipeline --------------------------------------------------------------------------------------
+bool compare(uint test, uint a, uint ref) {
+    switch (test) {
+    case 0u: return false;
+    case 1u: return true;
+    case 2u: return a < ref;
+    case 3u: return a <= ref;
+    case 4u: return a == ref;
+    case 5u: return a >= ref;
+    case 6u: return a > ref;
+    default: return a != ref;
+    }
+}
+
+uvec4 read_frame(uint psm, uint fbp, uint fbw, uint x, uint y) {
+    uint raw = read_pixel(psm, fbp, fbw, x, y);
+    switch (psm) {
+    case PSMCT32: return unpack32(raw);
+    case PSMCT24: return uvec4(unpack32(raw).rgb, 0x80u);
+    default: return unpack16(raw, 0u, 0x80u, false);
+    }
+}
+
+void shade(uint x, uint y, Attr at) {
+    uint flags = word(P_FLAGS);
+    uint frame_lo = word(P_FRAME), fbmsk = word(P_FRAME + 1u);
+    uint fbp = bits(frame_lo, 0u, 9u) * 32u, fbw = bits(frame_lo, 16u, 6u), fpsm = bits(frame_lo, 24u, 6u);
+    uint zbuf_lo = word(P_ZBUF), zmsk = bits(word(P_ZBUF + 1u), 0u, 1u);
+    uint zbp = bits(zbuf_lo, 0u, 9u) * 32u, zpsm = bits(zbuf_lo, 24u, 4u) | 0x30u;
+    uint test = word(P_TEST);
+
+    // the fragment's colour
+    uvec4 f = uvec4(clamp(floor(at.rgba), 0.0, 255.0));
+    if ((flags & F_TME) != 0u) {
+        uvec4 t = sample_texture(at);
+        uint tex0_hi = word(P_TEX0 + 1u);
+        bool tcc = bits(tex0_hi, 2u, 1u) != 0u;
+        uint tfx = bits(tex0_hi, 3u, 2u);
+        uvec3 rgb;
+        uint a = f.a;
+        switch (tfx) {
+        case 0u: rgb = min((t.rgb * f.rgb) >> 7, uvec3(255u)); a = tcc ? min((t.a * f.a) >> 7, 255u) : f.a; break;
+        case 1u: rgb = t.rgb; a = tcc ? t.a : f.a; break;
+        case 2u: rgb = min(((t.rgb * f.rgb) >> 7) + f.a, uvec3(255u)); a = tcc ? min(t.a + f.a, 255u) : f.a; break;
+        default: rgb = min(((t.rgb * f.rgb) >> 7) + f.a, uvec3(255u)); a = tcc ? t.a : f.a; break;
+        }
+        f = uvec4(rgb, a);
+    }
+    if ((flags & F_FGE) != 0u) {
+        uint fog = uint(clamp(floor(at.fog), 0.0, 255.0));
+        uint fc = word(P_FOGCOL);
+        uvec3 fogcol = uvec3(bits(fc, 0u, 8u), bits(fc, 8u, 8u), bits(fc, 16u, 8u));
+        f.rgb = (f.rgb * fog + fogcol * (255u - fog)) >> 8;
+    }
+
+    // alpha test
+    bool write_fb = true, write_z = zmsk == 0u, write_alpha = true;
+    if (bits(test, 0u, 1u) != 0u && !compare(bits(test, 1u, 3u), f.a, bits(test, 4u, 8u))) {
+        switch (bits(test, 12u, 2u)) {
+        case 0u: return;
+        case 1u: write_z = false; break;
+        case 2u: write_fb = false; break;
+        default: write_z = false; write_alpha = false; break;
+        }
+    }
+    // destination alpha test
+    uvec4 d = read_frame(fpsm, fbp, fbw, x, y);
+    if (bits(test, 14u, 1u) != 0u && fpsm != PSMCT24) {
+        bool set = d.a >= 0x80u;
+        if (set != (bits(test, 15u, 1u) != 0u)) {
+            return;
+        }
+    }
+    // depth test
+    uint zmax = zpsm == PSMZ32 ? 0xFFFFFFFFu : zpsm == PSMZ24 ? 0xFFFFFFu : 0xFFFFu;
+    uint z = uint(min(max(at.z, 0.0), float(zmax)));
+    if (at.z >= 4294967040.0) {
+        z = zmax;
+    }
+    if (bits(test, 16u, 1u) != 0u) {
+        uint old = read_pixel(zpsm, zbp, fbw, x, y);
+        uint ztst = bits(test, 17u, 2u);
+        if (ztst == 0u || (ztst == 2u && z < old) || (ztst == 3u && z <= old)) {
+            return;
+        }
+    }
+    // alpha blending
+    if ((flags & F_ABE) != 0u && !(bits(word(P_PABE), 0u, 1u) != 0u && f.a < 0x80u)) {
+        uint al = word(P_ALPHA), fix = bits(word(P_ALPHA + 1u), 0u, 8u);
+        ivec3 cs = ivec3(f.rgb), cd = ivec3(d.rgb), zero = ivec3(0);
+        uint sa = bits(al, 0u, 2u), sb = bits(al, 2u, 2u), sc = bits(al, 4u, 2u), sd = bits(al, 6u, 2u);
+        ivec3 A = sa == 0u ? cs : sa == 1u ? cd : zero;
+        ivec3 B = sb == 0u ? cs : sb == 1u ? cd : zero;
+        ivec3 D = sd == 0u ? cs : sd == 1u ? cd : zero;
+        int C = int(sc == 0u ? f.a : sc == 1u ? d.a : fix);
+        ivec3 o = (((A - B) * C) >> 7) + D;
+        if (bits(word(P_COLCLAMP), 0u, 1u) != 0u) {
+            o = clamp(o, ivec3(0), ivec3(255));
+        } else {
+            o &= ivec3(0xFF);
+        }
+        f.rgb = uvec3(o);
+    }
+    if (bits(word(P_FBA), 0u, 1u) != 0u) {
+        f.a |= 0x80u;
+    }
+
+    // the writes
+    if (write_fb) {
+        uint mask = ~fbmsk;
+        if (!write_alpha) {
+            mask &= 0x00FFFFFFu;
+        }
+        if (fpsm == PSMCT32 || fpsm == PSMCT24) {
+            write_pixel(fpsm, fbp, fbw, x, y, pack32(f), mask);
+        } else {
+            uint m16 = ((mask >> 3) & 0x1Fu) | ((mask >> 11) & 0x1Fu) << 5 | ((mask >> 19) & 0x1Fu) << 10 |
+                       ((mask >> 31) & 1u) << 15;
+            write_pixel(fpsm, fbp, fbw, x, y, pack16(f), m16);
+        }
+    }
+    if (write_z && bits(test, 16u, 1u) != 0u) {
+        write_pixel(zpsm, zbp, fbw, x, y, z, 0xFFFFFFFFu);
+    }
+}
+
+void main() {
+    uvec2 local = gl_GlobalInvocationID.xy;
+    if (local.x >= batch.width || local.y >= batch.height) {
+        return;
+    }
+    uint x = batch.origin_x + local.x, y = batch.origin_y + local.y;
+    vec2 p = vec2(float(x) * 16.0, float(y) * 16.0);
+
+    for (uint i = 0u; i < batch.prim_count; i++) {
+        base = (batch.first_prim + i) * PRIM_WORDS;
+        uint lo = word(P_BOX_MIN), hi = word(P_BOX_MAX);
+        if (x < (lo & 0xFFFFu) || y < (lo >> 16) || x > (hi & 0xFFFFu) || y > (hi >> 16)) {
+            continue;
+        }
+        Attr at;
+        bool covered;
+        switch (word(P_TYPE)) {
+        case T_TRIANGLE: covered = cover_triangle(p, at); break;
+        case T_SPRITE: covered = cover_sprite(p, at); break;
+        case T_LINE: covered = cover_line(p, at); break;
+        default: covered = cover_point(p, at); break;
+        }
+        if (covered) {
+            shade(x, y, at);
+        }
+    }
+}

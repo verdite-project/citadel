@@ -5,7 +5,7 @@
 
 A loop works on the port every 20 minutes. Each run reads this file, does the next step, and updates it.
 
-## Where it is (04:40)
+## Where it is (04:50)
 
 **In game.** From the Japanese disc, a headless run with scripted presses goes: memory card warning → From
 Software logo → title screen → NEW GAME → the play-environment options → the first area, drawn in 3D by
@@ -25,6 +25,11 @@ into the area it was made in. Since 04:15: **the streamed music plays** (title, 
 Since 04:40: **the movies play** (opening, prologue, ending), picture and sound, and can be skipped with a button
 as on the PS2. Sound effects and the in-game sequenced music are still silent.
 
+Since 04:50: **the native renderer draws the game and is the default** (`--renderer native`; paraLLEl-GS is
+`--renderer gs`). Checked against paraLLEl-GS with `--compare-renderers`, which gives both renderers every packet
+and compares their pictures: title, menus, the prologue and the first area differ in at most 0.26% of pixels by more
+than 8 levels (mean difference under 1), mostly texture-filter rounding on edges.
+
 Keyboard: arrows = d-pad, WASD = left stick, IJKL = right stick, Enter = ○, Backspace = ×, T = △, F = □,
 Q/E = L1/R1, Z/C = L2/R2, Esc = START, Tab = SELECT (port/platform/window_sdl.c's tables). In this Japanese
 version ○ confirms and × cancels.
@@ -42,8 +47,22 @@ version ○ confirms and × cancels.
   touch hardware, instead of Holyland's hand-written stand-ins. The other SDK libraries are stand-ins in port/sdk.
 - **The IOP sound driver is a silent stand-in** (port/audio/sound_driver.c): it answers each RPC as a driver that
   did the work at once would (allocations succeed, DMA done, the stream ready, each sound ends at once).
-- **Renderers:** paraLLEl-GS is in (`--renderer gs`, currently the default because the native renderer does not
-  exist yet). The native Vulkan 1.1 renderer without Granite, to become the default, is still to be written.
+- **The native renderer** (port/gs/native/, `--renderer native`, the default) is the GS on **Vulkan 1.1 compute
+  only**: no graphics pipeline, no swapchain, no extensions or optional features, no Granite. volk loads Vulkan
+  (built from the copy in paraLLEl-GS's tree; it is volk, not Granite), and the native renderer keeps its device's
+  functions in its own table so paraLLEl-GS's device, in volk's globals, is untouched when both run.
+  - The GS's 4 MB is a storage buffer in the GS's own layout. The layout is tables built from bit arrangements
+    (gs_swizzle.c), checked against paraLLEl-GS's `swizzle_PS2` for every format in a unit test (the test is the only
+    code that includes paraLLEl-GS's header; nothing of it is copied); the shaders read the same tables.
+  - gs_front.c reads GIF packets, keeps the registers and the vertex queue and hands primitives, transfers, copies
+    and CLUT loads to the back end (unit-tested with a recording back end).
+  - gs_vulkan.c records compute dispatches: primitives in batches (one invocation a pixel walks the batch's
+    primitives in order, so each pixel sees the GS's order), transfers, copies and CLUT loads, and the PCRTC's
+    read-out at each vblank. Everything is submitted and waited for once a vblank.
+  - Not done yet: mipmapping (level 0 only), dithering, CSM2 CLUTs only partly, AA1, fixed-LOD-only filter choice,
+    local-to-host transfers.
+  - Speed: about 140 vblanks a second with --fast in the first area (paraLLEl-GS about 260), so over twice real
+    time; the wait each vblank is the first thing to take away.
 - **Sound needs the window**: the output opens with the window, so a headless run is silent. To capture what it
   plays without speakers: `SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=out.raw` (S16LE, stereo, 48 kHz).
 - **Movies have their own player on the PC** (port/movie/movie_player.c) in place of the game's IPU player, whose
@@ -67,7 +86,7 @@ version ○ confirms and × cancels.
 - [x] In game (first area)
 - [x] Window (SDL3) with keyboard and gamepad
 - [x] Saves (memory card as a folder of files; save and load checked)
-- [ ] Native renderer (Vulkan 1.1, no Granite), checked against paraLLEl-GS frame by frame
+- [x] Native renderer (Vulkan 1.1 compute, no Granite), the default, checked against paraLLEl-GS (--compare-renderers)
 - [x] Streamed music (ADS PCM through SDL3; port/audio/music_stream.c)
 - [ ] Sound effects and sequenced music (the IOP sound driver's SE banks and BGM: the driver's formats are unknown)
 - [x] Movies (own player: PSS demuxer, Holyland's MPEG-2 decoder, upload to the frame buffer, sound)
@@ -75,7 +94,8 @@ version ○ confirms and × cancels.
 
 ## Next steps
 
-1. Native renderer (Vulkan 1.1, no Granite).
+1. Native renderer: compare more scenes (menus, saves screen, other areas, the ending), then mipmapping and dithering;
+   speed (do not wait at each vblank).
 2. Sound effects and sequenced music: read the driver's bank and sequence formats on the disc, play them with an
    SPU2 emulator (Holyland's third_party/ico-audio).
 3. The remaining function-type casts; the gcc and Windows builds.
@@ -108,7 +128,7 @@ version ○ confirms and × cancels.
 
 ## Checks
 
-- Unit tests (ctest, linux-clang): ads, pss, ee_address, ee_heap, vu0_macro, png, input, mc_path, layout_check: all pass.
+- Unit tests (ctest, linux-clang): gs_swizzle (against paraLLEl-GS), gs_front, ads, pss, ee_address, ee_heap, vu0_macro, png, input, mc_path, layout_check: all pass.
 - Music: the title's 25 s captured through SDL's disk output: STA_TI.ADX starts 8.5 s in, no gap of 10 ms or more.
   The same run under ASan + UBSan is clean.
 - Movies: New Game with the frames dumped shows the opening (cancelled by the scripted press) and the whole prologue,
@@ -116,6 +136,11 @@ version ○ confirms and × cancels.
   more once reading ahead for the sound was added (before it, ~20 ms gaps every second or two). The pss unit test
   caught a pack header cut inside its stuffing bytes stepping past the buffer; fixed. Under ASan + UBSan both movies
   play with no memory errors, only the known function-type reports.
+- Native renderer: `--compare-renderers` from boot through New Game into the first area (numbers above). Under
+  ASan + UBSan (both renderers at once) the same run is clean apart from the known function-type reports. Under the
+  Khronos validation layer (normal build, native renderer) the run into the first area gives no validation messages;
+  it found the exit handlers closing the renderer after the layer had gone (fixed: registered after the renderers
+  open). clang-tidy (bugprone-*, clang-analyzer-*) on the renderer's files: no findings left.
 - **The system's Vulkan validation layer crashes under ASan** (inside libSPIRV-Tools, from paraLLEl-GS's shader
   compile thread; not port code). Run the ASan build with `VK_LOADER_LAYERS_DISABLE='*validation*'`.
 - clang-tidy (bugprone-*, clang-analyzer-*) on the new audio files: no findings; on the movie files, the widening

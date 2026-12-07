@@ -232,7 +232,30 @@ target_include_directories(sta_gs PRIVATE port/include)
 target_link_libraries(sta_gs PRIVATE parallel-gs)
 set_target_properties(sta_gs PROPERTIES CXX_STANDARD 14)
 
-target_link_libraries(sta_port PRIVATE sta_chdr sta_gs)
+# the native renderer (port/gs/native: Vulkan 1.1 compute, no Granite; volk loads Vulkan): --renderer native.
+# Its shaders are compiled to SPIR-V headers here.
+find_program(STA_GLSLANG NAMES glslangValidator glslang)
+if(NOT STA_GLSLANG)
+    message(FATAL_ERROR "the native renderer's shaders need glslangValidator (Fedora: glslang; Ubuntu: glslang-tools; "
+                        "Windows: the Vulkan SDK), or pass -DSTA_GLSLANG=PATH")
+endif()
+set(native_shader_dir ${CMAKE_SOURCE_DIR}/port/gs/native/shaders)
+set(native_shader_headers)
+foreach(shader raster upload copy clut scanout)
+    set(header ${CMAKE_BINARY_DIR}/native_shaders/${shader}_spv.h)
+    add_custom_command(OUTPUT ${header}
+        COMMAND ${STA_GLSLANG} -V --target-env vulkan1.1 --vn ${shader}_spv -o ${header}
+            ${native_shader_dir}/${shader}.comp
+        DEPENDS ${native_shader_dir}/${shader}.comp ${native_shader_dir}/common.glsl
+        COMMENT "native renderer: ${shader}.comp")
+    list(APPEND native_shader_headers ${header})
+endforeach()
+add_library(sta_native STATIC port/gs/native/gs_vulkan.c port/gs/native/gs_front.c port/gs/native/gs_swizzle.c
+    ${native_shader_headers})
+target_include_directories(sta_native PRIVATE port/include port/gs/native ${CMAKE_BINARY_DIR}/native_shaders)
+target_link_libraries(sta_native PRIVATE granite-volk granite-volk-headers)
+
+target_link_libraries(sta_port PRIVATE sta_chdr sta_gs sta_native)
 # the window, keyboard and gamepad on SDL3 (without it: headless only)
 find_package(SDL3 CONFIG)
 if(SDL3_FOUND)
