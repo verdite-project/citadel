@@ -119,6 +119,18 @@ int main(void) {
     CHECK(rec.prim_count == 3);
     CHECK(rec.prims[0].type == GS_SPRITE && rec.prims[0].v[1].x == 16 - 100 * 16);
 
+    /* SCANMSK goes with each primitive drawn while it is set: 3 (no odd line), then 0 */
+    gs_front_write(front, 0x22, GS_SCANMSK_SKIP_ODD);
+    gs_front_write(front, 0x00, GS_SPRITE);
+    gs_front_write(front, 0x05, 0);
+    gs_front_write(front, 0x05, 32 | 32ull << 16);
+    gs_front_write(front, 0x22, GS_SCANMSK_NONE);
+    gs_front_write(front, 0x05, 0);
+    gs_front_write(front, 0x05, 32 | 32ull << 16);
+    CHECK(rec.prim_count == 5);
+    CHECK((rec.prims[3].flags & GS_PRIM_SCANMSK_MASK) >> GS_PRIM_SCANMSK_SHIFT == GS_SCANMSK_SKIP_ODD);
+    CHECK(rec.prims[3].type == GS_SPRITE && (rec.prims[4].flags & GS_PRIM_SCANMSK_MASK) == 0);
+
     /* an image transfer of 8x2 32-bit pixels (64 bytes) split over two packets, the tag in the first */
     at = 0;
     qword(tag(4, 0, 0, 0, 0, 1), 0xE);

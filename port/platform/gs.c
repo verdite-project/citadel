@@ -143,7 +143,8 @@ void port_gs_vblank(void) {
     if (renderer == NULL) {
         return;
     }
-    dumping = port_options.dump_frames != NULL && port_options.dump_every > 0 && vblanks % port_options.dump_every == 0;
+    dumping = port_options.dump_frames != NULL && port_options.dump_every > 0 && vblanks >= port_options.dump_from &&
+              vblanks % port_options.dump_every == 0;
     showing = port_window_is_open();
     got = renderer->vsync(privileged, field, dumping || showing ? &frame : NULL);
     if (reference != NULL) {

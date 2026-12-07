@@ -245,9 +245,28 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
   overwrote the caller's saved registers (SIGSEGV in Actor_UpdateCollision; ASan: stack-buffer-overflow). The PC's
   buffer holds the whole matrix, as the player's own caller of the same function does. Where the PS2's fourth row
   landed is not known (no symbols in the PS2 build to read its stack layout).
+- The enemy draw (`enemy_list.c`) read `part_defs[0xFF]` and took `&parts[0xFF]` before testing for 0xFF (no part),
+  as Player_DrawArms did: on the PC the test comes first. `Enemy_UpdateSfxTransform` stepped an `ActorBody *` by 8
+  bytes to reach `effects[i]` (a pointer off the struct's alignment): `effects[i]` on the PC. Both found by the long
+  ASan walk once the player could walk.
+- **Native renderer: SCANMSK** (lines a primitive may not draw) was ignored. The game sets it to 3 (no odd line) in
+  ScreenFx_DrawShift, which at the start of a frame copies the last frame, shifted by the camera's turn, onto the
+  even lines before the 3D is drawn over it (a motion trail). The front end now passes it with each primitive
+  (GsPrim.flags from bit 11) and raster.comp skips the masked lines; gs_front_test checks it.
 
 ## Known problems
 
+- **`--compare-renderers` on even fields while the camera moves: up to 15% of pixels off** (since the player walks).
+  Not a drawing difference: the game scans out one circuit, interlaced in frame mode (PMODE 0x66, SMODE2 1), its
+  registers the same on both vblanks of a game frame (it runs at 30 fps). The native renderer shows the buffer as
+  drawn on both; paraLLEl-GS (force_progressive, anti_blur) mixes the previous field into the odd lines on even
+  fields. On odd fields the long walk compares at most 2.48% (one moving frame; the rest under 0.7%). Compare on
+  odd vblanks (`--dump-every 499` alternates; `--dump-from` picks a range).
+
+- UBSan reports "misaligned address for type ScrVal" in the script interpreter (script.c, script_command.c): the
+  scripts are packed bytes read through a 4-byte union, but each access reads a member at its own natural alignment
+  (bytes at odd addresses, halves at even ones), as the PS2 itself needs. Harmless; left, as aligning the union
+  differently would change the layouts that hold it.
 - The movie's PS2 set-up (Movie_Init: sceMpeg callbacks, the vblank and DMA interrupt handlers) still casts functions
   to other types; the PC never runs it (its player is port/movie), so it is left as retail wrote it.
 - **Windows has been tried only under Wine.** Cross-built with llvm-mingw 20260616 (the release CI uses, unpacked in
@@ -267,6 +286,11 @@ BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Checks
 
+- The long walk with the player walking (08:40), 22,300 vblanks: under ASan + UBSan no ASan report and no UBSan
+  report but the script interpreter's aligned-member ones (see Known problems), after the attach-matrix, enemy-draw
+  and effects fixes (each found by an earlier pass of the same walk). `--compare-renderers` every 499th vblank: odd
+  fields at most 2.48%, even fields up to 15.5% (paraLLEl-GS's field mixing, above). Khronos validation on a walk
+  into the first area with the SCANMSK shader: no messages. gs_front_test checks SCANMSK; all 13 tests pass.
 - Pad pressure (07:55): input_test checks the analog and pressure reports (clang, gcc, ASan + UBSan). Holding up
   after New Game now walks the player forward (pictures); turning then walking moves too. A walking route under ASan +
   UBSan: clean. The changed files compile for Windows (llvm-mingw, -Wall -Wextra, no warnings); clang-tidy

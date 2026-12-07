@@ -39,7 +39,7 @@ void port_log(const char *fmt, ...) {
 
 static void usage(void) {
     fputs("usage: citadel --disc PATH [--frames N] [--fast] [--headless] [--renderer native|gs|none]\n"
-          "               [--dump-frames DIR [--dump-every N]] [--trace-kernel]\n"
+          "               [--dump-frames DIR [--dump-every N] [--dump-from V]] [--trace-kernel]\n"
           "  --disc PATH        your Shadow Tower Abyss disc (SLPS-25217) as an .iso or .chd\n"
           "  --frames N         stop after N vblanks\n"
           "  --fast             do not hold the game to 59.94 vblanks a second\n"
@@ -47,7 +47,8 @@ static void usage(void) {
           "  --renderer NAME    native: the port's Vulkan 1.1 renderer (the default); gs: paraLLEl-GS, the\n"
           "                     reference; none: draw nothing\n"
           "  --compare-renderers draw with both; --dump-frames writes each one's picture and says how they differ\n"
-          "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every)\n"
+          "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every, from\n"
+          "                     vblank V with --dump-from)\n"
           "  --saves DIR        the memory card is the folder DIR/mc0 (saves/mc0)\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n",
@@ -89,6 +90,8 @@ static void parse_options(int argc, char **argv) {
             port_options.dump_frames = argv[++i];
         } else if (strcmp(arg, "--dump-every") == 0 && i + 1 < argc) {
             port_options.dump_every = strtoll(argv[++i], NULL, 10);
+        } else if (strcmp(arg, "--dump-from") == 0 && i + 1 < argc) {
+            port_options.dump_from = strtoll(argv[++i], NULL, 10);
         } else if (strcmp(arg, "--event") == 0 && i + 1 < argc) {
             if (!port_dev_event_add(argv[++i])) {
                 fprintf(stderr, "--event %s: not VBLANK:ID\n", argv[i]);

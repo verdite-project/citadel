@@ -1,5 +1,5 @@
 diff --git a/src/game/enemy/enemy_list.c b/src/game/enemy/enemy_list.c
-index 7fce9e10b0b0018c34a77ddc0c259d1e465d0b8a..6df83b30e4e16b1a3e6c77652d4f19209a6feeab 100644
+index 7fce9e10b0b0018c34a77ddc0c259d1e465d0b8a..4d4eb9ae884f382709653715d90d60fe15035a2a 100644
 --- a/src/game/enemy/enemy_list.c
 +++ b/src/game/enemy/enemy_list.c
 @@ -28,6 +28,14 @@ s32 enemy_list_unused;
@@ -38,7 +38,44 @@ index 7fce9e10b0b0018c34a77ddc0c259d1e465d0b8a..6df83b30e4e16b1a3e6c77652d4f1920
                      TRIGGER_STEP);
          }
      }
-@@ -1067,17 +1079,17 @@ void EnemyData_Parse(Actor **handle, MdlRes **model) {
+@@ -549,10 +561,15 @@ void Enemy_Draw(Actor *actor) {
+ 
+     for (i = 0; i < actor->mesh_count; i++) {
+         part_idx = actor->bone_draw_parts[i];
++#if PLATFORM_PS2
+         part_def = actor->part_defs[part_idx];
++#endif
+         if (part_idx == 0xFF) {
+             part_mode = actor->def->draw_mode;
+         } else {
++#if !PLATFORM_PS2
++            part_def = actor->part_defs[part_idx]; /* PC: not read for 0xFF, past the array */
++#endif
+             part_mode = part_def->draw_mode;
+         }
+ 
+@@ -567,11 +584,20 @@ void Enemy_Draw(Actor *actor) {
+         }
+ 
+         part_idx = actor->bone_hit_parts[i];
++#if PLATFORM_PS2
+         part_def = actor->part_defs[part_idx];
+         part = &actor->parts[part_idx];
+         if (part_idx == 0xFF) {
+             continue;
+         }
++#else
++        /* PC: 0xFF (no part) tested before part_defs and parts are indexed with it, past their ends */
++        if (part_idx == 0xFF) {
++            continue;
++        }
++        part_def = actor->part_defs[part_idx];
++        part = &actor->parts[part_idx];
++#endif
+ 
+         if (part->sfx == NULL) {
+             continue;
+@@ -1067,17 +1093,17 @@ void EnemyData_Parse(Actor **handle, MdlRes **model) {
              switch (child->tag) {
              case TAG_CBDA:
                  block = &child->block;
@@ -60,6 +97,23 @@ index 7fce9e10b0b0018c34a77ddc0c259d1e465d0b8a..6df83b30e4e16b1a3e6c77652d4f1920
                  if (block->size == 0) {
                      script_offset = 0;
                  }
+diff --git a/src/game/enemy/enemy_model.c b/src/game/enemy/enemy_model.c
+index 111ff1935db6943a3997858e1b44da89773f79bb..e2cff7e1bed398596451cf31ade0dd399ae549d5 100644
+--- a/src/game/enemy/enemy_model.c
++++ b/src/game/enemy/enemy_model.c
+@@ -117,7 +117,12 @@ void Enemy_UpdateSfxTransform(Actor *actor) {
+                     sceVu0CopyMatrix(&mtx, &frame->bones[effect->part + 1].m);
+                     Mtx_Compose(&local, &effect->pos, &effect->rot, &effect->scale);
+                     sceVu0MulMatrix(&mtx, &mtx, &local);
++#if PLATFORM_PS2
+                     Sfx_SetTransform(((ActorBody *)((s8 *)ctl->body + fx_off))->effects[0], &mtx);
++#else
++                    /* PC: effects[i], without an ActorBody pointer off the struct's alignment */
++                    Sfx_SetTransform(ctl->body->effects[i], &mtx);
++#endif
+                 }
+ 
+                 i++;
 diff --git a/src/game/enemy/enemy_motion.c b/src/game/enemy/enemy_motion.c
 index 41d9684f23656aa270ab9d17706cdbe38f54eb41..55e01420dc4b4c827c1b1c3944e22babf07140c9 100644
 --- a/src/game/enemy/enemy_motion.c

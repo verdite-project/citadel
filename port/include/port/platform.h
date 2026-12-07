@@ -22,6 +22,7 @@ typedef struct {
     int compare_renderers; /* --compare-renderers: the native renderer and paraLLEl-GS both draw */
     const char *dump_frames; /* --dump-frames DIR: the scanned-out pictures as PNG files there */
     long long dump_every;    /* --dump-every N: every Nth vblank's picture (1) */
+    long long dump_from;     /* --dump-from V: none before vblank V (0) */
     const char *saves;       /* --saves DIR: where the memory card's folder is (saves) */
 } PortOptions;
 enum {

@@ -23,6 +23,10 @@ enum { GS_POINT = 0, GS_LINE = 1, GS_LINE_STRIP = 2, GS_TRIANGLE = 3, GS_TRIANGL
 #define GS_PRIM_FST (1u << 8)  /* UV, not STQ */
 #define GS_PRIM_CTXT (1u << 9) /* context 2 */
 #define GS_PRIM_FIX (1u << 10) /* fragment value fixed (not used here) */
+/* and from bit 11, SCANMSK as it was when the primitive was drawn (GS_SCANMSK_*: lines it may not draw) */
+#define GS_PRIM_SCANMSK_SHIFT 11
+#define GS_PRIM_SCANMSK_MASK (3u << GS_PRIM_SCANMSK_SHIFT)
+enum { GS_SCANMSK_NONE = 0, GS_SCANMSK_SKIP_EVEN = 2, GS_SCANMSK_SKIP_ODD = 3 };
 
 typedef struct {
     int32_t x, y;  /* 12.4 */

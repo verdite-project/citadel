@@ -19,6 +19,7 @@ const uint P_TYPE = 30u, P_FLAGS = 31u, P_BOX_MIN = 32u, P_BOX_MAX = 33u, P_FRAM
            P_TEX1 = 40u, P_CLAMP = 42u, P_ALPHA = 44u, P_TEST = 46u, P_SCISSOR = 48u, P_FBA = 50u, P_TEXA = 52u,
            P_FOGCOL = 54u, P_DIMX = 56u, P_DTHE = 58u, P_COLCLAMP = 60u, P_PABE = 62u;
 const uint F_IIP = 1u << 3, F_TME = 1u << 4, F_FGE = 1u << 5, F_ABE = 1u << 6, F_FST = 1u << 8;
+const uint F_SCANMSK_SHIFT = 11u; // SCANMSK: 2 draws no even line, 3 no odd one (GS_PRIM_SCANMSK_SHIFT)
 const uint T_POINT = 0u, T_LINE = 1u, T_TRIANGLE = 3u, T_SPRITE = 6u;
 
 uint base;
@@ -367,6 +368,10 @@ shared uint tile_mask[2];
 void draw_prim(uint x, uint y, vec2 p) {
     uint lo = word(P_BOX_MIN), hi = word(P_BOX_MAX);
     if (x < (lo & 0xFFFFu) || y < (lo >> 16) || x > (hi & 0xFFFFu) || y > (hi >> 16)) {
+        return;
+    }
+    uint scanmsk = bits(word(P_FLAGS), F_SCANMSK_SHIFT, 2u);
+    if (scanmsk >= 2u && (y & 1u) == scanmsk - 2u) {
         return;
     }
     Attr at;

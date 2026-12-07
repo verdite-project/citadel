@@ -12,6 +12,7 @@ enum {
     REG_TEX0_1 = 0x06, REG_TEX0_2 = 0x07, REG_CLAMP_1 = 0x08, REG_CLAMP_2 = 0x09, REG_FOG = 0x0A,
     REG_XYZF3 = 0x0C, REG_XYZ3 = 0x0D, REG_TEX1_1 = 0x14, REG_TEX1_2 = 0x15, REG_TEX2_1 = 0x16, REG_TEX2_2 = 0x17,
     REG_XYOFFSET_1 = 0x18, REG_XYOFFSET_2 = 0x19, REG_PRMODECONT = 0x1A, REG_PRMODE = 0x1B, REG_TEXCLUT = 0x1C,
+    REG_SCANMSK = 0x22,
     REG_TEXA = 0x3B, REG_FOGCOL = 0x3D, REG_SCISSOR_1 = 0x40, REG_SCISSOR_2 = 0x41, REG_ALPHA_1 = 0x42,
     REG_ALPHA_2 = 0x43, REG_DIMX = 0x44, REG_DTHE = 0x45, REG_COLCLAMP = 0x46, REG_TEST_1 = 0x47, REG_TEST_2 = 0x48,
     REG_PABE = 0x49, REG_FBA_1 = 0x4A, REG_FBA_2 = 0x4B, REG_FRAME_1 = 0x4C, REG_FRAME_2 = 0x4D, REG_ZBUF_1 = 0x4E,
@@ -44,7 +45,7 @@ struct GsFront {
     GifPath paths[GIF_PATHS];
 
     Context contexts[2];
-    uint64_t prim, prmode, prmodecont, texclut, texa, fogcol, dimx, dthe, colclamp, pabe;
+    uint64_t prim, prmode, prmodecont, texclut, scanmsk, texa, fogcol, dimx, dthe, colclamp, pabe;
     uint64_t bitbltbuf, trxpos, trxreg;
     uint32_t cbp0, cbp1; /* the CLUT's last bases (CLD 2 to 5) */
 
@@ -100,7 +101,7 @@ static void emit(GsFront *front, uint32_t type, int count) {
         prim.v[i] = front->queue[i];
     }
     prim.type = type;
-    prim.flags = (uint32_t)attr & 0x7F8;
+    prim.flags = ((uint32_t)attr & 0x7F8) | ((uint32_t)front->scanmsk & 3u) << GS_PRIM_SCANMSK_SHIFT;
     prim.ctx = context->regs;
     prim.texa = front->texa;
     prim.fogcol = front->fogcol;
@@ -352,6 +353,7 @@ void gs_front_write(GsFront *front, uint32_t reg, uint64_t value) {
     case REG_PRMODECONT: front->prmodecont = value; break;
     case REG_PRMODE: front->prmode = value; break;
     case REG_TEXCLUT: front->texclut = value; break;
+    case REG_SCANMSK: front->scanmsk = value; break;
     case REG_TEXA: front->texa = value; break;
     case REG_FOGCOL: front->fogcol = value; break;
     case REG_DIMX: front->dimx = value; break;
@@ -363,7 +365,7 @@ void gs_front_write(GsFront *front, uint32_t reg, uint64_t value) {
     case REG_TRXREG: front->trxreg = value; break;
     case REG_TRXDIR: write_trxdir(front, value); break;
     case REG_HWREG: image_data(front, (const uint8_t *)&value, 8); break;
-    default: /* TEXFLUSH, MIPTBP, SCANMSK, SIGNAL, FINISH, LABEL: nothing to draw */
+    default: /* TEXFLUSH, MIPTBP, SIGNAL, FINISH, LABEL: nothing to draw */
         break;
     }
 }
