@@ -352,30 +352,68 @@ void shade(uint x, uint y, Attr at) {
     }
 }
 
-void main() {
-    uvec2 local = gl_GlobalInvocationID.xy;
-    if (local.x >= batch.width || local.y >= batch.height) {
+// The tile's primitives: the 64 invocations of a group test one primitive each against the group's 8x8 tile, a
+// chunk of 64 at a time, and set its bit here; then each invocation goes through the set bits in order.
+const uint CHUNK_PRIMS = 64u;
+shared uint tile_mask[2];
+
+void draw_prim(uint x, uint y, vec2 p) {
+    uint lo = word(P_BOX_MIN), hi = word(P_BOX_MAX);
+    if (x < (lo & 0xFFFFu) || y < (lo >> 16) || x > (hi & 0xFFFFu) || y > (hi >> 16)) {
         return;
     }
+    Attr at;
+    bool covered;
+    switch (word(P_TYPE)) {
+    case T_TRIANGLE: covered = cover_triangle(p, at); break;
+    case T_SPRITE: covered = cover_sprite(p, at); break;
+    case T_LINE: covered = cover_line(p, at); break;
+    default: covered = cover_point(p, at); break;
+    }
+    if (covered) {
+        shade(x, y, at);
+    }
+}
+
+void main() {
+    uvec2 local = gl_GlobalInvocationID.xy;
+    uint lane = gl_LocalInvocationIndex;
+    bool inside = local.x < batch.width && local.y < batch.height;
     uint x = batch.origin_x + local.x, y = batch.origin_y + local.y;
+    uint tile_x0 = batch.origin_x + gl_WorkGroupID.x * 8u, tile_y0 = batch.origin_y + gl_WorkGroupID.y * 8u;
     vec2 p = vec2(float(x) * 16.0, float(y) * 16.0);
 
-    for (uint i = 0u; i < batch.prim_count; i++) {
-        base = (batch.first_prim + i) * PRIM_WORDS;
-        uint lo = word(P_BOX_MIN), hi = word(P_BOX_MAX);
-        if (x < (lo & 0xFFFFu) || y < (lo >> 16) || x > (hi & 0xFFFFu) || y > (hi >> 16)) {
+    for (uint chunk = 0u; chunk < batch.prim_count; chunk += CHUNK_PRIMS) {
+        if (lane < 2u) {
+            tile_mask[lane] = 0u;
+        }
+        memoryBarrierShared();
+        barrier();
+        uint i = chunk + lane;
+        if (i < batch.prim_count) {
+            uint b = (batch.first_prim + i) * PRIM_WORDS;
+            uint lo = prims[b + P_BOX_MIN], hi = prims[b + P_BOX_MAX];
+            if (tile_x0 + 7u >= (lo & 0xFFFFu) && tile_y0 + 7u >= (lo >> 16) && tile_x0 <= (hi & 0xFFFFu) &&
+                tile_y0 <= (hi >> 16)) {
+                atomicOr(tile_mask[lane >> 5], 1u << (lane & 31u));
+            }
+        }
+        memoryBarrierShared();
+        barrier();
+        uint masks[2] = uint[2](tile_mask[0], tile_mask[1]);
+        memoryBarrierShared();
+        barrier(); /* every invocation has read the masks before the next chunk clears them */
+        if (!inside) {
             continue;
         }
-        Attr at;
-        bool covered;
-        switch (word(P_TYPE)) {
-        case T_TRIANGLE: covered = cover_triangle(p, at); break;
-        case T_SPRITE: covered = cover_sprite(p, at); break;
-        case T_LINE: covered = cover_line(p, at); break;
-        default: covered = cover_point(p, at); break;
-        }
-        if (covered) {
-            shade(x, y, at);
+        for (uint half_ = 0u; half_ < 2u; half_++) {
+            uint m = masks[half_];
+            while (m != 0u) {
+                uint bit = uint(findLSB(m));
+                m &= m - 1u;
+                base = (batch.first_prim + chunk + half_ * 32u + bit) * PRIM_WORDS;
+                draw_prim(x, y, p);
+            }
         }
     }
 }

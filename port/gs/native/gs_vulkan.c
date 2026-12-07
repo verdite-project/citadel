@@ -7,7 +7,16 @@
    through the batch's primitives in order, so each pixel sees them in the GS's order. A batch ends before a
    primitive that draws to other buffers, or whose texture lies where the batch draws, and before every transfer,
    copy and CLUT load. A barrier separates each dispatch from the next. Everything recorded since the last vblank is
-   submitted at the vblank and waited for.
+   submitted at the vblank, with its picture read out.
+
+   Work is recorded in three slots, each with its own command buffer, fence and third of the primitive, staging and
+   picture buffers (bound by its own descriptor set, so the shaders see only their slot's). A submit hands the
+   slot to the GPU and takes the oldest one back, waiting for its work if it is still running, and keeps its
+   picture. The game draws a frame every two vblanks, nearly all of it in one; with three slots the GPU draws a
+   frame while the game makes the next one, and each vsync gives the picture of two vblanks before
+   (PORT_GS_PICTURE_LATER: one game frame late, 33 ms). With two, the GPU's work overlapped only the next vblank's
+   little and the run was no faster. With PORT_GS_PICTURE_SAME_VBLANK vsync also waits for what it has just
+   submitted.
 
    One instance, on the game's thread. */
 #include <stdio.h>
@@ -31,6 +40,7 @@
 #define STAGING_BYTES (32u << 20)
 #define PICTURE_BYTES ((size_t)PORT_GS_FRAME_PIXELS * 4u)
 #define BATCH_MAX_PRIMS 512u
+#define SLOTS 3 /* see above */
 #define LAYOUT_INFO_WORDS 32u
 #define CLUT_WORDS 512u
 
@@ -44,6 +54,9 @@ typedef struct {
 } Buffer;
 
 enum { BIND_VRAM, BIND_TABLES, BIND_CLUT, BIND_PRIMS, BIND_STAGING, BIND_PICTURE, BIND_COUNT };
+/* Who reads and writes a buffer, which decides its memory */
+typedef enum { BUFFER_GPU, BUFFER_HOST_WRITES, BUFFER_HOST_READS } BufferUse;
+
 enum { PIPE_RASTER, PIPE_UPLOAD, PIPE_COPY, PIPE_CLUT, PIPE_SCANOUT, PIPE_COUNT };
 
 /* a range of local memory, in blocks */
@@ -67,6 +80,24 @@ typedef struct {
     ScanCircuit c[2];
 } ScanConstants;
 
+/* A slot: what one submit needs while the GPU runs it */
+typedef struct {
+    VkCommandPool pool;
+    VkCommandBuffer cmd;
+    VkFence fence;
+    VkDescriptorSet set;     /* its parts of the primitive, staging and picture buffers */
+    int in_flight;           /* submitted and not yet taken back */
+    int has_picture;         /* its work reads a picture out */
+    uint32_t width, height;  /* that picture's */
+} Slot;
+
+/* The last picture read out, kept for the next vsync */
+typedef struct {
+    uint32_t *rgba; /* PORT_GS_FRAME_PIXELS */
+    uint32_t width, height;
+    int fresh; /* not yet given to a vsync */
+} Picture;
+
 static struct VolkDeviceTable vt; /* the device's functions: paraLLEl-GS keeps its own device in volk's globals */
 
 static struct {
@@ -75,15 +106,14 @@ static struct {
     VkDevice device;
     VkQueue queue;
     uint32_t family;
-    VkCommandPool pool;
-    VkCommandBuffer cmd;
-    VkFence fence;
+    Slot slots[SLOTS];
+    int current; /* the slot being recorded */
     int recording;
+    PortGsPacing pacing;
 
     Buffer buffers[BIND_COUNT];
     VkDescriptorSetLayout set_layout;
     VkDescriptorPool descriptor_pool;
-    VkDescriptorSet set;
     VkPipelineLayout pipeline_layout;
     VkPipeline pipelines[PIPE_COUNT];
 
@@ -92,6 +122,7 @@ static struct {
     uint32_t prims_used;     /* since the last submit */
     uint32_t staging_used;   /* bytes, since the last submit */
     uint32_t upload_start;   /* the transfer being received: its first byte in staging */
+    Picture picture;
 } vk;
 
 static int check(VkResult result, const char *what) {
@@ -202,13 +233,12 @@ static int find_memory(uint32_t type_bits, VkMemoryPropertyFlags want, uint32_t 
     return 0;
 }
 
-static int create_buffer(Buffer *b, VkDeviceSize size, int host_visible) {
+static int create_buffer(Buffer *b, VkDeviceSize size, BufferUse use) {
     VkBufferCreateInfo info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     VkMemoryAllocateInfo alloc = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     VkMemoryRequirements req;
-    VkMemoryPropertyFlags want = host_visible
-                                     ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-                                     : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    const VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    int found;
 
     info.size = size;
     info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -217,7 +247,15 @@ static int create_buffer(Buffer *b, VkDeviceSize size, int host_visible) {
     }
     vt.vkGetBufferMemoryRequirements(vk.device, b->buffer, &req);
     alloc.allocationSize = req.size;
-    if (!find_memory(req.memoryTypeBits, want, &alloc.memoryTypeIndex)) {
+    switch (use) {
+    case BUFFER_GPU: found = find_memory(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &alloc.memoryTypeIndex); break;
+    case BUFFER_HOST_WRITES: found = find_memory(req.memoryTypeBits, host, &alloc.memoryTypeIndex); break;
+    default: /* the CPU reads it: cached memory if there is any (uncached reads are many times slower) */
+        found = find_memory(req.memoryTypeBits, host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, &alloc.memoryTypeIndex) ||
+                find_memory(req.memoryTypeBits, host, &alloc.memoryTypeIndex);
+        break;
+    }
+    if (!found) {
         fprintf(stderr, "[port] native renderer: no memory type for a buffer\n");
         return 0;
     }
@@ -226,7 +264,7 @@ static int create_buffer(Buffer *b, VkDeviceSize size, int host_visible) {
         return 0;
     }
     b->size = size;
-    if (host_visible && !check(vt.vkMapMemory(vk.device, b->memory, 0, size, 0, &b->mapped), "vkMapMemory")) {
+    if (use != BUFFER_GPU && !check(vt.vkMapMemory(vk.device, b->memory, 0, size, 0, &b->mapped), "vkMapMemory")) {
         return 0;
     }
     return 1;
@@ -243,6 +281,25 @@ static void destroy_buffer(Buffer *b) {
 }
 
 /* ---- Pipelines ------------------------------------------------------------------------------- */
+/* A binding's bytes for each slot: 0 for the bindings the slots share */
+static VkDeviceSize slot_bytes(int binding) {
+    switch (binding) {
+    case BIND_PRIMS: return (VkDeviceSize)PRIM_CAPACITY * PRIM_WORDS * 4;
+    case BIND_STAGING: return STAGING_BYTES;
+    case BIND_PICTURE: return PICTURE_BYTES;
+    default: return 0;
+    }
+}
+
+/* A slot's part of a host-visible binding */
+static uint8_t *slot_mapped(int binding, int slot) {
+    return (uint8_t *)vk.buffers[binding].mapped + slot_bytes(binding) * (VkDeviceSize)slot;
+}
+
+static VkCommandBuffer current_cmd(void) {
+    return vk.slots[vk.current].cmd;
+}
+
 static int create_descriptors(void) {
     VkDescriptorSetLayoutBinding bindings[BIND_COUNT];
     VkDescriptorSetLayoutCreateInfo layout = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -263,7 +320,8 @@ static int create_descriptors(void) {
     if (!check(vt.vkCreateDescriptorSetLayout(vk.device, &layout, NULL, &vk.set_layout), "a descriptor set layout")) {
         return 0;
     }
-    pool.maxSets = 1;
+    pool.maxSets = SLOTS;
+    pool_size.descriptorCount = BIND_COUNT * SLOTS;
     pool.poolSizeCount = 1;
     pool.pPoolSizes = &pool_size;
     if (!check(vt.vkCreateDescriptorPool(vk.device, &pool, NULL, &vk.descriptor_pool), "a descriptor pool")) {
@@ -272,19 +330,24 @@ static int create_descriptors(void) {
     alloc.descriptorPool = vk.descriptor_pool;
     alloc.descriptorSetCount = 1;
     alloc.pSetLayouts = &vk.set_layout;
-    if (!check(vt.vkAllocateDescriptorSets(vk.device, &alloc, &vk.set), "a descriptor set")) {
-        return 0;
+    for (int slot = 0; slot < SLOTS; slot++) {
+        if (!check(vt.vkAllocateDescriptorSets(vk.device, &alloc, &vk.slots[slot].set), "a descriptor set")) {
+            return 0;
+        }
+        for (uint32_t i = 0; i < BIND_COUNT; i++) {
+            VkDeviceSize part = slot_bytes((int)i);
+
+            infos[i] = (VkDescriptorBufferInfo){vk.buffers[i].buffer, part * (VkDeviceSize)slot,
+                                                part != 0 ? part : VK_WHOLE_SIZE};
+            writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            writes[i].dstSet = vk.slots[slot].set;
+            writes[i].dstBinding = i;
+            writes[i].descriptorCount = 1;
+            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[i].pBufferInfo = &infos[i];
+        }
+        vt.vkUpdateDescriptorSets(vk.device, BIND_COUNT, writes, 0, NULL);
     }
-    for (uint32_t i = 0; i < BIND_COUNT; i++) {
-        infos[i] = (VkDescriptorBufferInfo){vk.buffers[i].buffer, 0, VK_WHOLE_SIZE};
-        writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        writes[i].dstSet = vk.set;
-        writes[i].dstBinding = i;
-        writes[i].descriptorCount = 1;
-        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        writes[i].pBufferInfo = &infos[i];
-    }
-    vt.vkUpdateDescriptorSets(vk.device, BIND_COUNT, writes, 0, NULL);
     pipeline_layout.setLayoutCount = 1;
     pipeline_layout.pSetLayouts = &vk.set_layout;
     pipeline_layout.pushConstantRangeCount = 1;
@@ -329,10 +392,11 @@ static int begin(void) {
         return 1;
     }
     info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (!check(vt.vkBeginCommandBuffer(vk.cmd, &info), "vkBeginCommandBuffer")) {
+    if (!check(vt.vkBeginCommandBuffer(current_cmd(), &info), "vkBeginCommandBuffer")) {
         return 0;
     }
-    vt.vkCmdBindDescriptorSets(vk.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.pipeline_layout, 0, 1, &vk.set, 0, NULL);
+    vt.vkCmdBindDescriptorSets(current_cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, vk.pipeline_layout, 0, 1,
+                               &vk.slots[vk.current].set, 0, NULL);
     vk.recording = 1;
     return 1;
 }
@@ -343,7 +407,7 @@ static void barrier(void) {
 
     b.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
     b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-    vt.vkCmdPipelineBarrier(vk.cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b,
+    vt.vkCmdPipelineBarrier(current_cmd(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &b,
                          0, NULL, 0, NULL);
 }
 
@@ -351,32 +415,59 @@ static void dispatch(int pipeline, const void *constants, uint32_t bytes, uint32
     if (!begin() || x == 0 || y == 0) {
         return;
     }
-    vt.vkCmdBindPipeline(vk.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, vk.pipelines[pipeline]);
-    vt.vkCmdPushConstants(vk.cmd, vk.pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, bytes, constants);
-    vt.vkCmdDispatch(vk.cmd, x, y, 1);
+    vt.vkCmdBindPipeline(current_cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, vk.pipelines[pipeline]);
+    vt.vkCmdPushConstants(current_cmd(), vk.pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, bytes, constants);
+    vt.vkCmdDispatch(current_cmd(), x, y, 1);
     barrier();
 }
 
-/* Submits what is recorded and waits for it; the rings start again. */
+/* Takes a slot back from the GPU: waits for its work if it is still running and keeps its picture. */
+static void retire(Slot *slot) {
+    if (slot->in_flight) {
+        check(vt.vkWaitForFences(vk.device, 1, &slot->fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        check(vt.vkResetFences(vk.device, 1, &slot->fence), "vkResetFences");
+        slot->in_flight = 0;
+    }
+    if (slot->has_picture) {
+        memcpy(vk.picture.rgba, slot_mapped(BIND_PICTURE, (int)(slot - vk.slots)),
+               (size_t)slot->width * slot->height * 4);
+        vk.picture.width = slot->width;
+        vk.picture.height = slot->height;
+        vk.picture.fresh = 1;
+        slot->has_picture = 0;
+    }
+    check(vt.vkResetCommandPool(vk.device, slot->pool, 0), "vkResetCommandPool");
+}
+
+/* Hands what is recorded to the GPU and goes on in the oldest slot, taken back; the rings start again. */
 static void submit(void) {
     VkSubmitInfo info = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    Slot *slot = &vk.slots[vk.current];
 
     if (!vk.recording) {
         return;
     }
     vk.recording = 0;
-    if (!check(vt.vkEndCommandBuffer(vk.cmd), "vkEndCommandBuffer")) {
-        return;
+    if (check(vt.vkEndCommandBuffer(slot->cmd), "vkEndCommandBuffer")) {
+        info.commandBufferCount = 1;
+        info.pCommandBuffers = &slot->cmd;
+        slot->in_flight = check(vt.vkQueueSubmit(vk.queue, 1, &info, slot->fence), "vkQueueSubmit");
     }
-    info.commandBufferCount = 1;
-    info.pCommandBuffers = &vk.cmd;
-    if (check(vt.vkQueueSubmit(vk.queue, 1, &info, vk.fence), "vkQueueSubmit")) {
-        check(vt.vkWaitForFences(vk.device, 1, &vk.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    if (!slot->in_flight) {
+        slot->has_picture = 0; /* nothing was drawn into it */
     }
-    check(vt.vkResetFences(vk.device, 1, &vk.fence), "vkResetFences");
-    check(vt.vkResetCommandPool(vk.device, vk.pool, 0), "vkResetCommandPool");
+    vk.current = (vk.current + 1) % SLOTS;
+    retire(&vk.slots[vk.current]);
     vk.prims_used = 0;
     vk.staging_used = 0;
+}
+
+/* Waits for all the work given to the GPU. */
+static void drain(void) {
+    submit();
+    for (int i = 0; i < SLOTS; i++) {
+        retire(&vk.slots[i]);
+    }
 }
 
 /* ---- Batches --------------------------------------------------------------------------------- */
@@ -497,7 +588,7 @@ static void back_draw(void *ctx, const GsPrim *prim) {
     }
     b->fb = buffer_blocks(field(frame, 0, 9) * GS_PAGE_BLOCKS, fbw, field(frame, 24, 6), b->y1 + 1);
     b->z = buffer_blocks(field(zbuf, 0, 9) * GS_PAGE_BLOCKS, fbw, field(zbuf, 24, 4) | 0x30, b->y1 + 1);
-    slot = (GsPrim *)vk.buffers[BIND_PRIMS].mapped + vk.prims_used++;
+    slot = (GsPrim *)slot_mapped(BIND_PRIMS, vk.current) + vk.prims_used++;
     *slot = *prim;
     slot->pad[0] = x0 | y0 << 16;
     slot->pad[1] = x1 | y1 << 16;
@@ -523,7 +614,7 @@ static uint32_t upload_total(const GsUpload *u) {
 
 static void back_upload(void *ctx, const GsUpload *u) {
     uint32_t total = upload_total(u);
-    uint8_t *staging = vk.buffers[BIND_STAGING].mapped;
+    uint8_t *staging = slot_mapped(BIND_STAGING, vk.current);
 
     (void)ctx;
     if (u->first_byte == 0) {
@@ -652,22 +743,27 @@ static int scan_constants(const uint64_t *privileged, ScanConstants *s) {
 /* ---- The renderer ---------------------------------------------------------------------------- */
 static void native_close(void);
 
-static int native_open(void) {
+static int native_open(PortGsPacing pacing) {
     VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     VkCommandBufferAllocateInfo alloc = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     VkFenceCreateInfo fence = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     static const GsBackEnd back = {NULL, back_draw, back_upload, back_copy, back_load_clut};
-    const VkDeviceSize sizes[BIND_COUNT] = {
-        GS_VRAM_BYTES, ((VkDeviceSize)LAYOUT_INFO_WORDS + GS_SWIZZLE_TABLE_ENTRIES) * 4, (VkDeviceSize)CLUT_WORDS * 4,
-        (VkDeviceSize)PRIM_CAPACITY * PRIM_WORDS * 4, STAGING_BYTES, (VkDeviceSize)PICTURE_BYTES};
-    const int host_visible[BIND_COUNT] = {0, 1, 0, 1, 1, 1};
+    const VkDeviceSize shared_sizes[BIND_COUNT] = {
+        GS_VRAM_BYTES, ((VkDeviceSize)LAYOUT_INFO_WORDS + GS_SWIZZLE_TABLE_ENTRIES) * 4, (VkDeviceSize)CLUT_WORDS * 4};
+    const BufferUse uses[BIND_COUNT] = {BUFFER_GPU,         BUFFER_HOST_WRITES, BUFFER_GPU,
+                                        BUFFER_HOST_WRITES, BUFFER_HOST_WRITES, BUFFER_HOST_READS};
 
-    if (!create_instance() || !pick_device() || !create_device()) {
+    vk.pacing = pacing;
+    vk.picture.rgba = malloc(PICTURE_BYTES);
+    if (vk.picture.rgba == NULL || !create_instance() || !pick_device() || !create_device()) {
+        fprintf(stderr, "[port] native renderer: did not start\n");
         native_close();
         return 0;
     }
     for (int i = 0; i < BIND_COUNT; i++) {
-        if (!create_buffer(&vk.buffers[i], sizes[i], host_visible[i])) {
+        VkDeviceSize size = slot_bytes(i) != 0 ? slot_bytes(i) * SLOTS : shared_sizes[i];
+
+        if (!create_buffer(&vk.buffers[i], size, uses[i])) {
             native_close();
             return 0;
         }
@@ -690,16 +786,23 @@ static int native_open(void) {
     pool.queueFamilyIndex = vk.family;
     alloc.commandBufferCount = 1;
     alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    if (!create_descriptors() || !create_pipelines() ||
-        !check(vt.vkCreateCommandPool(vk.device, &pool, NULL, &vk.pool), "vkCreateCommandPool") ||
-        !check(vt.vkCreateFence(vk.device, &fence, NULL, &vk.fence), "vkCreateFence")) {
+    if (!create_descriptors() || !create_pipelines()) {
         native_close();
         return 0;
     }
-    alloc.commandPool = vk.pool;
-    if (!check(vt.vkAllocateCommandBuffers(vk.device, &alloc, &vk.cmd), "vkAllocateCommandBuffers")) {
-        native_close();
-        return 0;
+    for (int i = 0; i < SLOTS; i++) {
+        Slot *slot = &vk.slots[i];
+
+        if (!check(vt.vkCreateCommandPool(vk.device, &pool, NULL, &slot->pool), "vkCreateCommandPool") ||
+            !check(vt.vkCreateFence(vk.device, &fence, NULL, &slot->fence), "vkCreateFence")) {
+            native_close();
+            return 0;
+        }
+        alloc.commandPool = slot->pool;
+        if (!check(vt.vkAllocateCommandBuffers(vk.device, &alloc, &slot->cmd), "vkAllocateCommandBuffers")) {
+            native_close();
+            return 0;
+        }
     }
     vk.front = gs_front_create(&back);
     if (vk.front == NULL) {
@@ -708,17 +811,17 @@ static int native_open(void) {
     }
     /* local memory and the CLUT start cleared */
     if (begin()) {
-        vt.vkCmdFillBuffer(vk.cmd, vk.buffers[BIND_VRAM].buffer, 0, VK_WHOLE_SIZE, 0);
-        vt.vkCmdFillBuffer(vk.cmd, vk.buffers[BIND_CLUT].buffer, 0, VK_WHOLE_SIZE, 0);
+        vt.vkCmdFillBuffer(current_cmd(), vk.buffers[BIND_VRAM].buffer, 0, VK_WHOLE_SIZE, 0);
+        vt.vkCmdFillBuffer(current_cmd(), vk.buffers[BIND_CLUT].buffer, 0, VK_WHOLE_SIZE, 0);
         {
             VkMemoryBarrier b = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
 
             b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
             b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-            vt.vkCmdPipelineBarrier(vk.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
+            vt.vkCmdPipelineBarrier(current_cmd(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
                                  &b, 0, NULL, 0, NULL);
         }
-        submit();
+        drain();
     }
     return 1;
 }
@@ -743,11 +846,13 @@ static void native_close(void) {
         for (int i = 0; i < BIND_COUNT; i++) {
             destroy_buffer(&vk.buffers[i]);
         }
-        if (vk.fence != VK_NULL_HANDLE) {
-            vt.vkDestroyFence(vk.device, vk.fence, NULL);
-        }
-        if (vk.pool != VK_NULL_HANDLE) {
-            vt.vkDestroyCommandPool(vk.device, vk.pool, NULL);
+        for (int i = 0; i < SLOTS; i++) {
+            if (vk.slots[i].fence != VK_NULL_HANDLE) {
+                vt.vkDestroyFence(vk.device, vk.slots[i].fence, NULL);
+            }
+            if (vk.slots[i].pool != VK_NULL_HANDLE) {
+                vt.vkDestroyCommandPool(vk.device, vk.slots[i].pool, NULL);
+            }
         }
         vt.vkDestroyDevice(vk.device, NULL);
     }
@@ -755,6 +860,7 @@ static void native_close(void) {
         vkDestroyInstance(vk.instance, NULL);
     }
     gs_front_destroy(vk.front);
+    free(vk.picture.rgba);
     memset(&vk, 0, sizeof(vk));
 }
 
@@ -764,27 +870,37 @@ static void native_gif(int path, const void *data, size_t bytes) {
 
 static int native_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame) {
     ScanConstants s;
-    int shown = 0;
+    Slot *slot = &vk.slots[vk.current];
 
     (void)field_parity;
     flush_batch();
-    if (frame != NULL && scan_constants(privileged, &s)) {
+    /* read out at every vblank, so a picture is ready for the next one whether or not this one wants it */
+    if (scan_constants(privileged, &s)) {
         VkMemoryBarrier b = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
 
         dispatch(PIPE_SCANOUT, &s, sizeof(s), (s.width + 7) / 8, (s.height + 7) / 8);
         b.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
         b.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-        vt.vkCmdPipelineBarrier(vk.cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b, 0,
-                                NULL, 0, NULL);
-        shown = 1;
+        vt.vkCmdPipelineBarrier(current_cmd(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1,
+                                &b, 0, NULL, 0, NULL);
+        slot->has_picture = 1;
+        slot->width = s.width;
+        slot->height = s.height;
     }
-    submit();
-    if (shown) {
-        frame->width = s.width;
-        frame->height = s.height;
-        memcpy(frame->rgba, vk.buffers[BIND_PICTURE].mapped, (size_t)s.width * s.height * 4);
+    if (vk.pacing == PORT_GS_PICTURE_SAME_VBLANK) {
+        vk.picture.fresh = 0; /* only this vblank's */
+        drain();
+    } else {
+        submit();
     }
-    return shown;
+    if (frame == NULL || !vk.picture.fresh) {
+        return 0;
+    }
+    frame->width = vk.picture.width;
+    frame->height = vk.picture.height;
+    memcpy(frame->rgba, vk.picture.rgba, (size_t)vk.picture.width * vk.picture.height * 4);
+    vk.picture.fresh = 0;
+    return 1;
 }
 
 const PortGsRenderer port_gs_native = {"native", native_open, native_close, native_gif, native_vsync};

@@ -56,13 +56,19 @@ version ○ confirms and × cancels.
     code that includes paraLLEl-GS's header; nothing of it is copied); the shaders read the same tables.
   - gs_front.c reads GIF packets, keeps the registers and the vertex queue and hands primitives, transfers, copies
     and CLUT loads to the back end (unit-tested with a recording back end).
-  - gs_vulkan.c records compute dispatches: primitives in batches (one invocation a pixel walks the batch's
-    primitives in order, so each pixel sees the GS's order), transfers, copies and CLUT loads, and the PCRTC's
-    read-out at each vblank. Everything is submitted and waited for once a vblank.
+  - gs_vulkan.c records compute dispatches: primitives in batches (each 8x8 tile's 64 invocations first mark which
+    of the batch's primitives touch the tile, 64 at a time; then each pixel goes through those in order, so it sees
+    the GS's order), transfers, copies and CLUT loads, and the PCRTC's read-out at each vblank. Work is submitted at
+    each vblank into one of three slots and waited for two vblanks later, so the GPU draws a frame while the game
+    makes the next; the window shows each picture one game frame (two vblanks, 33 ms) late. `--compare-renderers`
+    waits at each vblank instead, so the compared pictures are the same vblank's.
   - Not done yet: mipmapping (level 0 only), dithering, CSM2 CLUTs only partly, AA1, fixed-LOD-only filter choice,
     local-to-host transfers.
-  - Speed: about 140 vblanks a second with --fast in the first area (paraLLEl-GS about 260), so over twice real
-    time; the wait each vblank is the first thing to take away.
+  - Speed (05:55), boot → New Game → 2500 vblanks in the first area, `--fast --headless`, RX 9070 XT: no renderer
+    19.2 s, paraLLEl-GS 26.8 s, native 23.7 s (it was 49.5 s). Per 1000 vblanks in the area: 13.4 s before, of
+    which 5.5 s waiting for the GPU, which was mostly every pixel testing every primitive of its batch (now per
+    tile) and the wait at each vblank (now two slots behind). The picture buffer is now in host-cached memory: the
+    CPU read it from uncached memory, slowly, at every vblank with a window.
 - **Sound needs the window**: the output opens with the window, so a headless run is silent. To capture what it
   plays without speakers: `SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=out.raw` (S16LE, stereo, 48 kHz).
 - **Movies have their own player on the PC** (port/movie/movie_player.c) in place of the game's IPU player, whose
@@ -95,8 +101,7 @@ version ○ confirms and × cancels.
 
 ## Next steps
 
-1. Native renderer: compare more scenes (menus, saves screen, other areas, the ending), then mipmapping and dithering;
-   speed (do not wait at each vblank).
+1. Native renderer: compare more scenes (saves screen, other areas, the ending), then mipmapping and dithering.
 2. Sound effects: see "Sound effects: what the driver does" below. Port Holyland's audio core (ico-audio, sd.c,
    modhsyn.c, output.c) and mix the music stream into its output; then write modsesq and modhsyn's sound-effect
    port mode from the game's modules, and the driver's glue (the command map below).
@@ -191,6 +196,12 @@ moved into SPU RAM by SE_CMD_TRANSFER) and .sq (modsesq's "Sesq"/"Sesg" chunks).
 - Native renderer, menus (05:30): `--compare-renderers` through the first area's status menu (HP/MP, stats, the
   ITEM/EQUIPMENT/DATABOOK list): at most 0.64% of pixels off by more than 8, all on text edges; 23 pixels off by more
   than 16 and none by more than 32 (filter rounding, not a missing feature).
+- Native renderer speed work (05:55): `--compare-renderers` through the menus gives the same numbers as before; the
+  pipelined pictures (`--dump-frames`) are identical to the same-vblank ones on still scenes and differ only by the
+  two-vblank delay on moving ones. Khronos validation with synchronization validation
+  (`VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`) into the first area: no messages.
+  ASan + UBSan into the first area: no reports. clang-tidy on gs_vulkan.c and gs.c: only three "easily swappable
+  parameters" findings on older helpers (dispatch, buffer_blocks, prim_box), left as they are.
 - **The system's Vulkan validation layer crashes under ASan** (inside libSPIRV-Tools, from paraLLEl-GS's shader
   compile thread; not port code). Run the ASan build with `VK_LOADER_LAYERS_DISABLE='*validation*'`.
 - clang-tidy (bugprone-*, clang-analyzer-*) on the new audio files: no findings; on the movie files, the widening

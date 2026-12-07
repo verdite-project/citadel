@@ -14,10 +14,18 @@ typedef struct {
     uint32_t *rgba; /* PORT_GS_FRAME_PIXELS, the caller's */
 } PortGsFrame;
 
+/* When a vblank's picture comes out of vsync. */
+typedef enum {
+    PORT_GS_PICTURE_SAME_VBLANK, /* vsync waits for the vblank's work: the picture is that vblank's */
+    PORT_GS_PICTURE_LATER,       /* vsync waits only for older work, so the GPU draws while the game makes the next
+                                    frame: the picture is an earlier vblank's (the native renderer's is two before) */
+} PortGsPacing;
+
 typedef struct {
     const char *name;
-    /* Starts the renderer on a Vulkan device; 0 when there is none it can use (it says why on stderr). */
-    int (*open)(void);
+    /* Starts the renderer on a Vulkan device; 0 when there is none it can use (it says why on stderr). A renderer
+       may give its pictures at the same vblank whatever the pacing asks. */
+    int (*open)(PortGsPacing pacing);
     /* Takes it down (before exit). Nothing may call it after. */
     void (*close)(void);
     /* A GIF packet on PATH1, 2 or 3: whole qwords. */

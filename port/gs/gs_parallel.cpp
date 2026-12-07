@@ -30,7 +30,9 @@ struct Backend {
 std::unique_ptr<Backend> backend;
 } // namespace
 
-static int parallel_open(void) {
+// Its pictures are always the vblank's own (it waits for each one's read-back), whatever the pacing.
+static int parallel_open(PortGsPacing pacing) {
+    (void)pacing;
     if (!Context::init_loader(nullptr)) {
         fprintf(stderr, "[gs] no Vulkan loader\n");
         return 0;

@@ -61,11 +61,12 @@ void port_gs_init(void) {
     } else {
         return;
     }
-    if (!renderer->open()) {
+    /* compared pictures must be the same vblank's */
+    if (!renderer->open(reference != NULL ? PORT_GS_PICTURE_SAME_VBLANK : PORT_GS_PICTURE_LATER)) {
         renderer = NULL;
         PORT_FATAL("the renderer did not start (--renderer none runs without one)");
     }
-    if (reference != NULL && !reference->open()) {
+    if (reference != NULL && !reference->open(PORT_GS_PICTURE_SAME_VBLANK)) {
         reference = NULL;
         PORT_FATAL("paraLLEl-GS did not start: nothing to compare with");
     }
