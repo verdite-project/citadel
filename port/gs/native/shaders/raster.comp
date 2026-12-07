@@ -312,7 +312,8 @@ void shade(uint x, uint y, Attr at) {
             return;
         }
     }
-    // alpha blending
+    // alpha blending, then dithering, then the colour clamp (GS User's Manual 3.4.11 to 3.4.13)
+    ivec3 o = ivec3(f.rgb);
     if ((flags & F_ABE) != 0u && !(bits(word(P_PABE), 0u, 1u) != 0u && f.a < 0x80u)) {
         uint al = word(P_ALPHA), fix = bits(word(P_ALPHA + 1u), 0u, 8u);
         ivec3 cs = ivec3(f.rgb), cd = ivec3(d.rgb), zero = ivec3(0);
@@ -321,14 +322,20 @@ void shade(uint x, uint y, Attr at) {
         ivec3 B = sb == 0u ? cs : sb == 1u ? cd : zero;
         ivec3 D = sd == 0u ? cs : sd == 1u ? cd : zero;
         int C = int(sc == 0u ? f.a : sc == 1u ? d.a : fix);
-        ivec3 o = (((A - B) * C) >> 7) + D;
-        if (bits(word(P_COLCLAMP), 0u, 1u) != 0u) {
-            o = clamp(o, ivec3(0), ivec3(255));
-        } else {
-            o &= ivec3(0xFF);
-        }
-        f.rgb = uvec3(o);
+        o = (((A - B) * C) >> 7) + D;
     }
+    if (bits(word(P_DTHE), 0u, 1u) != 0u && (fpsm == PSMCT16 || fpsm == PSMCT16S)) {
+        // DIMX: a 4x4 matrix of signed 3-bit values, row y & 3 at bit 16 * row, column x & 3 at 4 * column
+        uint at_bit = (y & 3u) * 16u + (x & 3u) * 4u;
+        uint raw = at_bit < 32u ? bits(word(P_DIMX), at_bit, 3u) : bits(word(P_DIMX + 1u), at_bit - 32u, 3u);
+        o += ivec3(int(raw) - (raw >= 4u ? 8 : 0));
+    }
+    if (bits(word(P_COLCLAMP), 0u, 1u) != 0u) {
+        o = clamp(o, ivec3(0), ivec3(255));
+    } else {
+        o &= ivec3(0xFF);
+    }
+    f.rgb = uvec3(o);
     if (bits(word(P_FBA), 0u, 1u) != 0u) {
         f.a |= 0x80u;
     }

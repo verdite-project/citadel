@@ -62,7 +62,9 @@ version ○ confirms and × cancels.
     each vblank into one of three slots and waited for two vblanks later, so the GPU draws a frame while the game
     makes the next; the window shows each picture one game frame (two vblanks, 33 ms) late. `--compare-renderers`
     waits at each vblank instead, so the compared pictures are the same vblank's.
-  - Not done yet: mipmapping (level 0 only), dithering, CSM2 CLUTs only partly, AA1, fixed-LOD-only filter choice,
+  - Dithering (DTHE/DIMX) on 16-bit frame buffers, after blending and before the clamp (06:00).
+  - Not done yet: mipmapping (level 0 only; the game never uses more: no primitive from boot to the status menu
+    has MXL above 0), CSM2 CLUTs only partly, AA1, fixed-LOD-only filter choice,
     local-to-host transfers.
   - Speed (05:55), boot → New Game → 2500 vblanks in the first area, `--fast --headless`, RX 9070 XT: no renderer
     19.2 s, paraLLEl-GS 26.8 s, native 23.7 s (it was 49.5 s). Per 1000 vblanks in the area: 13.4 s before, of
@@ -101,7 +103,7 @@ version ○ confirms and × cancels.
 
 ## Next steps
 
-1. Native renderer: compare more scenes (saves screen, other areas, the ending), then mipmapping and dithering.
+1. Native renderer: compare more scenes (saves screen, other areas, the ending).
 2. Sound effects: see "Sound effects: what the driver does" below. Port Holyland's audio core (ico-audio, sd.c,
    modhsyn.c, output.c) and mix the music stream into its output; then write modsesq and modhsyn's sound-effect
    port mode from the game's modules, and the driver's glue (the command map below).
@@ -147,6 +149,17 @@ SE_CMD_QUEUE (synthCmdExec): a count byte, then commands. **1 = play** (5 bytes:
 Se_ParseVoiceMap reads). **2 = stop** (2 bytes x, y): `sesqStop(y, x)`. **3 = volume** (2 bytes x, y):
 `hsynHSynSetVolume(y, x)`. The banks are Sony HardSynth files: .hd (IECS "Vers"/"Head"/…), .bd (ADPCM samples,
 moved into SPU RAM by SE_CMD_TRANSFER) and .sq (modsesq's "Sesq"/"Sesg" chunks).
+
+## In-game music: what the BGM target is (06:00)
+
+The game's "BGM" target (3) is not sequenced music: Bgm_Play reads the first note of a sequence in an area's
+HardSynth bank (.sq), finds that note's sample (.hd → .bd), and SndBank_TransferStep sets it up on IOP port 0 and
+the next one on port 1 (likely a left/right pair, each with its own volume and pan). The IOP driver then pulls the
+sample (SPU ADPCM) from EE memory in chunks of up to 0x8000 bytes, by RPC back to the EE (Bgm_RpcCallback,
+command 0x2040000: source offset, size, IOP address, port) and SIF DMA; GET_STATUS 3 means ready, 8 finished.
+The stand-in answers 0 to BGM_CMD_INIT, so the game turns BGM off. From boot to the first area no track is ever
+set up (the first area has none), so playing it needs an area with music to test against. On the PC,
+BgmPort.data_addr (s32) would also have to hold a whole pointer.
 
 ## Fixed along the way (64-bit and undefined behaviour in the game code, all in patches/)
 
@@ -202,6 +215,10 @@ moved into SPU RAM by SE_CMD_TRANSFER) and .sq (modsesq's "Sesq"/"Sesg" chunks).
   (`VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`) into the first area: no messages.
   ASan + UBSan into the first area: no reports. clang-tidy on gs_vulkan.c and gs.c: only three "easily swappable
   parameters" findings on older helpers (dispatch, buffer_blocks, prim_box), left as they are.
+- Dithering (06:00): 3,858 of 7.2 million primitives from boot to the status menu have DTHE set, all drawing to
+  16-bit buffers. With it, `--compare-renderers` gives the same worst-case numbers; pixels exactly equal to
+  paraLLEl-GS's go up in the in-game frames (4500, 4750, 6000) and down by about 2,400 in the status menu's
+  blurred backdrop, where the two differ by one level (68.44% of all compared pixels equal before, 68.43% after).
 - **The system's Vulkan validation layer crashes under ASan** (inside libSPIRV-Tools, from paraLLEl-GS's shader
   compile thread; not port code). Run the ASan build with `VK_LOADER_LAYERS_DISABLE='*validation*'`.
 - clang-tidy (bugprone-*, clang-analyzer-*) on the new audio files: no findings; on the movie files, the widening
