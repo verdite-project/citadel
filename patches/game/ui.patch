@@ -1,0 +1,288 @@
+diff --git a/src/game/ui/databook_char_update.c b/src/game/ui/databook_char_update.c
+index 4ea6b2e829d79cf44894cec4e387a5cef5b135d5..7af2284328fe06fbd7a47da0f854274d91b6acaf 100644
+--- a/src/game/ui/databook_char_update.c
++++ b/src/game/ui/databook_char_update.c
+@@ -24,7 +24,7 @@ s32 dbchar_count;
+ s32 dbchar_hp;
+ u32 dbchar_killed_percent;
+ 
+-void DbCharProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg) {
++void DbCharProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, sptr arg) {
+     Mtx2 xform = dbchar_info_identity;
+     char buf[256] = { 0 };
+     UiColor color;
+@@ -107,9 +107,9 @@ void DbCharProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg) {
+             color.w = 0x80808080;
+             if (arg > 0) {
+                 sprintf(buf, "%3d", Inventory_GetEntry(arg)->durability);
+-                if (Item_GetCategory(arg) == 0) {
++                if (Item_GetCategory((s32)arg) == 0) {
+                     strcpy(buf, "---");
+-                } else if (Item_GetCategory(arg) == 1) {
++                } else if (Item_GetCategory((s32)arg) == 1) {
+                     u16 type = Item_GetTable()[arg].type;
+ 
+                     switch (type) {
+diff --git a/src/game/ui/databook_item_draw.c b/src/game/ui/databook_item_draw.c
+index 5facc174bd0bb62356d8c3dd96f14bb653dd19fd..9d68787fa37c2e38364b9670d63121e277a2d7ec 100644
+--- a/src/game/ui/databook_item_draw.c
++++ b/src/game/ui/databook_item_draw.c
+@@ -85,7 +85,7 @@ void DbItem_Draw(MenuEvent *ev) {
+     }
+ }
+ 
+-static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg);
++static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, sptr arg);
+ 
+ void DbItem_DrawStats(f32 angle) {
+     u16 stats[8];
+@@ -176,7 +176,7 @@ void DbItem_DrawRing(s32 item, f32 angle) {
+     }
+ }
+ 
+-static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg) {
++static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, sptr arg) {
+     s32 item = (s16)arg;
+     Mtx2 xform = dbitem_info_identity;
+     char buf[256] = { 0 };
+diff --git a/src/game/ui/item_menu_draw.c b/src/game/ui/item_menu_draw.c
+index 4ab711d4fd1709352f44d844daf8f969e23b5c0b..2c8bcf0755e428ba9359980aa5e5b2d5234f60b6 100644
+--- a/src/game/ui/item_menu_draw.c
++++ b/src/game/ui/item_menu_draw.c
+@@ -21,7 +21,7 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev);
+ static void ItemMenu_UpdateList(MenuEvent *ev);
+ static void ItemMenu_BuildList(void);
+ static void ItemMenuProc_Place(s32 row, UiAnimDraw *draw, UiAnimList *list);
+-static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32 item);
++static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, sptr item);
+ /* Not in player.h: player.c calls it through an s32 prototype. */
+ s16 Player_UseItem(s16);
+ 
+@@ -207,7 +207,7 @@ static inline s32 ItemMenu_IsAmmoInline(ItemDefinition *def) {
+     return 0;
+ }
+ 
+-static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32 item) {
++static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, sptr item) {
+     Mtx2 xform;
+     UiColor count_color;
+     UiColor weight_color;
+diff --git a/src/game/ui/load_menu_slot.c b/src/game/ui/load_menu_slot.c
+index cdc5b3817cf218283ceb43882082708fb9799bf3..9e76c96857aa0947c6fb9ee832356922a46805bb 100644
+--- a/src/game/ui/load_menu_slot.c
++++ b/src/game/ui/load_menu_slot.c
+@@ -16,7 +16,7 @@ typedef struct {
+ /* Defined at the end of this unit, after its users; its type is this unit's own. */
+ extern SlotRows load_slot_rows_init;
+ 
+-static void LoadMenu_DrawSlotText(UiSpriteDraw *spr, s32 unused, u32 kind, s32 slot);
++static void LoadMenu_DrawSlotText(UiSpriteDraw *spr, s32 unused, u32 kind, sptr slot);
+ static void LoadMenu_LerpSlotRow(f32 *out_x, f32 *out_y, u8 *out_rgba, f32 pos);
+ static void LoadMenu_HandleSlotInput(MenuEvent *ev);
+ static void LoadMenu_ConfirmLoad(MenuEvent *ev);
+@@ -135,7 +135,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
+ 
+ /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
+ 
+-static void LoadMenu_DrawSlotText(UiSpriteDraw *spr, s32 unused, u32 kind, s32 slot) {
++static void LoadMenu_DrawSlotText(UiSpriteDraw *spr, s32 unused, u32 kind, sptr slot) {
+     Mtx2 xform = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
+     PlayerSummary *summary = &card_options[SaveSys_GetPort()].slots[slot];
+     s32 interrupted = Save_GetSlotInfo(0)[slot];
+diff --git a/src/game/ui/menu.c b/src/game/ui/menu.c
+index 8d68eb68ce0ade4d2c1837bec4bf691537c7e5b6..9af49bcd84b506586118b95caaef07ba5d46a933 100644
+--- a/src/game/ui/menu.c
++++ b/src/game/ui/menu.c
+@@ -335,7 +335,7 @@ static void Menu_LoadLayout(MenuLayout *layout, u64 key) {
+ 
+     size = 0;
+     file = 0;
+-    Arc_LoadFile(key, menu_res_pool, &file, &size);
++    Arc_LoadFile((s32)key, menu_res_pool, &file, &size);
+     p = *file;
+     group_count = *(u32 *)p;
+     p += 0x10;
+diff --git a/src/game/ui/menu_dialog_box.c b/src/game/ui/menu_dialog_box.c
+index 36f54f301a047ea0d1a2da219a8cb2c9eee7cece..36d874092e50ffa11389a807ba61c62c15da3b4f 100644
+--- a/src/game/ui/menu_dialog_box.c
++++ b/src/game/ui/menu_dialog_box.c
+@@ -76,7 +76,7 @@ void MenuDialog_Open(MenuDialog *d) {
+ Mtx2 menu_dialog_sprite_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
+ 
+ static inline void Str_Append(char *dst, const char *src) {
+-    s32 len = strlen(src);
++    s32 len = (s32)(strlen(src));
+ 
+     memcpy(dst + strlen(dst), src, len + 1);
+ }
+diff --git a/src/game/ui/option.c b/src/game/ui/option.c
+index 2f49e7ce20d6a15381929d6db02c47d5ccb0e015..ed75c404635f9650c956ee4c0d7b959c5c4cbe7c 100644
+--- a/src/game/ui/option.c
++++ b/src/game/ui/option.c
+@@ -38,7 +38,7 @@ static const char *Option_GetScreenLabel(s32 row);
+ static const char *Option_GetSoundLabel(s32 row);
+ static const char *Option_GetMainLabel(s32 row);
+ static void OptionProc_DrawKeyAssign(UiSpriteDraw *spr, s32 unused, u32 mode, s8 *data);
+-static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, s32 value);
++static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, sptr value);
+ 
+ UiAnimKey option_main_keys[] = { { -2.0f, 4000 }, { -1.0f, 4001 }, { 0.0f, 4002 }, { 1.0f, 4003 },
+     { 2.0f, 4004 }, { 0.0f, 0 } };
+@@ -1332,7 +1332,7 @@ static void OptionProc_DrawMainRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiAn
+     }
+ }
+ 
+-static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, s32 value) {
++static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, sptr value) {
+     UiColor color;
+     Mtx2 xform;
+     Float4 saved_uv;
+diff --git a/src/game/ui/save_menu.c b/src/game/ui/save_menu.c
+index 1fab90844668db78206d3b781810bda1a28fee05..f6e91c68da357516b0cf4338a4869f2288a9a4c7 100644
+--- a/src/game/ui/save_menu.c
++++ b/src/game/ui/save_menu.c
+@@ -134,7 +134,7 @@ static void SaveMenu_ConfirmFormat(MenuEvent *ev);
+ 
+ /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
+ 
+-void SaveMenu_DrawSlotText(UiSpriteDraw *spr, s32 unused, u32 kind, s32 slot) {
++void SaveMenu_DrawSlotText(UiSpriteDraw *spr, s32 unused, u32 kind, sptr slot) {
+     Mtx2 xform;
+     UiColor color;
+     PlayerSummary *summary;
+diff --git a/src/game/ui/shop_menu.c b/src/game/ui/shop_menu.c
+index 1a2c370b056f5878c233178043cd01259b879d84..f98fa28c7952f5e9d514eb00c9120bc98cc5ed87 100644
+--- a/src/game/ui/shop_menu.c
++++ b/src/game/ui/shop_menu.c
+@@ -12,8 +12,8 @@
+ InventoryEntry *Inventory_GetEntry(s32);
+ StockEntry *Inventory_GetSlot(s32);
+ s32 PlayerData_GetCunes(void);
+-static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg);
+-static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32 item);
++static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, sptr arg);
++static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, sptr item);
+ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32 category);
+ 
+ /* What Menu_DrawSlotLabel hands its label proc, by value: the equipment slot. */
+@@ -106,7 +106,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
+ 
+ /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
+ 
+-static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg) {
++static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, sptr arg) {
+     char buf[256];
+     Mtx2 xform;
+     UiColor color;
+@@ -318,7 +318,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
+     }
+ }
+ 
+-static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32 item) {
++static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, sptr item) {
+     Mtx2 xform;
+     UiColor color;
+     UiColor price_color;
+@@ -387,7 +387,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+             f32 durability;
+             s32 in_stock;
+ 
+-            Item_GetMaxDurability(item);
++            Item_GetMaxDurability((s32)item);
+             in_stock = 0;
+             switch (shop_menu_page) {
+             case 1:
+@@ -406,16 +406,16 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+                 break;
+             }
+ 
+-            if (Item_IsDurabilityLow(item, in_stock) != 0) {
++            if (Item_IsDurabilityLow((s32)item, in_stock) != 0) {
+                 durability_color.w = 0x80404080;
+             } else {
+                 durability_color.w = 0x80808080;
+             }
+ 
+             sprintf(shop_text_buf, "%3d", (s32)durability);
+-            if (Item_GetCategory(item) == 0) {
++            if (Item_GetCategory((s32)item) == 0) {
+                 strcpy(shop_text_buf, "---");
+-            } else if (Item_GetCategory(item) == 1) {
++            } else if (Item_GetCategory((s32)item) == 1) {
+                 ItemDefinition *def = &Item_GetTable()[item];
+ 
+                 switch (def->type) {
+diff --git a/src/game/ui/ui_anim.c b/src/game/ui/ui_anim.c
+index 61772e8bf7bd4bcb97c3dfbc7b048ecce3e9f5e4..953bd7fde11a8f823cd71f0dd8d90db903eceeef 100644
+--- a/src/game/ui/ui_anim.c
++++ b/src/game/ui/ui_anim.c
+@@ -15,7 +15,7 @@ extern f32 ui_anims_delta[];
+ 
+ static void UiAnim_Bind(UiAnimDraw *draw, UiAnimList *list);
+ static void UiAnim_Draw(UiAnimDraw *draw);
+-static void UiProc_DrawIcon(UiSpriteDraw *s, s32 unused, u32 mode, s32 show_arrows);
++static void UiProc_DrawIcon(UiSpriteDraw *s, s32 unused, u32 mode, sptr show_arrows);
+ static void Ui_DrawScrollBar(f32 *track, s32 first, s32 last, s32 row);
+ static void UiAnim_Step(s32 i);
+ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entry);
+@@ -518,7 +518,7 @@ void UiProc_SetMarkedKeys(s32 key_a, s32 key_b) {
+     ui_marked_key_b = key_b;
+ }
+ 
+-static void UiProc_DrawIcon(UiSpriteDraw *s, s32 unused, u32 mode, s32 show_arrows) {
++static void UiProc_DrawIcon(UiSpriteDraw *s, s32 unused, u32 mode, sptr show_arrows) {
+     Mtx2 m;
+     UiColor col;
+     UiSprite *sprite;
+diff --git a/src/game/ui/ui_gauge.c b/src/game/ui/ui_gauge.c
+index dfe3dcc15d88e01823bbd17418e7fd52ecf55c5e..1676acd8ff07e1afde9a03a2f5d28a861dec424f 100644
+--- a/src/game/ui/ui_gauge.c
++++ b/src/game/ui/ui_gauge.c
+@@ -108,7 +108,7 @@ void Ui_DrawElem(UiElem *elem, UiSpriteGroup *group) {
+ static void MenuProc_DrawItemImage(UiSpriteDraw *s, s32 id, u32 mode);
+ static void MenuProc_DrawSlotCursor(UiSpriteDraw *s, s32 elem_id, u32 mode, u32 slot);
+ static void MenuProc_DrawHpMp(UiSpriteDraw *s, s32 elem_id, u32 mode, s16 *hp_mp);
+-static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 id);
++static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, sptr id);
+ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl *ctl);
+ 
+ Mtx2 stat_value_mtx_a = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
+@@ -645,7 +645,7 @@ static inline void MenuProc_DrawStatText(
+     Text_Render(param, *col);
+ }
+ 
+-static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 id) {
++static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, sptr id) {
+     Mtx2 m;
+     TextParam dur_param;
+     TextParam max_param;
+@@ -691,9 +691,9 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+         break;
+     case 0x25D:
+         if (id > 0) {
+-            Item_GetMaxDurability(id);
++            Item_GetMaxDurability((s32)id);
+             Inventory_GetEntry(id);
+-            if (Item_IsDurabilityLow(id, 0)) {
++            if (Item_IsDurabilityLow((s32)id, 0)) {
+                 dur_col.w = 0x80404080;
+             } else {
+                 dur_col.w = 0x80808080;
+@@ -717,7 +717,7 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+         break;
+     case 0x25E:
+         if (id > 0) {
+-            k = Item_GetMaxDurability(id);
++            k = Item_GetMaxDurability((s32)id);
+             max_col.w = 0x80808080;
+             if (k == 0) {
+                 strcpy(menu_text_buf, ("/---"));
+@@ -788,7 +788,7 @@ s32 Item_GetMaxDurability(s32 id) {
+ }
+ 
+ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
+-    s32 arg = (sptr)arg_in;
++    sptr arg = (sptr)arg_in;
+     u32 i;
+     UiList *list;
+     UiSpriteGroup *groups;

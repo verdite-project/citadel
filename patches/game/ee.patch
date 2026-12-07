@@ -1,0 +1,59 @@
+diff --git a/src/game/ee/credits_node.c b/src/game/ee/credits_node.c
+index 00502c119f195ea5ac3ed73f496b2f168c2c2e3a..a37efce70a639415f7ae666312d891d79d3f294a 100644
+--- a/src/game/ee/credits_node.c
++++ b/src/game/ee/credits_node.c
+@@ -242,7 +242,7 @@ s32 Credits_EvalAnim(u32 time, CreditsEntry *entry, CreditsVertex *v) {
+     s32 i;
+     s32 n;
+     CreditsKey *key;
+-    s32 key_off;
++    sptr key_off;
+ 
+     if (time < entry->start) {
+         return 0;
+diff --git a/src/game/ee/gs_draw.c b/src/game/ee/gs_draw.c
+index 0886caa49ac14137ebb20e9286f9246f1f9395a6..948facfc89473a7f3d5a296ad6a7f77245428d6f 100644
+--- a/src/game/ee/gs_draw.c
++++ b/src/game/ee/gs_draw.c
+@@ -70,8 +70,8 @@ void Gs_DrawSpriteDirect(Rect *rect, u32 *uv, CreditsNode *node) {
+         p = GifTag_SetReg(p, 0x47, 0x71001);
+         p = GifTag_SetReg(p, 0x42, 0x44);
+         p = GifTag_SetReg(p, 6, tex0);
+-        p = Vec4i_Set(p, (uptr)node->u.image.color[0], (uptr)node->u.image.color[1],
+-                (uptr)node->u.image.color[2], (uptr)node->u.image.color[3]);
++        p = Vec4i_Set(p, EE_WORD(node->u.image.color[0]), EE_WORD(node->u.image.color[1]), /* PC: retail sends the rows' addresses */
++                EE_WORD(node->u.image.color[2]), EE_WORD(node->u.image.color[3]));
+         p = Vec4i_Set(p, uv[0], uv[1], 0x3F800000, 0);
+         p = Vec4i_Set(p, (rect->x0 + 0x6C0) << 4, (rect->y0 / 2 + 0x790) << 4, 0x1000000, 0);
+         p = Vec4i_Set(p, uv[2], uv[3], 0x3F800000, 0);
+diff --git a/src/game/ee/gs_text.c b/src/game/ee/gs_text.c
+index 2d485d6b47d88d08db64dd730e44537cce65ef4e..be5f145d4c38461ccee0b25910e836f04f768785 100644
+--- a/src/game/ee/gs_text.c
++++ b/src/game/ee/gs_text.c
+@@ -132,7 +132,7 @@ void GsText_FlushPacket(void) {
+ 
+         gs_text->cursor.q->q = 0;
+         gs_text->cursor.q->w[0] = qwc | 0x20000000;
+-        gs_text->cursor.q->w[1] = (uptr)(gs_text->cursor.q + qwc + 1);
++        gs_text->cursor.q->w[1] = EE_WORD(gs_text->cursor.q + qwc + 1);
+         gs_text->cursor.q++;
+         if (!(gs_text->u.flags & BIT)) {
+             gs_text->cursor.q->q = 0;
+@@ -746,7 +746,7 @@ void GsText_WaitDma(void) {
+ 
+     *D2_QWC = 0;
+     *D2_MADR = 0;
+-    *D2_TADR = gs_text->packet_base;
++    *D2_TADR = EE_WORD((void *)gs_text->packet_base);
+     FlushCache(0);
+     *D2_CHCR = 0x145;
+     do {
+@@ -776,7 +776,7 @@ s32 GsText_EmitQuad(GsTextPacket *packet) {
+ 
+     gs_text->cursor.q->q = 0;
+     gs_text->cursor.q->w[0] = qwc | 0x20000000;
+-    gs_text->cursor.q->w[1] = (uptr)(gs_text->cursor.q + qwc + 1);
++    gs_text->cursor.q->w[1] = EE_WORD(gs_text->cursor.q + qwc + 1);
+     gs_text->cursor.q++;
+     if (!(gs_text->u.flags & BIT)) {
+         gs_text->cursor.q->q = 0;

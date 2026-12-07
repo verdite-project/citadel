@@ -1,0 +1,337 @@
+diff --git a/src/game/gfx/draw.c b/src/game/gfx/draw.c
+index 1fe403be6542025e1a4108251923d5acc7a8334f..86469bbe661331cb15e1f86bd55ccf9da01dc84c 100644
+--- a/src/game/gfx/draw.c
++++ b/src/game/gfx/draw.c
+@@ -70,8 +70,8 @@ void Draw_Rect(s32 left, s32 top, s32 right, s32 bottom, s32 col) {
+ void Draw_Sprite(SpriteRect *rect) {
+     DrawTri tri;
+ 
+-    tri.prim = (u64)6 | ((u64)rect->gouraud << 3) | ((u64)rect->textured << 4) | ((u64)0 << 5) |
+-               ((u64)rect->blend << 6) | ((u64)0 << 7) | ((u64)1 << 8);
++    tri.prim = (u32)((u64)6 | ((u64)rect->gouraud << 3) | ((u64)rect->textured << 4) | ((u64)0 << 5) |
++               ((u64)rect->blend << 6) | ((u64)0 << 7) | ((u64)1 << 8));
+     tri.col[0] = rect->color;
+     tri.pos[0].z = 0;
+     tri.pos[0].w = 0x10;
+@@ -323,7 +323,7 @@ void Draw_CapsuleWire(void *mtx, u32 col, f32 length) {
+ 
+     ring.c0 = col;
+     ring.c1 = col;
+-    ring.mode = ((u64)blend << 6) | 2;
++    ring.mode = (s32)(((u64)blend << 6) | 2);
+     memcpy(&ring2, &ring, 0x30);
+     memcpy(&spoke, &ring, 0x30);
+     Vu0_LoadMatrixVf1(mtx);
+diff --git a/src/game/gfx/glow.c b/src/game/gfx/glow.c
+index 209acb568c226d90e6fd0bc1e826c9d365fc41f0..8767a35da138a78e50dc393132bed831ba9a7122 100644
+--- a/src/game/gfx/glow.c
++++ b/src/game/gfx/glow.c
+@@ -119,7 +119,7 @@ s32 Glow_UploadList(s32 count, s32 *ids) {
+             dst = GsPkt_Alloc(1);
+             tag.q = 0;
+             tag.w[0] = 0x30000002;
+-            tag.w[1] = (uptr)&glow->regs[gs_dbuff_index];
++            tag.w[1] = EE_WORD(&glow->regs[gs_dbuff_index]);
+             tag.w[3] = vu_addr | 0x6C020000;
+             dst->q = tag.q;
+             i++;
+diff --git a/src/game/gfx/gs_packet.c b/src/game/gfx/gs_packet.c
+index 557e0885a7daee63a6e029a18d8e6fd20f0f9f78..24eb3efd22c187cc005adeee69829e520be05079 100644
+--- a/src/game/gfx/gs_packet.c
++++ b/src/game/gfx/gs_packet.c
+@@ -69,7 +69,7 @@ static inline void GsPkt_EndADInline(void) {
+     Qword *hdr;
+ 
+     hdr = gs_pkt.tag;
+-    nloop = gs_pkt.wp - hdr - 2;
++    nloop = (s32)(gs_pkt.wp - hdr - 2);
+     dmatag.q = 0;
+     dmatag.w[1] = 0;
+     dmatag.w[0] = (nloop + 1) | 0x10000000;
+@@ -281,7 +281,7 @@ void GsPkt_EndADDirect(void) {
+     Qword *hdr;
+ 
+     hdr = gs_pkt.tag;
+-    nloop = gs_pkt.wp - hdr - 2;
++    nloop = (s32)(gs_pkt.wp - hdr - 2);
+     dmatag.q = 0;
+     dmatag.w[1] = 0;
+     dmatag.w[0] = (nloop + 1) | 0x10000000;
+@@ -351,7 +351,7 @@ void GsPkt_EndAD(void) {
+     Qword *hdr;
+ 
+     hdr = gs_pkt.tag;
+-    nloop = gs_pkt.wp - hdr - 2;
++    nloop = (s32)(gs_pkt.wp - hdr - 2);
+     dmatag.q = 0;
+     dmatag.w[1] = 0;
+     dmatag.w[0] = (nloop + 1) | 0x10000000;
+@@ -369,7 +369,7 @@ void GsPkt_Flush(void) {
+     DmaTag entry;
+     GsLayer *layer;
+ 
+-    nloop = gs_pkt.wp - gs_pkt.tag - 2;
++    nloop = (s32)(gs_pkt.wp - gs_pkt.tag - 2);
+     layer = gs_pkt.cur;
+     entry.q = layer->chain.q;
+     tag.q = 0;
+@@ -482,7 +482,7 @@ void *GsPkt_Alloc(s32 qwc) {
+ }
+ 
+ s32 GsPkt_GetUsedQw(void) {
+-    return gs_pkt.next - gs_pkt.start;
++    return (s32)(gs_pkt.next - gs_pkt.start);
+ }
+ 
+ void GsPkt_ResetLayer(void) {
+@@ -490,7 +490,7 @@ void GsPkt_ResetLayer(void) {
+ }
+ 
+ void GsPkt_UploadMatrices(void *src_in) {
+-    s32 src = (sptr)src_in;
++    sptr src = (sptr)src_in;
+     DmaTag tag;
+     Qword *dst = gs_pkt.wp;
+ 
+@@ -502,7 +502,7 @@ void GsPkt_UploadMatrices(void *src_in) {
+     tag.q = 0;
+     gs_pkt.wp += 1;
+     tag.s.id = 0x30000010;
+-    tag.s.addr = src;
++    tag.s.addr = EE_WORD((void *)src);
+     tag.w[3] = 0x6C100000;
+     dst->q = tag.q;
+     GsPkt_CloseChain();
+@@ -514,7 +514,7 @@ void Gfx_BeginFramePacket(void) {
+ 
+     gs_pkt.start = (Qword *)(gs_pkt.base + 0xCC1);
+     FlushCache(0);
+-    Dma_SprCopy((void *)EE_PHYS(gs_pkt.base), (void *)EE_PHYS((uptr)gs_pkt.base - 0x19820), 0x1982);
++    Dma_SprCopy((void *)gs_pkt.base, (void *)((uptr)gs_pkt.base - 0x19820), 0x1982);
+     gs_pkt.wp = 0;
+     gs_pkt.tag = 0;
+     gs_pkt.depth = 0;
+@@ -529,12 +529,12 @@ void Gfx_BeginFramePacket(void) {
+     gs_pkt.wp += 5;
+     tag.q = 0;
+     tag.w[0] = 0x30000010;
+-    tag.w[1] = (uptr)frame_mtx.world_screen;
++    tag.w[1] = EE_WORD(frame_mtx.world_screen);
+     tag.w[3] = 0x6C100000;
+     dst[0].q = tag.q;
+     tag.q = 0;
+     tag.w[0] = 0x30000004;
+-    tag.w[1] = (uptr)&frame_view;
++    tag.w[1] = EE_WORD(&frame_view);
+     tag.w[3] = 0x6C040010;
+     dst[1].q = tag.q;
+     if (!Game_IsPaused()) {
+@@ -551,7 +551,7 @@ void Gfx_BeginFramePacket(void) {
+     vu1_wave0_params[3] = *(s32 *)&vu1_wave0_amp;
+     tag.q = 0;
+     tag.w[0] = 0x30000001;
+-    tag.w[1] = (uptr)vu1_wave0_params;
++    tag.w[1] = EE_WORD(vu1_wave0_params);
+     tag.w[3] = 0x6C01005B;
+     dst[2].q = tag.q;
+     if (!Game_IsPaused()) {
+@@ -568,7 +568,7 @@ void Gfx_BeginFramePacket(void) {
+     vu1_wave1_params[3] = *(s32 *)&vu1_wave1_amp;
+     tag.q = 0;
+     tag.w[0] = 0x30000001;
+-    tag.w[1] = (uptr)vu1_wave1_params;
++    tag.w[1] = EE_WORD(vu1_wave1_params);
+     tag.w[3] = 0x6C01005E;
+     dst[3].q = tag.q;
+     vu1_wave_giftag[0] = 0x8001 | ((u64)0x10000000 << 32);
+@@ -577,7 +577,7 @@ void Gfx_BeginFramePacket(void) {
+     vu1_wave_giftag[3] = 0;
+     tag.q = 0;
+     tag.w[0] = 0x30000002;
+-    tag.w[1] = (uptr)vu1_wave_giftag;
++    tag.w[1] = EE_WORD(vu1_wave_giftag);
+     tag.w[3] = 0x6C02005C;
+     dst[4].q = tag.q;
+     GsPkt_CloseChain();
+@@ -691,7 +691,7 @@ static inline void Gfx_InitLayerChain(u32 *p) {
+         ((u128 *)p)[1] = 0;
+         p[0] = 0x20000000;
+         p[1] = EE_PHYS(p + 8);
+-        p[6] = (uptr)p;
++        p[6] = EE_WORD(p);
+         p[7] = EE_PHYS(p + 8);
+     }
+ 
+@@ -722,20 +722,20 @@ void Gfx_UploadVu1Program(sptr buf_in, sptr size_in) {
+     while (*D1_CHCR & 0x100) {
+     }
+ 
+-    vu1_mesh_setup_addr = (uptr)(vu1_mesh_light_tex_entry - 0x4A0) >> 3;
+-    vu1_mesh_light_tex_addr = (uptr)vu1_mesh_light_tex_entry >> 3;
+-    vu1_mesh_clip_addr = (uptr)vu1_mesh_clip_entry >> 3;
+-    vu1_mesh_noclip_addr = (uptr)vu1_mesh_noclip_entry >> 3;
+-    vu1_entry_2710_addr = (uptr)vu1_entry_2710 >> 3;
+-    vu1_billboard_addr = (uptr)vu1_billboard_entry >> 3;
+-    vu1_prim_addr = (uptr)vu1_prim_entry >> 3;
+-    vu1_entry_3C70_addr = (uptr)vu1_entry_3C70 >> 3;
++    vu1_mesh_setup_addr = (u32)(vu1_mesh_light_tex_entry - 0x4A0) >> 3;
++    vu1_mesh_light_tex_addr = (u32)vu1_mesh_light_tex_entry >> 3;
++    vu1_mesh_clip_addr = (u32)vu1_mesh_clip_entry >> 3;
++    vu1_mesh_noclip_addr = (u32)vu1_mesh_noclip_entry >> 3;
++    vu1_entry_2710_addr = (u32)vu1_entry_2710 >> 3;
++    vu1_billboard_addr = (u32)vu1_billboard_entry >> 3;
++    vu1_prim_addr = (u32)vu1_prim_entry >> 3;
++    vu1_entry_3C70_addr = (u32)vu1_entry_3C70 >> 3;
+     Gfx_InitLayerChain((u32 *)gs_pkt.bufs[0]);
+     Gfx_InitLayerChain((u32 *)gs_pkt.bufs[1]);
+     FlushCache(0);
+-    Dma_SprCopy((void *)EE_PHYS((uptr)gs_pkt.bufs[0] - 0x19820), (void *)EE_PHYS(gs_pkt.bufs[0]),
++    Dma_SprCopy((void *)((uptr)gs_pkt.bufs[0] - 0x19820), (void *)gs_pkt.bufs[0],
+             0x1982);
+-    Dma_SprCopy((void *)EE_PHYS((uptr)gs_pkt.bufs[1] - 0x19820), (void *)EE_PHYS(gs_pkt.bufs[1]),
++    Dma_SprCopy((void *)((uptr)gs_pkt.bufs[1] - 0x19820), (void *)gs_pkt.bufs[1],
+             0x1982);
+ }
+ 
+@@ -750,7 +750,7 @@ void GsPkt_EndLayer(void) {
+ 
+     gs_pkt.depth--;
+     gs_pkt.cur = gs_pkt.stack[gs_pkt.depth];
+-    entry_idx = gs_pkt.cur - gs_pkt.base;
++    entry_idx = (s32)(gs_pkt.cur - gs_pkt.base);
+     if ((u32)entry_idx < 1632) {
+         gs_alt_view = 1;
+     } else {
+@@ -770,7 +770,7 @@ void GsPkt_PushLayer(s32 slot) {
+     gs_pkt.cur = gs_pkt.base + slot;
+     gs_pkt.stack[gs_pkt.depth] = gs_pkt.cur;
+     gs_pkt.depth++;
+-    entry_idx = gs_pkt.cur - gs_pkt.base;
++    entry_idx = (s32)(gs_pkt.cur - gs_pkt.base);
+     if ((u32)entry_idx < 1632) {
+         gs_alt_view = 1;
+     } else {
+@@ -779,7 +779,7 @@ void GsPkt_PushLayer(s32 slot) {
+ }
+ 
+ s32 GsPkt_GetLayerCount(void) {
+-    return gs_pkt.cur - gs_pkt.base;
++    return (s32)(gs_pkt.cur - gs_pkt.base);
+ }
+ 
+ s32 gs_packet_sent = -1;
+diff --git a/src/game/gfx/light.c b/src/game/gfx/light.c
+index 437bca092c9349edabdb4e521e458476ca4738ce..a2e3a16274f646956c703e5fd1061be0613a2abf 100644
+--- a/src/game/gfx/light.c
++++ b/src/game/gfx/light.c
+@@ -51,7 +51,7 @@ void Fog_ApplyDefault(void) {
+     tag.q = 0;
+     dst = GsPkt_Alloc(1);
+     tag.w[0] = 0x30000001;
+-    tag.w[1] = (uptr)&light_state.fog[gs_dbuff_index];
++    tag.w[1] = EE_WORD(&light_state.fog[gs_dbuff_index]);
+     tag.w[3] = 0x6C010059;
+     dst->q = tag.q;
+     GsPkt_Commit();
+diff --git a/src/game/gfx/screen_fx_draw.c b/src/game/gfx/screen_fx_draw.c
+index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..c227f4853bfdda7db74b4bb4430f32701a3c3024 100644
+--- a/src/game/gfx/screen_fx_draw.c
++++ b/src/game/gfx/screen_fx_draw.c
+@@ -395,7 +395,7 @@ loop:
+             dst = GsPkt_Alloc(1);
+             ref_tag.q = 0;
+             ref_tag.w[0] = rec->qwc | 0x30000000;
+-            ref_tag.w[1] = (uptr)(rec + 1) + reloc;
++            ref_tag.w[1] = EE_WORD((rec + 1)) + reloc;
+             *dst = ref_tag.q;
+             GsPkt_Commit();
+             Tex_FlushAll();
+@@ -416,7 +416,7 @@ setup:
+         mscal_tag.q = 0;
+         mscal_tag.w[0] = 0x10000000;
+         mscal_tag.w[3] = 0x10000000;
+-        mscal_tag.w[2] = ((uptr)vu1_screen_model_entry >> 3) | 0x15000000;
++        mscal_tag.w[2] = ((u32)vu1_screen_model_entry >> 3) | 0x15000000;
+         goto loop;
+     }
+ }
+diff --git a/src/game/gfx/texture.c b/src/game/gfx/texture.c
+index 189c8d4df634c8afdcac9b6fc846c15c57265c09..438c3dcf6bab47e3b1cc1d0db537dc525893c23e 100644
+--- a/src/game/gfx/texture.c
++++ b/src/game/gfx/texture.c
+@@ -57,7 +57,7 @@ void Tex_Upload(TexUpload *entry) {
+     s32 level_qwc;
+     s32 reloc;
+     Texture *tex;
+-    s32 table;
++    sptr table;
+     TtixEntry *ent;
+     s32 dbp;
+     u32 dbw;
+@@ -129,7 +129,7 @@ void Tex_Upload(TexUpload *entry) {
+             table = (sptr)tex->file->addr + tex->offset;
+             ent = (TtixEntry *)(tex->index * sizeof(TtixEntry) +
+                                 ((sptr)tex->file->addr + tex->offset) + 0x10);
+-            reloc = tex->file->dest - tex->file->addr;
++            reloc = (s32)(tex->file->dest - tex->file->addr);
+             level_qwc = (tex->level0_size + 15) >> 4;
+             dbp = vram + ((tex->palette_size + 15) >> 4);
+             image_bitbltbuf = ent->image_bitbltbuf;
+@@ -140,7 +140,7 @@ void Tex_Upload(TexUpload *entry) {
+             GsPkt_EndADDirect();
+             dst = GsPkt_AllocDirect(1);
+             tag.s.id = 0x50000000;
+-            tag.s.addr = reloc + (table + ent->level_off[0]);
++            tag.s.addr = reloc + EE_WORD((void *)(table + ent->level_off[0]));
+             tag.d[1] = 0;
+             *dst = tag;
+             GsPkt_Nop();
+@@ -164,7 +164,7 @@ void Tex_Upload(TexUpload *entry) {
+                 GsPkt_EndADDirect();
+                 dst = GsPkt_AllocDirect(1);
+                 tag.s.id = 0x50000000;
+-                tag.s.addr = reloc + (table + ent->level_off[i + 1]);
++                tag.s.addr = reloc + EE_WORD((void *)(table + ent->level_off[i + 1]));
+                 tag.d[1] = 0;
+                 *dst = tag;
+                 GsPkt_Nop();
+@@ -178,7 +178,7 @@ void Tex_Upload(TexUpload *entry) {
+                 GsPkt_EndADDirect();
+                 dst = GsPkt_AllocDirect(1);
+                 tag.s.id = 0x50000000;
+-                tag.s.addr = reloc + (table + ent->palette_off);
++                tag.s.addr = reloc + EE_WORD((void *)(table + ent->palette_off));
+                 tag.d[1] = 0;
+                 *dst = tag;
+                 GsPkt_Nop();
+diff --git a/src/game/gfx/texture_anim.c b/src/game/gfx/texture_anim.c
+index 3f644381b2d456ef2271e25043afd978beee92de..abc2b0beb0c16403337707bdd69ce2b8852c3b94 100644
+--- a/src/game/gfx/texture_anim.c
++++ b/src/game/gfx/texture_anim.c
+@@ -43,11 +43,11 @@ void Gfx_InitGifTagTables(void) {
+                                     abe = 1;
+                                 }
+ 
+-                                prim = SET_PRIM(4, iip, tme, fge, abe, aa1, 0, 0, 0);
++                                prim = (u32)SET_PRIM(4, iip, tme, fge, abe, aa1, 0, 0, 0);
+                                 giftag.d[0] = SET_TAG(i, 1, 1, prim, 0, 3);
+                                 mdl_giftags[(i << 5) | (iip << 4) | (tme << 3) | (fge << 2) |
+                                             (abe_in << 1) | aa1_in][0] = giftag;
+-                                prim = SET_PRIM(5, iip, tme, fge, abe, aa1, 0, 0, 0);
++                                prim = (u32)SET_PRIM(5, iip, tme, fge, abe, aa1, 0, 0, 0);
+                                 giftag.d[0] = SET_TAG(i, 1, 1, prim, 0, 3);
+                                 mdl_giftags[(i << 5) | (iip << 4) | (tme << 3) | (fge << 2) |
+                                             (abe_in << 1) | aa1_in][1] = giftag;
+diff --git a/src/game/gfx/texture_hash.c b/src/game/gfx/texture_hash.c
+index af0d4f0ba0270a0afadb50f8bb27305115751df9..cb83dc17c10c9978c14fb68d711394fd7837f561 100644
+--- a/src/game/gfx/texture_hash.c
++++ b/src/game/gfx/texture_hash.c
+@@ -45,7 +45,7 @@ static inline s32 Tex_TableOffset(s32 *data) {
+ 
+     chunk = Stam_FindChunk((StamChunk *)data, tex_chunk_tag);
+     if (chunk != NULL) {
+-        return (sptr)Stam_GetChunkData(chunk) - (sptr)data;
++        return (s32)((sptr)Stam_GetChunkData(chunk) - (sptr)data);
+     }
+ 
+     return -1;

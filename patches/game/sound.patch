@@ -1,0 +1,79 @@
+diff --git a/src/game/sound/bgm.c b/src/game/sound/bgm.c
+index a7d499b280d0804caebfbd721c98409c5d9ba78f..70b0e19fc45ba1d6caba21fc4b5bc056d7eada4d 100644
+--- a/src/game/sound/bgm.c
++++ b/src/game/sound/bgm.c
+@@ -115,7 +115,7 @@ s32 Bgm_Play(u8 *bank, u8 *index, u8 *data, s32 size, u32 set_idx, u32 seq_idx,
+     s32 volume;
+     s8 pan;
+ 
+-    if (isZero((sptr)data & ((sptr)bank & (sptr)index))) {
++    if (!(((sptr)data & ((sptr)bank & (sptr)index)) != 0)) { /* PC: isZero takes s32 */
+         return 0;
+     }
+ 
+@@ -263,7 +263,7 @@ static s32 Bgm_FindTrack(
+     BgmBankChunk *samples;
+     BgmSample *sample;
+ 
+-    if (isZero((sptr)file & (sptr)base)) {
++    if (!(((sptr)file & (sptr)base) != 0)) { /* PC: isZero takes s32 */
+         return 0;
+     }
+ 
+@@ -410,7 +410,7 @@ s32 Bgm_ApplyVolume(u16 volume0, u16 volume1) {
+ }
+ 
+ s32 Bgm_SetTrackParam(s32 port, void *data_in, s32 size, s32 param, u16 vol_r, u16 vol_l) {
+-    s32 data = (sptr)data_in;
++    sptr data = (sptr)data_in;
+     BgmPort *entry;
+ 
+     if (port < 0 || port >= 4) {
+diff --git a/src/game/sound/se.c b/src/game/sound/se.c
+index 385923418f5bc9d78d7046198b6a5a345cfba36f..cc68dcc68d1443d852a8eb16637ab2d98bcc15d4 100644
+--- a/src/game/sound/se.c
++++ b/src/game/sound/se.c
+@@ -9,7 +9,7 @@ extern u32 se_voice_status[16];
+ extern s32 se_cmd_reply_size;
+ 
+ void Se_FlushQueue(void) {
+-    s32 n = se_cmd_ptr - se_cmd_queue;
++    s32 n = (s32)(se_cmd_ptr - se_cmd_queue);
+ 
+     if (n > 1) {
+         SndDrv_CallWithData(SND_TARGET_SE, 1, n, se_cmd_reply_size, SE_CMD_QUEUE, se_cmd_queue);
+diff --git a/src/game/sound/sound.c b/src/game/sound/sound.c
+index 4d8d4a4104c33609ebb001bac5a328d5d7ec8b5e..01f3bfc2e69996adfa0cc9c994a2e008a62653dc 100644
+--- a/src/game/sound/sound.c
++++ b/src/game/sound/sound.c
+@@ -636,7 +636,7 @@ s32 Snd_RequestHandBank(void) {
+                     case TAG_SNDA:
+                         block = (StamBlock *)sub;
+                         if (*(s32 *)(Stam_GetData(block) + 4) != 0) {
+-                            snd_bank_loads[3].offset = (u8 *)sub - base;
++                            snd_bank_loads[3].offset = (s32)((u8 *)sub - base);
+                         } else {
+                             snd_bank_loads[3].offset = 0;
+                         }
+diff --git a/src/game/sound/sound_driver.c b/src/game/sound/sound_driver.c
+index a3528c11034655b824cbc4237ac05e5439d6d3f7..8ec332a191e9c00ea551c1af39d18e1ce15b1df5 100644
+--- a/src/game/sound/sound_driver.c
++++ b/src/game/sound/sound_driver.c
+@@ -7,7 +7,7 @@
+ 
+ typedef ThreadParam TP;
+ 
+-#define SND_RPC_PTR ((void *)EE_UNCACHED(EE_PHYS(snd_rpc_buf)))
++#define SND_RPC_PTR ((void *)snd_rpc_buf) /* PC: the buffer itself (no uncached alias) */
+ 
+ /* PORTING: this va_list and the va_start/va_arg below walk the EE calling convention's argument
+    area. A host uses <stdarg.h>. */
+@@ -546,7 +546,7 @@ s32 Strm_DrvOpen(s32 ch, s32 lsn, s32 buf_size) {
+ }
+ 
+ s32 Strm_DrvOpenFile(s32 ch, void *name, s32 buf_size) {
+-    s32 len = strlen(name);
++    s32 len = (s32)(strlen(name));
+ 
+     if (!SndDrv_CallArgs(SND_TARGET_STRM, 1, STRM_CMD_OPEN_FILE, ch, buf_size)) {
+         SndDrv_CallArgs(SND_TARGET_STRM, 1, STRM_CMD_CLOSE_FILE, ch);

@@ -1,0 +1,71 @@
+diff --git a/src/game/script/map_command.c b/src/game/script/map_command.c
+index a7a2f9354d751335d5d4a1fa81544be47340144f..ad070e4b2c33906428cdd56b209cf8a48ad9f808 100644
+--- a/src/game/script/map_command.c
++++ b/src/game/script/map_command.c
+@@ -848,7 +848,7 @@ void MapCmd_PlaySeOnObject(ScriptCmd *cmd) {
+                 if (frame) {
+                     out = Script_GetArgPtr(cmd, 2);
+                     *out = Snd_PlaySeAtHandle(cmd->args[0].v.i, cmd->args[1].v.i, area_slot,
+-                            (s8 *)&frame->bones[1].m.m[3] - (s8 *)area);
++                            (s32)((s8 *)&frame->bones[1].m.m[3] - (s8 *)area));
+                     channel = *out;
+                     radius.x = cmd->args[5].v.f;
+                     radius.z = cmd->args[6].v.f;
+@@ -913,7 +913,7 @@ void MapCmd_PlaySeOnObjectB(ScriptCmd *cmd) {
+     }
+ 
+     channel = Snd_PlaySeAtHandle(cmd->args[0].v.i, cmd->args[1].v.i, area_slot,
+-            (s8 *)&frame->bones[1].m.m[3] - (s8 *)area);
++            (s32)((s8 *)&frame->bones[1].m.m[3] - (s8 *)area));
+     radius.a = cmd->args[4].v.f;
+     radius.b = cmd->args[5].v.f;
+     if (cmd->args[4].v.f != -1.0f) {
+@@ -1439,11 +1439,11 @@ void MapCmd_PushPlayer(ScriptCmd *cmd) {
+ }
+ 
+ void MapCmd_RemoveItem(ScriptCmd *cmd) {
+-    Inventory_ChangeCount((s64)cmd->args[0].v.s, -1, 0);
++    Inventory_ChangeCount((s32)(s64)cmd->args[0].v.s, -1, 0);
+ }
+ 
+ void MapCmd_AddItem(ScriptCmd *cmd) {
+-    Inventory_ChangeCount((s64)cmd->args[0].v.s, 1, 0);
++    Inventory_ChangeCount((s32)(s64)cmd->args[0].v.s, 1, 0);
+ }
+ 
+ void MapCmd_GetPlayerRotation(ScriptCmd *cmd) {
+diff --git a/src/game/script/script_event.c b/src/game/script/script_event.c
+index 88d9a7b29fad12c553bc142f09a833a39b65c43c..4fd9cc11e249fa3c91618e7a390fe62455b91ad7 100644
+--- a/src/game/script/script_event.c
++++ b/src/game/script/script_event.c
+@@ -95,7 +95,7 @@ u32 Script_SendEventImpl(ScriptMgr *mgr, s32 event, void *owner) {
+     slot->wait = 0;
+     slot->depth = 0;
+     if (slot->depth != 16) {
+-        slot->frames[slot->depth].pc = slot->pc - (sptr)mgr->file->addr;
++        slot->frames[slot->depth].pc = (s32)(slot->pc - (sptr)mgr->file->addr);
+         slot->frames[slot->depth].label = slot->label;
+         slot->frames[slot->depth].stack_base = slot->stack_base;
+         slot->frames[slot->depth].stack_top = slot->stack_top;
+diff --git a/src/game/script/script_op.c b/src/game/script/script_op.c
+index 54a714c60d4d50b00c1cbf4e8c5608e2ac623d29..373d7530c6cef3414a4ea540f030c4e8824f09d3 100644
+--- a/src/game/script/script_op.c
++++ b/src/game/script/script_op.c
+@@ -245,7 +245,7 @@ static inline s8 Script_PopFrame(ScriptMgr *mgr, ScriptSlot *slot) {
+ 
+ static inline void Script_PushFrame(ScriptMgr *mgr, ScriptSlot *slot) {
+     if (slot->depth != 16) {
+-        slot->frames[slot->depth].pc = slot->pc - (sptr)mgr->file->addr;
++        slot->frames[slot->depth].pc = (s32)(slot->pc - (sptr)mgr->file->addr);
+         slot->frames[slot->depth].label = slot->label;
+         slot->frames[slot->depth].stack_base = slot->stack_base;
+         slot->frames[slot->depth].stack_top = slot->stack_top;
+@@ -484,7 +484,7 @@ s32 Script_FindLabel(ScriptMgr *mgr, u16 key) {
+         }
+     }
+ 
+-    off = (u8 *)p - mgr->file->addr - mgr->start;
++    off = (s32)((u8 *)p - mgr->file->addr - mgr->start);
+     for (i = LABEL_CACHE_SIZE - 1; i > 0; i--) {
+         if (mgr->label_cache[i - 1].key) {
+             mgr->label_cache[i] = mgr->label_cache[i - 1];

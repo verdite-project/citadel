@@ -1,0 +1,40 @@
+diff --git a/src/game/map/map_collision.c b/src/game/map/map_collision.c
+index 348ebcf7da7ca0f6976af8b9de24b7dccf4502e6..a52ed4f88c54a59e5078e63c6d99e280c012e452 100644
+--- a/src/game/map/map_collision.c
++++ b/src/game/map/map_collision.c
+@@ -249,11 +249,11 @@ s32 MapColl_RayVsObjects(MapObjArea *area, CollHit *hit, CollLine *line, s32 mas
+     }
+ 
+     if (!(opts & 2)) {
+-        return (sptr)hit->group_counts;
++        return hit->group_counts != NULL; /* PC: was the pointer as s32 (non-zero once hit) */
+     }
+ 
+     if (game_settings.no_object_collision) {
+-        return (sptr)hit->group_counts;
++        return hit->group_counts != NULL; /* PC: was the pointer as s32 (non-zero once hit) */
+     }
+ 
+     for (i = 0; i < area->entry_count; i++) {
+@@ -283,7 +283,7 @@ s32 MapColl_RayVsObjects(MapObjArea *area, CollHit *hit, CollLine *line, s32 mas
+         }
+     }
+ 
+-    return (sptr)hit->group_counts;
++    return hit->group_counts != NULL; /* PC: was the pointer as s32 (non-zero once hit) */
+ }
+ 
+ s32 MapColl_RayCast(
+diff --git a/src/game/map/map_load.c b/src/game/map/map_load.c
+index a409768c5064e097407860c44ddc70a88491ce00..ffff6fa5cd757e955979fd3cbbf4227477db2c69 100644
+--- a/src/game/map/map_load.c
++++ b/src/game/map/map_load.c
+@@ -361,7 +361,7 @@ void Map_InitObjects(MapObjArea *area) {
+ }
+ 
+ static inline s32 Map_ChunkOffset(StamBlock *data, sptr base) {
+-    return (sptr)Stam_GetData(data) - base;
++    return (s32)((sptr)Stam_GetData(data) - base);
+ }
+ 
+ StamChunk *Map_FindChunk(MapObjArea *area, sptr root_in, sptr base) {

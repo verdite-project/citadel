@@ -1,0 +1,15 @@
+diff --git a/src/game/entity/actor.c b/src/game/entity/actor.c
+index 47018e465cdf370041819d0929dc64d13016bddd..9d19567962b617f9b90d88b21c63c57c428b788a 100644
+--- a/src/game/entity/actor.c
++++ b/src/game/entity/actor.c
+@@ -1494,8 +1494,8 @@ void Actor_ResolveGround(Actor *actor, f32 unused1) {
+                 floor_type = Enemy_GetFloorType(actor);
+                 if (floor_type >= 0) {
+                     sfx = land_sfx_by_floor[floor_type];
+-                    if (sfx >= 0 && Sfx_IsLoaded(sfx)) {
+-                        sfx = (sptr)Sfx_Spawn(sfx, 0, 0, 0);
++                    if (sfx >= 0 && Sfx_IsLoaded((s32)sfx)) {
++                        sfx = (sptr)Sfx_Spawn((s32)sfx, 0, 0, 0);
+                         if (sfx != 0) {
+                             sceVu0CopyMatrix(&mtx, &mtx_identity);
+                             sceVu0CopyVector(&mtx.m[3], &ctl->pos);

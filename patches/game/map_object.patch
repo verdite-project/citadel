@@ -1,0 +1,57 @@
+diff --git a/src/game/map_object/map_object.c b/src/game/map_object/map_object.c
+index 02730fba968b06166267c2f7ba15b48af67e3a2b..12af4f9fd612efc7e7fa15390648a88575b985ca 100644
+--- a/src/game/map_object/map_object.c
++++ b/src/game/map_object/map_object.c
+@@ -35,7 +35,7 @@ static void Map_OnAreaLoaded(MapObjArea *area, MapObjArea **handle) {
+     f32 pos[4];
+     f32 rot[4];
+     f32 scale[4];
+-    s32 objects;
++    sptr objects;
+     s32 size;
+     s32 saved_buf;
+     s32 buf;
+@@ -824,7 +824,7 @@ s32 MapObj_Hit(Attack *attack, CollHit *hit) {
+         if (hit->state != NULL) {
+             area = hit->object;
+             area_id = area->id;
+-            index = hit_entry - area->entries;
++            index = (s32)(hit_entry - area->entries);
+             node = MapObj_HitNodeInline(area, index);
+             if (node->type != 2) {
+                 return 0;
+diff --git a/src/game/map_object/map_object_all.c b/src/game/map_object/map_object_all.c
+index 9084f69509b66ce617fe716a5ca43528aba613ed..b465d4fafb69584fa792ae5f51c850ddb712ada1 100644
+--- a/src/game/map_object/map_object_all.c
++++ b/src/game/map_object/map_object_all.c
+@@ -335,7 +335,7 @@ void MapObj_SpawnContainedItem(
+ 
+ #define MAX(a, b) ((a) < (b) ? (b) : (a))
+ 
+-void MapObj_Create(MdlPool *pool, MapObjArea *area, s32 objects) {
++void MapObj_Create(MdlPool *pool, MapObjArea *area, sptr objects) {
+     Vec pos;
+     Vec rot;
+     Vec scale;
+diff --git a/src/game/map_object/map_object_sfx.c b/src/game/map_object/map_object_sfx.c
+index 46364ec476f0bed74dce334727db935093a43e9f..6e558fa39a89a909d54c4449c0edde086cf7e61a 100644
+--- a/src/game/map_object/map_object_sfx.c
++++ b/src/game/map_object/map_object_sfx.c
+@@ -252,7 +252,7 @@ static inline s32 MapObj_FloorPartIndexInline(s32 *out_area_id) {
+     }
+ 
+     if (area->floor_part) {
+-        return area->floor_part - area->parts;
++        return (s32)(area->floor_part - area->parts);
+     }
+ 
+     return -1;
+@@ -291,7 +291,7 @@ static inline s32 MapObj_FloorEntryIndexInline(
+     }
+ 
+     if (area->floor_entry) {
+-        return area->floor_entry - area->entries;
++        return (s32)(area->floor_entry - area->entries);
+     }
+ 
+     return -1;

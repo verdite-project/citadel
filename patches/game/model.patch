@@ -1,0 +1,468 @@
+diff --git a/src/game/model/model.c b/src/game/model/model.c
+index 53cc80d616bc988e6a695d9e9b26fe3969154610..d65e57c4bb614084ce356192c9f0608365120fa7 100644
+--- a/src/game/model/model.c
++++ b/src/game/model/model.c
+@@ -167,7 +167,7 @@ s32 Mdl_SetLayer(MdlInst **handle, MdlDrawMode mode, s32 base) {
+             frame = NULL;
+         } else {
+             frame = MDL_FRAME(inst, sel);
+-            frame->dma_offset = ((MemPoolBlock *)handle)->dest - (u8 *)inst;
++            frame->dma_offset = (s32)(((MemPoolBlock *)handle)->dest - (u8 *)inst);
+         }
+ 
+         sceVu0AddVector(&center, &(*(*handle)->res)->center, &frame->bones[0].m.m[3]);
+@@ -444,7 +444,7 @@ void Mdl_UploadLights(MdlFrame *frame, MdlLights *lights, Vec *center, Mtx *mtx,
+             pkt[12].q = ((Qword *)lights)[9].q;
+         } else {
+             tag.w[0] = 0x3000000A;
+-            tag.w[1] = (uptr)lights;
++            tag.w[1] = EE_WORD(lights);
+             tag.w[2] = 0;
+             tag.w[3] = 0x6C0A002B;
+             pkt[2].q = tag.q;
+@@ -454,7 +454,7 @@ void Mdl_UploadLights(MdlFrame *frame, MdlLights *lights, Vec *center, Mtx *mtx,
+     } else {
+         pkt = GsPkt_Alloc(1);
+         ref_tag.w[0] = 0x3000000B;
+-        ref_tag.w[1] = (uptr)((s8 *)frame + frame->dma_offset);
++        ref_tag.w[1] = EE_WORD(((s8 *)frame + frame->dma_offset));
+         ref_tag.w[2] = 0x10000000;
+         ref_tag.w[3] = 0x6C0B002A;
+         pkt[0].q = ref_tag.q;
+@@ -776,7 +776,7 @@ void Mdl_DrawWithOverlay(MdlRes *res, MdlInst *inst, MdlFrame *frame, Vec *light
+             sceVu0CopyVector(&overlay.dir, &dir);
+             overlay.near = near;
+             overlay.far = far;
+-            overlay.reloc = res->file->dest - res->file->addr;
++            overlay.reloc = (s32)(res->file->dest - res->file->addr);
+             ScreenFx_DrawModelOverlay(&overlay);
+         }
+     }
+@@ -806,7 +806,7 @@ void Mdl_DrawMeshes(MdlRes *res, MdlInst *inst, MdlFrame *frame, MdlDrawMode mod
+     u8 *ptr;
+ 
+     base = res->file->addr;
+-    dma_offset = res->file->dest - base;
++    dma_offset = (s32)(res->file->dest - base);
+     materials = (MdlMaterial *)(base + res->materials);
+     meshes = res->meshes;
+     bones = frame->bones;
+@@ -939,7 +939,7 @@ void Mdl_DrawMeshesB(MdlRes *res, MdlInst *inst, MdlFrame *frame, MdlDrawMode mo
+     u8 *ptr;
+ 
+     base = res->file->addr;
+-    dma_offset = res->file->dest - base;
++    dma_offset = (s32)(res->file->dest - base);
+     materials = (MdlMaterial *)(base + res->materials);
+     meshes = res->meshes;
+     bones = frame->bones;
+@@ -1076,7 +1076,7 @@ void Mdl_DrawMesh(
+     base = res->file->addr;
+     meshes = res->meshes;
+     materials = (MdlMaterial *)(base + res->materials);
+-    dma_offset = res->file->dest - base;
++    dma_offset = (s32)(res->file->dest - base);
+     bones = frame->bones;
+     vis = 2;
+     flags.w = 0;
+@@ -1187,7 +1187,7 @@ void Mdl_DrawBoneMesh(MdlRes *res, MdlInst *inst, MdlFrame *frame, s32 bone, Mdl
+     file = res->file;
+     bones = frame->bones;
+     base = file->addr;
+-    dma_offset = file->dest - base;
++    dma_offset = (s32)(file->dest - base);
+     materials = (MdlMaterial *)(base + res->materials);
+     flags.w = 0;
+     flags.gouraud = 1;
+@@ -1287,7 +1287,7 @@ static void Mdl_UploadBone(
+     tag.q = 0;
+     tag.w[0] = 0x30000004;
+     addr_word = &tag.w[1];
+-    *addr_word = (sptr)&frame->bones[bone] + frame->dma_offset;
++    *addr_word = EE_WORD(&frame->bones[bone]) + frame->dma_offset;
+     vif_word = &tag.w[3];
+     *vif_word = 0x6C040018;
+     pkt[0].q = tag.q;
+@@ -1295,7 +1295,7 @@ static void Mdl_UploadBone(
+     if (geom->morph_count) {
+         morphs = geom->morph_count;
+         tag.w[0] = ((morphs >> 2) + 1) | 0x30000000;
+-        *addr_word = (sptr)(frame->bones + 1)[geom->bone].morph_weights + frame->dma_offset;
++        *addr_word = EE_WORD((frame->bones + 1)[geom->bone].morph_weights) + frame->dma_offset;
+         *vif_word = (((morphs >> 2) + 1) << 16) | 0x6C000038;
+         pkt[0].q = tag.q;
+         pkt++;
+@@ -1322,7 +1322,7 @@ static void Mdl_UploadBone(
+     sceVu0CopyVector(vec, &default_light_bone);
+     tag.q = 0;
+     tag.w[0] = 0x30000001;
+-    *addr_word = (sptr)vec + frame->dma_offset;
++    *addr_word = EE_WORD(vec) + frame->dma_offset;
+     *vif_word = 0x6C010029;
+     pkt[2].q = tag.q;
+     tag.q = 0;
+@@ -1351,14 +1351,14 @@ static void Mdl_UploadMeshBones(
+     pkt = (uptr)GsPkt_Alloc(bone_count + 5 + (geom->morph_count != 0));
+     tag.q = 0;
+     tag.w[0] = 0x30000004;
+-    tag.w[1] = (uptr) & (frame->bones + 1)[geom->bone] + frame->dma_offset;
++    tag.w[1] = EE_WORD(& (frame->bones + 1)[geom->bone]) + frame->dma_offset;
+     tag.w[3] = (0 * 4 + 0x18) | 0x6C040000;
+     *(u128 *)pkt = tag.q;
+     pkt += 16;
+     if ((frame->bones + 1)[geom->bone].flags.detached) {
+         for (i = 0; i < bone_count; i++) {
+             tag.w[0] = 0x30000004;
+-            tag.w[1] = (uptr) & (frame->bones + 1)[geom->bone] + frame->dma_offset;
++            tag.w[1] = EE_WORD(& (frame->bones + 1)[geom->bone]) + frame->dma_offset;
+             tag.w[3] = ((i + 1) * 4 + 0x18) | 0x6C040000;
+             *(u128 *)pkt = tag.q;
+             pkt += 16;
+@@ -1366,7 +1366,7 @@ static void Mdl_UploadMeshBones(
+     } else {
+         for (i = 0; i < bone_count; i++) {
+             tag.w[0] = 0x30000004;
+-            tag.w[1] = (uptr) & (frame->bones + 1)[geom->bones[i]] + frame->dma_offset;
++            tag.w[1] = EE_WORD(& (frame->bones + 1)[geom->bones[i]]) + frame->dma_offset;
+             tag.w[3] = ((i + 1) * 4 + 0x18) | 0x6C040000;
+             *(u128 *)pkt = tag.q;
+             pkt += 16;
+@@ -1375,7 +1375,7 @@ static void Mdl_UploadMeshBones(
+ 
+     if ((morphs = geom->morph_count) != 0) {
+         tag.w[0] = ((morphs >> 2) + 1) | 0x30000000;
+-        tag.w[1] = (uptr)(frame->bones + 1)[geom->bone].morph_weights + frame->dma_offset;
++        tag.w[1] = EE_WORD((frame->bones + 1)[geom->bone].morph_weights) + frame->dma_offset;
+         tag.w[3] = (((geom->morph_count >> 2) + 1) << 16) | 0x6C000038;
+         *(u128 *)pkt = tag.q;
+         pkt += 16;
+@@ -1401,7 +1401,7 @@ static void Mdl_UploadMeshBones(
+     sceVu0CopyVector(&(frame->bones + 1)[geom->bone].unk_100, &default_light_bone);
+     tag.q = 0;
+     tag.w[0] = 0x30000001;
+-    tag.w[1] = (uptr) & (frame->bones + 1)[geom->bone].unk_100 + frame->dma_offset;
++    tag.w[1] = EE_WORD(& (frame->bones + 1)[geom->bone].unk_100) + frame->dma_offset;
+     tag.w[3] = 0x6C010029;
+     ((u128 *)pkt)[2] = tag.q;
+     tag.q = 0;
+@@ -1459,19 +1459,19 @@ static void Mdl_EmitBatchesPerMaterial(MdlMeshHeader *geom, MdlBoundedBatch *bat
+             pkt = GsPkt_Alloc(4);
+             tag.q = 0;
+             tag.w[0] = 0x30000002;
+-            tag.w[1] = (uptr)&mdl_giftags[(batch->nloop << 5) | (flags.gouraud << 4) |
++            tag.w[1] = EE_WORD(&mdl_giftags[(batch->nloop << 5) | (flags.gouraud << 4) |
+                                           (flags.textured << 3) | (flags.fog << 2) |
+-                                          (flags.blend << 1) | flags.antialias];
++                                          (flags.blend << 1) | flags.antialias]);
+             tag.w[3] = 0x6C028000;
+             pkt[0].q = tag.q;
+             tag.q = 0;
+             tag.w[0] = 0x30000002;
+-            tag.w[1] = (uptr)&mdl_light_tex_giftags[batch->nloop];
++            tag.w[1] = EE_WORD(&mdl_light_tex_giftags[batch->nloop]);
+             tag.w[3] = 0x6C0200A6;
+             pkt[1].q = tag.q;
+             tag.q = 0;
+             tag.w[0] = batch->vertex_qwc | 0x30000000;
+-            tag.w[1] = (uptr)(vtx + dma_offset);
++            tag.w[1] = EE_WORD((vtx + dma_offset));
+             pkt[2].q = tag.q;
+             tag.q = 0;
+             tag.w[0] = 0x10000000;
+@@ -1483,14 +1483,14 @@ static void Mdl_EmitBatchesPerMaterial(MdlMeshHeader *geom, MdlBoundedBatch *bat
+             pkt = GsPkt_Alloc(3);
+             tag.q = 0;
+             tag.w[0] = 0x30000002;
+-            tag.w[1] = (uptr)&mdl_giftags[(batch->nloop << 5) | (flags.gouraud << 4) |
++            tag.w[1] = EE_WORD(&mdl_giftags[(batch->nloop << 5) | (flags.gouraud << 4) |
+                                           (flags.textured << 3) | (flags.fog << 2) |
+-                                          (flags.blend << 1) | flags.antialias];
++                                          (flags.blend << 1) | flags.antialias]);
+             tag.w[3] = 0x6C028000;
+             pkt[0].q = tag.q;
+             tag.q = 0;
+             tag.w[0] = batch->vertex_qwc | 0x30000000;
+-            tag.w[1] = (uptr)(vtx + dma_offset);
++            tag.w[1] = EE_WORD((vtx + dma_offset));
+             pkt[1].q = tag.q;
+             tag.q = 0;
+             tag.w[0] = 0x10000000;
+@@ -1553,19 +1553,18 @@ static void Mdl_EmitBatchesCulled(MdlMeshHeader *geom, MdlBoundedBatch *batches,
+             pkt = GsPkt_Alloc(4);
+             tag.q = 0;
+             tag.w[0] = 0x30000002;
+-            tag.w[1] = (uptr)
+-                    mdl_giftags[(batch->nloop << 5) | (flags.gouraud << 4) | (flags.textured << 3) |
+-                                (flags.fog << 2) | (flags.blend << 1) | flags.antialias];
++            tag.w[1] = EE_WORD(mdl_giftags[(batch->nloop << 5) | (flags.gouraud << 4) | (flags.textured << 3) |
++                                (flags.fog << 2) | (flags.blend << 1) | flags.antialias]);
+             tag.w[3] = 0x6C028000;
+             pkt[0].q = tag.q;
+             tag.q = 0;
+             tag.w[0] = 0x30000002;
+-            tag.w[1] = (uptr)mdl_light_tex_giftags[batch->nloop];
++            tag.w[1] = EE_WORD(mdl_light_tex_giftags[batch->nloop]);
+             tag.w[3] = 0x6C0200A6;
+             pkt[1].q = tag.q;
+             tag.q = 0;
+             tag.w[0] = batch->vertex_qwc | 0x30000000;
+-            tag.w[1] = (uptr)(vtx + dma_offset);
++            tag.w[1] = EE_WORD((vtx + dma_offset));
+             pkt[2].q = tag.q;
+             tag.q = 0;
+             tag.w[0] = 0x10000000;
+@@ -1579,14 +1578,13 @@ static void Mdl_EmitBatchesCulled(MdlMeshHeader *geom, MdlBoundedBatch *batches,
+             pkt = GsPkt_Alloc(3);
+             tag.q = 0;
+             tag.w[0] = 0x30000002;
+-            tag.w[1] = (uptr)
+-                    mdl_giftags[(batch->nloop << 5) | (flags.gouraud << 4) | (flags.textured << 3) |
+-                                (flags.fog << 2) | (flags.blend << 1) | flags.antialias];
++            tag.w[1] = EE_WORD(mdl_giftags[(batch->nloop << 5) | (flags.gouraud << 4) | (flags.textured << 3) |
++                                (flags.fog << 2) | (flags.blend << 1) | flags.antialias]);
+             tag.w[3] = 0x6C028000;
+             pkt[0].q = tag.q;
+             tag.q = 0;
+             tag.w[0] = batch->vertex_qwc | 0x30000000;
+-            tag.w[1] = (uptr)(vtx + dma_offset);
++            tag.w[1] = EE_WORD((vtx + dma_offset));
+             pkt[1].q = tag.q;
+             tag.q = 0;
+             tag.w[0] = 0x10000000;
+@@ -1625,9 +1623,9 @@ static void Mdl_EmitBatches(MdlMeshHeader *geom, MdlBatch *batches, u8 *verts, u
+             vtx = verts + batch->vertex_offset * 16;
+             tag.q = 0;
+             tag.w[0] = 0x30000002;
+-            tag.w[1] = (uptr)&mdl_giftags[batch->nloop << 5 | flags.gouraud << 4 |
++            tag.w[1] = EE_WORD(&mdl_giftags[batch->nloop << 5 | flags.gouraud << 4 |
+                                           flags.textured << 3 | flags.fog << 2 | flags.blend << 1 |
+-                                          flags.antialias];
++                                          flags.antialias]);
+             if (i != 0) {
+                 tag.w[2] = vu1_mesh_inside_addr | 0x15000000;
+             }
+@@ -1636,7 +1634,7 @@ static void Mdl_EmitBatches(MdlMeshHeader *geom, MdlBatch *batches, u8 *verts, u
+             pkt[0].q = tag.q;
+             tag.q = 0;
+             tag.w[0] = batch->vertex_qwc | 0x30000000;
+-            tag.w[1] = (uptr)(vtx + dma_offset);
++            tag.w[1] = EE_WORD((vtx + dma_offset));
+             pkt[1].q = tag.q;
+             pkt += 2;
+             if (i == count - 1) {
+@@ -1657,13 +1655,13 @@ static void Mdl_EmitBatches(MdlMeshHeader *geom, MdlBatch *batches, u8 *verts, u
+         vtx = verts + batch->vertex_offset * 16;
+         tag.q = 0;
+         tag.w[0] = 0x30000002;
+-        tag.w[1] = (uptr)&mdl_giftags[batch->nloop << 5 | flags.gouraud << 4 | flags.textured << 3 |
+-                                      flags.fog << 2 | flags.blend << 1 | flags.antialias];
++        tag.w[1] = EE_WORD(&mdl_giftags[batch->nloop << 5 | flags.gouraud << 4 | flags.textured << 3 |
++                                      flags.fog << 2 | flags.blend << 1 | flags.antialias]);
+         tag.w[3] = 0x6C028000;
+         pkt[0].q = tag.q;
+         tag.q = 0;
+         tag.w[0] = batch->vertex_qwc | 0x30000000;
+-        tag.w[1] = (uptr)(vtx + dma_offset);
++        tag.w[1] = EE_WORD((vtx + dma_offset));
+         pkt[1].q = tag.q;
+         tag.q = 0;
+         tag.w[0] = 0x10000000;
+@@ -1737,7 +1735,7 @@ static void Mdl_BindMaterial(
+     if (!game_settings.drawing_effects) {
+         pkt = GsPkt_Alloc(1);
+         tag.q = 0;
+-        tag.w[1] = (uptr)((s8 *)mat + dma_offset);
++        tag.w[1] = EE_WORD(((s8 *)mat + dma_offset));
+         tag.w[0] = 0x30000002;
+         tag.w[3] = 0x6D040054;
+         pkt->q = tag.q;
+@@ -1745,7 +1743,7 @@ static void Mdl_BindMaterial(
+     } else {
+         pkt = GsPkt_Alloc(1);
+         fx_tag.q = 0;
+-        fx_tag.w[1] = (uptr)((s8 *)mat + dma_offset);
++        fx_tag.w[1] = EE_WORD(((s8 *)mat + dma_offset));
+         fx_tag.w[0] = 0x30000001;
+         fx_tag.w[3] = 0x6D020054;
+         pkt->q = fx_tag.q;
+@@ -1780,15 +1778,15 @@ static void Mdl_BindMaterial(
+         if (mat->texture_hash != (u64)-1) {
+             if (mat->texture == 0) {
+                 if (res->textures) {
+-                    mat->texture = (uptr)Tex_Find(mat->texture_hash, res->textures);
++                    mat->texture = EE_WORD(Tex_Find(mat->texture_hash, res->textures));
+                 }
+ 
+                 if (mat->texture == 0 && res->has_tex_dict) {
+-                    mat->texture = (uptr)Tex_Find(mat->texture_hash, res->file);
++                    mat->texture = EE_WORD(Tex_Find(mat->texture_hash, res->file));
+                 }
+ 
+                 if (mat->texture == 0) {
+-                    mat->texture = (uptr)Tex_FindByHash(mat->texture_hash);
++                    mat->texture = EE_WORD(Tex_FindByHash(mat->texture_hash));
+                 }
+             }
+ 
+@@ -1940,7 +1938,7 @@ void Mdl_LoadAnimModels(MdlPoolArg pool, MemPoolBlock *file, MdlRes ****out_mode
+                         **models = handle;
+                         if (tani != NULL) {
+                             **counts = tani->block.count;
+-                            **offsets = Stam_GetChunkData(tani) - file->addr;
++                            **offsets = (s32)(Stam_GetChunkData(tani) - file->addr);
+                         } else {
+                             **counts = 0;
+                             **offsets = 0;
+@@ -1960,7 +1958,7 @@ void Mdl_LoadAnimModels(MdlPoolArg pool, MemPoolBlock *file, MdlRes ****out_mode
+ }
+ 
+ s32 Mdl_FindMotionTable(MdlRes *res) {
+-    s32 chunk = (sptr)Stam_FindChunk((StamChunk *)res->file->addr,
++    sptr chunk = (sptr)Stam_FindChunk((StamChunk *)res->file->addr,
+             (s32)(mdl_tani_tag[0] | (mdl_tani_tag[1] << 8) | (mdl_tani_tag[2] << 0x10) |
+                     (mdl_tani_tag[3] << 0x18)));
+ 
+@@ -1968,7 +1966,7 @@ s32 Mdl_FindMotionTable(MdlRes *res) {
+         return 0;
+     }
+ 
+-    return chunk - (sptr)res->file->addr;
++    return (s32)(chunk - (sptr)res->file->addr);
+ }
+ 
+ const s8 tex_prefix_txfn[8] = "TXFN";
+@@ -2086,7 +2084,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+         break;
+     case TAG_MATL:
+         block = &chunk->block;
+-        res->materials = Stam_GetData(block) - mdl_reloc.base;
++        res->materials = (s32)(Stam_GetData(block) - mdl_reloc.base);
+         break;
+     case TAG_MODL:
+         child = (StamChunk *)((u8 *)chunk + chunk->child_offset);
+@@ -2102,7 +2100,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+         block = &chunk->block;
+         data = Stam_GetData(block);
+         if (mdl_reloc.in_model) {
+-            mdl_reloc.meshes[mdl_reloc.mesh].world_mtx = data - mdl_reloc.base;
++            mdl_reloc.meshes[mdl_reloc.mesh].world_mtx = (s32)(data - mdl_reloc.base);
+         }
+ 
+         break;
+@@ -2110,7 +2108,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+         block = &chunk->block;
+         data = Stam_GetData(block);
+         if (mdl_reloc.in_model) {
+-            mdl_reloc.meshes[mdl_reloc.mesh].local_mtx = data - mdl_reloc.base;
++            mdl_reloc.meshes[mdl_reloc.mesh].local_mtx = (s32)(data - mdl_reloc.base);
+         }
+ 
+         break;
+@@ -2119,8 +2117,8 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+         block2 = (StamBlock *)((u8 *)block + block->next);
+         data = Stam_GetData(block);
+         data2 = Stam_GetData(block2);
+-        mdl_reloc.meshes[mdl_reloc.mesh].geom = data - mdl_reloc.base;
+-        mdl_reloc.meshes[mdl_reloc.mesh].verts = data2 - mdl_reloc.base;
++        mdl_reloc.meshes[mdl_reloc.mesh].geom = (s32)(data - mdl_reloc.base);
++        mdl_reloc.meshes[mdl_reloc.mesh].verts = (s32)(data2 - mdl_reloc.base);
+         mdl_reloc.mesh++;
+         break;
+     case TAG_ANIM:
+@@ -2134,7 +2132,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+     case TAG_ASEQ:
+         block = &chunk->block;
+         child = (StamChunk *)((u8 *)chunk + chunk->child_offset);
+-        mdl_reloc.motions[mdl_reloc.motion].data = Stam_GetData(block) - mdl_reloc.base;
++        mdl_reloc.motions[mdl_reloc.motion].data = (s32)(Stam_GetData(block) - mdl_reloc.base);
+         mdl_reloc.motions[mdl_reloc.motion].first_track = mdl_reloc.track;
+         for (i = 0; i < chunk->child_count; i++) {
+             Mdl_Relocate(child, res);
+@@ -2145,12 +2143,12 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+         break;
+     case TAG_TRK_:
+         block = &chunk->block;
+-        mdl_reloc.tracks[mdl_reloc.track] = Stam_GetData(block) - mdl_reloc.base;
++        mdl_reloc.tracks[mdl_reloc.track] = (s32)(Stam_GetData(block) - mdl_reloc.base);
+         mdl_reloc.track++;
+         break;
+     case TAG_ATBL:
+         block = &chunk->block;
+-        res->key_values = Stam_GetData(block) - mdl_reloc.base;
++        res->key_values = (s32)(Stam_GetData(block) - mdl_reloc.base);
+         break;
+     case TAG_STMI:
+     case TAG_STCI:
+@@ -2173,7 +2171,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+         break;
+     case TAG_MXTA:
+         block = &chunk->block;
+-        mdl_reloc.tex_anims[mdl_reloc.tex_anim].frames = Stam_GetData(block) - mdl_reloc.base;
++        mdl_reloc.tex_anims[mdl_reloc.tex_anim].frames = (s32)(Stam_GetData(block) - mdl_reloc.base);
+         mdl_reloc.tex_anims[mdl_reloc.tex_anim].id = (u32)chunk->block.count >> 16;
+         mdl_reloc.tex_anims[mdl_reloc.tex_anim].frame_count = chunk->block.count & 0xFFF;
+         mdl_reloc.tex_anim++;
+@@ -2194,15 +2192,15 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+         data = Stam_GetData(block);
+         block2 = (StamBlock *)((u8 *)block + block->next);
+         data2 = Stam_GetData(block2);
+-        mdl_reloc.hitgs[mdl_reloc.hitg].hitg_offset = data - mdl_reloc.base;
+-        mdl_reloc.hitgs[mdl_reloc.hitg].unk_4 = data2 - mdl_reloc.base;
++        mdl_reloc.hitgs[mdl_reloc.hitg].hitg_offset = (s32)(data - mdl_reloc.base);
++        mdl_reloc.hitgs[mdl_reloc.hitg].unk_4 = (s32)(data2 - mdl_reloc.base);
+         hitg = (u16 *)data;
+         for (k = 0; k < 8; k++) {
+             if (*hitg == 0) {
+                 mdl_reloc.hitgs[mdl_reloc.hitg].hitg_offsets[k] = 0;
+             } else {
+                 mdl_reloc.hitgs[mdl_reloc.hitg].hitg_offsets[k] =
+-                        (sptr)(data + 0xA0) - (sptr)mdl_reloc.base + hitg[8] * 32;
++                        (s32)((sptr)(data + 0xA0) - (sptr)mdl_reloc.base + hitg[8] * 32);
+             }
+ 
+             hitg++;
+@@ -2213,14 +2211,14 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+     case TAG_HBBX:
+         block = &chunk->block;
+         data = Stam_GetData(block);
+-        mdl_reloc.hitgs[mdl_reloc.hbbx].hbbx_offset = data - mdl_reloc.base;
++        mdl_reloc.hitgs[mdl_reloc.hbbx].hbbx_offset = (s32)(data - mdl_reloc.base);
+         hbbx = (u16 *)data;
+         for (j = 0; j < 8; j++) {
+             if (*hbbx == 0) {
+                 mdl_reloc.hitgs[mdl_reloc.hbbx].hbbx_offsets[j] = 0;
+             } else {
+-                mdl_reloc.hitgs[mdl_reloc.hbbx].hbbx_offsets[j] =
+-                        (sptr)(data + 0x120) - (sptr)mdl_reloc.base + hbbx[8] * 32;
++                mdl_reloc.hitgs[mdl_reloc.hbbx].hbbx_offsets[j] =(s32)(
++                        (sptr)(data + 0x120) - (sptr)mdl_reloc.base + hbbx[8] * 32);
+             }
+ 
+             hbbx++;
+@@ -2239,7 +2237,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+         break;
+     case TAG_KAGG:
+         block = &chunk->block;
+-        mdl_reloc.kaggs[mdl_reloc.kagg] = Stam_GetData(block) - mdl_reloc.base;
++        mdl_reloc.kaggs[mdl_reloc.kagg] = (s32)(Stam_GetData(block) - mdl_reloc.base);
+         mdl_reloc.kagg++;
+         break;
+     }
+@@ -2432,7 +2430,7 @@ MdlFrame *Mdl_GetFrameData(MdlInst **handle) {
+     }
+ 
+     frame = MDL_FRAME(inst, sel);
+-    frame->dma_offset = ((MemPoolBlock *)handle)->dest - (u8 *)inst;
++    frame->dma_offset = (s32)(((MemPoolBlock *)handle)->dest - (u8 *)inst);
+ 
+     return frame;
+ }
+@@ -2446,7 +2444,7 @@ static inline MdlFrame *Mdl_GetFrameInline(MdlInst **handle, s32 sel) {
+     }
+ 
+     frame = MDL_FRAME(inst, sel);
+-    frame->dma_offset = ((MemPoolBlock *)handle)->dest - (u8 *)inst;
++    frame->dma_offset = (s32)(((MemPoolBlock *)handle)->dest - (u8 *)inst);
+ 
+     return frame;
+ }

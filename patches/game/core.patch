@@ -1,0 +1,455 @@
+diff --git a/src/game/core/archive.c b/src/game/core/archive.c
+index 4135d200c048761cb21ac7664014c381c291ed9c..e0643037b5977df0755f5d7292b93345406474b3 100644
+--- a/src/game/core/archive.c
++++ b/src/game/core/archive.c
+@@ -10,7 +10,7 @@ u32 File_HashName(const char *s) {
+     char *p;
+ 
+     strcpy(buf, s);
+-    n = strlen(buf);
++    n = (s32)(strlen(buf));
+     if (n != 0) {
+         p = buf + n;
+         do {
+diff --git a/src/game/core/dma.c b/src/game/core/dma.c
+index 972d20f7be135b09296aedab6ccf7d139f4183bf..8406ce760bcdab6ae5fcadda1767606458c06e7e 100644
+--- a/src/game/core/dma.c
++++ b/src/game/core/dma.c
+@@ -1,8 +1,6 @@
+ #include "game/dma.h"
+ #include "game/core.h"
+ #include "sdk/string.h"
+-#include "sdk/eeregs.h"
+-#define SPR 0x70000000
+ 
+ s32 dma_zero_buf[3072];
+ 
+@@ -14,94 +12,22 @@ static inline void Dma_Wait(void) {
+     DMA_WAIT_CPCOND0();
+ }
+ 
+-/* qwc quadwords from src to dst through the scratchpad */
+-void Dma_SprCopy(void *dst_p, const void *src_p, u32 qwc) {
+-    u32 dst = (uptr)dst_p;
+-    u32 src = (uptr)src_p;
+-
+-    while (qwc > 0x300) {
+-        *D_PCR = 0xFFFFFC00;
+-        *D_STAT = 0x200;
+-        *D9_MADR = src;
+-        src += 0x3000;
+-        *D9_QWC = 0x300;
+-        *D9_SADR = SPR;
+-        *D_PCR |= 0x200;
+-        *D9_CHCR = 0x101;
+-        Dma_Wait();
+-        *D_PCR = 0xFFFFFC00;
+-        qwc -= 0x300;
+-        *D_STAT = 0x100;
+-        *D8_MADR = dst;
+-        dst += 0x3000;
+-        *D8_QWC = 0x300;
+-        *D8_SADR = SPR;
+-        *D_PCR |= 0x100;
+-        *D8_CHCR = 0x100;
+-        Dma_Wait();
+-    }
++/* PC: no scratchpad DMA. The PS2 copied through the scratchpad with the toSPR/fromSPR channels (the
++   PORTING note above); here the copy is memmove (callers shift overlapping ranges) and the clear memset. */
+ 
+-    *D_PCR = 0xFFFFFC00;
+-    *D_STAT = 0x200;
+-    *D9_MADR = src;
+-    *D9_QWC = qwc;
+-    *D9_SADR = SPR;
+-    *D_PCR |= 0x200;
+-    *D9_CHCR = 0x101;
+-    src += qwc << 4;
+-    Dma_Wait();
+-    *D_PCR = 0xFFFFFC00;
+-    *D_STAT = 0x100;
+-    *D8_MADR = dst;
+-    *D8_QWC = qwc;
+-    *D8_SADR = SPR;
+-    *D_PCR |= 0x100;
+-    *D8_CHCR = 0x100;
+-    dst += qwc << 4;
+-    Dma_Wait();
++/* qwc quadwords from src to dst */
++void Dma_SprCopy(void *dst_p, const void *src_p, u32 qwc) {
++    memmove(dst_p, src_p, (size_t)qwc << 4);
+ }
+ 
+-/* fill size bytes at dst from the scratchpad */
++/* clear size bytes at dst (whole quadwords, as the DMA moved): the scratchpad held zeros */
+ void Dma_SprClear(void *dst_p, u32 size) {
+-    u32 dst = (uptr)dst_p;
+-    u32 qwc;
+-
+-    while (size >= 12288) {
+-        *D_PCR = 0xFFFFFC00;
+-        *D_STAT = 0x100;
+-        *D8_MADR = dst;
+-        *D8_QWC = 0x300;
+-        *D8_SADR = SPR;
+-        *D_PCR |= 0x100;
+-        *D8_CHCR = 0x100;
+-        Dma_Wait();
+-        dst += 0x3000;
+-        size -= 0x3000;
+-    }
+-
+-    if (size >= 16) {
+-        qwc = size >> 4;
+-        *D_PCR = 0xFFFFFC00;
+-        *D_STAT = 0x100;
+-        *D8_MADR = dst;
+-        *D8_QWC = qwc;
+-        *D8_SADR = SPR;
+-        *D_PCR |= 0x100;
+-        *D8_CHCR = 0x100;
+-        Dma_Wait();
+-    }
++    memset(dst_p, 0, size & ~15u);
+ }
+ 
+ /* load the scratchpad from dma_zero_buf */
+ void Dma_SprInit(void) {
+-    *D_PCR = 0xFFFFFC00;
+-    *D_STAT = 0x200;
+-    *D9_MADR = (uptr)dma_zero_buf;
+-    *D9_QWC = 0x300;
+-    *D9_SADR = SPR;
+-    *D_PCR |= 0x200;
+-    *D9_CHCR = 0x101;
+-    Dma_Wait();
++    memcpy(SPR(void *, 0), dma_zero_buf, 0x3000);
+ }
+ 
+ void Dma_ClearBuffer(void) {
+diff --git a/src/game/core/image_loader.c b/src/game/core/image_loader.c
+index c557c86bb741db696351472d8ca625247cd6bbae..2a7adb9273c76039f588f791ec486a9546986788 100644
+--- a/src/game/core/image_loader.c
++++ b/src/game/core/image_loader.c
+@@ -149,10 +149,10 @@ void MapSe_BindBank(StamChunk *root, void *file) {
+                 for (j = 0; j < child->child_count; j++) {
+                     switch (sub->tag) {
+                     case TAG_SNDA:
+-                        Snd_SetBank1Offset((u8 *)sub - (u8 *)file, 0);
++                        Snd_SetBank1Offset((s32)((u8 *)sub - (u8 *)file), 0);
+                         break;
+                     case TAG_SNDB:
+-                        Snd_SetBank2Offset((u8 *)sub - (u8 *)file, 0);
++                        Snd_SetBank2Offset((s32)((u8 *)sub - (u8 *)file), 0);
+                         break;
+                     }
+ 
+diff --git a/src/game/core/iop.c b/src/game/core/iop.c
+index 30f30aaf27478a5d31fd408fb79a2a74448f0d9f..8a763dcba3daad1a3d3a559d0389157002dfee54 100644
+--- a/src/game/core/iop.c
++++ b/src/game/core/iop.c
+@@ -28,7 +28,7 @@ void Iop_LoadModulesFromArc(s32 hash) {
+     s32 i;
+     s8 *src;
+     s32 len;
+-    sptr iop_addr;
++    s32 iop_addr; /* PC: an IOP address */
+     FileHandle *file;
+     s32 size;
+     sceSifDmaData dma;
+@@ -51,7 +51,7 @@ void Iop_LoadModulesFromArc(s32 hash) {
+             dma.size = len;
+             dma.u.attr = 0;
+             sceSifSetDma(&dma, 1);
+-            sceSifLoadModuleBuffer((void *)iop_addr, 0, 0);
++            sceSifLoadModuleBuffer((void *)(uptr)iop_addr, 0, 0);
+             sceSifFreeSysMemory(iop_addr);
+             entry = (IrxPackEntry *)((s8 *)entry + entry->next);
+         }
+@@ -67,7 +67,7 @@ static inline s32 Iop_SubInline(s32 a, s32 b) {
+ }
+ 
+ static inline s32 Iop_ImageBaseInline(void) {
+-    return (sptr)text_start + 0x1000;
++    return (s32)((sptr)text_start + 0x1000);
+ }
+ 
+ /* PORTING: reboots the IOP from the disc image and measures free EE memory for the PS2 memory
+@@ -89,7 +89,7 @@ void Iop_Reboot(void) {
+     sceSifLoadFileReset();
+     sceFsReset();
+     Cd_Init(0x200, 1);
+-    size = Iop_SubInline(0x2000000, (sptr)_end + Iop_ImageBaseInline() + 0x1000) - 0x10;
++    size = Iop_SubInline(0x2000000, (s32)((sptr)_end + Iop_ImageBaseInline() + 0x1000)) - 0x10;
+     probe = malloc(size);
+     if (probe != 0) {
+         free(probe);
+diff --git a/src/game/core/movie.c b/src/game/core/movie.c
+index a6e302f6b75bc14b6cac1e4439da9c683a003f6d..9a6ec8ebb00d79df754e3629c26528dc8d4b6aa7 100644
+--- a/src/game/core/movie.c
++++ b/src/game/core/movie.c
+@@ -69,12 +69,12 @@ static s32 MovieFile_Open(MovieStrFile *f, const char *name) {
+     s32 rest_len;
+ 
+     colon = index(name, ':');
+-    dev_len = colon - name;
++    dev_len = (s32)(colon - name);
+     if (colon != NULL) {
+         strncpy(dev, name, dev_len);
+         dev[dev_len] = 0;
+         if (strcmp(dev, movie_dev_cdrom) == 0) {
+-            rest_len = strlen(colon + 1);
++            rest_len = (s32)(strlen(colon + 1));
+             f->is_on_cd = 1;
+             for (i = 0; i < rest_len; i++) {
+                 char *p = colon + i + 1;
+@@ -107,7 +107,7 @@ static s32 MovieFile_Open(MovieStrFile *f, const char *name) {
+             return 0;
+         }
+ 
+-        if (sceCdStInit(0x50, 5, (void *)((f->iop_buf + 0xF) & ~0xF)) != 1) {
++        if (sceCdStInit(0x50, 5, (void *)(uptr)((f->iop_buf + 0xF) & ~0xF)) != 1) {
+             printf("sceCdStInit Error \n");
+             if (sceSifFreeSysMemory(f->iop_buf) < 0) {
+                 printf(movie_free_error_fmt, movie_source_name, 0xF1A);
+@@ -346,20 +346,18 @@ static inline Qword *Packet_ClearTagInline(Qword *p) {
+ 
+ static void Movie_ClearScreen(MovieDisplay *disp, s32 color) {
+     MovieRect rect;
+-    uptr addr;
+     Qword *p;
+ 
+     rect.x = 0;
+     rect.y = 0;
+     rect.w = disp->w * 16;
+     rect.h = ((disp->h * 2 + 31) / 32) << 9;
+-    addr = (uptr)movie_clear_packet & 0x0FFFFFFF;
+-    p = (Qword *)(addr | 0x20000000);
++    p = (Qword *)movie_clear_packet; /* PC: no uncached alias */
+     p = Packet_ClearTagInline(p);
+     p = Packet_PutReg(p, ((u64)(u32)(disp->h << 1) << 48) | ((u64)(u32)disp->w << 16), 0x40);
+     p = Movie_BuildClearPacket(p, &rect, color);
+     Packet_PutReg(p, ((u64)(u32)(disp->h - 1) << 48) | ((u64)(u32)(disp->w - 1) << 16), 0x40);
+-    *D2_MADR = addr;
++    *D2_MADR = EE_WORD(movie_clear_packet);
+     *D2_QWC = 7;
+     *D2_CHCR = 0x101;
+     sceGsSyncPath(0, 0);
+@@ -504,8 +502,7 @@ static void Movie_InitDisplay(
+     FlushCache(0);
+     sceGsSyncV(0);
+     sceGsPutDispEnv(&disp->disp);
+-    addr = (uptr)movie_disp_packet & 0x0FFFFFFF;
+-    p = (u32 *)(((uptr)movie_disp_packet & 0x0FFFFFFF) | 0x20000000);
++    p = (u32 *)movie_disp_packet; /* PC: no physical mask or uncached alias */
+     p = Packet_InitTagInline(p);
+     p = Packet_PutRegWordsInline(p, 1, 0x1A);
+     p = Packet_PutRegWordsInline(
+@@ -516,7 +513,7 @@ static void Movie_InitDisplay(
+     p = Packet_PutRegWordsInline(
+             p, ((u64)(u32)(disp->h - 1) << 48) | ((u64)(u32)(disp->w - 1) << 16), 0x40);
+     Packet_PutRegWordsInline(p, 5, 8);
+-    *D2_MADR = addr;
++    *D2_MADR = EE_WORD(movie_disp_packet);
+     *D2_QWC = 8;
+     *D2_CHCR = 0x101;
+     sceGsSyncPath(0, 0);
+@@ -834,7 +831,7 @@ static s32 MovieVideo_RestartDma(MovieViBuf *vibuf) {
+     chcr = vibuf->env.d4chcr | 0x100;
+     WaitSema(vibuf->sema);
+     if (madr < vibuf->data) {
+-        qwc = (vibuf->data - madr) >> 4;
++        qwc = (s32)((vibuf->data - madr) >> 4);
+         same = 1;
+         n = vibuf->n;
+         tadr = vibuf->tag & 0x0FFFFFFF;
+@@ -855,11 +852,11 @@ static s32 MovieVideo_RestartDma(MovieViBuf *vibuf) {
+         base = vibuf->tag;
+         cur = vibuf->env.d4madr;
+         end = (base + (n + 1) * 16) & 0x0FFFFFFF;
+-        i = (cur == end) ? 0 : (cur - vibuf->data) >> 11;
+-        j = (madr == end) ? 0 : (madr - vibuf->data) >> 11;
++        i = (s32)((cur == end) ? 0 : (cur - vibuf->data) >> 11);
++        j = (s32)((madr == end) ? 0 : (madr - vibuf->data) >> 11);
+         if (i != j) {
+             tadr = (base + i * 16) & 0x0FFFFFFF;
+-            qwc = (vibuf->data + (i << 11) - madr) >> 4;
++            qwc = (s32)((vibuf->data + (i << 11) - madr) >> 4);
+             same = (vibuf->data + (cur - vibuf->data) % (u32)(n << 11) ==
+                            vibuf->data + (((vibuf->dma_start + vibuf->dma_n) % n) << 11))
+                            ? 0
+@@ -963,7 +960,7 @@ static s32 MovieVideo_AddDma(MovieViBuf *vibuf) {
+     if (madr == ((vibuf->tag + (vibuf->n + 1) * 16) & 0x0FFFFFFF)) {
+         block = 0;
+     } else {
+-        block = (madr - vibuf->data) >> 11;
++        block = (s32)((madr - vibuf->data) >> 11);
+     }
+ 
+     consumed = (block + vibuf->n - vibuf->dma_start) % vibuf->n;
+@@ -975,7 +972,7 @@ static s32 MovieVideo_AddDma(MovieViBuf *vibuf) {
+     if (new_blocks > 0) {
+         chain_grew = 1;
+         last = (vibuf->n + (vibuf->dma_start + vibuf->dma_n - 1)) % vibuf->n;
+-        ((u64 *)vibuf->tag)[last * 2] = ((u64)(vibuf->data + last * 0x800) << 32) | 0x30000080;
++        EE_PTR(u64 *, vibuf->tag)[last * 2] = ((u64)(vibuf->data + last * 0x800) << 32) | 0x30000080;
+     }
+ 
+     for (i = 0; i < new_blocks; i++) {
+@@ -986,7 +983,7 @@ static s32 MovieVideo_AddDma(MovieViBuf *vibuf) {
+             tag_id = 3;
+         }
+ 
+-        ((u64 *)vibuf->tag)[put_block * 2] = addr_bits | ((u64)tag_id << 28) | 0x80;
++        EE_PTR(u64 *, vibuf->tag)[put_block * 2] = addr_bits | ((u64)tag_id << 28) | 0x80;
+         put_block = (put_block + 1) % vibuf->n;
+     }
+ 
+@@ -1045,10 +1042,10 @@ static s32 MovieVideo_Reset(MovieViBuf *vibuf) {
+     vibuf->env.d4qwc = 0;
+     vibuf->env.d4chcr = 0;
+     for (i = 0; i < vibuf->n; i++) {
+-        ((u64 *)vibuf->tag)[i * 2] = ((u64)(vibuf->data + i * 0x800) << 32) | 0x30000080;
++        EE_PTR(u64 *, vibuf->tag)[i * 2] = ((u64)(vibuf->data + i * 0x800) << 32) | 0x30000080;
+     }
+ 
+-    ((u64 *)vibuf->tag)[i * 2] = ((u64)(vibuf->tag & 0x0FFFFFFF) << 32) | 0x20000000;
++    EE_PTR(u64 *, vibuf->tag)[i * 2] = ((u64)(vibuf->tag & 0x0FFFFFFF) << 32) | 0x20000000;
+     *D4_QWC = 0;
+     *D4_MADR = vibuf->data & 0x0FFFFFFF;
+     *D4_TADR = vibuf->tag & 0x0FFFFFFF;
+@@ -1072,10 +1069,10 @@ static s32 MovieVideo_Create(
+ 
+     vibuf = vibuf_in;
+     tags = tags_in;
+-    tag_addr = (uptr)tags_in & 0x0FFFFFFF;
++    tag_addr = EE_WORD(tags_in); /* PC: no physical mask; an EE address */
+     addr = data_in;
+     vibuf->data = addr;
+-    vibuf->tag = tag_addr | 0x20000000;
++    vibuf->tag = tag_addr; /* PC: no uncached segment */
+     vibuf->n = count;
+     vibuf->dma_start = 0;
+     vibuf->dma_n = 0;
+@@ -1115,7 +1112,7 @@ static s32 MovieVideo_Create(
+     return 1;
+ }
+ 
+-static inline void MovieAudio_DmaInline(s32 src, s32 dst, s32 size) {
++static inline void MovieAudio_DmaInline(sptr src, s32 dst, s32 size) { /* PC: src is an EE pointer */
+     sceSifDmaData dma;
+     s32 id;
+ 
+@@ -1130,7 +1127,7 @@ static inline void MovieAudio_DmaInline(s32 src, s32 dst, s32 size) {
+ }
+ 
+ static s32 MovieAudio_Transfer(
+-        s32 dst1, s32 room1, s32 dst2, s32 room2, s32 src1, s32 len1, s32 src2, s32 len2) {
++        s32 dst1, s32 room1, s32 dst2, s32 room2, sptr src1, s32 len1, sptr src2, s32 len2) { /* PC: sources are EE pointers */
+     s32 excess;
+ 
+     if (room1 + room2 < len1 + len2) {
+@@ -1183,7 +1180,8 @@ static s32 MovieAudio_Transfer(
+ static s32 MovieAudio_Send(MovieAudioDec *adec) {
+     s32 sent;
+     s32 dst1, room1, dst2, room2;
+-    s32 iop_base, played, src1, len1, len2, avail;
++    s32 iop_base, played, len1, len2, avail;
++    sptr src1; /* PC: an EE pointer */
+ 
+     sent = 0;
+     switch (adec->state) {
+@@ -1221,7 +1219,7 @@ static s32 MovieAudio_Send(MovieAudioDec *adec) {
+ 
+     src1 = adec->data + (adec->size + (adec->put - adec->count)) % adec->size;
+     avail = adec->count / 1024 * 1024;
+-    len1 = adec->data + adec->size - src1;
++    len1 = (s32)(adec->data + adec->size - src1);
+     if (avail < len1) {
+         len1 = avail;
+     }
+@@ -1289,7 +1287,7 @@ static s32 MovieAudio_Reset(MovieAudioDec *adec) {
+     return 0;
+ }
+ 
+-static s32 MovieAudio_Create(MovieAudioDec *adec, s32 data, s32 size, s32 iop_size) {
++static s32 MovieAudio_Create(MovieAudioDec *adec, sptr data, s32 size, s32 iop_size) {
+     sceSifDmaData dma;
+     s32 id;
+     s32 value;
+@@ -1363,7 +1361,7 @@ static s32 MovieCb_AudioStream(s32 mp, sceMpegCbDataStr *str, u8 *ring_in) {
+         src -= size;
+     }
+ 
+-    len1 = end - src;
++    len1 = (s32)(end - src);
+     avail = str->len - 4;
+     len1 = (avail < len1) ? avail : len1;
+     len2 = avail - len1;
+@@ -1429,7 +1427,7 @@ static s32 MovieCb_VideoStream(s32 mp, sceMpegCbDataStr *str, u8 *buf) {
+     src = str->data;
+     len = str->len;
+     ring = buf;
+-    len1 = ring + *(s32 *)(ring + 0x50008) - src;
++    len1 = (s32)(ring + *(s32 *)(ring + 0x50008) - src);
+     len1 = len < len1 ? len : len1;
+     len2 = len - len1;
+     MovieVideo_GetSpace(&video_dec.vibuf, &area1, &room1, &area2, &room2);
+@@ -1463,7 +1461,7 @@ static s32 MovieCb_VideoStream(s32 mp, sceMpegCbDataStr *str, u8 *buf) {
+             ts.pts = pts;
+             ts.dts = dts;
+         }
+-        ts.pos = area1 - video_dec.vibuf.data;
++        ts.pos = (s32)(area1 - video_dec.vibuf.data);
+         ts.len = total;
+         WaitSema(video_dec.vibuf.sema);
+         if (video_dec.vibuf.count_ts < video_dec.vibuf.n_ts) {
+@@ -1543,7 +1541,7 @@ static void Movie_Shutdown(void) {
+ 
+ static void Movie_Init(const char *path) {
+     MovieReadBuf *ring;
+-    s32 video_data;
++    sptr video_data;
+     sptr video_tags;
+     sptr timestamps;
+     s32 i;
+@@ -1567,7 +1565,7 @@ static void Movie_Init(const char *path) {
+     sceMpegAddCallback(&video_dec.mpeg, 5, (sceMpegCallback)MovieCb_TimeStamp, 0);
+     video_dec.state = 0;
+     MovieVideo_Create(
+-            &video_dec.vibuf, video_data, (void *)video_tags, 0x80, (void *)timestamps, 0x280);
++            &video_dec.vibuf, EE_WORD((void *)video_data), (void *)video_tags, 0x80, (void *)timestamps, 0x280);
+     MovieAudio_Create(&audio_dec, movie_bufs.audio_data, 0xC000, 0x6000);
+     sceMpegAddStrCallback(
+             &video_dec.mpeg, 0, 0, (sceMpegCallback)MovieCb_VideoStream, movie_bufs.read_buf);
+@@ -1578,7 +1576,7 @@ static void Movie_Init(const char *path) {
+ 
+     vo_buf.count = 0;
+     vo_buf.write = 0;
+-    vo_buf.data = (u8 *)((movie_bufs.images & 0x0FFFFFFF) | 0x20000000);
++    vo_buf.data = (u8 *)movie_bufs.images; /* PC: no uncached alias */
+     vo_buf.size = 5;
+     vo_buf.tag = movie_bufs.vo_tags;
+     vo_buf.tag[0].status = 0;
+diff --git a/src/game/core/pool_list.c b/src/game/core/pool_list.c
+index 8304bff94bb9a205ab5582e2686bf3fcb680e566..ca40608da2dfe13a647ff941e028bfe867ae1adf 100644
+--- a/src/game/core/pool_list.c
++++ b/src/game/core/pool_list.c
+@@ -17,7 +17,7 @@ static inline void Pool_ArrayRemoveInline(sptr list_addr, u8 *elem) {
+     esz = list->list.elem_size;
+     base = list->addr;
+     after = list->list.count;
+-    off = elem - base;
++    off = (s32)(elem - base);
+     after = after - off / esz - 1;
+     if (after != 0) {
+         if ((((sptr)base | esz) & 0xF) == 0) {
+@@ -74,7 +74,7 @@ static void Pool_ListInsertAfter(MemPoolBlock *list, MemPoolBlock *after, MemPoo
+     case POOL_LIST_ARRAY:
+         esz = list->list.elem_size;
+         pool = list->list.pool;
+-        off = (u8 *)after - list->addr;
++        off = (s32)((u8 *)after - list->addr);
+         capacity = list->size / esz;
+         if (capacity == list->list.count) {
+             capacity *= 2;

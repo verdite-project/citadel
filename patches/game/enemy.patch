@@ -1,0 +1,79 @@
+diff --git a/src/game/enemy/enemy_list.c b/src/game/enemy/enemy_list.c
+index 7fce9e10b0b0018c34a77ddc0c259d1e465d0b8a..d4ee2ffe547e96fbd409ac05ebb5c56e12f369f3 100644
+--- a/src/game/enemy/enemy_list.c
++++ b/src/game/enemy/enemy_list.c
+@@ -292,7 +292,7 @@ u8 Enemy_GetAttachMatrix(Actor *actor, ActorCtl *ctl, Mtx *out) {
+         }
+ 
+         if (actor->id == 0) {
+-            MapObj_CheckActivate(ctl->base->area, ctl->base->floor_entry - ctl->base->area->entries,
++            MapObj_CheckActivate(ctl->base->area, (s32)(ctl->base->floor_entry - ctl->base->area->entries),
+                     TRIGGER_STEP);
+         }
+     }
+@@ -1067,17 +1067,17 @@ void EnemyData_Parse(Actor **handle, MdlRes **model) {
+             switch (child->tag) {
+             case TAG_CBDA:
+                 block = &child->block;
+-                def_offset = Stam_GetData(block) - base;
++                def_offset = (s32)(Stam_GetData(block) - base);
+                 block = (StamBlock *)((u8 *)block + block->next);
+-                motions_offset = Stam_GetData(block) - base;
++                motions_offset = (s32)(Stam_GetData(block) - base);
+                 break;
+             case TAG_CPTA:
+                 block = &child->block;
+-                part_offsets[part_count++] = Stam_GetData(block) - base;
++                part_offsets[part_count++] = (s32)(Stam_GetData(block) - base);
+                 break;
+             case TAG_SCRA:
+                 block = &child->block;
+-                script_offset = Stam_GetData(block) - base;
++                script_offset = (s32)(Stam_GetData(block) - base);
+                 if (block->size == 0) {
+                     script_offset = 0;
+                 }
+diff --git a/src/game/enemy/enemy_motion.c b/src/game/enemy/enemy_motion.c
+index 41d9684f23656aa270ab9d17706cdbe38f54eb41..55e01420dc4b4c827c1b1c3944e22babf07140c9 100644
+--- a/src/game/enemy/enemy_motion.c
++++ b/src/game/enemy/enemy_motion.c
+@@ -389,7 +389,7 @@ s32 Enemy_RaycastMapA(MapObjArea *area, CollHit *hit, CollSegment *seg, u8 mask,
+         }
+     }
+ 
+-    return (sptr)hit->group_counts;
++    return hit->group_counts != NULL; /* PC: was the pointer as s32 (non-zero once hit) */
+ }
+ 
+ s32 Enemy_RaycastMapB(MapObjArea *area, CollHit *hit, CollLine *ray, u8 mask, u8 flags) {
+@@ -400,7 +400,7 @@ s32 Enemy_RaycastMapB(MapObjArea *area, CollHit *hit, CollLine *ray, u8 mask, u8
+     if (flags & 1) {
+         MapColl_CapsuleCastAll(area, hit, &line.start, mask, 1);
+         if (hit->group_counts) {
+-            return (sptr)hit->group_counts;
++            return hit->group_counts != NULL; /* PC: was the pointer as s32 (non-zero once hit) */
+         }
+     }
+ 
+@@ -408,12 +408,12 @@ s32 Enemy_RaycastMapB(MapObjArea *area, CollHit *hit, CollLine *ray, u8 mask, u8
+         for (j = 0; j < area->entry_count; j++) {
+             MapColl_CapsuleCast(area, hit, &line.start, j, mask, 1);
+             if (!(hit->group_counts != 0) == 0) {
+-                return (sptr)hit->group_counts;
++                return hit->group_counts != NULL; /* PC: was the pointer as s32 (non-zero once hit) */
+             }
+         }
+     }
+ 
+-    return (sptr)hit->group_counts;
++    return hit->group_counts != NULL; /* PC: was the pointer as s32 (non-zero once hit) */
+ }
+ 
+ s32 Enemy_RaycastMapC(MapObjArea *area, CollHit *hit, CollLine *src, u8 mask, u8 flags) {
+@@ -431,5 +431,5 @@ s32 Enemy_RaycastMapC(MapObjArea *area, CollHit *hit, CollLine *src, u8 mask, u8
+         }
+     }
+ 
+-    return (sptr)hit->group_counts;
++    return hit->group_counts != NULL; /* PC: was the pointer as s32 (non-zero once hit) */
+ }

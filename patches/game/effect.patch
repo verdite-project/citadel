@@ -1,0 +1,92 @@
+diff --git a/src/game/effect/fx.c b/src/game/effect/fx.c
+index d2fd25ee75df3f16ec9a927f9b45179758765a8c..df83696e2074eaf8cee42fc39d33b489db7616d3 100644
+--- a/src/game/effect/fx.c
++++ b/src/game/effect/fx.c
+@@ -190,7 +190,7 @@ s32 LightTex_Bind(u32 params, MdlLights *lights, Vec *color_in) {
+             pkt = GsPkt_Alloc(1);
+             tag.q = 0;
+             tag.w[0] = 0x50000000;
+-            tag.w[1] = (uptr)tex->dma_tag;
++            tag.w[1] = EE_WORD(tex->dma_tag);
+             *pkt = tag;
+             light_tex_calls++;
+         }
+@@ -217,7 +217,7 @@ s32 LightTex_Bind(u32 params, MdlLights *lights, Vec *color_in) {
+         pkt = GsPkt_Alloc(1);
+         tag.q = 0;
+         tag.w[0] = 0x50000000;
+-        tag.w[1] = (uptr)tex->dma_tag;
++        tag.w[1] = EE_WORD(tex->dma_tag);
+         *pkt = tag;
+         light_tex_calls++;
+     }
+diff --git a/src/game/effect/sfx_all.c b/src/game/effect/sfx_all.c
+index 210b50489f2e8a1fccdfada0801b6b148a233665..ec9d2a5cb5875209026adeb438674bb2cbe9ff68 100644
+--- a/src/game/effect/sfx_all.c
++++ b/src/game/effect/sfx_all.c
+@@ -413,7 +413,7 @@ FxInstance *Sfx_SpawnFromStam(
+     for (i = 0; i < list->child_count; i++) {
+         if (chunk->tag == sfx_tag_effect && chunk->block.count == id) {
+             return Sfx_Create(
+-                    file, (u8 *)chunk - file->addr, models, disabled, on_camera, flag6, id);
++                    file, (s32)((u8 *)chunk - file->addr), models, disabled, on_camera, flag6, id);
+         }
+ 
+         chunk = (StamChunk *)((s8 *)chunk + chunk->size);
+diff --git a/src/game/effect/sfx_create.c b/src/game/effect/sfx_create.c
+index a881449fe65d3e6383e0e3ac61d6b16dc0a12cf9..e8bf7a281c1ac768812c38d5f5cbd716dc5cf62e 100644
+--- a/src/game/effect/sfx_create.c
++++ b/src/game/effect/sfx_create.c
+@@ -74,7 +74,7 @@ FxInstance *Sfx_Create(MemPoolBlock *file, s32 offset, MdlRes ***models, s32 dis
+         s32 on_camera, s32 flag6, u16 id) {
+     FxInstance *inst;
+     StamChunk *chunk;
+-    s32 model_list, tex_archive;
++    sptr model_list, tex_archive;
+     s8 node_count;
+     s32 k;
+     u32 color;
+@@ -117,7 +117,7 @@ FxInstance *Sfx_Create(MemPoolBlock *file, s32 offset, MdlRes ***models, s32 dis
+     }
+ 
+     if (model_list != 0) {
+-        inst->unk_E78 = model_list - (sptr)inst->file;
++        inst->unk_E78 = (s32)(model_list - (sptr)inst->file);
+     }
+ 
+     sceVu0CopyMatrix((Mtx *)inst, &mtx_identity);
+diff --git a/src/game/effect/sfx_draw.c b/src/game/effect/sfx_draw.c
+index 8ee0f7e8655012c795c6887a26a9ade56acc338c..86b8d0ae41cc8d15918ed037546bf1ae533a4d22 100644
+--- a/src/game/effect/sfx_draw.c
++++ b/src/game/effect/sfx_draw.c
+@@ -345,7 +345,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+             q[3] = tag;
+             tag.q = 0;
+             tag.w[0] = 0x30000003;
+-            tag.w[1] = (uptr)prim;
++            tag.w[1] = EE_WORD(prim);
+             tag.w[3] = 0x6C03C002;
+             q[4] = tag;
+             tag.q = 0;
+diff --git a/src/game/effect/sfx_system.c b/src/game/effect/sfx_system.c
+index 4d6928485f62d1e59954f8de9ac4f60b7416edde..dda163594d49ff746047dd0244efeeb97b45b920 100644
+--- a/src/game/effect/sfx_system.c
++++ b/src/game/effect/sfx_system.c
+@@ -19,7 +19,7 @@ s8 Sfx_BuildNodeTree(u8 *base, StamChunk *chunk, s8 node, FxNode *nodes) {
+         nodes[node].child = node + 1;
+     }
+ 
+-    nodes[node].off = (sptr)Stam_GetChunkData(chunk) - (sptr)base;
++    nodes[node].off = (s32)((sptr)Stam_GetChunkData(chunk) - (sptr)base);
+     node++;
+     for (i = 0; i < chunk->child_count; i++) {
+         child_node = node;
+@@ -111,7 +111,7 @@ static void Sfx_LoadSystemStam(void) {
+     chunk = (StamChunk *)((u8 *)list + list->child_offset);
+     for (j = 0; j < list->child_count; j++) {
+         if (chunk->tag == sfx_tag_effect) {
+-            sfx_system_offsets[chunk->block.count] = (u8 *)chunk - sfx_system_file->addr;
++            sfx_system_offsets[chunk->block.count] = (s32)((u8 *)chunk - sfx_system_file->addr);
+         }
+ 
+         chunk = (StamChunk *)((u8 *)chunk + chunk->size);
