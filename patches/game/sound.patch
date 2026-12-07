@@ -30,7 +30,7 @@ index a7d499b280d0804caebfbd721c98409c5d9ba78f..70b0e19fc45ba1d6caba21fc4b5bc056
  
      if (port < 0 || port >= 4) {
 diff --git a/src/game/sound/se.c b/src/game/sound/se.c
-index 385923418f5bc9d78d7046198b6a5a345cfba36f..cc68dcc68d1443d852a8eb16637ab2d98bcc15d4 100644
+index 385923418f5bc9d78d7046198b6a5a345cfba36f..ba35e707799efcd8f916d8e8bdd83a01c23d08a9 100644
 --- a/src/game/sound/se.c
 +++ b/src/game/sound/se.c
 @@ -9,7 +9,7 @@ extern u32 se_voice_status[16];
@@ -42,6 +42,55 @@ index 385923418f5bc9d78d7046198b6a5a345cfba36f..cc68dcc68d1443d852a8eb16637ab2d9
  
      if (n > 1) {
          SndDrv_CallWithData(SND_TARGET_SE, 1, n, se_cmd_reply_size, SE_CMD_QUEUE, se_cmd_queue);
+@@ -635,7 +635,7 @@ s32 Se_TransferBank(s32 bank, void *buf, u32 size) {
+             break;
+         }
+ 
+-        se_sif_dma.src = (s32)se_sif_dma.src + se_sif_dma.size;
++        se_sif_dma.src = se_sif_dma.src + se_sif_dma.size; /* PC: no (s32): the pointer is 64-bit */
+         se_bank_dma.spu_addr += se_sif_dma.size;
+         se_bank_dma.remaining -= se_sif_dma.size;
+         if ((s32)se_bank_dma.remaining > 0) {
+diff --git a/src/game/sound/se_dma.c b/src/game/sound/se_dma.c
+index 95a7c569b92542cfb0eda728445cd05c2c6640b5..80d563efb2a4d4c064e9cf4e73f58c2b8fc43c82 100644
+--- a/src/game/sound/se_dma.c
++++ b/src/game/sound/se_dma.c
+@@ -3,9 +3,9 @@
+ #include "sdk/eekernel.h"
+ #include "sdk/sifdev.h"
+ 
+-/* PORTING: this va_list walks the EE calling convention's argument area (Se_QueueCommand). A host
+-   uses <stdarg.h> va_start/va_arg. */
+-typedef char *va_list;
++/* PC: Se_QueueCommand's arguments through the compiler's va_list (retail walks the EE calling
++   convention's argument area, 8 bytes a slot, by hand). */
++typedef __builtin_va_list va_list;
+ 
+ sceSifDmaData se_sif_dma;
+ SeUpload se_upload;
+@@ -291,8 +291,7 @@ void Se_QueueCommand(u8 cmd, s32 count, ...) {
+     s32 i;
+     va_list ap;
+ 
+-    ap = (char *)__builtin_next_arg(count) -
+-         (__builtin_args_info(2) >= 8 ? 0 : (8 - __builtin_args_info(2)) * 8);
++    __builtin_va_start(ap, count);
+     *se_cmd_ptr++ = cmd;
+     if (cmd == 1) {
+         se_cmd_reply_size += 3;
+@@ -305,10 +304,10 @@ void Se_QueueCommand(u8 cmd, s32 count, ...) {
+                 break;
+             }
+ 
+-            ap += 8;
+-            *se_cmd_ptr++ = *(s32 *)(ap - 8);
++            *se_cmd_ptr++ = (u8)__builtin_va_arg(ap, s32);
+         }
+     }
++    __builtin_va_end(ap);
+     se_cmd_queue[0]++;
+ }
+ 
 diff --git a/src/game/sound/sound.c b/src/game/sound/sound.c
 index 4d8d4a4104c33609ebb001bac5a328d5d7ec8b5e..01f3bfc2e69996adfa0cc9c994a2e008a62653dc 100644
 --- a/src/game/sound/sound.c
@@ -56,19 +105,38 @@ index 4d8d4a4104c33609ebb001bac5a328d5d7ec8b5e..01f3bfc2e69996adfa0cc9c994a2e008
                              snd_bank_loads[3].offset = 0;
                          }
 diff --git a/src/game/sound/sound_driver.c b/src/game/sound/sound_driver.c
-index a3528c11034655b824cbc4237ac05e5439d6d3f7..8ec332a191e9c00ea551c1af39d18e1ce15b1df5 100644
+index a3528c11034655b824cbc4237ac05e5439d6d3f7..2dd0e08e8102f34cbcc37e2be98ee2e32bdb756b 100644
 --- a/src/game/sound/sound_driver.c
 +++ b/src/game/sound/sound_driver.c
-@@ -7,7 +7,7 @@
+@@ -7,11 +7,10 @@
  
  typedef ThreadParam TP;
  
 -#define SND_RPC_PTR ((void *)EE_UNCACHED(EE_PHYS(snd_rpc_buf)))
 +#define SND_RPC_PTR ((void *)snd_rpc_buf) /* PC: the buffer itself (no uncached alias) */
  
- /* PORTING: this va_list and the va_start/va_arg below walk the EE calling convention's argument
-    area. A host uses <stdarg.h>. */
-@@ -546,7 +546,7 @@ s32 Strm_DrvOpen(s32 ch, s32 lsn, s32 buf_size) {
+-/* PORTING: this va_list and the va_start/va_arg below walk the EE calling convention's argument
+-   area. A host uses <stdarg.h>. */
+-typedef char *va_list;
++/* PC: the compiler's va_list (retail walks the EE calling convention's argument area by hand). */
++typedef __builtin_va_list va_list;
+ 
+ u16 strm_drv_active;
+ /* volatile: retail reads it from memory each time it is named, in source order. */
+@@ -334,10 +333,8 @@ out:
+     return SndDrv_CallRpc(target, blocking, 0, 4, cmd);
+ }
+ 
+-#define va_start(ap, parm)                     \
+-    ((ap) = (char *)__builtin_next_arg(parm) - \
+-            ((__builtin_args_info(2) >= 8) ? 0 : (8 - __builtin_args_info(2)) * 8))
+-#define va_arg(ap, T) (*(T *)(((ap) += 8) - 8))
++#define va_start(ap, parm) __builtin_va_start(ap, parm)
++#define va_arg(ap, T) __builtin_va_arg(ap, T)
+ 
+ s32 SndDrv_CallArgs(s32 target, s32 blocking, s32 cmd, ...) {
+     s32 tries;
+@@ -546,7 +543,7 @@ s32 Strm_DrvOpen(s32 ch, s32 lsn, s32 buf_size) {
  }
  
  s32 Strm_DrvOpenFile(s32 ch, void *name, s32 buf_size) {

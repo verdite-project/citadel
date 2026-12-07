@@ -9,6 +9,7 @@ them:
   patches/game/<folder>.patch   one per folder of src/game
   patches/game/_top.patch       files directly in src/game
   patches/include.patch         include/ (the decomp's headers)
+  patches/sce/<lib>.patch       src/sce/<lib>: the SDK libraries the PC builds from the decomp's C
 
 Commands:
 
@@ -61,7 +62,9 @@ from collections import Counter
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-COPIED = ["src/game", "include"]
+# the SDK libraries built from the decomp's own C on the PC (the others have stand-ins in port/sdk)
+SCE_LIBS = ["libdma", "libgraph"]
+COPIED = ["src/game", "include"] + [f"src/sce/{lib}" for lib in SCE_LIBS]
 PRISTINE = "pristine"
 INCOMPLETE = "incomplete"  # tag on a work copy whose patches did not all apply
 SYMBOLS = "config/symbol_addrs.txt"
@@ -255,6 +258,7 @@ def patch_specs(folders):
     specs = [(f"game/{f}.patch", f"src/game/{f}") for f in sorted(folders)]
     specs.append(("game/_top.patch", ":(glob)src/game/*"))
     specs.append(("include.patch", "include"))
+    specs += [(f"sce/{lib}.patch", f"src/sce/{lib}") for lib in SCE_LIBS]
     return specs
 
 

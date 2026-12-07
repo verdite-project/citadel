@@ -1,0 +1,538 @@
+diff --git a/src/sce/libgraph/graph002.c b/src/sce/libgraph/graph002.c
+index 5040e4fbbbb7d6e5b92a2f3e334bc3494f4c7e75..fc958a5d6137f41a670762de08183137dcadcb87 100644
+--- a/src/sce/libgraph/graph002.c
++++ b/src/sce/libgraph/graph002.c
+@@ -1,42 +1,14 @@
+ #include <libgraph.h>
++#include "port/platform.h"
+ 
+ /* STCYCL 4,4; STMASK 0; NOP; STMOD 0; MSKPATH3 0; BASE 0; OFFSET 0; ITOP 0 */
+ static unsigned int sceGsResetPathPacket[8] __attribute__((aligned(16))) = { 0x01000404, 0x20000000,
+     0x00000000, 0x05000000, 0x06000000, 0x03000000, 0x02000000, 0x04000000 };
+ 
+-__asm__(".section .text\n"
+-        "    .set noat\n"
+-        "    .set noreorder\n"
+-        "    .global sceGsResetPath\n"
+-        "    .type sceGsResetPath, @function\n"
+-        "    .align 3\n"
+-        "sceGsResetPath:\n"
+-        "    lui   $2, 0x1000\n"
+-        "    addiu $7, $0, 0x1\n"
+-        "    ori   $2, $2, 0x3C10\n"
+-        "    lui   $3, 0x1000\n"
+-        "    sw    $7, 0x0($2)\n"
+-        "    ori   $3, $3, 0x3C20\n"
+-        "    addiu $2, $0, 0x2\n"
+-        "    daddu $4, $0, $0\n"
+-        "    sw    $2, 0x0($3)\n"
+-        "    sync\n"
+-        "    cfc2.ni $4, $vi28\n"
+-        "    ori   $4, $4, 0x200\n"
+-        "    ctc2.ni $4, $vi28\n"
+-        "    sync.p\n"
+-        "    lui   $5, %hi(sceGsResetPathPacket)\n"
+-        "    lui   $6, 0x1000\n"
+-        "    addiu $5, $5, %lo(sceGsResetPathPacket)\n"
+-        "    ori   $6, $6, 0x5000\n"
+-        "    lq    $4, 0x0($5)\n"
+-        "    lui   $3, 0x1000\n"
+-        "    ori   $3, $3, 0x3000\n"
+-        "    sq    $4, 0x0($6)\n"
+-        "    lq    $2, 0x10($5)\n"
+-        "    sq    $2, 0x0($6)\n"
+-        "    jr    $31\n"
+-        "    sw    $7, 0x0($3)\n"
+-        "    .size sceGsResetPath, . - sceGsResetPath\n"
+-        "    .set reorder\n"
+-        "    .set at\n");
++/* PC: the SDK's assembly in C: VIF1 and VU1 reset (VIF1_FBRST, VIF1_ERR, VU1's FBRST bit), the packet
++   above to VIF1, and the GIF reset (GIF_CTRL) */
++void sceGsResetPath(void) {
++    port_vif1_reset();
++    port_vu1_reset();
++    port_vif1_feed(sceGsResetPathPacket, 8);
++}
+diff --git a/src/sce/libgraph/graph003.c b/src/sce/libgraph/graph003.c
+index 93701013710421049ad5762ae5d2c186b1615fd7..58ab9c12fa6d2bdeb418163555135a9299863898 100644
+--- a/src/sce/libgraph/graph003.c
++++ b/src/sce/libgraph/graph003.c
+@@ -29,265 +29,40 @@ static int _sceGsNewRom(void) {
+     return atoi(&buf[i - 9]) > 20010608;
+ }
+ 
+-__asm__(".section .text\n"
+-        "    .set noat\n"
+-        "    .set noreorder\n"
+-        "    .align 3\n"
+-        "    .type _GetGsDxDyOffset, @function\n"
+-        "_GetGsDxDyOffset:\n"
+-        "    addiu $3, $0, 0x80\n"
+-        "    syscall\n"
+-        "    jr $31\n"
+-        "    nop\n"
+-        "    .size _GetGsDxDyOffset, . - _GetGsDxDyOffset\n"
+-        "    .set reorder\n"
+-        "    .set at\n");
+ static const char defDispEnvMsg[] = "sceGsDefDispEnv:Not support displaymode for 0x%x!!\n";
+-__asm__(".section .text\n"
+-        "    .set noat\n"
+-        "    .set noreorder\n"
+-        "    .align 3\n"
+-        "    .globl sceGsSetDefDispEnv\n"
+-        "    .type sceGsSetDefDispEnv, @function\n"
+-        "sceGsSetDefDispEnv:\n"
+-        "    addiu      $29, $29, -0x90\n"
+-        "    sll        $5, $5, 16\n"
+-        "    sd         $22, 0x70($29)\n"
+-        "    sll        $6, $6, 16\n"
+-        "    sd         $21, 0x60($29)\n"
+-        "    sll        $7, $7, 16\n"
+-        "    sd         $20, 0x50($29)\n"
+-        "    sll        $8, $8, 16\n"
+-        "    sd         $19, 0x40($29)\n"
+-        "    sll        $9, $9, 16\n"
+-        "    sd         $18, 0x30($29)\n"
+-        "    sra        $22, $5, 16\n"
+-        "    sd         $16, 0x10($29)\n"
+-        "    sra        $18, $7, 16\n"
+-        "    sd         $17, 0x20($29)\n"
+-        "    sra        $16, $6, 16\n"
+-        "    sd         $31, 0x80($29)\n"
+-        "    sra        $21, $8, 16\n"
+-        "    sra        $20, $9, 16\n"
+-        "    jal        sceGsGetGParam\n"
+-        "    daddu     $19, $4, $0\n"
+-        "    daddu      $17, $2, $0\n"
+-        "    lhu        $4, 0x2($17)\n"
+-        "    addiu      $2, $4, -0x2\n"
+-        "    sltiu      $2, $2, 0x2\n"
+-        "    bnel       $2, $0, .L00100558\n"
+-        "    sw        $0, 0xC($29)\n"
+-        "    jal        _sceGsNewRom\n"
+-        "    nop\n"
+-        "    beqz       $2, .L00100550\n"
+-        "    daddu     $5, $29, $0\n"
+-        "    lh         $4, 0x2($17)\n"
+-        "    ori        $6, $29, 0x4\n"
+-        "    ori        $7, $29, 0x8\n"
+-        "    jal        _GetGsDxDyOffset\n"
+-        "    ori       $8, $29, 0xC\n"
+-        "    b          .L00100564\n"
+-        "    lhu       $4, 0x2($17)\n"
+-        ".L00100550:\n"
+-        "    lhu        $4, 0x2($17)\n"
+-        "    sw         $0, 0xC($29)\n"
+-        ".L00100558:\n"
+-        "    sw         $0, 0x8($29)\n"
+-        "    sw         $0, 0x4($29)\n"
+-        "    sw         $0, 0x0($29)\n"
+-        ".L00100564:\n"
+-        "    addiu      $3, $0, 0x66\n"
+-        "    lhu        $6, 0x0($17)\n"
+-        "    sd         $3, 0x0($19)\n"
+-        "    lh         $2, 0x0($17)\n"
+-        "    beqz       $2, .L0010058C\n"
+-        "    addiu     $2, $0, 0x2\n"
+-        "    lh         $2, 0x4($17)\n"
+-        "    bnez       $2, .L0010058C\n"
+-        "    addiu     $2, $0, 0x3\n"
+-        "    addiu      $2, $0, 0x1\n"
+-        ".L0010058C:\n"
+-        "    sd         $2, 0x8($19)\n"
+-        "    addiu      $2, $16, 0x3F\n"
+-        "    andi       $3, $22, 0xF\n"
+-        "    sra        $2, $2, 6\n"
+-        "    sll        $4, $4, 16\n"
+-        "    andi       $2, $2, 0x3F\n"
+-        "    dsll       $3, $3, 15\n"
+-        "    dsll       $2, $2, 9\n"
+-        "    sra        $5, $4, 16\n"
+-        "    or         $3, $3, $2\n"
+-        "    addiu      $4, $0, 0x2\n"
+-        "    bne        $5, $4, .L00100668\n"
+-        "    sd        $3, 0x10($19)\n"
+-        "    sll        $2, $6, 16\n"
+-        "    addiu      $3, $0, 0x1\n"
+-        "    sra        $2, $2, 16\n"
+-        "    bne        $2, $3, .L0010063C\n"
+-        "    addiu     $2, $16, 0x9FF\n"
+-        "    addiu      $3, $16, 0x9FF\n"
+-        "    beql       $16, $0, .L001005E0\n"
+-        "    break     0, 7\n"
+-        ".L001005E0:\n"
+-        "    div        $0, $3, $16\n"
+-        "    lw         $2, 0x4($29)\n"
+-        "    lw         $5, 0x0($29)\n"
+-        "    addu       $2, $20, $2\n"
+-        "    lh         $6, 0x4($17)\n"
+-        "    addiu      $2, $2, 0x32\n"
+-        "    daddiu     $5, $5, 0x27C\n"
+-        "    andi       $2, $2, 0xFFF\n"
+-        "    dsll       $7, $2, 12\n"
+-        "    mflo       $3\n"
+-        "    mult       $4, $3, $16\n"
+-        "    mult1      $2, $21, $3\n"
+-        "    addiu      $3, $3, -0x1\n"
+-        "    dsll       $10, $3, 23\n"
+-        "    addiu      $4, $4, -0x1\n"
+-        "    dsll32     $3, $4, 0\n"
+-        "    daddu      $5, $2, $5\n"
+-        "    beqz       $6, .L001006F0\n"
+-        "    andi      $5, $5, 0xFFF\n"
+-        "    sll        $2, $18, 1\n"
+-        "    or         $3, $10, $3\n"
+-        "    b          .L001006F8\n"
+-        "    addiu     $2, $2, -0x1\n"
+-        ".L0010063C:\n"
+-        "    beql       $16, $0, .L00100644\n"
+-        "    break     0, 7\n"
+-        ".L00100644:\n"
+-        "    div        $0, $2, $16\n"
+-        "    addiu      $7, $18, -0x1\n"
+-        "    lw         $5, 0x0($29)\n"
+-        "    dsll32     $7, $7, 12\n"
+-        "    lw         $3, 0x4($29)\n"
+-        "    daddiu     $5, $5, 0x27C\n"
+-        "    addu       $3, $20, $3\n"
+-        "    b          .L00100738\n"
+-        "    addiu     $3, $3, 0x19\n"
+-        ".L00100668:\n"
+-        "    addiu      $2, $0, 0x3\n"
+-        "    bne        $5, $2, .L0010077C\n"
+-        "    addiu     $2, $0, 0x50\n"
+-        "    sll        $2, $6, 16\n"
+-        "    addiu      $3, $0, 0x1\n"
+-        "    sra        $2, $2, 16\n"
+-        "    bne        $2, $3, .L00100710\n"
+-        "    addiu     $2, $16, 0x9FF\n"
+-        "    addiu      $3, $16, 0x9FF\n"
+-        "    beql       $16, $0, .L00100694\n"
+-        "    break     0, 7\n"
+-        ".L00100694:\n"
+-        "    div        $0, $3, $16\n"
+-        "    lw         $2, 0x4($29)\n"
+-        "    lw         $5, 0x0($29)\n"
+-        "    addu       $2, $20, $2\n"
+-        "    lh         $6, 0x4($17)\n"
+-        "    addiu      $2, $2, 0x48\n"
+-        "    daddiu     $5, $5, 0x290\n"
+-        "    andi       $2, $2, 0xFFF\n"
+-        "    dsll       $7, $2, 12\n"
+-        "    mflo       $3\n"
+-        "    mult       $4, $3, $16\n"
+-        "    mult1      $2, $21, $3\n"
+-        "    addiu      $3, $3, -0x1\n"
+-        "    dsll       $10, $3, 23\n"
+-        "    addiu      $4, $4, -0x1\n"
+-        "    dsll32     $3, $4, 0\n"
+-        "    daddu      $5, $2, $5\n"
+-        "    beqz       $6, .L001006F0\n"
+-        "    andi      $5, $5, 0xFFF\n"
+-        "    sll        $2, $18, 1\n"
+-        "    or         $3, $10, $3\n"
+-        "    b          .L001006F8\n"
+-        "    addiu     $2, $2, -0x1\n"
+-        ".L001006F0:\n"
+-        "    addiu      $2, $18, -0x1\n"
+-        "    or         $3, $10, $3\n"
+-        ".L001006F8:\n"
+-        "    dsll32     $2, $2, 12\n"
+-        "    or         $2, $5, $2\n"
+-        "    or         $3, $3, $2\n"
+-        "    or         $2, $3, $7\n"
+-        "    b          .L00100800\n"
+-        "    sd        $2, 0x18($19)\n"
+-        ".L00100710:\n"
+-        "    beql       $16, $0, .L00100718\n"
+-        "    break     0, 7\n"
+-        ".L00100718:\n"
+-        "    div        $0, $2, $16\n"
+-        "    addiu      $7, $18, -0x1\n"
+-        "    lw         $5, 0x0($29)\n"
+-        "    dsll32     $7, $7, 12\n"
+-        "    lw         $3, 0x4($29)\n"
+-        "    daddiu     $5, $5, 0x290\n"
+-        "    addu       $3, $20, $3\n"
+-        "    addiu      $3, $3, 0x24\n"
+-        ".L00100738:\n"
+-        "    andi       $3, $3, 0xFFF\n"
+-        "    dsll       $3, $3, 12\n"
+-        "    mflo       $2\n"
+-        "    mult       $6, $21, $2\n"
+-        "    mult1      $4, $2, $16\n"
+-        "    addiu      $2, $2, -0x1\n"
+-        "    daddu      $5, $6, $5\n"
+-        "    dsll       $2, $2, 23\n"
+-        "    andi       $5, $5, 0xFFF\n"
+-        "    addiu      $4, $4, -0x1\n"
+-        "    or         $5, $5, $7\n"
+-        "    dsll32     $4, $4, 0\n"
+-        "    or         $2, $2, $4\n"
+-        "    or         $2, $2, $5\n"
+-        "    or         $2, $2, $3\n"
+-        "    b          .L00100800\n"
+-        "    sd        $2, 0x18($19)\n"
+-        ".L0010077C:\n"
+-        "    bne        $5, $2, .L001007F8\n"
+-        "    lui       $4, %hi(defDispEnvMsg)\n"
+-        "    addiu      $2, $0, 0x2D0\n"
+-        "    lw         $5, 0x0($29)\n"
+-        "    subu       $2, $2, $16\n"
+-        "    sll        $6, $21, 1\n"
+-        "    srl        $3, $2, 31\n"
+-        "    lw         $4, 0x4($29)\n"
+-        "    addu       $2, $2, $3\n"
+-        "    daddiu     $7, $6, 0xE8\n"
+-        "    sra        $2, $2, 1\n"
+-        "    sll        $6, $16, 1\n"
+-        "    sll        $2, $2, 1\n"
+-        "    addu       $4, $20, $4\n"
+-        "    daddu      $5, $2, $5\n"
+-        "    addiu      $3, $18, -0x1\n"
+-        "    daddu      $5, $5, $7\n"
+-        "    addiu      $6, $6, -0x1\n"
+-        "    dsll32     $3, $3, 12\n"
+-        "    dsll32     $6, $6, 0\n"
+-        "    andi       $5, $5, 0xFFF\n"
+-        "    addiu      $4, $4, 0x23\n"
+-        "    lui        $2, (0x800000 >> 16)\n"
+-        "    or         $3, $3, $6\n"
+-        "    or         $5, $5, $2\n"
+-        "    andi       $4, $4, 0xFFF\n"
+-        "    or         $3, $3, $5\n"
+-        "    dsll       $4, $4, 12\n"
+-        "    or         $3, $3, $4\n"
+-        "    b          .L00100800\n"
+-        "    sd        $3, 0x18($19)\n"
+-        ".L001007F8:\n"
+-        "    jal        scePrintf\n"
+-        "    addiu     $4, $4, %lo(defDispEnvMsg)\n"
+-        ".L00100800:\n"
+-        "    sd         $0, 0x20($19)\n"
+-        "    ld         $31, 0x80($29)\n"
+-        "    ld         $22, 0x70($29)\n"
+-        "    ld         $21, 0x60($29)\n"
+-        "    ld         $20, 0x50($29)\n"
+-        "    ld         $19, 0x40($29)\n"
+-        "    ld         $18, 0x30($29)\n"
+-        "    ld         $17, 0x20($29)\n"
+-        "    ld         $16, 0x10($29)\n"
+-        "    jr         $31\n"
+-        "    addiu     $29, $29, 0x90\n"
+-        "    .size sceGsSetDefDispEnv, . - sceGsSetDefDispEnv\n"
+-        "    .set reorder\n"
+-        "    .set at\n");
++
++/* PC: sceGsSetDefDispEnv is assembly in the SDK; this is it in C (from Holyland's port/sdk/libgraph.c),
++   for NTSC and PAL. The newer ROMs' display offsets (_GetGsDxDyOffset, a syscall) are 0, as on an older
++   ROM. */
++void sceGsSetDefDispEnv(sceGsDispEnv *disp, short psm, short w, short h, short dx, short dy) {
++    sceGsGParam *gp = sceGsGetGParam();
++
++    disp->pmode = 0x66;
++    if (gp->sceGsInterMode != 0) {
++        disp->smode2 = gp->sceGsFFMode != 0 ? 3 : 1;
++    } else {
++        disp->smode2 = 2;
++    }
++    *(u_long *)&disp->dispfb = ((u_long)(psm & 0xF) << 15) | ((u_long)(((w + 0x3F) >> 6) & 0x3F) << 9);
++    if (gp->sceGsOutMode == 2 || gp->sceGsOutMode == 3) {
++        int ntsc = gp->sceGsOutMode == 2;
++        int x0 = ntsc ? 0x27C : 0x290;
++        int q = (w + 0x9FF) / w;
++        u_long magh = (u_long)(q - 1) << 23;
++        u_long dw = (u_long)(q * w - 1) << 32;
++        u_long ddx = (u_long)((dx * q) + x0) & 0xFFF;
++
++        if (gp->sceGsInterMode == 1) {
++            u_long ddy = (u_long)((dy + (ntsc ? 0x32 : 0x48)) & 0xFFF) << 12;
++            int lines = gp->sceGsFFMode ? h * 2 - 1 : h - 1;
++
++            disp->display = magh | dw | ddx | ((u_long)lines << 44) | ddy;
++        } else {
++            disp->display = magh | dw | ddx | ((u_long)(h - 1) << 44) |
++                            ((u_long)((dy + (ntsc ? 0x19 : 0x24)) & 0xFFF) << 12);
++        }
++    } else {
++        scePrintf(defDispEnvMsg, gp->sceGsOutMode);
++    }
++    disp->bgcolor = 0;
++}
+diff --git a/src/sce/libgraph/graph006.c b/src/sce/libgraph/graph006.c
+index 517a71e02d410b1044afb1009863b71bafd36bd6..a688071af1e02070e854df77974a58baa380afa2 100644
+--- a/src/sce/libgraph/graph006.c
++++ b/src/sce/libgraph/graph006.c
+@@ -37,7 +37,6 @@ int sceGsSetDefDrawEnv(sceGsDrawEnv1 *draw, short psm, short w, short h, short z
+         draw->test1 = 0x00030000;
+     }
+ 
+-    __asm__ __volatile__("sync");
+ 
+     return 8;
+ }
+diff --git a/src/sce/libgraph/graph007.c b/src/sce/libgraph/graph007.c
+index 7fb48d3ab24d4b02e5f0c240dce7b1db4719ef9f..507e65a2ceb693a324bb39c34902072cd6e40f36 100644
+--- a/src/sce/libgraph/graph007.c
++++ b/src/sce/libgraph/graph007.c
+@@ -21,7 +21,6 @@ int sceGsSetDefClear(sceGsClear *cp, short ztest, short x, short y, short w, sho
+         cp->testb = 0x00030000;
+     }
+ 
+-    __asm__ __volatile__("sync");
+ 
+     return 6;
+ }
+diff --git a/src/sce/libgraph/graph008.c b/src/sce/libgraph/graph008.c
+index 7ff90d3636271507d69c88b03dc7b4c0d0070de0..fd11912aae26252818d6e6b7cdf35d9ce562d489 100644
+--- a/src/sce/libgraph/graph008.c
++++ b/src/sce/libgraph/graph008.c
+@@ -2,13 +2,14 @@
+ #include <stdio.h>
+ #include <libgraph.h>
+ #include <eeregs.h>
++#include "port/platform.h"
+ 
+ int sceGsPutDrawEnv(sceGifTag *giftag) {
+     unsigned int count;
+     int qwc;
+ 
+     count = 0;
+-    while (*D2_CHCR & 0x100) {
++    while (port_dmac_wake(), *D2_CHCR & 0x100) { /* PC: run the channel */
+         if (count++ > 0x1000000) {
+             scePrintf("sceGsPutDrawEnv: DMA Ch.2 does not terminate\r\n");
+ 
+@@ -18,10 +19,10 @@ int sceGsPutDrawEnv(sceGifTag *giftag) {
+ 
+     qwc = giftag->NLOOP;
+     *D2_QWC = qwc + 1;
+-    if (((unsigned int)giftag & 0x70000000) == 0x70000000) {
+-        *D2_MADR = ((unsigned int)giftag & 0xFFFFFFF) | 0x80000000;
++    if ((EE_WORD(giftag) & 0x70000000) == 0x70000000) {
++        *D2_MADR = (EE_WORD(giftag) & 0xFFFFFFF) | 0x80000000;
+     } else {
+-        *D2_MADR = (unsigned int)giftag & 0xFFFFFFF;
++        *D2_MADR = EE_WORD(giftag); /* PC: all 32 bits (the program's EE addresses are above 256 MB) */
+     }
+ 
+     *D2_CHCR = 0x101;
+diff --git a/src/sce/libgraph/graph012.c b/src/sce/libgraph/graph012.c
+index 6defe44b04d5248e29d36d3aaf5205efeedb06b9..6832c2f0e04754db16d40be7a9c911af38e5fa67 100644
+--- a/src/sce/libgraph/graph012.c
++++ b/src/sce/libgraph/graph012.c
+@@ -1,6 +1,7 @@
+ #include <eekernel.h>
+ #include <stdio.h>
+ #include <eeregs.h>
++#include "port/platform.h"
+ 
+ #define GS_SYNCPATH_DUMP()                       \
+     scePrintf("\t<D1_CHCR=%08x:", *D1_CHCR);     \
+@@ -21,14 +22,14 @@ int sceGsSyncPath(int mode, unsigned short timeout) {
+     int v;
+ 
+     if (mode == 0) {
+-        while (*D1_CHCR & 0x100) {
++        while (port_dmac_wake(), *D1_CHCR & 0x100) { /* PC: run the channel */
+             if (i++ > 0x1000000) {
+                 scePrintf("sceGsSyncPath: DMA Ch.1 does not terminate\r\n");
+                 GS_SYNCPATH_DUMP();
+             }
+         }
+ 
+-        while (*D2_CHCR & 0x100) {
++        while (port_dmac_wake(), *D2_CHCR & 0x100) { /* PC: run the channel */
+             if (i++ > 0x1000000) {
+                 scePrintf("sceGsSyncPath: DMA Ch.2 does not terminate\r\n");
+                 GS_SYNCPATH_DUMP();
+@@ -42,14 +43,14 @@ int sceGsSyncPath(int mode, unsigned short timeout) {
+             }
+         }
+ 
+-        __asm__ __volatile__("cfc2.ni %0, $vi29" : "=r"(v));
++        v = 0; /* PC: VU1 runs a program whole when it is started (VPU_STAT) */
+         while (v & 0x100) {
+             if (i++ > 0x1000000) {
+                 scePrintf("sceGsSyncPath: VU1 does not terminate\r\n");
+                 GS_SYNCPATH_DUMP();
+             }
+ 
+-            __asm__ __volatile__("cfc2.ni %0, $vi29" : "=r"(v));
++            v = 0; /* PC: VU1 runs a program whole when it is started (VPU_STAT) */
+         }
+ 
+         while (*GIF_STAT & 0xC00) {
+@@ -75,7 +76,7 @@ int sceGsSyncPath(int mode, unsigned short timeout) {
+         r |= 4;
+     }
+ 
+-    __asm__ __volatile__("cfc2.ni %0, $vi29" : "=r"(v));
++    v = 0; /* PC: VU1 runs a program whole when it is started (VPU_STAT) */
+     if (v & 0x100) {
+         r |= 8;
+     }
+diff --git a/src/sce/libgraph/graph015.c b/src/sce/libgraph/graph015.c
+index 968ed30b8e0c1e523545680cc79f651d8cb22e35..17a33a6f6d05ac9e83cf1f7c03cb78102b11cb91 100644
+--- a/src/sce/libgraph/graph015.c
++++ b/src/sce/libgraph/graph015.c
+@@ -55,7 +55,6 @@ int sceGsSetDefLoadImage(
+     lp->giftag1.NLOOP = size;
+     lp->giftag1.EOP = 1;
+     lp->giftag1.FLG = 2;
+-    __asm__ __volatile__("sync" : : : "memory");
+ 
+     return 6;
+ }
+diff --git a/src/sce/libgraph/graph017.c b/src/sce/libgraph/graph017.c
+index b901f6e9fc7a1c43c11f29c33b2aae779bb51e12..3e656f7f6a0183f8aa72a96581fe490c8d50b81f 100644
+--- a/src/sce/libgraph/graph017.c
++++ b/src/sce/libgraph/graph017.c
+@@ -1,12 +1,13 @@
+ #include <eekernel.h>
+ #include <stdio.h>
+ #include <eeregs.h>
++#include "port/platform.h"
+ #include <libgraph.h>
+ 
+ int sceGsExecLoadImage(sceGsLoadImage *lp, const void *srcaddr) {
+     unsigned int count = 0;
+ 
+-    while (*D2_CHCR & 0x100) {
++    while (port_dmac_wake(), *D2_CHCR & 0x100) { /* PC: run the channel */
+         if (count++ > 0x1000000) {
+             scePrintf("sceGsExecLoadImage: DMA Ch.2 does not terminate\r\n");
+ 
+@@ -15,14 +16,14 @@ int sceGsExecLoadImage(sceGsLoadImage *lp, const void *srcaddr) {
+     }
+ 
+     *D2_QWC = 6;
+-    if (((unsigned int)lp & 0x70000000) == 0x70000000) {
+-        *D2_MADR = ((unsigned int)lp & 0x0FFFFFFF) | 0x80000000;
++    if ((EE_WORD(lp) & 0x70000000) == 0x70000000) {
++        *D2_MADR = (EE_WORD(lp) & 0x0FFFFFFF) | 0x80000000;
+     } else {
+-        *D2_MADR = (unsigned int)lp & 0x0FFFFFFF;
++        *D2_MADR = EE_WORD(lp); /* PC: all 32 bits (the program's EE addresses are above 256 MB) */
+     }
+ 
+     *D2_CHCR = 0x101;
+-    while (*D2_CHCR & 0x100) {
++    while (port_dmac_wake(), *D2_CHCR & 0x100) { /* PC: run the channel */
+         if (count++ > 0x1000000) {
+             scePrintf("sceGsExecLoadImage: DMA Ch.2 does not terminate\r\n");
+ 
+@@ -31,10 +32,10 @@ int sceGsExecLoadImage(sceGsLoadImage *lp, const void *srcaddr) {
+     }
+ 
+     *D2_QWC = lp->giftag1.NLOOP;
+-    if (((unsigned int)srcaddr & 0x70000000) == 0x70000000) {
+-        *D2_MADR = ((unsigned int)srcaddr & 0x0FFFFFFF) | 0x80000000;
++    if ((EE_WORD(srcaddr) & 0x70000000) == 0x70000000) {
++        *D2_MADR = (EE_WORD(srcaddr) & 0x0FFFFFFF) | 0x80000000;
+     } else {
+-        *D2_MADR = (unsigned int)srcaddr & 0x0FFFFFFF;
++        *D2_MADR = EE_WORD(srcaddr); /* PC: all 32 bits (the program's EE addresses are above 256 MB) */
+     }
+ 
+     *D2_CHCR = 0x101;

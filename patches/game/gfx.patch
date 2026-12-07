@@ -36,7 +36,7 @@ index 209acb568c226d90e6fd0bc1e826c9d365fc41f0..8767a35da138a78e50dc393132bed831
              dst->q = tag.q;
              i++;
 diff --git a/src/game/gfx/gs_packet.c b/src/game/gfx/gs_packet.c
-index 557e0885a7daee63a6e029a18d8e6fd20f0f9f78..24eb3efd22c187cc005adeee69829e520be05079 100644
+index 557e0885a7daee63a6e029a18d8e6fd20f0f9f78..a02db5408120ddf7af6587073112a57e173bb20e 100644
 --- a/src/game/gfx/gs_packet.c
 +++ b/src/game/gfx/gs_packet.c
 @@ -69,7 +69,7 @@ static inline void GsPkt_EndADInline(void) {
@@ -153,7 +153,32 @@ index 557e0885a7daee63a6e029a18d8e6fd20f0f9f78..24eb3efd22c187cc005adeee69829e52
      tag.w[3] = 0x6C02005C;
      dst[4].q = tag.q;
      GsPkt_CloseChain();
-@@ -691,7 +691,7 @@ static inline void Gfx_InitLayerChain(u32 *p) {
+@@ -634,13 +634,14 @@ static void Gfx_BuildViewMatrices(void) {
+     sceVu0MulMatrix(&frustum_mtx_alt, &clip, &view_alt);
+ }
+ 
+-/* PORTING: sends the chain at gs_pkt.base on the VIF1 DMA channel by register (source-chain mode)
+-   and waits on D1_CHCR. A host hands gs_pkt.base to its VU1/GS emulation instead. */
++/* Sends the chain at gs_pkt.base on the VIF1 DMA channel by register (source-chain mode) and waits on
++   D1_CHCR. PC: the DMA controller hands the chain to VIF1 at the next kernel call or spin. */
+ void Gfx_SendPacket(void) {
+     if (gs_pkt.next != 0) {
+         FlushCache(0);
+         sceGsSyncPath(0, 0);
+         while (*D1_CHCR & 0x100) {
++            PORT_SPIN(); /* PC: the DMA controller runs the channel (port/platform/dmac.c) */
+         }
+ 
+         FlushCache(0);
+@@ -666,6 +667,7 @@ void Gfx_FlipBuffers(void) {
+         gs_packet_sent = 0;
+         sceGsSyncPath(0, 0);
+         while (*D1_CHCR & 0x100) {
++            PORT_SPIN(); /* PC: the DMA controller runs the channel (port/platform/dmac.c) */
+         }
+ 
+         sceGsSyncPath(0, 0);
+@@ -691,7 +693,7 @@ static inline void Gfx_InitLayerChain(u32 *p) {
          ((u128 *)p)[1] = 0;
          p[0] = 0x20000000;
          p[1] = EE_PHYS(p + 8);
@@ -162,8 +187,11 @@ index 557e0885a7daee63a6e029a18d8e6fd20f0f9f78..24eb3efd22c187cc005adeee69829e52
          p[7] = EE_PHYS(p + 8);
      }
  
-@@ -722,20 +722,20 @@ void Gfx_UploadVu1Program(sptr buf_in, sptr size_in) {
+@@ -720,22 +722,23 @@ void Gfx_UploadVu1Program(sptr buf_in, sptr size_in) {
+     ch->chcr.TTE = 1;
+     sceDmaSend(ch, vu1_program);
      while (*D1_CHCR & 0x100) {
++        PORT_SPIN(); /* PC: the DMA controller runs the channel (port/platform/dmac.c) */
      }
  
 -    vu1_mesh_setup_addr = (uptr)(vu1_mesh_light_tex_entry - 0x4A0) >> 3;
@@ -193,7 +221,7 @@ index 557e0885a7daee63a6e029a18d8e6fd20f0f9f78..24eb3efd22c187cc005adeee69829e52
              0x1982);
  }
  
-@@ -750,7 +750,7 @@ void GsPkt_EndLayer(void) {
+@@ -750,7 +753,7 @@ void GsPkt_EndLayer(void) {
  
      gs_pkt.depth--;
      gs_pkt.cur = gs_pkt.stack[gs_pkt.depth];
@@ -202,7 +230,7 @@ index 557e0885a7daee63a6e029a18d8e6fd20f0f9f78..24eb3efd22c187cc005adeee69829e52
      if ((u32)entry_idx < 1632) {
          gs_alt_view = 1;
      } else {
-@@ -770,7 +770,7 @@ void GsPkt_PushLayer(s32 slot) {
+@@ -770,7 +773,7 @@ void GsPkt_PushLayer(s32 slot) {
      gs_pkt.cur = gs_pkt.base + slot;
      gs_pkt.stack[gs_pkt.depth] = gs_pkt.cur;
      gs_pkt.depth++;
@@ -211,7 +239,7 @@ index 557e0885a7daee63a6e029a18d8e6fd20f0f9f78..24eb3efd22c187cc005adeee69829e52
      if ((u32)entry_idx < 1632) {
          gs_alt_view = 1;
      } else {
-@@ -779,7 +779,7 @@ void GsPkt_PushLayer(s32 slot) {
+@@ -779,7 +782,7 @@ void GsPkt_PushLayer(s32 slot) {
  }
  
  s32 GsPkt_GetLayerCount(void) {

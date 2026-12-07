@@ -92,10 +92,32 @@ void port_kernel_poll(void);
 /* Waits for the next vblank (the game's sceGsSyncV and the like). */
 void port_vsync(void);
 
+/* ---- The DMA controller (port/platform/dmac.c) ---------------------------------------------- */
+/* Runs every channel the game started, to its end (on the calling thread). */
+void port_dmac_wake(void);
+/* Of the channels in `wanted`, those that ended since the last call (their end interrupts are due). */
+uint32_t port_dmac_ends(uint32_t wanted);
+
+/* ---- Where the graphics channels end (port/platform/vif1.c, port/platform/gs.c) ------------- */
+/* Resets VIF1 (its registers and FIFO) and VU1 (stops it), as VIF1_FBRST and VU1's FBRST bit do. */
+void port_vif1_reset(void);
+void port_vu1_reset(void);
+/* VIF1's input: count 32-bit words of VIF codes and data. */
+void port_vif1_feed(const uint32_t *words, size_t count);
+/* A GIF packet on PATH1, 2 or 3: whole qwords. */
+void port_gs_gif(int path, const void *data, size_t bytes);
+
 /* ---- What the kernel calls once a vblank (each defined where its part lives) ----------------- */
-void port_dmac_wake(void);   /* port/platform/dmac.c: let channels the game started run */
 void port_gs_vblank(void);   /* port/platform/gs.c: the field turns over, the picture is shown */
 void port_pad_poll(void);    /* port/sdk/libpad.c: read the controller */
+
+/* ---- The disc (port/platform/disc.c) ------------------------------------------------------- */
+/* Opens the user's disc image (an .iso or a .chd) and lists its files; fatal if it cannot. */
+void port_disc_open(const char *path);
+/* A file the game names ("cdrom0:\\TARGET\\STAZ.STZ;1", any case): its first sector and size. 0: none. */
+int port_disc_find(const char *name, uint32_t *lsn, uint32_t *size);
+/* Reads whole sectors; 0 when any is past the disc's end or cannot be read. */
+int port_disc_read(uint32_t lsn, uint32_t sectors, void *buffer);
 
 /* ---- Logging --------------------------------------------------------------------------------- */
 /* One line to stderr with a "[port] " prefix, formatted in the host's float mode. */

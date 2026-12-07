@@ -12,10 +12,17 @@ index 00502c119f195ea5ac3ed73f496b2f168c2c2e3a..a37efce70a639415f7ae666312d891d7
      if (time < entry->start) {
          return 0;
 diff --git a/src/game/ee/gs_draw.c b/src/game/ee/gs_draw.c
-index 0886caa49ac14137ebb20e9286f9246f1f9395a6..948facfc89473a7f3d5a296ad6a7f77245428d6f 100644
+index 0886caa49ac14137ebb20e9286f9246f1f9395a6..acb44b82a74c4326d99c775d17bbf9a2d2d2fa73 100644
 --- a/src/game/ee/gs_draw.c
 +++ b/src/game/ee/gs_draw.c
-@@ -70,8 +70,8 @@ void Gs_DrawSpriteDirect(Rect *rect, u32 *uv, CreditsNode *node) {
+@@ -64,14 +64,14 @@ void Gs_DrawSpriteDirect(Rect *rect, u32 *uv, CreditsNode *node) {
+     if (rect->x0 < 0x280 && rect->y0 < 0xE0 && rect->x1 >= 0 && rect->y1 >= 0 &&
+             rect->x0 != rect->x1 && rect->y0 != rect->y1) {
+         Gs_UploadTim(node->data.tim, &tex0, 0);
+-        p = DmaTag_Set((void *)0x70000000, 0xA, 7);
++        p = DmaTag_Set(SPR(void *, 0), 0xA, 7); /* PC: the scratchpad */
+         p = GifTag_Build(p, 1, 1, 0x5E, 0, 9, 0x52521EEEEULL);
+         p = GifTag_SetReg(p, 8, 5);
          p = GifTag_SetReg(p, 0x47, 0x71001);
          p = GifTag_SetReg(p, 0x42, 0x44);
          p = GifTag_SetReg(p, 6, tex0);
@@ -26,8 +33,23 @@ index 0886caa49ac14137ebb20e9286f9246f1f9395a6..948facfc89473a7f3d5a296ad6a7f772
          p = Vec4i_Set(p, uv[0], uv[1], 0x3F800000, 0);
          p = Vec4i_Set(p, (rect->x0 + 0x6C0) << 4, (rect->y0 / 2 + 0x790) << 4, 0x1000000, 0);
          p = Vec4i_Set(p, uv[2], uv[3], 0x3F800000, 0);
+@@ -105,11 +105,12 @@ enum {
+     PSMT4HL = 0x24
+ };
+ 
+-/* PORTING: busy-waits on the GIF DMA channel (D2_CHCR) and GIF_STAT. A host must not spin on these
+-   registers. */
++/* Busy-waits on the GIF DMA channel (D2_CHCR) and GIF_STAT. PC: each turn of the spin runs the DMA
++   controller (PORT_SPIN), and GIF_STAT reads idle. */
+ static inline void Gs_WaitGifDma(void) {
+     do {
+         while (*D2_CHCR & 0x100) {
++            PORT_SPIN(); /* PC: the DMA controller runs the channel (port/platform/dmac.c) */
+         }
+     } while (*GIF_STAT & 0xC00);
+ }
 diff --git a/src/game/ee/gs_text.c b/src/game/ee/gs_text.c
-index 2d485d6b47d88d08db64dd730e44537cce65ef4e..be5f145d4c38461ccee0b25910e836f04f768785 100644
+index 2d485d6b47d88d08db64dd730e44537cce65ef4e..e677b540ecef72011172a2745b8183f0b09dc536 100644
 --- a/src/game/ee/gs_text.c
 +++ b/src/game/ee/gs_text.c
 @@ -132,7 +132,7 @@ void GsText_FlushPacket(void) {
@@ -39,7 +61,23 @@ index 2d485d6b47d88d08db64dd730e44537cce65ef4e..be5f145d4c38461ccee0b25910e836f0
          gs_text->cursor.q++;
          if (!(gs_text->u.flags & BIT)) {
              gs_text->cursor.q->q = 0;
-@@ -746,7 +746,7 @@ void GsText_WaitDma(void) {
+@@ -734,24 +734,24 @@ s32 GsText_EmitGlyph(GsGlyph *glyph) {
+     return 1;
+ }
+ 
+-/* PORTING: waits on D2_CHCR/GIF_STAT, then sends the chain at gs_text->packet_base on the GIF DMA
+-   channel (source-chain mode, CHCR 0x145) and waits again. A host must not spin on these registers
+-   and hands the chain to its GS emulation. */
++/* Waits on D2_CHCR/GIF_STAT, then sends the chain at gs_text->packet_base on the GIF DMA channel
++   (source-chain mode, CHCR 0x145) and waits again. PC: each turn of the spins runs the DMA controller
++   (PORT_SPIN), which hands the chain to the GS. */
+ void GsText_WaitDma(void) {
+     FlushCache(0);
+     do {
+         while (*D2_CHCR & 0x100)
+-            ;
++            PORT_SPIN(); /* PC: the DMA controller runs the channel (port/platform/dmac.c) */
+     } while (*GIF_STAT & 0xC00);
  
      *D2_QWC = 0;
      *D2_MADR = 0;
@@ -48,6 +86,12 @@ index 2d485d6b47d88d08db64dd730e44537cce65ef4e..be5f145d4c38461ccee0b25910e836f0
      FlushCache(0);
      *D2_CHCR = 0x145;
      do {
+         while (*D2_CHCR & 0x100)
+-            ;
++            PORT_SPIN(); /* PC: the DMA controller runs the channel (port/platform/dmac.c) */
+     } while (*GIF_STAT & 0xC00);
+ }
+ 
 @@ -776,7 +776,7 @@ s32 GsText_EmitQuad(GsTextPacket *packet) {
  
      gs_text->cursor.q->q = 0;

@@ -71,7 +71,9 @@ endif()
 set(STA_DECOMP ${CMAKE_SOURCE_DIR}/decomp)
 set(STA_STAGE ${CMAKE_BINARY_DIR}/decomp_stage)
 set(STA_SRC ${CMAKE_BINARY_DIR}/decomp_src)
-set(STA_COPIED src/game include)
+# (tools/patches.py's COPIED: the game, the headers, and the SDK libraries built from the decomp's C)
+set(STA_SCE_LIBS libdma libgraph)
+set(STA_COPIED src/game include src/sce/libdma src/sce/libgraph)
 if(NOT EXISTS ${STA_DECOMP}/src/game)
     message(FATAL_ERROR "decomp/src/game is missing: run git submodule update --init")
 endif()
@@ -100,8 +102,11 @@ if(NOT "${STA_DECOMP_EDITS}" STREQUAL "")
 endif()
 file(REMOVE_RECURSE ${STA_STAGE})
 file(MAKE_DIRECTORY ${STA_STAGE}/src)
-file(COPY ${STA_DECOMP}/src/game DESTINATION ${STA_STAGE}/src NO_SOURCE_PERMISSIONS)
-file(COPY ${STA_DECOMP}/include DESTINATION ${STA_STAGE} NO_SOURCE_PERMISSIONS)
+foreach(dir ${STA_COPIED})
+    get_filename_component(parent ${STA_STAGE}/${dir} DIRECTORY)
+    file(MAKE_DIRECTORY ${parent})
+    file(COPY ${STA_DECOMP}/${dir} DESTINATION ${parent} NO_SOURCE_PERMISSIONS)
+endforeach()
 execute_process(COMMAND ${GIT_EXECUTABLE} init -q WORKING_DIRECTORY ${STA_STAGE} RESULT_VARIABLE rc
     OUTPUT_VARIABLE out ERROR_VARIABLE out)
 if(NOT rc EQUAL 0)
@@ -165,6 +170,18 @@ foreach(target ${STA_GAME_TARGETS})
 endforeach()
 add_custom_target(game_code DEPENDS ${STA_GAME_TARGETS})
 
+# ---- The SDK libraries built from the decomp's own C (patches/sce/) ---------------------------------
+# They include the SDK's headers as <libgraph.h>, from include/sdk.
+set(STA_SDK_TARGETS)
+foreach(lib ${STA_SCE_LIBS})
+    file(GLOB sources CONFIGURE_DEPENDS ${STA_SRC}/src/sce/${lib}/*.c)
+    add_library(sdk_${lib} OBJECT ${sources})
+    target_compile_options(sdk_${lib} PRIVATE ${STA_GAME_FLAGS} ${STA_GAME_ERRORS})
+    target_include_directories(sdk_${lib} PRIVATE ${CMAKE_SOURCE_DIR}/port/include ${STA_SRC}/include/sdk
+        ${STA_SRC}/include)
+    list(APPEND STA_SDK_TARGETS sdk_${lib})
+endforeach()
+
 # ---- The PS2 side (port/) -------------------------------------------------------------------------
 add_library(sta_port STATIC
     port/platform/memory.c
@@ -173,8 +190,36 @@ add_library(sta_port STATIC
     port/platform/fiber.c
     port/platform/host_time.c
     port/platform/int_divide.c
-    port/sdk/libc_ps2.c)
+    port/platform/kernel.c
+    port/platform/dmac.c
+    port/platform/disc.c
+    port/platform/disc_image.c
+    port/platform/iso9660.c
+    port/platform/graphics_stub.c
+    port/math/libvu0.c
+    port/sdk/libc_ps2.c
+    port/sdk/libcdvd.c
+    port/sdk/stubs.c
+    port/sdk/sif.c
+    port/sdk/libpad.c
+    port/audio/sound_driver.c)
 target_include_directories(sta_port PUBLIC port/include)
+# the port's SDK stand-ins implement the decomp's SDK headers (sdk/libcdvd.h and the rest)
+target_include_directories(sta_port PRIVATE ${STA_SRC}/include)
+include(cmake/libchdr.cmake) # CHD disc images (port/platform/disc_image.c)
+sta_add_libchdr(${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(sta_port PRIVATE sta_chdr)
+
+# ---- The program --------------------------------------------------------------------------------
+# the game's main is the EE main thread's entry (port/platform/main_host.c runs it)
+set_source_files_properties(${STA_SRC}/src/game/core/game_main.c PROPERTIES
+    COMPILE_DEFINITIONS "main=sta_game_main")
+set(STA_OBJECTS)
+foreach(target ${STA_GAME_TARGETS} ${STA_SDK_TARGETS})
+    list(APPEND STA_OBJECTS $<TARGET_OBJECTS:${target}>)
+endforeach()
+add_executable(citadel port/platform/main_host.c ${STA_OBJECTS})
+target_link_libraries(citadel PRIVATE sta_port m)
 
 # ---- Tests ------------------------------------------------------------------------------------------
 enable_testing()

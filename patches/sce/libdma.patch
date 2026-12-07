@@ -1,0 +1,77 @@
+diff --git a/src/sce/libdma/libdma.c b/src/sce/libdma/libdma.c
+index a022c031213920f0d213adef7dfe4b37d94974cb..4d761096d3f241a018942cb9bb8a0d935f6c5723 100644
+--- a/src/sce/libdma/libdma.c
++++ b/src/sce/libdma/libdma.c
+@@ -2,29 +2,25 @@
+ #include <eeregs.h>
+ #include <libdma.h>
+ #include <eekernel.h>
++#include "port/platform.h"
+ 
+ #define CHCR(d) (*(volatile int *)&(d)->chcr)
+ 
+ static char sceDmaVersion[16] = "PsIIlibdma  2500";
+ 
+-sceDmaChan *dch[10] = {
+-    (sceDmaChan *)D0_CHCR,
+-    (sceDmaChan *)D1_CHCR,
+-    (sceDmaChan *)D2_CHCR,
+-    (sceDmaChan *)D3_CHCR,
+-    (sceDmaChan *)D4_CHCR,
+-    (sceDmaChan *)D5_CHCR,
+-    (sceDmaChan *)D6_CHCR,
+-    (sceDmaChan *)D7_CHCR,
+-    (sceDmaChan *)D8_CHCR,
+-    (sceDmaChan *)D9_CHCR,
++/* PC: the channels' register pages are the port's (EE_HW), found at run time */
++static const unsigned int dch_address[10] = {
++    0x10008000, 0x10009000, 0x1000A000, 0x1000B000, 0x1000B400,
++    0x1000C000, 0x1000C400, 0x1000C800, 0x1000D000, 0x1000D400,
+ };
++#define dch_at(id) EE_HW(sceDmaChan *, dch_address[id])
+ 
+ static sceDmaEnv sceDmaCurrentEnv;
+ 
+ static void _sceDmaWait(sceDmaChan *d) {
+     int n = 0x1000000;
+ 
++    port_dmac_wake(); /* PC: the controller runs the channel now (port/platform/dmac.c) */
+     while (CHCR(d) & 0x100) {
+         if (--n < 0) {
+             scePrintf("libdma: sync timeout\n");
+@@ -68,7 +64,7 @@ static void _sceDmaClear(void *p, int n) {
+ 
+ sceDmaChan *sceDmaGetChan(unsigned int id) {
+     if (id < 10) {
+-        return dch[id];
++        return dch_at(id);
+     }
+ 
+     return 0;
+@@ -82,7 +78,7 @@ int sceDmaReset(int mode) {
+     old = *D_CTRL & 1;
+     for (i = 0; i < 10; i++) {
+         if (resetChan[i] != 0) {
+-            sceDmaChan *d = dch[i];
++            sceDmaChan *d = dch_at(i);
+ 
+             CHCR(d) = 0;
+             d->tadr = 0;
+@@ -139,7 +135,7 @@ int sceDmaPutEnv(sceDmaEnv *env) {
+ 
+     pcr = (env->cde << 16) | env->cpc;
+     sqwc = (env->tqwc << 16) | env->sqwc;
+-    rbor = (int)env->rbadr;
++    rbor = (int)EE_WORD(env->rbadr); /* PC: an EE address */
+     rbsr = env->rbsize;
+     *D_CTRL = ctrl;
+     *D_PCR = pcr;
+@@ -166,7 +162,7 @@ int sceDmaPutStallAddr(unsigned int addr) {
+ }
+ 
+ void sceDmaSend(sceDmaChan *d, void *tag) {
+-    unsigned int addr = _sceDmaAddr((unsigned int)tag);
++    unsigned int addr = _sceDmaAddr(EE_WORD(tag)); /* PC: the tag's EE address */
+ 
+     _sceDmaWait(d);
+     if (d->tadr != 0xFFFFFFFF) {

@@ -285,9 +285,9 @@ static void reserve_region(void) {
         PORT_FATAL("cannot reserve %u MB of address space for the EE threads' stacks", (unsigned)(size >> 20));
     }
     region_fixed = (uintptr_t)region == FIBER_REGION;
-    if (!region_fixed) {
-        fprintf(stderr, "[port] the EE threads' stacks are not at their fixed address: no save states\n");
-    }
+    /* the stacks get EE addresses, as on the PS2, where they were in EE RAM: the game sends packets it
+       builds on the stack by DMA (sceGsExecLoadImage's, Gs_UploadTim's) */
+    ee_address_add_window(region, size);
 }
 
 static unsigned char *slot_top(int slot) {

@@ -3,7 +3,8 @@
    Below EE_RAM_SIZE an EE address is an offset into game RAM, as on the PS2. The game's own globals
    (its data, its read-only data and its code) live in the program's image, not in game RAM, so they
    get EE addresses too: each section of the program is given a window above EE_STATIC_BASE, in the
-   order the host lists them. A pointer anywhere else (the stack, the C heap) has no EE address. */
+   order the host lists them. The EE threads' stacks get a window too (ee_address_add_window, from
+   port/platform/fiber.c). A pointer anywhere else (the host's stack, the C heap) has no EE address. */
 #ifndef _WIN32
 #define _GNU_SOURCE /* dl_iterate_phdr */
 #endif
@@ -83,6 +84,10 @@ static void find_sections(void) {
     dl_iterate_phdr(add_program_segments, NULL);
 }
 #endif
+
+void ee_address_add_window(const void *start, size_t size) {
+    add_region((uintptr_t)start, (uintptr_t)start + size);
+}
 
 void port_address_init(void) {
     region_count = 0;
