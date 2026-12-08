@@ -47,7 +47,8 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
   from another surface (`spill`), then `fill`ed into it; not where a sprite is about to write every pixel of a page
   (no blend, nothing masked, every test's outcome writing), nor for a depth buffer neither tested nor written. A texture that is a surface's buffer is sampled from the
   surface's image; one drawn into in another format is decoded on the GPU from its copy (`texture_decode`),
-  once a vblank while its blocks and the GPU's copy of them stand (the first area drew a 16x16 one 140 times a frame,
+  only the texels the draw reads (and two more each side; all of it where a repeat or region wraps), once a vblank
+  while its blocks and the GPU's copy of them stand (the first area drew a 16x16 one 140 times a frame,
   each a decode of its own).
 - **A draw that reads the surface it draws into** (the frame's own strips) reads a copy made before it
   (`feedback_copy`) of the texels it reads and two more each side, made again only when an earlier draw wrote where

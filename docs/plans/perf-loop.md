@@ -124,4 +124,10 @@ What the trace of vblank 6001 shows (one game frame of the first area):
   0.74 ms a picture (spills 0.141 -> 0.108, fills 0.133 -> 0.088), at 3x 1.87 -> 1.73. Pictures byte for byte (the
   walk at 30, 60, 3x; motion_compare's 31 cases the same). tests: test_overwrite_no_fill.
 
+- A texture decoded on the GPU decodes only the texels its draw reads, two more each side (all of it where a repeat
+  reaches an edge or a region wraps), and brings only their blocks into the GPU's copy. The frame's end read the
+  640x448 frame as a 1024x1024 texture (to halve it): a row past the frame surface made it decode all 1024x1024 from
+  the GPU's copy after spilling four surfaces into it. The walk: spills 9,805 -> 7,930, fills 8,765 -> 7,129; GPU at
+  1x 0.74 -> 0.72, at 3x 1.73 -> 1.71 ms a picture. Pictures byte for byte; motion_compare's 31 cases the same.
+
 ## Next (not started)

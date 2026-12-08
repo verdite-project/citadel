@@ -1639,13 +1639,15 @@ struct Recorder {
         w.buffer(2, rec().arena.buffer, at, sizeof(clut));
         w.storage(target->view);
         const TextureFormat &f = t.format;
-        uint32_t c[8] = {f.tbp, f.tbw, f.psm, t.width, t.height, f.cpsm, f.csa,
-                         f.ta0 | f.ta1 << 8 | (f.aem ? 1u << 16 : 0u)};
+        // only the texels the draws read (the whole texture where none are said)
+        PixelRect r = t.decoded.width != 0 ? t.decoded : PixelRect{0, 0, t.width, t.height};
+        uint32_t c[10] = {f.tbp, f.tbw, f.psm, r.x + r.width, r.y + r.height, f.cpsm, f.csa,
+                          f.ta0 | f.ta1 << 8 | (f.aem ? 1u << 16 : 0u), r.x, r.y};
         kind(GPU_WORK_DECODE);
         vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g->decode);
         bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(w));
         vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(c), c);
-        vt().vkCmdDispatch(cmd(), (t.width + 7) / 8, (t.height + 7) / 8, 1);
+        vt().vkCmdDispatch(cmd(), (r.width + 7) / 8, (r.height + 7) / 8, 1);
         barrier();
     }
 

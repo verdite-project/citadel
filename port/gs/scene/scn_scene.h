@@ -135,6 +135,7 @@ struct TextureMake {
     uint32_t width = 0, height = 0;
     std::vector<uint32_t> rgba;   // empty: decoded on the GPU (format, clut)
     TextureFormat format;
+    PixelRect decoded;            // (decoded on the GPU: the texels decoded, those the draws read; the rest undefined)
     std::array<uint16_t, 512> clut{};
 };
 

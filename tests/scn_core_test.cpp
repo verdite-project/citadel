@@ -370,6 +370,25 @@ static void test_gpu_texture_reused() {
     builder.draw(p);
     builder.vblank(privileged, scene, scan);
     CHECK(decodes(scene) == 2);
+    // repeated (CLAMP 0): its edges wrap, so all of it decoded
+    CHECK(scene.textures.back().decoded.width == 16 && scene.textures.back().decoded.height == 16);
+
+    // clamped: only the texels read (0 to 7 across, 0 to 15 down) and two more each side, in the texture; a draw
+    // reading more decodes again
+    GsPrim c = p;
+    c.ctx.clamp = 1u | 1u << 2;
+    c.v[1].uv = (8u << 4) | (16u << 4) << 16;
+    builder.draw(fill);
+    builder.draw(c);
+    GsPrim wider = c;
+    wider.v[0].x = 32 << 4;
+    wider.v[1].x = 48 << 4;
+    wider.v[1].uv = (12u << 4) | (16u << 4) << 16;
+    builder.draw(wider);
+    builder.vblank(privileged, scene, scan);
+    CHECK(decodes(scene) == 2);
+    CHECK(scene.textures.size() == 2 && scene.textures[0].decoded.x == 0 && scene.textures[0].decoded.width == 10 &&
+          scene.textures[0].decoded.height == 16 && scene.textures[1].decoded.width == 14);
 }
 
 

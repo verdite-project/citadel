@@ -9,6 +9,7 @@
 #include "scn_build.h"
 
 #include <algorithm>
+#include <optional>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -149,7 +150,9 @@ struct Builder::State {
     // those of them looked up again while the GPU's copy of their blocks stands as it was decoded from
     struct GpuTexture {
         uint32_t id = no_texture;
-        uint32_t newest = 0; // the blocks' newest version when decoded
+        Rect decoded{};              // the texels decoded
+        std::vector<uint32_t> blocks; // theirs
+        uint32_t newest = 0;         // the blocks' newest version when decoded
     };
     std::unordered_map<TextureKey, GpuTexture, TextureKeyHash> gpu_decoded;
     uint64_t clut_hash = 0;
@@ -510,10 +513,10 @@ struct Builder::State {
         return h;
     }
 
-    // Decoded on the GPU from its copy of the blocks (made in sync first); the same texture decoded earlier this vblank
-    // is used again while no block of it has changed and the GPU's copy still holds them all (a surface's later write
-    // bumps the version or takes the GPU's copy out of sync)
-    Sampled texture_from_gpu(const TextureFormat &f, uint64_t tex0, uint64_t texa) {
+    // Decoded on the GPU from its copy of the blocks (made in sync first), only the texels `needed`; the same texture
+    // decoded earlier this vblank is used again where it decoded those texels and no block of them has changed and the
+    // GPU's copy still holds them all (a surface's later write bumps the version or takes the GPU's copy out of sync)
+    Sampled texture_from_gpu(const TextureFormat &f, uint64_t tex0, uint64_t texa, const Rect &needed) {
         Sampled out;
         out.source = TextureSource::texture;
         out.gpu = true;
@@ -522,27 +525,57 @@ struct Builder::State {
 
         TextureKey key = texture_key(f, tex0, texa);
         auto found = gpu_decoded.find(key);
-        if (found != gpu_decoded.end() && found->second.newest == books.newest(scratch_blocks) &&
-            books.in_sync(gpu_holder, scratch_blocks)) {
+        if (found != gpu_decoded.end() && found->second.decoded.contains(needed) &&
+            found->second.newest == books.newest(found->second.blocks) &&
+            books.in_sync(gpu_holder, found->second.blocks)) {
             out.texture = found->second.id;
             stats.textures_reused++;
             return out;
         }
-        gpu_in_sync(scratch_blocks);
+        std::vector<uint32_t> blocks;
+        rect_blocks(f.psm, f.tbp, f.tbw, static_cast<uint32_t>(needed.x0), static_cast<uint32_t>(needed.y0),
+                    static_cast<uint32_t>(needed.x1), static_cast<uint32_t>(needed.y1), blocks);
+        gpu_in_sync(blocks);
         TextureMake make;
         make.texture = next_texture_id++;
         make.width = f.width;
         make.height = f.height;
         make.format = f;
+        make.decoded = PixelRect{static_cast<uint32_t>(needed.x0), static_cast<uint32_t>(needed.y0),
+                                 static_cast<uint32_t>(needed.x1 - needed.x0 + 1),
+                                 static_cast<uint32_t>(needed.y1 - needed.y0 + 1)};
         std::span<const uint16_t> clut = mem.clut();
         std::copy(clut.begin(), clut.end(), make.clut.begin());
         scene.textures.push_back(std::move(make));
         add_step(Step::Kind::texture_decode, static_cast<uint32_t>(scene.textures.size() - 1));
         gpu_textures.push_back(scene.textures.back().texture);
-        gpu_decoded[key] = GpuTexture{scene.textures.back().texture, books.newest(scratch_blocks)};
+        uint32_t newest = books.newest(blocks);
+        gpu_decoded[key] = GpuTexture{scene.textures.back().texture, needed, std::move(blocks), newest};
         stats.textures_gpu++;
         out.texture = scene.textures.back().texture;
         return out;
+    }
+
+    // The texels of a texture a draw may read, for decoding: those it reads and two more each side (the GS's bilinear
+    // and its sample point), kept to the texture where it clamps; the whole texture where it may read anywhere: a
+    // region clamp or repeat, or a repeat reaching an edge (it wraps to the other)
+    static Rect texels_needed(const TextureFormat &f, const Rect &reads, uint64_t clamp) {
+        constexpr int32_t pad = 2;
+        const Rect whole{0, 0, static_cast<int32_t>(f.width) - 1, static_cast<int32_t>(f.height) - 1};
+        struct Span {
+            int32_t lo, hi;
+        };
+        // (one axis: the texels read, padded, in 0 to last; none where it may read anywhere)
+        auto axis = [](uint32_t mode, Span read, int32_t last) -> std::optional<Span> {
+            Span padded{read.lo - pad, read.hi + pad};
+            if (mode >= 2 || (mode == 0 && (padded.lo < 0 || padded.hi > last))) {
+                return std::nullopt;
+            }
+            return Span{std::clamp(padded.lo, 0, last), std::clamp(padded.hi, 0, last)};
+        };
+        std::optional<Span> u = axis(field(clamp, 0, 2), Span{reads.x0, reads.x1}, whole.x1);
+        std::optional<Span> v = axis(field(clamp, 2, 2), Span{reads.y0, reads.y1}, whole.y1);
+        return u && v ? Rect{u->lo, v->lo, u->hi, v->hi} : whole;
     }
 
     Sampled last_sampled;
@@ -584,7 +617,7 @@ struct Builder::State {
         if (books.in_sync(cpu_holder, scratch_blocks)) {
             return texture_from_cpu(f, p.ctx.tex0, p.texa);
         }
-        return texture_from_gpu(f, p.ctx.tex0, p.texa);
+        return texture_from_gpu(f, p.ctx.tex0, p.texa, texels_needed(f, reads, p.ctx.clamp));
     }
 
     // The texels a primitive reads (inclusive; whole-texture when it cannot tell)
