@@ -32,6 +32,7 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
 | window | port/platform/window_sdl.c | SDL's Vulkan renderer on the drawer's device: the picture's image drawn as a texture, the overlays and the menu over it |
 | its thread | scn_vulkan.cpp (`Inbox`, `ScanoutRing`), port/platform/gs.c | the renderer on `sta-scene`; the pictures shown at their times by the game's thread |
 | pull | scn_pull.h, scn_budget.h | which picture between to draw, and when to begin it (Holyland's pcr_pull.h and pcr_budget.h) |
+| shown again | scn_repeat.h | a vblank with nothing new: the last picture handed out again, no GPU work (Holyland's scanout_unchanged) |
 
 - **Surfaces.** Each frame or depth buffer drawn into (FRAME's or ZBUF's base, width and format) is an image of its
   own: RGBA8 for colour, D16 for the 16-bit Z buffers, D32F for 24/32-bit Z. Depth is the GPU's: Z as a fraction of
@@ -167,6 +168,23 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
   - Before exit the renderers are closed (`port_gs_shutdown`): exit's handlers (the flash recorder's, the Vulkan layers')
     must not take down what the thread is using.
 
+- **A vblank shown again** (`scn_repeat.h`; Holyland's `scanout_unchanged`, its slice 5). A vblank whose scene sends
+  nothing (no draw, copy, upload or fill, no surface made, no texture decoded), lets go of no buffer the PCRTC reads,
+  and reads out the same as the last vblank's own picture is that picture again: its slot handed out once more under
+  the vblank's time, with no GPU work, and the flash recorder's newest pixels given again. At 30 that is the second
+  vblank of every game frame; in the title, menus and movies' still frames, every vblank with nothing new; at 60 and
+  above, a vblank whose picture between is a cut. Not for pixels that must be the vblank's own (dumps, comparing),
+  and not where the vblank's own picture was a picture between. `STA_SCENE_REPEAT=0`: every picture made, as before.
+  `STA_SCENE_REPEAT_CHECK=1` (developers'): each picture that would be shown again made all the same, both read back
+  and compared byte for byte.
+  - Citadel's test is whole-scene where Holyland's is per rectangle (its builder forgets the last scanout where a
+    write meets it). Citadel's frames draw into the buffer shown next, so a scene that draws anything is a game
+    frame's and is made; a scene drawing only away from what is shown would be made again needlessly (none seen).
+  - **Measured** (the walk headless, 8000 vblanks, `STA_SCENE_REPEAT_CHECK=1`): at 30, 3,995 vblanks would be shown
+    again, every one byte for byte the picture made; at 60, 2,182 (the title, menus and movies), all the same. In a
+    real window at 30 (10,000 vblanks): 4,996 shown again; the GPU's time a picture 0.67 to 0.56 ms (the scanout 0.17 to
+    0.08 ms: one a game frame); pictures taken 0.06 ms after their times as before.
+
 Not done (counted in `BuildStats`, said when met): DATE, PABE, region clamp/repeat wrap modes, FBMSK masks other than
 whole bytes, C = Ad blends, lines and points by the GS's rules (drawn as thin quads), mipmapping, COLCLAMP off. The
 first area uses none of them.
@@ -238,7 +256,7 @@ decoding, block lists, the books, every blend against the GS's formula, the buil
    a mode that skips them (when nothing reads what they leave) would save their time.
 3. ~~Pictures between game frames~~ (slice 4). ~~Rates above 60, pictures at their times, on a thread of its own~~
    (slice 5). Left: the 2D moved by its pairs (Holyland's gif_moves.h); rates that are no multiple of 60 (a 144 or 165 Hz
-   screen: moments by the screen's clock, Holyland's picture clock); a vblank with nothing new shown again without GPU
-   work (Holyland's `scanout_unchanged`, its slice 5); mouse look from the scene.
+   screen: moments by the screen's clock, Holyland's picture clock); mouse look from the scene. ~~A vblank with
+   nothing new shown again without GPU work~~ (Holyland's `scanout_unchanged`, its slice 5: done 2026-12-08).
 4. The builder's CPU time: decode new textures on the GPU when they are big, and fewer fills and spills for the
    scratch buffers (a draw that covers a whole page needs no fill).

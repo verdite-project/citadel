@@ -18,7 +18,8 @@
 // shown (the scanout ring), the vblank's own and, above 60 a second, the pictures between gs.c offers, drawn by pull
 // (scn_pull.h): begun no sooner than their cost before their time, once the GPU has only the picture before them in
 // flight, the game's packets queued behind them taken in meanwhile. Pixels asked for wait for the thread where they
-// must be a given vblank's (dumps, comparing); the flash recorder's are the newest read back. The queue is shared with
+// must be a given vblank's (dumps, comparing); the flash recorder's are the newest read back. A vblank with nothing new
+// shows the last picture again with no GPU work (scn_repeat.h). The queue is shared with
 // the window under a lock (PortGsDevice::lock_queue).
 //
 // The entry points (port_gs_scene) on the game's thread; everything else on the renderer's.
@@ -54,6 +55,7 @@ extern "C" {
 #include "scn_between.h"
 #include "scn_budget.h"
 #include "scn_pull.h"
+#include "scn_repeat.h"
 #include "scn_build.h"
 
 #include "copy_spv.h"
@@ -255,6 +257,13 @@ struct VkState {
     struct {
         uint64_t offered = 0, made = 0, passed = 0, later_nearer = 0, none = 0, no_room = 0;
     } pulled; // (the log at the end)
+
+    // A vblank shown again (scn_repeat.h)
+    LastPicture last_own; // the last vblank's own picture made, from its scene (not a picture between)
+    int last_own_slot = -1;
+    struct {
+        uint64_t shown = 0, checked = 0, differ = 0;
+    } repeats; // (the log at the end)
 };
 
 const VolkDeviceTable &vt() {
@@ -2181,6 +2190,18 @@ void scene_close() {
                          static_cast<unsigned long long>(g->pulled.no_room),
                          g->budget.cpu_s(PictureKind::between) * 1e3, g->budget.gpu_s(PictureKind::between) * 1e3);
         }
+        if (g->repeats.shown != 0 || g->repeats.checked != 0) {
+            std::fprintf(stderr,
+                         "[port] scene renderer: %llu vblanks' pictures shown again with no GPU work (the last one's: "
+                         "nothing new sent)",
+                         static_cast<unsigned long long>(g->repeats.shown));
+            if (g->repeats.checked != 0) {
+                std::fprintf(stderr, "; checked (STA_SCENE_REPEAT_CHECK): %llu made all the same, %llu of them differ",
+                             static_cast<unsigned long long>(g->repeats.checked),
+                             static_cast<unsigned long long>(g->repeats.differ));
+            }
+            std::fprintf(stderr, "\n");
+        }
         destroy_stand_ins(g->stand_ins);
         for (auto &[id, si] : g->surfaces) {
             destroy_image(si.image);
@@ -2700,8 +2721,14 @@ public:
         return &frame_;
     }
     void put(int given) {
-        given_ = given;
+        given_ = held_ = given;
         lock_.unlock();
+    }
+
+    // (the renderer's thread) A vblank shown again: the newest pixels given again, as they are the same picture's
+    void again() {
+        std::lock_guard<std::mutex> hold(lock_);
+        given_ = held_;
     }
 
     // (the game's thread) The newest pixels into frame (not taken before): the PORT_GS_* bits given
@@ -2722,7 +2749,8 @@ private:
     std::mutex lock_;
     std::vector<uint32_t> rgba_;
     PortGsFrame frame_{};
-    int given_ = 0;
+    int given_ = 0; // (not taken yet)
+    int held_ = 0;  // (what the pixels held are)
 };
 
 struct Threaded {
@@ -2745,7 +2773,100 @@ void hand_out(const Slot &slot, double shown_s) {
     th->ring.hand_out(image, shown_s);
 }
 
-// (the renderer's thread) A vblank: its scene built and recorded, its picture handed out, the sender answered
+// STA_SCENE_REPEAT=0: every vblank's picture made (as before; Holyland's KF4_SCN_REPEAT)
+bool repeat_on() {
+    static const bool on = [] {
+        const char *e = std::getenv("STA_SCENE_REPEAT");
+        return e == nullptr || std::strcmp(e, "0") != 0;
+    }();
+    return on;
+}
+
+// STA_SCENE_REPEAT_CHECK=1 (developers'): each picture that would be shown again made all the same, and the two read
+// back and compared byte for byte (the count in the log at the end)
+bool repeat_check() {
+    static const bool on = [] {
+        const char *e = std::getenv("STA_SCENE_REPEAT_CHECK");
+        return e != nullptr && std::strcmp(e, "0") != 0;
+    }();
+    return on;
+}
+
+// Whether the vblank's own picture is the last one's again (scn_repeat.h), for a vblank that asks for no pixels of its
+// own (dumps and comparing make every picture)
+bool repeats_vblank(const VblankPicture &v) {
+    return repeat_on() && g->pacing == PORT_GS_PICTURE_LATER && v.reply == nullptr && !(v.want & PORT_GS_PIXELS) &&
+           shows_again(g->last_own, g->scene, g->scanout);
+}
+
+// (the renderer's thread) The vblank's own picture as the last one's: its slot handed out again under the vblank's
+// time, with no GPU work; the flash recorder's newest pixels given again
+void show_again(const VblankPicture &v) {
+    if ((v.want & PORT_GS_IMAGE) && g->swapchain) {
+        hand_out(g->slots[g->last_own_slot], v.shown_s);
+    }
+    if (v.want & PORT_GS_SMALL) {
+        th->pixels.again();
+    }
+    g->repeats.shown++;
+}
+
+// (STA_SCENE_REPEAT_CHECK) Whether slots a and b hold the same picture, byte for byte: both read back (waits)
+bool same_pictures(Slot &a, Slot &b) {
+    if (!a.has_picture || !b.has_picture || a.width != b.width || a.height != b.height || !read_late(a) ||
+        !read_late(b)) {
+        return false;
+    }
+    return std::memcmp(a.pixels.mapped, b.pixels.mapped, static_cast<size_t>(a.width) * a.height * 4) == 0;
+}
+
+// (the renderer's thread) The vblank's own picture made into the current slot: the kept frame moved (a picture
+// between, at 60) or the vblank's scene; handed out at the vblank's time. checked: the last picture would have been
+// shown again (STA_SCENE_REPEAT_CHECK compares the two).
+void make_own(const VblankPicture &v, const std::vector<MeshMatrices> &moved, uint32_t target, bool checked) {
+    int index = g->current;
+    Slot &slot = g->slots[index];
+    th->ring.forget(reinterpret_cast<uint64_t>(slot.picture.image));
+    g->last_own.valid = false; // (its slot drawn over, or none made)
+    VkDeviceSize arena = std::max(arena_bytes(g->scene), moved.empty() ? 0 : arena_bytes(g->frame));
+    if (!ensure_arena(slot, arena) || !begin()) {
+        return;
+    }
+    bool between = !moved.empty() && record_between(slot, g->scanout, v.want, moved, target);
+    if (between) {
+        g->pictures_between++;
+    } else {
+        record_scene(g->scene, g->scanout, v.want);
+    }
+    if (g->pacing == PORT_GS_PICTURE_SAME_VBLANK) {
+        g->given = -1; // (only this vblank's)
+        submit();
+        for (int i = 0; i < slot_count; i++) {
+            retire(g->slots[i], i);
+        }
+    } else {
+        submit();
+    }
+    if (checked && g->last_own_slot >= 0) {
+        g->repeats.checked++;
+        if (!same_pictures(slot, g->slots[g->last_own_slot])) {
+            g->repeats.differ++;
+            std::fprintf(stderr, "[port] scene renderer: vblank %llu would have been shown again, but its picture "
+                                 "differs from the last\n",
+                         static_cast<unsigned long long>(g->vblanks));
+        }
+    }
+    if (!between && slot.has_picture) {
+        g->last_own = LastPicture{true, g->scanout};
+        g->last_own_slot = index;
+    }
+    if ((v.want & PORT_GS_IMAGE) && g->swapchain && slot.has_picture) {
+        hand_out(slot, v.shown_s);
+    }
+}
+
+// (the renderer's thread) A vblank: its scene built and recorded (or its picture the last one's again), its picture
+// handed out, the sender answered
 void vsync_now(VblankPicture &v) {
     g->frame_rate = v.frame_rate;
     g->builder->vblank(v.privileged.data(), g->scene, g->scanout);
@@ -2768,28 +2889,11 @@ void vsync_now(VblankPicture &v) {
     }
     uint32_t target = no_surface;
     std::vector<MeshMatrices> moved = t > 0.0f ? moved_matrices(t, target) : std::vector<MeshMatrices>();
-    int index = g->current;
-    Slot &slot = g->slots[index];
-    th->ring.forget(reinterpret_cast<uint64_t>(slot.picture.image));
-    VkDeviceSize arena = std::max(arena_bytes(g->scene), moved.empty() ? 0 : arena_bytes(g->frame));
-    if (ensure_arena(slot, arena) && begin()) {
-        if (!moved.empty() && record_between(slot, g->scanout, v.want, moved, target)) {
-            g->pictures_between++;
-        } else {
-            record_scene(g->scene, g->scanout, v.want);
-        }
-        if (g->pacing == PORT_GS_PICTURE_SAME_VBLANK) {
-            g->given = -1; // (only this vblank's)
-            submit();
-            for (int i = 0; i < slot_count; i++) {
-                retire(g->slots[i], i);
-            }
-        } else {
-            submit();
-        }
-        if ((v.want & PORT_GS_IMAGE) && g->swapchain && slot.has_picture) {
-            hand_out(slot, v.shown_s);
-        }
+    bool again = moved.empty() && repeats_vblank(v);
+    if (again && !repeat_check()) {
+        show_again(v);
+    } else {
+        make_own(v, moved, target, again);
     }
     if (game_frame) {
         keep_frame(vblank);

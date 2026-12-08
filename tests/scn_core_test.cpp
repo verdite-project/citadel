@@ -1,4 +1,4 @@
-// The scene renderer's CPU side (port/gs/scene: scn_memory, scn_blocks, scn_blend, scn_build, scn_between, scn_budget, scn_pull), without a
+// The scene renderer's CPU side (port/gs/scene: scn_memory, scn_blocks, scn_blend, scn_build, scn_between, scn_budget, scn_pull, scn_repeat), without a
 // GPU.
 #include <algorithm>
 #include <cmath>
@@ -13,6 +13,7 @@
 #include "scn_blocks.h"
 #include "scn_budget.h"
 #include "scn_pull.h"
+#include "scn_repeat.h"
 #include "scn_build.h"
 #include "scn_memory.h"
 
@@ -534,6 +535,54 @@ static void test_pull() {
     CHECK(made + passed + nearer == 240);
 }
 
+// A vblank shown again (scn_repeat.h): only a scene that sends nothing, lets go of no buffer shown and reads out the
+// same as the last picture
+static void test_repeat() {
+    Scanout scan;
+    scan.width = 640;
+    scan.height = 448;
+    scan.pmode = 0x66;
+    scan.c[1].enabled = true;
+    scan.c[1].surface = 3;
+    scan.c[1].dby = 448;
+    Scene nothing;
+    LastPicture last{true, scan};
+
+    CHECK(shows_again(last, nothing, scan));
+    CHECK(!shows_again(LastPicture{}, nothing, scan));
+
+    Scanout other = scan;
+    other.c[1].surface = 4; // (the buffers swapped)
+    CHECK(!shows_again(last, nothing, other));
+    other = scan;
+    other.c[1].dby = 0;
+    CHECK(!shows_again(last, nothing, other));
+    other = scan;
+    other.bgcolor = 1;
+    CHECK(!shows_again(last, nothing, other));
+    other = scan;
+    other.width = 0; // (nothing shown)
+    CHECK(!shows_again(LastPicture{true, other}, nothing, other));
+
+    Scene drew;
+    drew.steps.push_back(Step{});
+    CHECK(!shows_again(last, drew, scan));
+    Scene made;
+    made.surfaces_made.push_back({5, SurfaceDesc{}});
+    CHECK(!shows_again(last, made, scan));
+    Scene decoded;
+    decoded.textures.push_back(TextureMake{});
+    CHECK(!shows_again(last, decoded, scan));
+
+    Scene dropped_shown;
+    dropped_shown.surfaces_dropped.push_back(3);
+    CHECK(!shows_again(last, dropped_shown, scan));
+    Scene dropped_other;
+    dropped_other.surfaces_dropped.push_back(7);
+    dropped_other.textures_dropped.push_back(2);
+    CHECK(shows_again(last, dropped_other, scan));
+}
+
 int main() {
     test_upload();
     test_decode();
@@ -544,6 +593,7 @@ int main() {
     test_between();
     test_budget();
     test_pull();
+    test_repeat();
     if (failures != 0) {
         std::fprintf(stderr, "scn_core_test: %d failed\n", failures);
         return 1;
