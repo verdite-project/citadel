@@ -117,6 +117,7 @@ struct Image {
     VkImageView view = VK_NULL_HANDLE;
     uint32_t width = 0, height = 0;
     VkFormat format = VK_FORMAT_UNDEFINED;
+    VkImageUsageFlags usage = 0;
     bool depth = false;
 };
 
@@ -146,6 +147,7 @@ struct Slot {
     Readback readback = Readback::none;
     uint32_t read_width = 0, read_height = 0; // the pixels'
     std::vector<Image> garbage; // let go of in its scene: destroyed when it is taken back
+    std::vector<Image> textures_let_go; // ... textures: to the texture pool when it is taken back
     VkDeviceSize arena_used = 0; // the arena's bytes put by its recordings so far
     VkQueryPool stamps = VK_NULL_HANDLE; // (Stamp; none when the queue has no timestamps)
     PictureKind kind = PictureKind::frame; // what it draws, as the budget times it
@@ -239,6 +241,13 @@ struct VkState {
     std::unordered_map<uint32_t, SurfaceImages> surfaces;
     std::unordered_map<uint32_t, SurfaceDesc> surfaces_missing; // could not be made (GPU memory full): tried again
     std::unordered_map<uint32_t, Image> textures;
+    // Texture images let go of, kept to be made into textures again (the game re-uploads its textures all the time,
+    // and making images was the renderer thread's biggest cost: a quarter of it in the driver's allocations)
+    struct {
+        std::deque<Image> spare; // (oldest first)
+        VkDeviceSize bytes = 0;
+        uint64_t reused = 0, made = 0;
+    } texture_pool;
 
     GsFront *front = nullptr;
     std::vector<uint8_t> mesh_strip; // (mesh_now's: the strip with its triangles marked)
@@ -548,6 +557,7 @@ bool create_image(Image &im, uint32_t width, uint32_t height, VkFormat format, V
     im.width = width;
     im.height = height;
     im.format = format;
+    im.usage = usage;
     im.depth = depth;
     const VkImageUsageFlags viewed = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
                                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
@@ -997,6 +1007,46 @@ void see_done() {
     }
 }
 
+constexpr VkDeviceSize texture_pool_most = VkDeviceSize(64) << 20; // (the spare texture images kept)
+
+VkDeviceSize image_bytes(const Image &im) {
+    return VkDeviceSize(im.width) * im.height * 4;
+}
+
+// A texture image let go of (its work done) kept for another texture, the oldest destroyed past the pool's bytes
+void pool_texture_image(Image &im) {
+    g->texture_pool.bytes += image_bytes(im);
+    g->texture_pool.spare.push_back(im);
+    while (g->texture_pool.bytes > texture_pool_most && !g->texture_pool.spare.empty()) {
+        Image &oldest = g->texture_pool.spare.front();
+        g->texture_pool.bytes -= image_bytes(oldest);
+        destroy_image(oldest);
+        g->texture_pool.spare.pop_front();
+    }
+}
+
+// An image for a texture: a spare one of its size and usage, else made. Its image is null when none could be made.
+Image take_texture_image(uint32_t width, uint32_t height, VkImageUsageFlags usage) {
+    auto &spare = g->texture_pool.spare;
+    for (auto it = spare.end(); it != spare.begin();) {
+        --it; // (the newest first)
+        if (it->width == width && it->height == height && it->usage == usage) {
+            Image im = *it;
+            g->texture_pool.bytes -= image_bytes(im);
+            spare.erase(it);
+            g->texture_pool.reused++;
+            return im;
+        }
+    }
+    Image im;
+    if (!create_image(im, width, height, colour_format, usage)) {
+        destroy_image(im);
+        return Image();
+    }
+    g->texture_pool.made++;
+    return im;
+}
+
 // The slot's work done (waited for): timed, what it let go of destroyed. 1 when it had work in flight.
 bool retire_slot(Slot &slot) {
     if (!slot.in_flight) {
@@ -1015,6 +1065,10 @@ bool retire_slot(Slot &slot) {
         destroy_image(im);
     }
     slot.garbage.clear();
+    for (Image &im : slot.textures_let_go) {
+        pool_texture_image(im);
+    }
+    slot.textures_let_go.clear();
     return true;
 }
 
@@ -1658,11 +1712,10 @@ void make_textures(Recorder &r, const Scene &s) {
     bool any_copy = false;
 
     for (const TextureMake &t : s.textures) {
-        Image im;
         VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                                   (t.rgba.empty() ? VK_IMAGE_USAGE_STORAGE_BIT : 0);
-        if (!create_image(im, t.width, t.height, colour_format, usage)) {
-            destroy_image(im);
+        Image im = take_texture_image(t.width, t.height, usage);
+        if (im.image == VK_NULL_HANDLE) {
             continue;
         }
         to_general(im, false);
@@ -1889,7 +1942,7 @@ void drop(const Drops &drops) {
     for (uint32_t id : drops.textures) {
         auto it = g->textures.find(id);
         if (it != g->textures.end()) {
-            slot.garbage.push_back(it->second);
+            slot.textures_let_go.push_back(it->second);
             g->textures.erase(it);
         }
     }
@@ -2011,6 +2064,10 @@ void destroy_slot(Slot &slot) {
         destroy_image(im);
     }
     slot.garbage.clear();
+    for (Image &im : slot.textures_let_go) {
+        destroy_image(im);
+    }
+    slot.textures_let_go.clear();
     destroy_buffer(slot.arena);
     destroy_image(slot.picture);
     destroy_image(slot.small);
@@ -2271,6 +2328,14 @@ void scene_close() {
         }
         for (auto &[id, im] : g->textures) {
             destroy_image(im);
+        }
+        for (Image &im : g->texture_pool.spare) {
+            destroy_image(im);
+        }
+        if (g->texture_pool.made != 0) {
+            std::fprintf(stderr, "[port] scene renderer: texture images made %llu, reused from the pool %llu\n",
+                         static_cast<unsigned long long>(g->texture_pool.made),
+                         static_cast<unsigned long long>(g->texture_pool.reused));
         }
         destroy_image(g->dummy);
         for (Slot &slot : g->slots) {

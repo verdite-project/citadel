@@ -120,3 +120,7 @@ docs/SCENE_RENDERER.md and the memory note.
   again in the pictures between: a clipped triangle reaching behind the camera is cut wrongly by the GPU whole or
   moved. Such a batch now draws VU1's pieces in every picture (standing), the others as before (pieces in frames,
   triangles moved between): area 70's worst 2.84 -> 1.76, median 1.85 -> 1.09. Area 63's 8.4 is the game's (above).
+- 05:35 Texture images pooled: the renderer thread spent a quarter of its time making and freeing texture images in
+  the driver (the game re-uploads its textures all the time); released ones are now kept (64 MB at most) and reused.
+  The walk at 60: 620 made, 77,456 reused; sta-scene 2.45 -> 1.99 ms a picture (a vblank built and recorded 0.91 ->
+  0.53). Pictures as before; validation at 240, ASan + UBSan on the walk at 60 clean.
