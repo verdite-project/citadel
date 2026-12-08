@@ -28,7 +28,7 @@ typedef struct {
     int ps2_scanout;         /* --ps2-scanout: the game's pictures for an interlaced TV (port_whole_frame() 0) */
     int vu1;                 /* --vu1: PORT_VU1_* */
     int native_draw;         /* --native-draw on|off: VU1's mesh batches to a renderer that takes them as meshes */
-    int frame_rate;          /* --frame-rate 30|60: pictures a second in play (PortGsRenderer::set_frame_rate) */
+    int frame_rate;          /* --frame-rate 30|60|120|180|240: pictures a second in play (PortGsRenderer::set_frame_rate) */
     int scale;               /* --scale 1|2|3: the scene renderer's pictures against the GS's size */
     const char *record_gs;   /* --record-gs FILE: what the GS is given, recorded (port/include/port/gs_stream.h) */
     long long record_from;   /* --record-from V: from vblank V (0) */
@@ -204,6 +204,9 @@ int port_dev_event_request(int id);
    window (port/include/port/gs_backend.h), or NULL when it has none to share. */
 struct PortGsDevice;
 const struct PortGsDevice *port_gs_init(void);
+/* The window and the renderers closed, before the program exits: the scene renderer's thread stopped before the exit
+   handlers (the flash recorder's, the Vulkan layers') take down what it may be using. Again later does nothing. */
+void port_gs_shutdown(void);
 void port_gs_vblank(void);   /* port/platform/gs.c: the field turns over, the picture is shown */
 /* VU1's mesh batches (port/platform/vu1_mesh.c, port/include/port/gs_backend.h's PortGsMesh): 1 when the renderer
    takes them as meshes (--native-draw on, a renderer with PortGsRenderer::mesh). Then a batch's strip goes through
@@ -215,9 +218,16 @@ void port_gs_mesh(const struct PortGsMesh *mesh);
 void port_gs_mesh_piece(const void *data, size_t bytes);
 /* Pictures between the game's frames (PortGsRenderer::set_frame_rate): 1 when the renderer makes them (the scene
    renderer, not compared with paraLLEl-GS); they need its meshes too (--native-draw on). port_gs_set_frame_rate
-   (30 or 60) changes --frame-rate at any vblank. */
+   (30, 60, 120, 180 or 240) changes --frame-rate at any vblank. */
 int port_gs_makes_pictures_between(void);
 void port_gs_set_frame_rate(int pictures_a_second);
+/* The pacing's wait (port/platform/kernel.c): until the wall clock (port_wall_seconds) reaches due, the pictures due
+   meanwhile shown at their times, and the vblank's own picture at the end (port/platform/gs.c's "Pictures at their
+   times"). Those due later are shown between vblanks, as the GS is given packets. */
+void port_gs_wait_until(double due);
+/* port/platform/kernel.c: when the vblank being run is due on the wall clock (port_wall_seconds), as the pacing waits
+   for it; now with --fast, or when the host fell behind */
+double port_vblank_due_s(void);
 void port_pad_poll(long long vblank); /* port/sdk/libpad.c: read the controller */
 
 /* ---- The disc (port/platform/disc.c) ------------------------------------------------------- */

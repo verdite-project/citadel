@@ -406,7 +406,7 @@ void write_screenshot() {
     }
 }
 
-const Choice frame_rates[] = {{30, "30 (as the PS2)"}, {60, "60"}};
+const Choice frame_rates[] = {{30, "30 (as the PS2)"}, {60, "60"}, {120, "120"}, {180, "180"}, {240, "240"}};
 
 void picture_tab(Session &s) {
     const bool scene = port_options.renderer == PORT_RENDERER_SCENE;
@@ -447,12 +447,13 @@ void picture_tab(Session &s) {
         port_gs_set_frame_rate(rate);
     }
     ImGui::EndDisabled();
-    help("--frame-rate 30|60. The game draws 30 frames a second; at 60 the scene renderer draws a picture between "
-         "each two, the 3D moved half way (no added lag). Needs Native Draws.");
+    help("--frame-rate 30|60|120|180|240. The game draws 30 frames a second; at 60 the scene renderer draws a picture "
+         "between each two, the 3D moved half way (no added lag); above 60 more pictures between, as many as the "
+         "game's thread and the GPU have time for. Needs Native Draws.");
     if (!between) {
         ImGui::SameLine();
         ImGui::TextColored(colour_dim, scene ? "(not while compared)" : "(the scene renderer only)");
-    } else if (rate == 60 && !port_options.native_draw) {
+    } else if (rate >= 60 && !port_options.native_draw) {
         ImGui::SameLine();
         ImGui::TextColored(colour_bad, "needs Native Draws");
     }

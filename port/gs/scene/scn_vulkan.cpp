@@ -12,8 +12,26 @@
 // vblank's work when its vsync asks for them (so a caller that asks every vblank never waits), else read late, with
 // a wait. PORT_GS_SMALL reads the picture back at the GS's own size.
 //
-// One instance, on the game's thread.
+// Pictures at their times (docs/SCENE_RENDERER.md; Holyland's scene renderer, its kf4-pc): the renderer draws on a
+// thread of its own ("sta-scene"). The game's thread posts the GIF packets, meshes and vblanks to its inbox and goes
+// on; the thread builds and records each vblank's scene, and hands each picture for the window out with the time it is
+// shown (the scanout ring), the vblank's own and, above 60 a second, the pictures between gs.c offers, drawn by pull
+// (scn_pull.h): begun no sooner than their cost before their time, once the GPU has only the picture before them in
+// flight, the game's packets queued behind them taken in meanwhile. Pixels asked for wait for the thread where they
+// must be a given vblank's (dumps, comparing); the flash recorder's are the newest read back. The queue is shared with
+// the window under a lock (PortGsDevice::lock_queue).
+//
+// The entry points (port_gs_scene) on the game's thread; everything else on the renderer's.
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <variant>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -28,9 +46,14 @@ extern "C" {
 #include "gs_gpu_time.h"
 #include "gs_swizzle.h"
 #include "port/gs_backend.h"
+#include "port/platform.h"
 #include "port/profile.h"
+#include "port/thread_name.h"
+#include "port/zones.h"
 }
 #include "scn_between.h"
+#include "scn_budget.h"
+#include "scn_pull.h"
 #include "scn_build.h"
 
 #include "copy_spv.h"
@@ -49,10 +72,14 @@ namespace {
 
 constexpr int slot_count = 3;
 constexpr VkDeviceSize arena_align = 256;
+constexpr int between_slot_count = 8; // pictures between in flight or waiting to be shown (3 a vblank at most)
 constexpr uint32_t sets_per_slot = 4096;
 constexpr VkFormat colour_format = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr uint32_t mask_words = block_count / 32;
 constexpr uint32_t picture_side = 2048; // each slot's picture image, square: a picture is less on both sides
+// (a picture image's usage: the window's renderer views it as a texture it may copy from and to)
+constexpr VkImageUsageFlags picture_usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
 struct VkState; // (below)
 VkState *g = nullptr;
@@ -90,6 +117,9 @@ struct SurfaceImages {
 // What of a slot's picture is in its readback buffer
 enum class Readback { none, small, full };
 
+// A slot's GPU timestamps, for the budget (scn_budget.h): its work begun and done
+enum Stamp : uint32_t { stamp_begun, stamp_done, stamp_count };
+
 struct Slot {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -104,6 +134,11 @@ struct Slot {
     Readback readback = Readback::none;
     uint32_t read_width = 0, read_height = 0; // the pixels'
     std::vector<Image> garbage; // let go of in its scene: destroyed when it is taken back
+    VkDeviceSize arena_used = 0; // the arena's bytes put by its recordings so far
+    VkQueryPool stamps = VK_NULL_HANDLE; // (Stamp; none when the queue has no timestamps)
+    PictureKind kind = PictureKind::frame; // what it draws, as the budget times it
+    double began_s = 0, cpu_s = 0;         // its recording begun, and from then to submitted
+    uint64_t serial = 0;                   // its submission's (GpuQueueTime)
 };
 
 // What a scene let go of: its images destroyed once the work that uses them is done
@@ -164,9 +199,14 @@ struct VkState {
     PortGsDevice shared{};
     PortGsPacing pacing = PORT_GS_PICTURE_LATER;
     uint32_t scale = 1;
+    uint32_t timestamp_bits = 0; // the queue family's timestampValidBits (0: no timestamps)
+    double timestamp_ns = 0;     // a timestamp's tick
 
-    Slot slots[slot_count];
+    Slot slots[slot_count];   // the vblanks' own pictures
     int current = 0;
+    Slot betweens[between_slot_count]; // the pictures between (above 60 a second), made at their first use
+    int between_next = 0;
+    Slot *recording = nullptr; // the slot recorded into: a between's while it is, else slots[current]
     int given = -1; // the slot whose picture the next vsync gives (its work done); -1: none new
     // a picture read back late (its slot's pixels not recorded with its work)
     VkCommandPool late_pool = VK_NULL_HANDLE;
@@ -188,6 +228,7 @@ struct VkState {
     std::unordered_map<uint32_t, Image> textures;
 
     GsFront *front = nullptr;
+    std::vector<uint8_t> mesh_strip; // (mesh_now's: the strip with its triangles marked)
     std::unique_ptr<Builder> builder;
     Scene scene;
     Scanout scanout;
@@ -195,7 +236,7 @@ struct VkState {
     uint64_t vblanks = 0;
 
     // Pictures between game frames (scn_between.h)
-    int frame_rate = 30;
+    int frame_rate = 30; // (as set_frame_rate last asked, at the vblank)
     Scene frame;                 // the last game frame's scene (one with mesh draws), kept to be drawn again
     uint64_t frame_vblank = 0;   // the vblank it came at; 0: none kept
     uint64_t frame_interval = 0; // vblanks from the frame before's to it; 0: no frame before
@@ -205,6 +246,15 @@ struct VkState {
     StandIns stand_ins;
     uint64_t pictures_between = 0;
     BetweenCount between_count;
+
+    // Pictures at their times (scn_budget.h, scn_pull.h)
+    PictureBudget budget;
+    GpuQueueTime gpu_queue;
+    std::deque<Slot *> in_flight; // submitted and not seen done, in order
+    uint64_t serial = 0;
+    struct {
+        uint64_t offered = 0, made = 0, passed = 0, later_nearer = 0, none = 0, no_room = 0;
+    } pulled; // (the log at the end)
 };
 
 const VolkDeviceTable &vt() {
@@ -306,6 +356,8 @@ bool pick_device() {
                 best_score = score;
                 g->physical = devices[i];
                 g->family = f;
+                g->timestamp_bits = families[f].timestampValidBits;
+                g->timestamp_ns = static_cast<double>(props.limits.timestampPeriod);
             }
             break;
         }
@@ -495,8 +547,13 @@ void destroy_image(Image &im) {
     im = Image();
 }
 
+// The slot recorded into
+Slot &rec() {
+    return *g->recording;
+}
+
 VkCommandBuffer cmd() {
-    return g->slots[g->current].cmd;
+    return rec().cmd;
 }
 
 // Everything before done (and its writes seen) before anything after: the steps' own order
@@ -798,7 +855,7 @@ VkDescriptorSet make_set(const SetWrites &w) {
     VkWriteDescriptorSet writes[9];
     uint32_t n = 0;
 
-    alloc.descriptorPool = g->slots[g->current].sets;
+    alloc.descriptorPool = rec().sets;
     alloc.descriptorSetCount = 1;
     alloc.pSetLayouts = &g->set_layout;
     if (!check(vt().vkAllocateDescriptorSets(g->device, &alloc, &set), "vkAllocateDescriptorSets")) {
@@ -836,59 +893,145 @@ void bind_set(VkPipelineBindPoint point, VkDescriptorSet set) {
 }
 
 // ---- Slots ----------------------------------------------------------------------------------------
-bool begin() {
-    Slot &slot = g->slots[g->current];
+// The queue, shared with the window (PortGsDevice::lock_queue): held for each submit. Recursive: the window holds it
+// while it draws, and what it draws may read its picture back (the developer menu's Save PNG), which holds it again.
+std::recursive_mutex queue_lock;
+
+void lock_queue() {
+    queue_lock.lock();
+}
+
+void unlock_queue() {
+    queue_lock.unlock();
+}
+
+// A slot's command buffer begun, recorded into from here (kind: what it draws, as the budget times it)
+bool begin_slot(Slot &slot, PictureKind kind) {
     VkCommandBufferBeginInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
 
-    if (g->given == g->current) {
-        g->given = -1; // (not taken: its picture is about to be drawn over)
-    }
     slot.has_picture = false;
     slot.readback = Readback::none;
-
+    slot.arena_used = 0;
+    slot.kind = kind;
+    slot.began_s = port_wall_seconds();
     info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (!check(vt().vkResetCommandPool(g->device, slot.pool, 0), "vkResetCommandPool") ||
         !check(vt().vkResetDescriptorPool(g->device, slot.sets, 0), "vkResetDescriptorPool") ||
         !check(vt().vkBeginCommandBuffer(slot.cmd, &info), "vkBeginCommandBuffer")) {
         return false;
     }
-    gs_gpu_time_begin(g->gpu_time, g->current, slot.cmd);
+    g->recording = &slot;
+    if (slot.stamps != VK_NULL_HANDLE) {
+        vt().vkCmdResetQueryPool(slot.cmd, slot.stamps, 0, stamp_count);
+        vt().vkCmdWriteTimestamp(slot.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, slot.stamps, stamp_begun);
+    }
     return true;
 }
 
-// The slot's work done: its picture the one to give, what it let go of destroyed
-void retire(Slot &slot, int index) {
+// The current slot (a vblank's own) begun
+bool begin() {
+    if (g->given == g->current) {
+        g->given = -1; // (not taken: its picture is about to be drawn over)
+    }
+    if (!begin_slot(g->slots[g->current], PictureKind::frame)) {
+        return false;
+    }
+    gs_gpu_time_begin(g->gpu_time, g->current, cmd());
+    return true;
+}
+
+// The slot's GPU time (its work done), from its timestamps: -1 when it has none
+double slot_gpu_s(Slot &slot) {
+    uint64_t t[stamp_count] = {};
+    if (slot.stamps == VK_NULL_HANDLE ||
+        vt().vkGetQueryPoolResults(g->device, slot.stamps, 0, stamp_count, sizeof(t), t, sizeof(uint64_t),
+                                   VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
+        return -1;
+    }
+    const uint64_t mask = g->timestamp_bits >= 64 ? ~0ull : (1ull << g->timestamp_bits) - 1;
+    return static_cast<double>((t[stamp_done] - t[stamp_begun]) & mask) * g->timestamp_ns * 1e-9;
+}
+
+// The submissions seen done (in order) taken off the GPU's queue's books, without waiting
+void see_done() {
+    while (!g->in_flight.empty()) {
+        Slot *slot = g->in_flight.front();
+        if (vt().vkGetFenceStatus(g->device, slot->fence) != VK_SUCCESS) {
+            return;
+        }
+        g->gpu_queue.done(slot->serial, port_wall_seconds());
+        g->in_flight.pop_front();
+    }
+}
+
+// The slot's work done (waited for): timed, what it let go of destroyed. 1 when it had work in flight.
+bool retire_slot(Slot &slot) {
     if (!slot.in_flight) {
-        return;
+        return false;
     }
     check(vt().vkWaitForFences(g->device, 1, &slot.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
     slot.in_flight = false;
-    gs_gpu_time_collect(g->gpu_time, index);
+    see_done();
+    g->budget.made(slot.kind, slot.cpu_s, slot_gpu_s(slot));
+    auto still = std::find(g->in_flight.begin(), g->in_flight.end(), &slot);
+    if (still != g->in_flight.end()) {
+        g->gpu_queue.done(slot.serial, port_wall_seconds()); // (done out of order: none seen before it)
+        g->in_flight.erase(still);
+    }
     for (Image &im : slot.garbage) {
         destroy_image(im);
     }
     slot.garbage.clear();
+    return true;
+}
+
+// A vblank's slot's work done: its picture the one to give
+void retire(Slot &slot, int index) {
+    if (!slot.in_flight) {
+        return;
+    }
+    retire_slot(slot);
+    gs_gpu_time_collect(g->gpu_time, index);
     if (slot.has_picture) {
         g->given = index;
     }
 }
 
-void submit() {
-    Slot &slot = g->slots[g->current];
+// The slot recorded into submitted (under the queue's lock), on the GPU's queue's books
+void submit_slot(Slot &slot) {
     VkSubmitInfo info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
 
-    gs_gpu_time_end(g->gpu_time, g->current, slot.cmd);
+    if (slot.stamps != VK_NULL_HANDLE) {
+        vt().vkCmdWriteTimestamp(slot.cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, slot.stamps, stamp_done);
+    }
     if (!check(vt().vkEndCommandBuffer(slot.cmd), "vkEndCommandBuffer")) {
         return;
     }
     info.commandBufferCount = 1;
     info.pCommandBuffers = &slot.cmd;
     check(vt().vkResetFences(g->device, 1, &slot.fence), "vkResetFences");
-    if (check(vt().vkQueueSubmit(g->queue, 1, &info, slot.fence), "vkQueueSubmit")) {
-        slot.in_flight = true;
+    bool submitted;
+    {
+        std::lock_guard<std::recursive_mutex> hold(queue_lock);
+        submitted = check(vt().vkQueueSubmit(g->queue, 1, &info, slot.fence), "vkQueueSubmit");
     }
+    if (submitted) {
+        double now = port_wall_seconds();
+        slot.in_flight = true;
+        slot.cpu_s = now - slot.began_s;
+        slot.serial = ++g->serial;
+        g->gpu_queue.submitted(slot.serial, now, g->budget.gpu_s(slot.kind));
+        g->in_flight.push_back(&slot);
+    }
+}
+
+// The current slot submitted; the next taken back for the next vblank
+void submit() {
+    gs_gpu_time_end(g->gpu_time, g->current, cmd());
+    submit_slot(g->slots[g->current]);
     g->current = (g->current + 1) % slot_count;
     retire(g->slots[g->current], g->current);
+    g->recording = &g->slots[g->current];
 }
 
 // ---- The arena: the slot's host-written buffer --------------------------------------------------------
@@ -1019,7 +1162,7 @@ bool make_stand_ins(StandIns &s, const Scene &frame) {
 
 // The picture between recorded: its images kept for the next one, the spares it did not take let go of
 void put_back_stand_ins(StandIns &s) {
-    Slot &slot = g->slots[g->current];
+    Slot &slot = rec();
     slot.garbage.insert(slot.garbage.end(), s.spare.begin(), s.spare.end());
     s.spare = std::move(s.taken);
     s.taken.clear();
@@ -1080,7 +1223,9 @@ struct Recorder {
 
     void kind(GpuWork w) {
         if (w != work) {
-            gs_gpu_time_work(g->gpu_time, g->current, cmd(), w);
+            if (g->recording == &g->slots[g->current]) {
+                gs_gpu_time_work(g->gpu_time, g->current, cmd(), w); // (the profiler's: the vblanks' own only)
+            }
             work = w;
         }
     }
@@ -1121,7 +1266,7 @@ struct Recorder {
         vt().vkCmdBeginRendering(cmd(), &info);
         VkViewport vp{0, 0, static_cast<float>(cs.image.width), static_cast<float>(cs.image.height), 0.0f, 1.0f};
         vt().vkCmdSetViewport(cmd(), 0, 1, &vp);
-        VkBuffer vb = g->slots[g->current].arena.buffer;
+        VkBuffer vb = rec().arena.buffer;
         vt().vkCmdBindVertexBuffers(cmd(), 0, 1, &vb, &vertices_at);
         in_pass = true;
         pass_colour = colour;
@@ -1226,7 +1371,7 @@ struct Recorder {
         }
         block_bytes_used += blocks.size();
         kind(GPU_WORK_UPLOAD);
-        vt().vkCmdCopyBuffer(cmd(), g->slots[g->current].arena.buffer, vram(),
+        vt().vkCmdCopyBuffer(cmd(), rec().arena.buffer, vram(),
                              static_cast<uint32_t>(regions.size()), regions.data());
         barrier();
     }
@@ -1241,7 +1386,7 @@ struct Recorder {
         SetWrites w;
         w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
         w.buffer(1, g->tables.buffer, 0, VK_WHOLE_SIZE);
-        w.buffer(3, g->slots[g->current].arena.buffer, mask_at, mask_words * 4);
+        w.buffer(3, rec().arena.buffer, mask_at, mask_words * 4);
         VkDescriptorSet set = make_set(w);
         VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
         VkRenderingAttachmentInfo a{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -1291,7 +1436,7 @@ struct Recorder {
         SetWrites w;
         w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
         w.buffer(1, g->tables.buffer, 0, VK_WHOLE_SIZE);
-        w.buffer(3, g->slots[g->current].arena.buffer, mask_at, mask_words * 4);
+        w.buffer(3, rec().arena.buffer, mask_at, mask_words * 4);
         w.sampled(6, si.image.view, g->samplers[3]);
         struct {
             uint32_t base, width_64, psm, scale;
@@ -1320,7 +1465,7 @@ struct Recorder {
         SetWrites w;
         w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
         w.buffer(1, g->tables.buffer, 0, VK_WHOLE_SIZE);
-        w.buffer(4, g->slots[g->current].arena.buffer, at, align_up(u.data.size() + 8));
+        w.buffer(4, rec().arena.buffer, at, align_up(u.data.size() + 8));
         if (c[5] == 0) {
             return;
         }
@@ -1380,7 +1525,7 @@ struct Recorder {
         SetWrites w;
         w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
         w.buffer(1, g->tables.buffer, 0, VK_WHOLE_SIZE);
-        w.buffer(2, g->slots[g->current].arena.buffer, at, sizeof(clut));
+        w.buffer(2, rec().arena.buffer, at, sizeof(clut));
         w.storage(target->view);
         const TextureFormat &f = t.format;
         uint32_t c[8] = {f.tbp, f.tbw, f.psm, t.width, t.height, f.cpsm, f.csa,
@@ -1477,7 +1622,7 @@ void make_textures(Recorder &r, const Scene &s) {
             region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             region.imageExtent = {t.width, t.height, 1};
             r.kind(GPU_WORK_UPLOAD);
-            vt().vkCmdCopyBufferToImage(cmd(), g->slots[g->current].arena.buffer, im.image, VK_IMAGE_LAYOUT_GENERAL, 1,
+            vt().vkCmdCopyBufferToImage(cmd(), rec().arena.buffer, im.image, VK_IMAGE_LAYOUT_GENERAL, 1,
                                         &region);
             any_copy = true;
         }
@@ -1529,13 +1674,14 @@ void record_readback(Slot &slot) {
     to_host(cmd());
 }
 
-// The picture as the PCRTC reads it out, into the slot's picture image (and its pixels, when asked for)
-void record_picture(Recorder &r, Slot &slot, const Scanout &scan, unsigned want) {
+// The picture as the PCRTC reads it out, into `into` (a picture image, left general): false when there is none to
+// make (no size, or too big)
+bool record_scanout(Recorder &r, const Image &into, const Scanout &scan) {
     static bool said_too_big = false;
     uint32_t w = scan.width * g->scale, h = scan.height * g->scale;
 
     if (w == 0 || h == 0) {
-        return;
+        return false;
     }
     if (w >= picture_side || h >= picture_side) {
         if (!said_too_big) {
@@ -1543,7 +1689,7 @@ void record_picture(Recorder &r, Slot &slot, const Scanout &scan, unsigned want)
                          h, picture_side - 1);
             said_too_big = true;
         }
-        return;
+        return false;
     }
     struct {
         uint32_t width, height, pmode, bgcolor, scale, pad[3];
@@ -1571,24 +1717,55 @@ void record_picture(Recorder &r, Slot &slot, const Scanout &scan, unsigned want)
         c.c[i][6] = sc.ct24 ? 1 : sc.ct16 ? 2 : 0;
         wr.sampled(6 + i, view, g->samplers[3]);
     }
-    wr.storage(slot.picture.view);
+    wr.storage(into.view);
     r.kind(GPU_WORK_SCANOUT);
     // (its last picture's readers, the window's draws and a late readback, done first; what it held is not kept)
-    image_barrier(cmd(), slot.picture.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+    image_barrier(cmd(), into.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
                   VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
                   VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
     vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g->scan);
     bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(wr));
     vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(c), &c);
     vt().vkCmdDispatch(cmd(), (w + 1 + 7) / 8, (h + 1 + 7) / 8, 1); // (the edge repeated: a column and a row more)
-    slot.has_picture = true;
-    slot.width = w;
-    slot.height = h;
-    slot.readback = planned_readback(want);
-    record_readback(slot);
-    image_barrier(cmd(), slot.picture.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    return true;
+}
+
+// A picture image written by record_scanout (and read back from) made ready for the window
+void picture_to_window(const Image &picture) {
+    image_barrier(cmd(), picture.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                   VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                   VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+}
+
+// The picture as the PCRTC reads it out, into the slot's picture image (and its pixels, when asked for)
+void record_picture(Recorder &r, Slot &slot, const Scanout &scan, unsigned want) {
+    if (!record_scanout(r, slot.picture, scan)) {
+        return;
+    }
+    slot.has_picture = true;
+    slot.width = scan.width * g->scale;
+    slot.height = scan.height * g->scale;
+    slot.readback = planned_readback(want);
+    record_readback(slot);
+    picture_to_window(slot.picture);
+}
+
+// A picture between, the PCRTC's reading out, into its slot's picture (made at its first use): false when there is
+// none to make
+bool record_between_picture(Recorder &r, Slot &slot, const Scanout &scan) {
+    if (slot.picture.image == VK_NULL_HANDLE &&
+        !create_image(slot.picture, picture_side, picture_side, colour_format, picture_usage)) {
+        destroy_image(slot.picture);
+        return false;
+    }
+    if (!record_scanout(r, slot.picture, scan)) {
+        return false;
+    }
+    picture_to_window(slot.picture);
+    slot.has_picture = true;
+    slot.width = scan.width * g->scale;
+    slot.height = scan.height * g->scale;
+    return true;
 }
 
 // The scene's steps (put_scene first)
@@ -1628,10 +1805,11 @@ void put_scene(Recorder &r, const Scene &s, const std::vector<MeshMatrices> &mat
 }
 
 void record_scene(const Scene &s, const Scanout &scan, unsigned want) {
-    Slot &slot = g->slots[g->current];
+    Slot &slot = rec();
     Recorder r;
 
     r.arena.buffer = &slot.arena;
+    r.arena.used = slot.arena_used;
     for (const auto &[id, desc] : s.surfaces_made) {
         make_surface(id, desc);
     }
@@ -1642,6 +1820,7 @@ void record_scene(const Scene &s, const Scanout &scan, unsigned want) {
     make_textures(r, s);
     record_steps(r, s);
     record_picture(r, slot, scan, want);
+    slot.arena_used = r.arena.used;
 }
 
 // What was let go of, destroyed once the current slot's work is done
@@ -1729,13 +1908,73 @@ void back_load_clut(void *, uint64_t tex0, uint64_t texclut) {
 
 void scene_close();
 
+// A slot's command buffer, fence, descriptor sets, arena and timestamps (none when the queue has no timestamps)
+bool create_slot(Slot &slot) {
+    VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sets_per_slot * 2},
+                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets_per_slot * 2},
+                                     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets_per_slot / 4}};
+    VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+
+    pool.queueFamilyIndex = g->family;
+    alloc.commandBufferCount = 1;
+    alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    dp.maxSets = sets_per_slot;
+    dp.poolSizeCount = 3;
+    dp.pPoolSizes = sizes;
+    if (!check(vt().vkCreateCommandPool(g->device, &pool, nullptr, &slot.pool), "vkCreateCommandPool") ||
+        !check(vt().vkCreateFence(g->device, &fence, nullptr, &slot.fence), "vkCreateFence") ||
+        !check(vt().vkCreateDescriptorPool(g->device, &dp, nullptr, &slot.sets), "vkCreateDescriptorPool")) {
+        return false;
+    }
+    alloc.commandPool = slot.pool;
+    if (!check(vt().vkAllocateCommandBuffers(g->device, &alloc, &slot.cmd), "vkAllocateCommandBuffers") ||
+        !ensure_arena(slot, 4u << 20)) {
+        return false;
+    }
+    if (g->timestamp_bits != 0) {
+        VkQueryPoolCreateInfo qp{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qp.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qp.queryCount = stamp_count;
+        if (!check(vt().vkCreateQueryPool(g->device, &qp, nullptr, &slot.stamps), "vkCreateQueryPool")) {
+            slot.stamps = VK_NULL_HANDLE; // (the budget then keeps its first guesses for the GPU)
+        }
+    }
+    return true;
+}
+
+// What create_slot and create_picture made, destroyed (the slot's work done)
+void destroy_slot(Slot &slot) {
+    for (Image &im : slot.garbage) {
+        destroy_image(im);
+    }
+    slot.garbage.clear();
+    destroy_buffer(slot.arena);
+    destroy_image(slot.picture);
+    destroy_image(slot.small);
+    destroy_buffer(slot.pixels);
+    if (slot.stamps != VK_NULL_HANDLE) {
+        vt().vkDestroyQueryPool(g->device, slot.stamps, nullptr);
+    }
+    if (slot.sets != VK_NULL_HANDLE) {
+        vt().vkDestroyDescriptorPool(g->device, slot.sets, nullptr);
+    }
+    if (slot.fence != VK_NULL_HANDLE) {
+        vt().vkDestroyFence(g->device, slot.fence, nullptr);
+    }
+    if (slot.pool != VK_NULL_HANDLE) {
+        vt().vkDestroyCommandPool(g->device, slot.pool, nullptr);
+    }
+    slot = Slot();
+}
+
 // A slot's picture image, the smaller one for readback at the GS's size, and the buffer read back into
 bool create_picture(Slot &slot) {
-    const VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     const uint32_t small_side = (picture_side + g->scale - 1) / g->scale;
 
-    return create_image(slot.picture, picture_side, picture_side, colour_format, usage) &&
+    return create_image(slot.picture, picture_side, picture_side, colour_format, picture_usage) &&
            (g->scale == 1 || create_image(slot.small, small_side, small_side, colour_format,
                                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) &&
            create_buffer(slot.pixels, static_cast<VkDeviceSize>(PORT_GS_FRAME_PIXELS) * 4,
@@ -1802,7 +2041,12 @@ bool read_late(Slot &slot) {
     }
     submit_info.commandBufferCount = 1;
     submit_info.pCommandBuffers = &c;
-    if (!check(vt().vkQueueSubmit(g->queue, 1, &submit_info, g->late_fence), "vkQueueSubmit") ||
+    bool submitted;
+    {
+        std::lock_guard<std::recursive_mutex> hold(queue_lock);
+        submitted = check(vt().vkQueueSubmit(g->queue, 1, &submit_info, g->late_fence), "vkQueueSubmit");
+    }
+    if (!submitted ||
         !check(vt().vkWaitForFences(g->device, 1, &g->late_fence, VK_TRUE, UINT64_MAX), "vkWaitForFences")) {
         return false;
     }
@@ -1812,17 +2056,10 @@ bool read_late(Slot &slot) {
     return true;
 }
 
-// The given slot's picture as frame->want asks: the PORT_GS_* bits given
+// The given slot's pixels as frame->want asks: the PORT_GS_* bits given. Its image goes out by the scanout ring
+// (PortGsRenderer::take_picture), so PORT_GS_IMAGE is said given where the window can take it.
 int give(Slot &slot, PortGsFrame *frame) {
-    int gave = 0;
-
-    if ((frame->want & PORT_GS_IMAGE) && g->swapchain) {
-        frame->image.handle = reinterpret_cast<uint64_t>(slot.picture.image);
-        frame->image.width = slot.width;
-        frame->image.height = slot.height;
-        frame->image.image_width = frame->image.image_height = picture_side;
-        gave |= PORT_GS_IMAGE;
-    }
+    int gave = (frame->want & PORT_GS_IMAGE) && g->swapchain ? PORT_GS_IMAGE : 0;
     // (a renderer that cannot leave the picture on the GPU gives pixels instead)
     bool pixels = (frame->want & (PORT_GS_PIXELS | PORT_GS_SMALL)) || gave == 0;
     if (!pixels) {
@@ -1837,6 +2074,9 @@ int give(Slot &slot, PortGsFrame *frame) {
     std::memcpy(frame->rgba, slot.pixels.mapped, static_cast<size_t>(frame->width) * frame->height * 4);
     return gave | (slot.readback == Readback::full ? PORT_GS_PIXELS : PORT_GS_SMALL);
 }
+
+void start_thread();
+void stop_thread();
 
 int scene_open(PortGsPacing pacing, uint32_t scale) {
     static const GsBackEnd back = {nullptr, back_draw, back_upload, back_copy, back_load_clut};
@@ -1870,31 +2110,8 @@ int scene_open(PortGsPacing pacing, uint32_t scale) {
         }
         std::memcpy(t + 32, gs_swizzle_tables(), static_cast<size_t>(GS_SWIZZLE_TABLE_ENTRIES) * 4);
     }
-    for (int i = 0; i < slot_count; i++) {
-        Slot &slot = g->slots[i];
-        VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-        VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sets_per_slot * 2},
-                                         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets_per_slot * 2},
-                                         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets_per_slot / 4}};
-        VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-
-        pool.queueFamilyIndex = g->family;
-        alloc.commandBufferCount = 1;
-        alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        dp.maxSets = sets_per_slot;
-        dp.poolSizeCount = 3;
-        dp.pPoolSizes = sizes;
-        if (!check(vt().vkCreateCommandPool(g->device, &pool, nullptr, &slot.pool), "vkCreateCommandPool") ||
-            !check(vt().vkCreateFence(g->device, &fence, nullptr, &slot.fence), "vkCreateFence") ||
-            !check(vt().vkCreateDescriptorPool(g->device, &dp, nullptr, &slot.sets), "vkCreateDescriptorPool")) {
-            scene_close();
-            return 0;
-        }
-        alloc.commandPool = slot.pool;
-        if (!check(vt().vkAllocateCommandBuffers(g->device, &alloc, &slot.cmd), "vkAllocateCommandBuffers") ||
-            !create_picture(slot) || !ensure_arena(slot, 4u << 20)) {
+    for (Slot &slot : g->slots) {
+        if (!create_slot(slot) || !create_picture(slot)) {
             scene_close();
             return 0;
         }
@@ -1927,11 +2144,15 @@ int scene_open(PortGsPacing pacing, uint32_t scale) {
         g->shared.physical_device = g->physical;
         g->shared.device = g->device;
         g->shared.queue_family = g->family;
+        g->shared.lock_queue = lock_queue;
+        g->shared.unlock_queue = unlock_queue;
     }
+    start_thread();
     return 1;
 }
 
 void scene_close() {
+    stop_thread();
     if (g == nullptr) {
         return;
     }
@@ -1947,6 +2168,19 @@ void scene_close() {
                          static_cast<unsigned long long>(g->between_count.cut),
                          static_cast<unsigned long long>(g->between_count.unpaired));
         }
+        if (g->pulled.offered != 0) {
+            std::fprintf(stderr,
+                         "[port] scene renderer: pictures between by pull: %llu offered, %llu made; left out: %llu "
+                         "passed, %llu for a nearer moment, %llu with none to make (a cut, no frame), %llu with no room "
+                         "on the GPU by their time; a picture between %.2f ms to record, %.2f on the GPU (planned)\n",
+                         static_cast<unsigned long long>(g->pulled.offered),
+                         static_cast<unsigned long long>(g->pulled.made),
+                         static_cast<unsigned long long>(g->pulled.passed),
+                         static_cast<unsigned long long>(g->pulled.later_nearer),
+                         static_cast<unsigned long long>(g->pulled.none),
+                         static_cast<unsigned long long>(g->pulled.no_room),
+                         g->budget.cpu_s(PictureKind::between) * 1e3, g->budget.gpu_s(PictureKind::between) * 1e3);
+        }
         destroy_stand_ins(g->stand_ins);
         for (auto &[id, si] : g->surfaces) {
             destroy_image(si.image);
@@ -1957,22 +2191,10 @@ void scene_close() {
         }
         destroy_image(g->dummy);
         for (Slot &slot : g->slots) {
-            for (Image &im : slot.garbage) {
-                destroy_image(im);
-            }
-            destroy_buffer(slot.arena);
-            destroy_image(slot.picture);
-            destroy_image(slot.small);
-            destroy_buffer(slot.pixels);
-            if (slot.sets != VK_NULL_HANDLE) {
-                vt().vkDestroyDescriptorPool(g->device, slot.sets, nullptr);
-            }
-            if (slot.fence != VK_NULL_HANDLE) {
-                vt().vkDestroyFence(g->device, slot.fence, nullptr);
-            }
-            if (slot.pool != VK_NULL_HANDLE) {
-                vt().vkDestroyCommandPool(g->device, slot.pool, nullptr);
-            }
+            destroy_slot(slot);
+        }
+        for (Slot &slot : g->betweens) {
+            destroy_slot(slot);
         }
         if (g->late_fence != VK_NULL_HANDLE) {
             vt().vkDestroyFence(g->device, g->late_fence, nullptr);
@@ -2014,10 +2236,6 @@ void scene_close() {
     gs_front_destroy(g->front);
     delete g;
     g = nullptr;
-}
-
-void scene_gif(int path, const void *data, size_t bytes) {
-    gs_front_gif(g->front, path, data, bytes);
 }
 
 // ---- Pictures between game frames (scn_between.h) ------------------------------------------------------------------
@@ -2077,19 +2295,19 @@ void keep_frame(uint64_t vblank) {
     g->frame_vblank = vblank;
 }
 
-// The time of a vblank's picture between, from the frame shown (0) to the kept frame (1); 0 when it has none: under
-// --frame-rate 60, a vblank after the kept frame and before the next is due (by the frames' own interval, 2 to 4
-// vblanks), with a frame before it to move from
-float between_time(uint64_t vblank) {
+// The time of a picture between, `phase` of a vblank after vblank's own, from the frame shown (0) to the kept frame
+// (1); 0 when it has none: at 60 a second and more, after the kept frame and before the next is due (by the frames'
+// own interval, 2 to 4 vblanks), with a frame before it to move from
+float between_time(uint64_t vblank, float phase) {
     if (g->frame_rate < 60 || g->frame_vblank == 0 || g->frame_interval < 2 || g->frame_interval > 4 ||
-        g->before.instances.empty()) {
+        g->before.instances.empty() || vblank < g->frame_vblank) {
         return 0.0f;
     }
-    uint64_t since = vblank - g->frame_vblank;
-    if (since == 0 || since >= g->frame_interval) {
+    float since = static_cast<float>(vblank - g->frame_vblank) + phase;
+    if (since <= 0.0f || since >= static_cast<float>(g->frame_interval)) {
         return 0.0f;
     }
-    return static_cast<float>(since) / static_cast<float>(g->frame_interval);
+    return since / static_cast<float>(g->frame_interval);
 }
 
 // The surface the kept frame's world went into, to be shown next: the buffer shown before the one shown now, drawn
@@ -2105,12 +2323,14 @@ uint32_t frame_target() {
 }
 
 // The kept frame drawn again with its meshes placed by `matrices`, everything it writes into stand-ins, and the
-// picture made from the frame's buffer (`target`'s stand-in) where the PCRTC reads out the buffer shown now. False
-// when the stand-ins could not be made.
+// picture made from the frame's buffer (`target`'s stand-in) where the PCRTC reads out the buffer shown now: a
+// vblank's own (its pixels as `want` asks), or a picture between's in its slot. False when the stand-ins could not be
+// made, or there was no picture to make.
 bool record_between(Slot &slot, const Scanout &scan, unsigned want, const std::vector<MeshMatrices> &matrices,
                     uint32_t target) {
     Recorder r;
     r.arena.buffer = &slot.arena;
+    r.arena.used = slot.arena_used;
     r.stand_ins = &g->stand_ins;
     barrier(); // (the work before done first: the last picture between's use of the stand-ins too)
     if (!make_stand_ins(g->stand_ins, g->frame)) {
@@ -2126,9 +2346,15 @@ bool record_between(Slot &slot, const Scanout &scan, unsigned want, const std::v
             c.surface = target;
         }
     }
-    record_picture(r, slot, shows, want);
+    bool made = true;
+    if (slot.kind == PictureKind::between) {
+        made = record_between_picture(r, slot, shows);
+    } else {
+        record_picture(r, slot, shows, want);
+    }
     put_back_stand_ins(g->stand_ins);
-    return true;
+    slot.arena_used = r.arena.used;
+    return made;
 }
 
 // The kept frame's matrices moved to time t, when its batches can be: empty when they cannot (no target to show, or
@@ -2161,10 +2387,368 @@ std::vector<MeshMatrices> moved_matrices(float t, uint32_t &target) {
     return moved;
 }
 
-int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame) {
-    (void)field_parity;
-    port_profile_picture();
-    g->builder->vblank(privileged, g->scene, g->scanout);
+// ---- The renderer's thread ----------------------------------------------------------------------------------------
+// Holyland's kf4-pc (its port/gs/pc/pcr.cpp): the game's thread posts, this thread draws.
+
+// The sender's float mode (MXCSR: an EE fiber's rounds toward zero and flushes denormals, port/include/port/platform.h),
+// for the builder's arithmetic on the renderer's thread to be what it was on the sender's
+uint32_t float_mode_now() {
+    uint32_t mode = port_host_float_begin();
+    port_host_float_end(mode);
+    return mode;
+}
+
+// What the game's thread sends
+struct GifPacket {
+    int path = 0;
+    uint32_t float_mode = 0;
+    std::vector<uint8_t> bytes;
+};
+struct MeshPacket {
+    uint32_t float_mode = 0;
+    PortGsMesh mesh{}; // (its strip and vertices pointing at these, once taken)
+    std::vector<uint8_t> strip;
+    std::vector<PortGsMeshVertex> vertices;
+};
+// A sender's wait for its vblank (pixels that must be that vblank's): answered on the renderer's thread
+struct Reply {
+    int result = 0;
+    bool done = false;
+};
+struct VblankPicture {
+    std::array<uint64_t, 0xF0 / 8> privileged{};
+    unsigned want = 0;
+    double shown_s = 0; // (PortGsFrame::shown_s)
+    int frame_rate = 30;
+    PortGsFrame *frame = nullptr; // with reply: the sender's, filled before it is answered
+    Reply *reply = nullptr;
+};
+struct BetweenPicture {
+    float phase = 0;
+    double shown_s = 0;
+};
+using Message = std::variant<GifPacket, MeshPacket, VblankPicture, BetweenPicture>;
+
+size_t message_bytes(const Message &m) {
+    if (const GifPacket *p = std::get_if<GifPacket>(&m)) {
+        return p->bytes.size();
+    }
+    if (const MeshPacket *p = std::get_if<MeshPacket>(&m)) {
+        return p->strip.size() + p->vertices.size() * sizeof(PortGsMeshVertex);
+    }
+    return 0;
+}
+
+// A zone of a thread's, as the frame profiler shows it (port/include/port/zones.h)
+class ThreadZone {
+public:
+    ThreadZone(ZoneId *id, const char *name, ZoneKind kind)
+        : zone_(port_zone_named(id, name, kind)), on_(port_zone_begin(zone_)) {}
+    ~ThreadZone() {
+        if (on_) {
+            port_zone_end(zone_);
+        }
+    }
+    ThreadZone(const ThreadZone &) = delete;
+    ThreadZone &operator=(const ThreadZone &) = delete;
+
+private:
+    ZoneId zone_;
+    int on_;
+};
+
+// The queue from the game's thread to the renderer's, and the waits on it (Holyland's Inbox): for room (the packets'
+// bytes held), for a sender's reply, for the renderer to be at most two vblanks behind
+class Inbox {
+public:
+    // (the game's thread) False once the renderer's thread has stopped (the message is dropped)
+    bool put(Message message, bool vblank) {
+        static ZoneId zone;
+        size_t bytes = message_bytes(message);
+        std::unique_lock<std::mutex> hold(lock_);
+        auto room = [&] { return stopping_ || held_bytes_ == 0 || held_bytes_ + bytes <= max_held_bytes; };
+        if (!room()) {
+            ThreadZone wait(&zone, "scene inbox: the sender waits for room", ZONE_WAIT);
+            room_.wait(hold, room);
+        }
+        if (stopping_) {
+            return false;
+        }
+        held_bytes_ += bytes;
+        vblanks_sent_ += vblank ? 1 : 0;
+        puts_++;
+        messages_.push_back(std::move(message));
+        wake_.notify_one();
+        return true;
+    }
+
+    // (the renderer's thread) The next message, or none when it is to stop
+    std::optional<Message> take() {
+        static ZoneId zone;
+        std::unique_lock<std::mutex> hold(lock_);
+        if (messages_.empty() && !stopping_) {
+            ThreadZone wait(&zone, "scene inbox: the renderer waits for work", ZONE_WAIT);
+            wake_.wait(hold, [&] { return stopping_ || !messages_.empty(); });
+        }
+        if (stopping_) {
+            return std::nullopt;
+        }
+        Message message = std::move(messages_.front());
+        messages_.pop_front();
+        return message;
+    }
+
+    // (the renderer's thread) A message taken is done (the packets taken ahead too)
+    void done(size_t bytes) {
+        std::lock_guard<std::mutex> hold(lock_);
+        held_bytes_ -= bytes;
+        room_.notify_all();
+    }
+
+    // (the renderer's thread, pull: Holyland's take_packet_ahead) The first of the game's packets queued behind
+    // nothing but pictures between, taken out of its turn: the scene it adds to is not recorded until its vblank, and
+    // the pictures between draw the frame kept before it. None behind a vblank's picture. seen: the puts so far, for
+    // wait_put_until.
+    std::optional<Message> take_packet_ahead(uint64_t &seen) {
+        std::lock_guard<std::mutex> hold(lock_);
+        seen = puts_;
+        for (auto it = messages_.begin(); it != messages_.end(); ++it) {
+            if (std::holds_alternative<BetweenPicture>(*it)) {
+                continue;
+            }
+            if (std::holds_alternative<VblankPicture>(*it)) {
+                return std::nullopt;
+            }
+            Message out = std::move(*it);
+            messages_.erase(it);
+            return out;
+        }
+        return std::nullopt;
+    }
+
+    // (the renderer's thread, pull) When the next picture between queued is shown: before any vblank's picture; 0 when
+    // there is none
+    double next_between_shown_s() {
+        std::lock_guard<std::mutex> hold(lock_);
+        for (const Message &m : messages_) {
+            if (const BetweenPicture *p = std::get_if<BetweenPicture>(&m)) {
+                return p->shown_s;
+            }
+            if (std::holds_alternative<VblankPicture>(m)) {
+                return 0;
+            }
+        }
+        return 0;
+    }
+
+    // (the renderer's thread) Until something more is put in than seen, or until
+    void wait_put_until(uint64_t seen, double until_s) {
+        static ZoneId zone;
+        double wait_s = until_s - port_wall_seconds();
+        if (wait_s <= 0) {
+            return;
+        }
+        std::unique_lock<std::mutex> hold(lock_);
+        ThreadZone wait(&zone, "scene: a picture between waits for its time", ZONE_WAIT);
+        wake_.wait_for(hold, std::chrono::duration<double>(wait_s), [&] { return stopping_ || puts_ != seen; });
+    }
+
+    // (the renderer's thread) A sender answered (the reply is the sender's: not touched after)
+    void answer(Reply *reply, int result) {
+        std::lock_guard<std::mutex> hold(lock_);
+        reply->result = result;
+        reply->done = true;
+        idle_.notify_all();
+    }
+
+    // (the renderer's thread) A vblank's picture made (or none): the vblank done, for the backlog
+    void vblank_done() {
+        std::lock_guard<std::mutex> hold(lock_);
+        vblanks_done_++;
+        idle_.notify_all();
+    }
+
+    // (the game's thread) Its vblank's answer (0 if the thread went first)
+    int wait_reply(const Reply &reply) {
+        static ZoneId zone;
+        std::unique_lock<std::mutex> hold(lock_);
+        ThreadZone wait(&zone, "scene inbox: the sender waits for its picture", ZONE_WAIT);
+        idle_.wait(hold, [&] { return gone_ || reply.done; });
+        return reply.done ? reply.result : 0;
+    }
+
+    // (the game's thread) At most so many vblanks ahead of the renderer: a GPU or a thread too slow holds the game
+    void wait_behind_at_most(uint64_t vblanks) {
+        static ZoneId zone;
+        std::unique_lock<std::mutex> hold(lock_);
+        auto caught_up = [&] { return gone_ || vblanks_sent_ - vblanks_done_ <= vblanks; };
+        if (!caught_up()) {
+            ThreadZone wait(&zone, "scene inbox: the sender waits for the renderer (2 vblanks behind)", ZONE_WAIT);
+            idle_.wait(hold, caught_up);
+        }
+    }
+
+    // At exit: nothing more is taken; the waits end once the thread has said it is gone
+    void stop() {
+        std::lock_guard<std::mutex> hold(lock_);
+        stopping_ = true;
+        wake_.notify_all();
+        room_.notify_all();
+    }
+
+    // (the renderer's thread, last)
+    void gone() {
+        std::lock_guard<std::mutex> hold(lock_);
+        gone_ = true;
+        idle_.notify_all();
+    }
+
+private:
+    static constexpr size_t max_held_bytes = size_t(32) << 20; // (the packets not yet worked on)
+    std::mutex lock_;
+    std::condition_variable wake_, idle_, room_;
+    std::deque<Message> messages_;
+    size_t held_bytes_ = 0;
+    uint64_t vblanks_sent_ = 0, vblanks_done_ = 0, puts_ = 0;
+    bool stopping_ = false, gone_ = false;
+};
+
+// The pictures handed out for the window, each with the time it is shown (Holyland's scanout ring): written by the
+// renderer's thread, taken by the game's
+class ScanoutRing {
+public:
+    // A picture made (its work submitted): shown at shown_s
+    void hand_out(const PortGsImage &image, double shown_s) {
+        std::lock_guard<std::mutex> hold(lock_);
+        auto at = std::find_if(waiting_.begin(), waiting_.end(), [&](const Handed &h) { return h.shown_s > shown_s; });
+        waiting_.insert(at, Handed{image, shown_s});
+    }
+
+    // An image about to be drawn into again: not to be taken
+    void forget(uint64_t image) {
+        std::lock_guard<std::mutex> hold(lock_);
+        waiting_.erase(std::remove_if(waiting_.begin(), waiting_.end(),
+                                      [&](const Handed &h) { return h.image.handle == image; }),
+                       waiting_.end());
+    }
+
+    // PortGsRenderer::take_picture
+    int take(double now_s, PortGsImage *image, double *next_s) {
+        std::lock_guard<std::mutex> hold(lock_);
+        size_t due = 0;
+        while (due < waiting_.size() && waiting_[due].shown_s <= now_s) {
+            due++;
+        }
+        int took = 0;
+        if (due > 0) {
+            *image = waiting_[due - 1].image;
+            late_ms_.push_back(static_cast<float>((now_s - waiting_[due - 1].shown_s) * 1e3));
+            passed_ += due - 1;
+            waiting_.erase(waiting_.begin(), waiting_.begin() + static_cast<std::ptrdiff_t>(due));
+            took = 1;
+        }
+        *next_s = waiting_.empty() ? 0 : waiting_.front().shown_s;
+        return took;
+    }
+
+    uint64_t passed() {
+        std::lock_guard<std::mutex> hold(lock_);
+        return passed_;
+    }
+
+    // (the log at the end) How late the pictures were taken after their times: median, 90th percentile, the most, and
+    // how many more than half a vblank late (Holyland's measure), of how many
+    void lateness(float &median_ms, float &p90_ms, float &most_ms, size_t &half_vblank, size_t &taken) {
+        std::lock_guard<std::mutex> hold(lock_);
+        std::vector<float> late = late_ms_;
+        taken = late.size();
+        median_ms = p90_ms = most_ms = 0;
+        half_vblank = 0;
+        if (late.empty()) {
+            return;
+        }
+        std::sort(late.begin(), late.end());
+        median_ms = late[late.size() / 2];
+        p90_ms = late[late.size() * 9 / 10];
+        most_ms = late.back();
+        half_vblank = static_cast<size_t>(std::count_if(late.begin(), late.end(), [](float ms) {
+            return ms > 500.0f / 59.94f;
+        }));
+    }
+
+private:
+    struct Handed {
+        PortGsImage image;
+        double shown_s;
+    };
+    std::mutex lock_;
+    std::deque<Handed> waiting_;
+    uint64_t passed_ = 0;
+    std::vector<float> late_ms_; // (each picture taken: how late)
+};
+
+// The newest pixels read back of a vblank's picture (PORT_GS_SMALL: the flash recorder's), for a sender that does
+// not wait: written by the renderer's thread, taken by the game's
+class PixelMailbox {
+public:
+    PixelMailbox() : rgba_(PORT_GS_FRAME_PIXELS) {}
+
+    // (the renderer's thread) The frame to give the slot's pixels into, held until put
+    PortGsFrame *open(unsigned want) {
+        lock_.lock();
+        frame_ = PortGsFrame{0, 0, rgba_.data(), want & ~static_cast<unsigned>(PORT_GS_IMAGE), {}, 0};
+        return &frame_;
+    }
+    void put(int given) {
+        given_ = given;
+        lock_.unlock();
+    }
+
+    // (the game's thread) The newest pixels into frame (not taken before): the PORT_GS_* bits given
+    int take(PortGsFrame *frame) {
+        std::lock_guard<std::mutex> hold(lock_);
+        int given = given_ & (PORT_GS_PIXELS | PORT_GS_SMALL);
+        if (given == 0) {
+            return 0;
+        }
+        frame->width = frame_.width;
+        frame->height = frame_.height;
+        std::memcpy(frame->rgba, rgba_.data(), static_cast<size_t>(frame_.width) * frame_.height * 4);
+        given_ = 0;
+        return given;
+    }
+
+private:
+    std::mutex lock_;
+    std::vector<uint32_t> rgba_;
+    PortGsFrame frame_{};
+    int given_ = 0;
+};
+
+struct Threaded {
+    Inbox inbox;
+    ScanoutRing ring;
+    PixelMailbox pixels;
+    std::thread thread;
+    std::atomic<int> frame_rate{30}; // (set_frame_rate's, taken at each vblank)
+    bool own_thread = true; // STA_SCENE_THREAD=0 (developers', for comparing): each message done as it is posted, on
+                            // the game's thread
+};
+Threaded *th = nullptr;
+
+void process(Message &m);
+
+// The slot's picture handed out to be shown at shown_s (0: now)
+void hand_out(const Slot &slot, double shown_s) {
+    PortGsImage image{reinterpret_cast<uint64_t>(slot.picture.image), slot.width, slot.height, picture_side,
+                      picture_side};
+    th->ring.hand_out(image, shown_s);
+}
+
+// (the renderer's thread) A vblank: its scene built and recorded, its picture handed out, the sender answered
+void vsync_now(VblankPicture &v) {
+    g->frame_rate = v.frame_rate;
+    g->builder->vblank(v.privileged.data(), g->scene, g->scanout);
     if (const char *t = std::getenv("STA_SCENE_TRACE"); t != nullptr && std::strtoull(t, nullptr, 10) == g->vblanks) {
         trace(g->scene, g->scanout);
     }
@@ -2175,7 +2759,7 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
     if (!game_frame && !nothing) {
         release_frame();
     }
-    float t = nothing ? between_time(vblank) : 0.0f;
+    float t = nothing ? between_time(vblank, 0.0f) : 0.0f;
     if (std::getenv("STA_SCENE_BETWEEN_LOG") != nullptr && t == 0.0f && !game_frame) {
         std::fprintf(stderr, "[port] no between at vblank %llu: %s, kept frame %llu, interval %llu, batches before %zu\n",
                      static_cast<unsigned long long>(vblank), nothing ? "nothing sent" : "a scene that is no frame",
@@ -2184,14 +2768,15 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
     }
     uint32_t target = no_surface;
     std::vector<MeshMatrices> moved = t > 0.0f ? moved_matrices(t, target) : std::vector<MeshMatrices>();
-    unsigned want = frame != nullptr ? frame->want : 0u;
-    Slot &slot = g->slots[g->current];
+    int index = g->current;
+    Slot &slot = g->slots[index];
+    th->ring.forget(reinterpret_cast<uint64_t>(slot.picture.image));
     VkDeviceSize arena = std::max(arena_bytes(g->scene), moved.empty() ? 0 : arena_bytes(g->frame));
     if (ensure_arena(slot, arena) && begin()) {
-        if (!moved.empty() && record_between(slot, g->scanout, want, moved, target)) {
+        if (!moved.empty() && record_between(slot, g->scanout, v.want, moved, target)) {
             g->pictures_between++;
         } else {
-            record_scene(g->scene, g->scanout, want);
+            record_scene(g->scene, g->scanout, v.want);
         }
         if (g->pacing == PORT_GS_PICTURE_SAME_VBLANK) {
             g->given = -1; // (only this vblank's)
@@ -2201,6 +2786,9 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
             }
         } else {
             submit();
+        }
+        if ((v.want & PORT_GS_IMAGE) && g->swapchain && slot.has_picture) {
+            hand_out(slot, v.shown_s);
         }
     }
     if (game_frame) {
@@ -2212,28 +2800,106 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
         drops.add(g->scene);
         drop(drops);
     }
-    if (frame == nullptr || g->given < 0) {
-        return 0;
+    if (v.reply != nullptr) {
+        int gave = 0;
+        if (g->given >= 0) {
+            gave = give(g->slots[g->given], v.frame);
+            g->given = -1;
+        }
+        th->inbox.answer(v.reply, gave);
+    } else if ((v.want & (PORT_GS_PIXELS | PORT_GS_SMALL)) && g->given >= 0) {
+        th->pixels.put(give(g->slots[g->given], th->pixels.open(v.want)));
+        g->given = -1;
     }
-    int gave = give(g->slots[g->given], frame);
-    g->given = -1;
-    return gave;
+    th->inbox.vblank_done();
 }
 
-void scene_set_frame_rate(int pictures_a_second) {
-    int rate = pictures_a_second >= 60 ? 60 : 30;
-    if (rate != g->frame_rate) {
-        std::fprintf(stderr, "[port] scene renderer: %s\n",
-                     rate == 60 ? "pictures between the game's frames (60 a second)"
-                                : "no pictures between the game's frames (30 a second, as the PS2)");
+// (the renderer's thread) Room on the GPU for a picture between: the picture before it alone in flight, waited for
+// until until_s at most
+bool room_until(double until_s) {
+    static ZoneId zone;
+    see_done();
+    while (g->in_flight.size() > pull_in_flight_most) {
+        double wait_s = until_s - port_wall_seconds();
+        if (wait_s <= 0) {
+            return false;
+        }
+        ThreadZone wait(&zone, "scene: a picture between waits for room on the GPU", ZONE_WAIT);
+        VkResult r = vt().vkWaitForFences(g->device, 1, &g->in_flight.front()->fence, VK_TRUE,
+                                          static_cast<uint64_t>(wait_s * 1e9));
+        if (r == VK_TIMEOUT) {
+            return false;
+        }
+        check(r, "vkWaitForFences");
+        see_done();
     }
-    g->frame_rate = rate;
+    return true;
 }
 
-// A mesh batch: its strip to the front end as VU1 kicks it, except that the triangles VU1 leaves to its clipper are
-// drawn too (the GPU clips them), and the builder told whose vertices the strip's are
-void scene_mesh(const PortGsMesh *mesh) {
-    static std::vector<uint8_t> strip;
+// (the renderer's thread) A picture between by pull (scn_pull.h): begun no sooner than its cost before its time, the
+// game's packets taken in meanwhile; drawn once the GPU has room, unless its moment has passed or the next offered
+// would be ready no later; handed out to be shown at its time
+void between_now(const BetweenPicture &b) {
+    g->pulled.offered++;
+    for (;;) {
+        double now = port_wall_seconds();
+        if (now >= g->budget.begin_at_s(PictureKind::between, b.shown_s)) {
+            break;
+        }
+        uint64_t seen = 0;
+        if (std::optional<Message> ahead = th->inbox.take_packet_ahead(seen)) {
+            size_t bytes = message_bytes(*ahead);
+            process(*ahead);
+            th->inbox.done(bytes);
+            continue;
+        }
+        th->inbox.wait_put_until(seen, g->budget.begin_at_s(PictureKind::between, b.shown_s));
+    }
+    if (!room_until(b.shown_s)) {
+        g->pulled.no_room++;
+        return;
+    }
+    double now = port_wall_seconds();
+    double ready_at = g->budget.done_s(PictureKind::between, now, g->gpu_queue.free_s());
+    switch (pull_choice(now, b.shown_s, ready_at, th->inbox.next_between_shown_s())) {
+    case PullChoice::passed: g->pulled.passed++; return;
+    case PullChoice::later_nearer: g->pulled.later_nearer++; return;
+    case PullChoice::make: break;
+    }
+    float t = between_time(g->vblanks, b.phase);
+    uint32_t target = no_surface;
+    std::vector<MeshMatrices> moved = t > 0.0f ? moved_matrices(t, target) : std::vector<MeshMatrices>();
+    if (moved.empty()) {
+        g->pulled.none++;
+        return;
+    }
+    Slot &slot = g->betweens[g->between_next];
+    g->between_next = (g->between_next + 1) % between_slot_count;
+    if (slot.pool == VK_NULL_HANDLE && !create_slot(slot)) {
+        destroy_slot(slot);
+        g->pulled.none++;
+        return;
+    }
+    retire_slot(slot);
+    th->ring.forget(reinterpret_cast<uint64_t>(slot.picture.image));
+    bool made = ensure_arena(slot, arena_bytes(g->frame)) && begin_slot(slot, PictureKind::between) &&
+                record_between(slot, g->scanout, 0, moved, target);
+    if (g->recording == &slot) {
+        submit_slot(slot); // (whatever was recorded: its command buffer ends)
+    }
+    g->recording = &g->slots[g->current];
+    if (!made) {
+        g->pulled.none++;
+        return;
+    }
+    hand_out(slot, b.shown_s);
+    g->pulled.made++;
+}
+
+// (the renderer's thread) A mesh batch: its strip to the front end as VU1 kicks it, except that the triangles VU1
+// leaves to its clipper are drawn too (the GPU clips them), and the builder told whose vertices the strip's are
+void mesh_now(const PortGsMesh *mesh) {
+    std::vector<uint8_t> &strip = g->mesh_strip;
 
     if (mesh->strip_bytes != 16 * (1 + 3 * static_cast<size_t>(mesh->count))) {
         gs_front_gif(g->front, 1, mesh->strip, mesh->strip_bytes); // (not a strip of three registers: as it is)
@@ -2253,6 +2919,162 @@ void scene_mesh(const PortGsMesh *mesh) {
     g->builder->end_mesh();
 }
 
+void process(Message &m) {
+    static ZoneId packets_zone, vblank_zone, between_zone;
+    if (GifPacket *gif = std::get_if<GifPacket>(&m)) {
+        ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
+        uint32_t mode = port_host_float_begin();
+        port_host_float_end(gif->float_mode);
+        gs_front_gif(g->front, gif->path, gif->bytes.data(), gif->bytes.size());
+        port_host_float_end(mode);
+    } else if (MeshPacket *mesh = std::get_if<MeshPacket>(&m)) {
+        ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
+        uint32_t mode = port_host_float_begin();
+        port_host_float_end(mesh->float_mode);
+        mesh->mesh.strip = mesh->strip.data();
+        mesh->mesh.vertices = mesh->vertices.data();
+        mesh_now(&mesh->mesh);
+        port_host_float_end(mode);
+    } else if (VblankPicture *vblank = std::get_if<VblankPicture>(&m)) {
+        ThreadZone work(&vblank_zone, "scene: a vblank built and recorded", ZONE_WORK);
+        vsync_now(*vblank);
+    } else if (BetweenPicture *between = std::get_if<BetweenPicture>(&m)) {
+        ThreadZone work(&between_zone, "scene: a picture between (by pull)", ZONE_WORK);
+        between_now(*between);
+    }
+}
+
+void run() {
+    port_name_thread("sta-scene");
+    port_host_float_end(port_host_float_begin()); // (the host's mode, as the vblanks are done in; packets set theirs)
+    while (std::optional<Message> m = th->inbox.take()) {
+        size_t bytes = message_bytes(*m);
+        process(*m);
+        th->inbox.done(bytes);
+    }
+    th->inbox.gone();
+}
+
+// (open, last) The renderer's thread started: everything from here on is its
+void start_thread() {
+    th = new Threaded();
+    const char *own = std::getenv("STA_SCENE_THREAD");
+    th->own_thread = own == nullptr || std::strcmp(own, "0") != 0;
+    if (th->own_thread) {
+        th->thread = std::thread(run);
+    }
+}
+
+// A message to the renderer: posted to its thread, or (STA_SCENE_THREAD=0) done now
+bool post(Message message, bool vblank) {
+    if (th->own_thread) {
+        return th->inbox.put(std::move(message), vblank);
+    }
+    process(message);
+    return true;
+}
+
+// (close, first) The renderer's thread stopped, its queued work dropped
+void stop_thread() {
+    if (th == nullptr) {
+        return;
+    }
+    th->inbox.stop();
+    if (th->thread.joinable()) {
+        th->thread.join();
+    }
+    float median_ms, p90_ms, most_ms;
+    size_t half_vblank, taken;
+    th->ring.lateness(median_ms, p90_ms, most_ms, half_vblank, taken);
+    if (taken != 0) {
+        std::fprintf(stderr,
+                     "[port] scene renderer: %zu pictures taken for the window, late after their times by %.2f ms "
+                     "(median), %.2f (90th percentile), %.2f at most; %zu more than half a vblank late; %llu passed "
+                     "(a newer one's time came first)\n",
+                     taken, static_cast<double>(median_ms), static_cast<double>(p90_ms), static_cast<double>(most_ms),
+                     half_vblank, static_cast<unsigned long long>(th->ring.passed()));
+    }
+    delete th;
+    th = nullptr;
+}
+
+// ---- The entry points (the game's thread) -------------------------------------------------------------------------
+void scene_gif(int path, const void *data, size_t bytes) {
+    GifPacket p;
+    p.path = path;
+    p.float_mode = float_mode_now();
+    p.bytes.assign(static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + bytes);
+    post(std::move(p), false);
+}
+
+void scene_mesh(const PortGsMesh *mesh) {
+    MeshPacket p;
+    p.float_mode = float_mode_now();
+    p.mesh = *mesh;
+    p.strip.assign(static_cast<const uint8_t *>(mesh->strip),
+                   static_cast<const uint8_t *>(mesh->strip) + mesh->strip_bytes);
+    p.vertices.assign(mesh->vertices, mesh->vertices + mesh->count);
+    post(std::move(p), false);
+}
+
+// The vblank posted; pixels that must be its own (dumps, comparing, a window that takes pixels) waited for, the flash
+// recorder's the newest read back
+int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame) {
+    (void)field_parity;
+    port_profile_picture();
+    VblankPicture v;
+    std::memcpy(v.privileged.data(), privileged, sizeof(uint64_t) * v.privileged.size());
+    v.want = frame != nullptr ? frame->want : 0u;
+    v.shown_s = frame != nullptr ? frame->shown_s : 0;
+    v.frame_rate = th->frame_rate.load(std::memory_order_relaxed);
+    bool waits = frame != nullptr && ((frame->want & PORT_GS_PIXELS) || g->pacing == PORT_GS_PICTURE_SAME_VBLANK);
+    if (waits) {
+        Reply reply;
+        v.frame = frame;
+        v.reply = &reply;
+        if (!post(std::move(v), true)) {
+            return 0;
+        }
+        return th->inbox.wait_reply(reply);
+    }
+    if (th->own_thread) {
+        th->inbox.wait_behind_at_most(2);
+    }
+    post(std::move(v), true);
+    if (frame == nullptr) {
+        return 0;
+    }
+    int gave = (frame->want & PORT_GS_IMAGE) && g->swapchain ? PORT_GS_IMAGE : 0;
+    if (frame->want & PORT_GS_SMALL) {
+        gave |= th->pixels.take(frame);
+    }
+    return gave;
+}
+
+void scene_set_frame_rate(int pictures_a_second) {
+    int rate = pictures_a_second < 60 ? 30 : std::clamp(pictures_a_second / 60, 1, 4) * 60;
+    if (rate != th->frame_rate.load(std::memory_order_relaxed)) {
+        if (rate == 30) {
+            std::fprintf(stderr, "[port] scene renderer: no pictures between the game's frames (30 a second, as the "
+                                 "PS2)\n");
+        } else {
+            std::fprintf(stderr, "[port] scene renderer: pictures between the game's frames (%d a second)\n", rate);
+        }
+    }
+    th->frame_rate.store(rate, std::memory_order_relaxed);
+}
+
+void scene_between(float phase, double shown_s) {
+    BetweenPicture b;
+    b.phase = phase;
+    b.shown_s = shown_s;
+    post(b, false);
+}
+
+int scene_take_picture(double now_s, PortGsImage *image, double *next_s) {
+    return th->ring.take(now_s, image, next_s);
+}
+
 const PortGsDevice *scene_device() {
     return g != nullptr && g->swapchain ? &g->shared : nullptr;
 }
@@ -2260,6 +3082,13 @@ const PortGsDevice *scene_device() {
 } // namespace
 } // namespace scn
 
-extern "C" const PortGsRenderer port_gs_scene = {"scene",          scn::scene_open,   scn::scene_close,
-                                                 scn::scene_gif,   scn::scene_vsync,  scn::scene_device,
-                                                 scn::scene_mesh,  scn::scene_set_frame_rate};
+extern "C" const PortGsRenderer port_gs_scene = {"scene",
+                                                 scn::scene_open,
+                                                 scn::scene_close,
+                                                 scn::scene_gif,
+                                                 scn::scene_vsync,
+                                                 scn::scene_device,
+                                                 scn::scene_mesh,
+                                                 scn::scene_set_frame_rate,
+                                                 scn::scene_between,
+                                                 scn::scene_take_picture};

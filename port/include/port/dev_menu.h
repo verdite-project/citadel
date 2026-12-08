@@ -45,6 +45,8 @@ int dev_menu_holds_game(void);
    picture is the last picture scanned out (its pixels stay the caller's), for the menu's screenshot; it may be
    0 x 0. */
 void dev_menu_draw(const PortGsFrame *picture);
+/* For a later picture: the menu drawn again as dev_menu_draw last drew it, nothing in it done */
+void dev_menu_draw_again(void);
 
 #ifdef __cplusplus
 }

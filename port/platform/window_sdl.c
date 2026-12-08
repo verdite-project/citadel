@@ -32,7 +32,7 @@ static VkInstance shared_instance; /* with the renderer's device: its instance, 
 static VkSurfaceKHR shared_surface;
 static SDL_Texture *texture; /* pictures given as pixels */
 static int texture_width, texture_height;
-#define WRAPPED_MOST 4 /* the renderer's picture images (one a slot) wrapped as textures, made once each */
+#define WRAPPED_MOST 16 /* the renderer's picture images (a slot's own and later ones) wrapped as textures, made once each */
 static struct {
     uint64_t image;
     SDL_Texture *texture;
@@ -48,6 +48,20 @@ static int shot_wanted;          /* port_window_request_shot: at the next show *
 static double shown_at[SHOWN_TIMES];
 static unsigned shown_count;
 static SDL_Gamepad *gamepad;
+static void (*lock_queue)(void), (*unlock_queue)(void); /* the renderer's queue, shared (PortGsDevice) */
+
+/* SDL's rendering on the renderer's device holds its queue (the scene renderer submits from a thread of its own) */
+static void hold_queue(void) {
+    if (lock_queue != NULL) {
+        lock_queue();
+    }
+}
+
+static void free_queue(void) {
+    if (unlock_queue != NULL) {
+        unlock_queue();
+    }
+}
 
 /* Keyboard: a key held holds a button */
 static const struct {
@@ -139,6 +153,8 @@ static int open_on_device(const PortGsDevice *gpu) {
     }
     shared_instance = instance;
     shared_surface = surface;
+    lock_queue = gpu->lock_queue;
+    unlock_queue = gpu->unlock_queue;
     return 1;
 
 fail:
@@ -189,6 +205,7 @@ void port_window_close(void) {
     if (window == NULL) {
         return;
     }
+    hold_queue();
     dev_menu_shutdown();
     port_overlay_shutdown();
     if (gamepad != NULL) {
@@ -216,6 +233,8 @@ void port_window_close(void) {
     SDL_DestroyWindow(window);
     renderer = NULL;
     window = NULL;
+    free_queue();
+    lock_queue = unlock_queue = NULL;
     free(read_picture.rgba);
     read_picture.rgba = NULL;
     SDL_Quit();
@@ -238,8 +257,8 @@ static void handle_events(void) {
             }
             break;
         case SDL_EVENT_QUIT:
-            port_window_close();
             port_log("window closed");
+            port_gs_shutdown(); /* (the window with it) */
             exit(0);
         case SDL_EVENT_GAMEPAD_ADDED:
             if (gamepad == NULL) {
@@ -366,6 +385,7 @@ static void write_shot(void) {
 static void show(void) {
     SDL_FRect rect = picture_rect();
 
+    hold_queue();
     if (!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255) || !SDL_RenderClear(renderer) ||
         (shown != NULL && !SDL_RenderTexture(renderer, shown, &shown_part, &rect))) {
         port_log("window: %s", SDL_GetError());
@@ -378,6 +398,24 @@ static void show(void) {
     if (!SDL_RenderPresent(renderer)) {
         port_log("window: %s", SDL_GetError());
     }
+    free_queue();
+}
+
+/* A later picture shown: the overlays and the menu as last drawn over it */
+static void show_again(void) {
+    SDL_FRect rect = picture_rect();
+
+    hold_queue();
+    if (!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255) || !SDL_RenderClear(renderer) ||
+        (shown != NULL && !SDL_RenderTexture(renderer, shown, &shown_part, &rect))) {
+        port_log("window: %s", SDL_GetError());
+    }
+    port_overlay_draw_again();
+    dev_menu_draw_again();
+    if (!SDL_RenderPresent(renderer)) {
+        port_log("window: %s", SDL_GetError());
+    }
+    free_queue();
 }
 
 /* While the developer menu holds the game: the picture and the menu shown about 60 times a second, the sound
@@ -463,8 +501,11 @@ static SDL_Texture *wrap(const PortGsImage *image) {
 /* The picture frame gives, to be shown: 1 when there is one */
 static int take(const PortGsFrame *frame) {
     if (frame->image.handle != 0) {
-        SDL_Texture *t = wrap(&frame->image);
+        SDL_Texture *t;
 
+        hold_queue();
+        t = wrap(&frame->image);
+        free_queue();
         if (t == NULL) {
             return 0;
         }
@@ -473,9 +514,12 @@ static int take(const PortGsFrame *frame) {
         last_picture = (PortGsFrame){frame->image.width, frame->image.height, NULL, 0, {0, 0, 0, 0, 0}};
         return 1;
     }
+    hold_queue();
     if (frame->width == 0 || frame->height == 0 || !upload(frame)) {
+        free_queue();
         return 0;
     }
+    free_queue();
     shown = texture;
     shown_part = (SDL_FRect){0.0f, 0.0f, (float)frame->width, (float)frame->height};
     last_picture = *frame;
@@ -498,6 +542,27 @@ void port_window_present(const PortGsFrame *frame) {
     hold_game();
 }
 
+void port_window_poll(void) {
+    if (window == NULL) {
+        return;
+    }
+    handle_events();
+    if (window != NULL) {
+        hold_game();
+    }
+}
+
+void port_window_present_later(const PortGsImage *image) {
+    PortGsFrame frame = {0, 0, NULL, PORT_GS_IMAGE, *image, 0};
+
+    if (window == NULL || !take(&frame)) {
+        return;
+    }
+    read_current = 0;
+    shown_at[shown_count++ % SHOWN_TIMES] = port_wall_seconds();
+    show_again();
+}
+
 /* The shown picture's texture drawn at its own size into a target and read: into read_picture. 1 when it was. */
 static int read_shown(void) {
     uint32_t w = last_picture.width, h = last_picture.height;
@@ -510,6 +575,7 @@ static int read_shown(void) {
         port_log("window: the picture not read: %s", SDL_GetError());
         return 0;
     }
+    hold_queue();
     if (read_picture.rgba == NULL) {
         read_picture.rgba = malloc((size_t)PORT_GS_FRAME_PIXELS * 4);
     }
@@ -536,6 +602,7 @@ static int read_shown(void) {
     SDL_DestroySurface(rgba);
     SDL_DestroySurface(read);
     SDL_DestroyTexture(target);
+    free_queue();
     return ok;
 }
 

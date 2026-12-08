@@ -8,6 +8,13 @@
    every packet; at each dumped vblank both pictures are written (frame_N_native.png or frame_N_scene.png, and frame_N_gs.png) and how far
    they differ is logged.
 
+   Pictures at their times (docs/SCENE_RENDERER.md; Holyland's gs.c and port_video_wait): a renderer that hands its
+   pictures out with their times (PortGsRenderer::take_picture, the scene renderer's) is asked at each vblank for its
+   picture to be shown at the vblank's time on the pacing's clock, and above 60 a second offered the moments between
+   (PortGsRenderer::between, phases i / n of the vblank after it). The window shows each at its time: while the pacing
+   waits for the next vblank (port_gs_wait_until), and between the game's packets to the GS (a picture between only,
+   with the menu as last drawn). Of several whose time has come only the newest is shown.
+
    The game's thread only: the DMA controller runs on it (port/platform/dmac.c), and so do vblanks
    (port/platform/kernel.c). */
 #include <stdint.h>
@@ -35,6 +42,15 @@ static uint32_t *reference_pixels; /* the reference's, when comparing */
 static long long vblanks;
 static GsStreamWriter *recording; /* --record-gs */
 
+/* Pictures at their times: the vblank's own picture waiting for its time (the pacing's wait), and the count */
+static struct {
+    int own_waiting;            /* the vblank's own is shown at the wait's end, with the window's events */
+    double next_s;              /* when the next picture handed out is shown (0: none, or not known) */
+    unsigned long long between_shown, own_shown, passed;
+} timed;
+
+#define VBLANK_SECONDS (1.0 / 59.94)
+
 static void close_recording(void) {
     if (!gs_stream_close(recording)) {
         port_log("record-gs: %s is incomplete (a write failed)", port_options.record_gs);
@@ -61,6 +77,12 @@ static int recording_now(void) {
 }
 
 static void close_renderers(void) {
+    if (timed.own_shown != 0) {
+        port_log("pictures shown at their times: %llu at the vblanks' ends (with the window's events), %llu as the game "
+                 "ran or waited",
+                 timed.own_shown, timed.between_shown);
+        timed.own_shown = timed.between_shown = 0;
+    }
     port_window_close(); /* (it may draw on the renderer's device) */
     if (renderer != NULL) {
         renderer->close();
@@ -73,6 +95,10 @@ static void close_renderers(void) {
     free(frame_pixels);
     free(reference_pixels);
     frame_pixels = reference_pixels = NULL;
+}
+
+void port_gs_shutdown(void) {
+    close_renderers();
 }
 
 static uint32_t *alloc_picture(void) {
@@ -122,12 +148,79 @@ const PortGsDevice *port_gs_init(void) {
     return renderer->device != NULL ? renderer->device() : NULL;
 }
 
+/* Pictures at their times: the newest whose time has come shown, if any (as a picture between: no events, the menu
+   as last drawn). 1 when one was. */
+static int show_due(double now) {
+    static ZoneId zone;
+    PortGsImage image;
+    int zoned;
+
+    if (renderer == NULL || renderer->take_picture == NULL || (timed.next_s != 0 && now < timed.next_s)) {
+        return 0;
+    }
+    if (!renderer->take_picture(now, &image, &timed.next_s)) {
+        return 0;
+    }
+    zoned = port_zone_begin(port_zone_named(&zone, "window: a picture between shown", ZONE_WORK));
+    port_window_present_later(&image);
+    timed.between_shown++;
+    if (zoned) {
+        port_zone_end(zone);
+    }
+    return 1;
+}
+
+/* The vblank's own picture at its time: the newest handed out by now, shown with the window's events and the menu */
+static void show_own(void) {
+    static ZoneId zone;
+    PortGsFrame frame = {0, 0, NULL, PORT_GS_IMAGE, {0, 0, 0, 0, 0}, 0};
+    int zoned = port_zone_begin(port_zone_named(&zone, "window: the picture shown", ZONE_WORK));
+
+    timed.own_waiting = 0;
+    if (renderer->take_picture(port_wall_seconds(), &frame.image, &timed.next_s)) {
+        timed.own_shown++;
+        port_window_present(&frame);
+    } else {
+        port_window_poll(); /* (none made yet: the last stays) */
+    }
+    if (zoned) {
+        port_zone_end(zone);
+    }
+    port_zone_picture(); /* (the frame profiler's picture: the vblank's, as it is shown) */
+}
+
+void port_gs_wait_until(double due) {
+    for (;;) {
+        double now = port_wall_seconds();
+        double next;
+
+        if (now >= due) {
+            break;
+        }
+        if (show_due(now)) {
+            continue;
+        }
+        /* (the next picture's time, or a moment on when the next is not made yet) */
+        next = timed.next_s > now ? timed.next_s : now + 0.0005;
+        port_sleep((next < due ? next : due) - now);
+        if (timed.next_s <= now) {
+            timed.next_s = 0; /* (asked again) */
+        }
+    }
+    if (timed.own_waiting) {
+        show_own();
+    }
+}
+
 void port_gs_gif(int path, const void *data, size_t bytes) {
     static ZoneId zone;
     int zoned;
 
     if (bytes == 0) {
         return;
+    }
+    if (renderer != NULL && renderer->take_picture != NULL) {
+        show_due(port_wall_seconds());
     }
     if (recording_now()) {
         gs_stream_gif(recording, path, data, bytes);
@@ -163,7 +256,12 @@ int port_gs_takes_meshes(void) {
 /* (the game's thread, as port_gs_gif) */
 void port_gs_mesh(const PortGsMesh *mesh) {
     static ZoneId zone;
-    int zoned = port_zone_begin(port_zone_named(&zone, "gs: meshes", ZONE_WORK));
+    int zoned;
+
+    if (renderer != NULL && renderer->take_picture != NULL) {
+        show_due(port_wall_seconds());
+    }
+    zoned = port_zone_begin(port_zone_named(&zone, "gs: meshes", ZONE_WORK));
 
     if (recording_now()) {
         gs_stream_gif(recording, 1, mesh->strip, mesh->strip_bytes);
@@ -268,11 +366,26 @@ static unsigned wanted(int dumping, int showing, int keeping) {
     return want;
 }
 
+/* Above 60 a second: the moments between this vblank's picture (shown at own_s) and the next's offered to the renderer
+   (Holyland's gs.c offers its phases the same way), n - 1 of them at n pictures a vblank */
+static void offer_betweens(double own_s) {
+    int n = port_options.frame_rate / 60;
+
+    if (renderer->between == NULL || !port_gs_makes_pictures_between() || own_s <= 0) {
+        return;
+    }
+    for (int i = 1; i < n; i++) {
+        float phase = (float)i / (float)n;
+
+        renderer->between(phase, own_s + (double)phase * VBLANK_SECONDS);
+    }
+}
+
 void port_gs_vblank(void) {
     const uint64_t *privileged = EE_HW(const uint64_t *, GS_PRIVILEGED);
     int field = (*EE_HW(volatile uint64_t *, GS_CSR) & CSR_FIELD) != 0;
-    PortGsFrame frame = {0, 0, frame_pixels, 0, {0, 0, 0, 0, 0}};
-    int dumping, showing, keeping, got;
+    PortGsFrame frame = {0, 0, frame_pixels, 0, {0, 0, 0, 0, 0}, 0};
+    int dumping, showing, keeping, got, at_its_time;
 
     if (recording_now()) {
         gs_stream_vsync(recording, privileged, field);
@@ -288,12 +401,17 @@ void port_gs_vblank(void) {
     showing = port_window_is_open();
     keeping = port_flash_wants_pictures();
     frame.want = wanted(dumping, showing, keeping);
+    /* (a picture shown by its time: the pacing's; with --fast, now) */
+    at_its_time = showing && renderer->take_picture != NULL && (frame.want & PORT_GS_IMAGE);
+    if (at_its_time && !port_options.fast) {
+        frame.shown_s = port_vblank_due_s();
+    }
     got = renderer_vsync(privileged, field, frame.want != 0 ? &frame : NULL);
     if ((got & (PORT_GS_PIXELS | PORT_GS_SMALL)) && keeping) {
         port_flash_keep(&frame, port_vblank_count());
     }
     if (reference != NULL) {
-        PortGsFrame other = {0, 0, reference_pixels, dumping ? PORT_GS_PIXELS : 0u, {0, 0, 0, 0, 0}};
+        PortGsFrame other = {0, 0, reference_pixels, dumping ? PORT_GS_PIXELS : 0u, {0, 0, 0, 0, 0}, 0};
 
         if (reference->vsync(privileged, field, dumping ? &other : NULL) && (got & PORT_GS_PIXELS) && dumping) {
             dump(&frame, port_options.renderer == PORT_RENDERER_SCENE ? "_scene" : "_native");
@@ -303,7 +421,15 @@ void port_gs_vblank(void) {
     } else if ((got & PORT_GS_PIXELS) && dumping) {
         dump(&frame, "");
     }
-    if (showing) {
+    if (at_its_time) {
+        offer_betweens(frame.shown_s);
+        timed.own_waiting = 1;
+        timed.next_s = 0;
+        if (port_options.fast) {
+            show_own();
+        }
+        return;
+    } else if (showing) {
         if (!(got & PORT_GS_PIXELS)) {
             frame.width = frame.height = 0; /* (small pixels are not shown; events are still handled) */
         }

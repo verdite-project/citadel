@@ -21,6 +21,13 @@ int port_window_takes_images(void);
    window's events (closing it ends the program). While the developer menu holds the game
    (port/include/port/dev_menu.h) it does not return: it keeps showing the picture, with the menu, until let go. */
 void port_window_present(const PortGsFrame *frame);
+/* Shows a picture between (port/include/port/gs_backend.h's PortGsRenderer::take_picture) with the overlays and the
+   developer menu as last drawn. No events are handled and nothing the menu does is done: it may be called while the
+   game is between vblanks. */
+void port_window_present_later(const PortGsImage *image);
+/* The window's events handled (closing it ends the program) and, while the developer menu holds the game, the
+   picture kept shown with the menu: port_window_present's without a picture to show (its picture comes at its time). */
+void port_window_poll(void);
 /* The last picture shown, at its own size (read back from the GPU when it was shown from there): the developer
    menu's screenshot. NULL when there is none. Valid until the next present. */
 const PortGsFrame *port_window_picture(void);

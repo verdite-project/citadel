@@ -29,6 +29,13 @@ void port_window_present(const PortGsFrame *frame) {
     (void)frame;
 }
 
+void port_window_present_later(const PortGsImage *image) {
+    (void)image;
+}
+
+void port_window_poll(void) {
+}
+
 /* (the developer menu draws in the window: port/include/port/dev_menu.h) */
 int dev_menu_add_shots(const char *spec) {
     (void)spec;
@@ -75,6 +82,9 @@ int port_overlay_event(const void *sdl_event) {
 }
 
 void port_overlay_draw(void) {
+}
+
+void port_overlay_draw_again(void) {
 }
 
 void port_overlay_notice(const char *text, double seconds) {

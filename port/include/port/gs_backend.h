@@ -1,6 +1,6 @@
 /* The GS renderers behind port/platform/gs.c: the native one (port/gs/native/, --renderer native), the scene renderer
    (port/gs/scene/, --renderer scene) and paraLLEl-GS (port/gs/gs_parallel.cpp, --renderer gs). Each is a table of the
-   calls below. All calls on the game's thread. */
+   calls below. All calls on the game's thread (the scene renderer draws on a thread of its own behind them). */
 #ifndef PORT_GS_BACKEND_H
 #define PORT_GS_BACKEND_H
 
@@ -35,16 +35,21 @@ typedef struct {
     uint32_t *rgba;         /* PORT_GS_FRAME_PIXELS, the caller's: R in the low byte */
     unsigned want;          /* PORT_GS_* asked for: a renderer without PORT_GS_IMAGE gives pixels whatever it asks */
     PortGsImage image;      /* with PORT_GS_IMAGE given */
+    double shown_s;         /* asked: when the window shows this vblank's picture (port_wall_seconds); 0: now. A
+                               renderer with take_picture hands its image out there, at that time, not here. */
 } PortGsFrame;
 
 /* A renderer's Vulkan device, for a window that draws on it (port/include/port/window.h). The instance has the
-   surface extensions the loader offers, the device VK_KHR_swapchain. Its queue (the family's first) is used on the
-   game's thread only, by the renderer and the window. */
+   surface extensions the loader offers, the device VK_KHR_swapchain. Its queue (the family's first) is shared by the
+   renderer and the window: each uses it holding lock_queue (a renderer drawing on a thread of its own submits from
+   there; Holyland's pcr_queue_lock), which may be taken again by the thread holding it. */
 typedef struct PortGsDevice {
     void *instance;        /* VkInstance */
     void *physical_device; /* VkPhysicalDevice */
     void *device;          /* VkDevice */
     uint32_t queue_family; /* graphics and compute */
+    void (*lock_queue)(void);
+    void (*unlock_queue)(void);
 } PortGsDevice;
 
 /* A mesh batch as VU1's mesh programs draw it (port/platform/vu1_mesh.c, MSCAL 0x096 and 0x372): a triangle strip
@@ -110,10 +115,22 @@ typedef struct {
     void (*mesh)(const PortGsMesh *mesh);
     /* Pictures a second in play: 30 (the default) shows each of the game's frames for both its vblanks, as the PS2;
        60 shows at the vblank between them a picture between (docs/SCENE_RENDERER.md, "Pictures between"): the frame
-       drawn for the next vblank, its meshes moved half way back to where the frame shown has them. It needs the
-       meshes (PortGsRenderer::mesh). At any vblank (the developer menu changes it); NULL when the renderer makes
-       none. */
+       drawn for the next vblank, its meshes moved half way back to where the frame shown has them. 120, 180 and 240
+       offer pictures between at moments within each vblank too (between). It needs the meshes
+       (PortGsRenderer::mesh). At any vblank (the developer menu changes it); NULL when the renderer makes none. */
     void (*set_frame_rate)(int pictures_a_second);
+
+    /* Pictures at their times (docs/SCENE_RENDERER.md, "Pictures at their times"; Holyland's scene renderer): a renderer
+       drawing on a thread of its own hands each picture for the window out when it is made, with the time it is to
+       be shown; the window takes them by their times. NULL (both) for a renderer that gives its image in vsync. */
+    /* A picture between offered (above 60 a second): `phase` (0 to 1) of a vblank after the last vsync's own picture,
+       to be shown at shown_s (port_wall_seconds). Drawn by pull: when the GPU has room, begun no sooner than its cost
+       before its time, left out when its moment has passed. */
+    void (*between)(float phase, double shown_s);
+    /* The newest picture handed out whose time has come by now_s: 1 and *image (the renderer's, held until a few
+       vblanks on), the ones before it passed (not shown); 0 when none has. *next_s: when the next one handed out is
+       shown (0: none handed out yet). */
+    int (*take_picture)(double now_s, PortGsImage *image, double *next_s);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

@@ -1,4 +1,4 @@
-// The scene renderer's CPU side (port/gs/scene: scn_memory, scn_blocks, scn_blend, scn_build, scn_between), without a
+// The scene renderer's CPU side (port/gs/scene: scn_memory, scn_blocks, scn_blend, scn_build, scn_between, scn_budget, scn_pull), without a
 // GPU.
 #include <algorithm>
 #include <cmath>
@@ -11,6 +11,8 @@
 #include "scn_between.h"
 #include "scn_blend.h"
 #include "scn_blocks.h"
+#include "scn_budget.h"
+#include "scn_pull.h"
 #include "scn_build.h"
 #include "scn_memory.h"
 
@@ -453,6 +455,85 @@ static void test_between() {
     }
 }
 
+// The pictures' costs (scn_budget.h): a high percentile of the last few, when a picture is ready, the GPU's queue
+static void test_budget() {
+    {
+        RecentTimes r(5);
+        CHECK(r.high_s() == 5);
+        for (int i = 0; i < 9; i++) {
+            r.add(1);
+        }
+        r.add(10);
+        CHECK(r.high_s() == 1); // (one in ten is past the 90th percentile)
+        r.add(10);
+        CHECK(r.high_s() == 10);
+        for (int i = 0; i < 40; i++) {
+            r.add(2);
+        }
+        CHECK(r.high_s() == 2 && r.count() == RecentTimes::kept);
+        r.add(-1); // (not a time)
+        CHECK(r.count() == RecentTimes::kept);
+    }
+    {
+        PictureBudget b;
+        for (int i = 0; i < 40; i++) {
+            b.made(PictureKind::between, 0.001, 0.003);
+        }
+        CHECK(std::fabs(b.cpu_s(PictureKind::between) - 0.0011) < 1e-9);
+        CHECK(std::fabs(b.gpu_s(PictureKind::between) - 0.0033) < 1e-9);
+        CHECK(b.measured(PictureKind::frame) == 0);
+        // begun its cost before it is shown; done after the GPU's work queued before it
+        CHECK(std::fabs(b.begin_at_s(PictureKind::between, 1.0) - (1.0 - 0.0044 - PictureBudget::slack_s)) < 1e-9);
+        CHECK(std::fabs(b.done_s(PictureKind::between, 1.0, 0) - 1.0044) < 1e-9);
+        CHECK(std::fabs(b.done_s(PictureKind::between, 1.0, 1.010) - 1.0133) < 1e-9);
+    }
+    {
+        GpuQueueTime q;
+        CHECK(q.free_s() == 0);
+        q.submitted(1, 1.0, 0.004);
+        q.submitted(2, 1.001, 0.004);
+        CHECK(std::fabs(q.free_s() - 1.008) < 1e-9 && q.in_flight() == 2);
+        q.done(1, 1.003);
+        CHECK(std::fabs(q.free_s() - 1.008) < 1e-9 && q.in_flight() == 1);
+        q.done(2, 1.006);
+        CHECK(q.free_s() == 0 && q.in_flight() == 0);
+    }
+}
+
+// Pictures between by pull (scn_pull.h, Holyland's pcr_pull_test): made unless its moment has passed or the next
+// moment offered is no later than it would be ready; over moments coming faster than the GPU draws, as many made as it
+// draws, none for a moment already gone
+static void test_pull() {
+    CHECK(pull_choice(10.0, 10.010, 10.005, 0) == PullChoice::make);
+    CHECK(pull_choice(10.0, 10.010, 10.005, 10.014) == PullChoice::make);
+    CHECK(pull_choice(10.0, 10.004, 10.010, 0) == PullChoice::make); // (late rather than not at all)
+    CHECK(pull_choice(10.0, 10.004, 10.010, 10.008) == PullChoice::later_nearer);
+    CHECK(pull_choice(10.0, 10.004, 10.010, 10.012) == PullChoice::make);
+    CHECK(pull_choice(10.0, 9.999, 10.001, 0) == PullChoice::passed);
+    CHECK(pull_choice(10.0, 10.0, 10.001, 10.004) == PullChoice::passed);
+    CHECK(pull_choice(10.0, 10.004, 10.010, 10.004) == PullChoice::make);
+    CHECK(pull_choice(10.0, 10.004, 10.010, 9.0) == PullChoice::make);
+
+    const double step = 1.0 / 240.0, cost = 0.010;
+    double gpu_free = 0;
+    int made = 0, passed = 0, nearer = 0;
+    for (int i = 0; i < 240; i++) {
+        const double shown = 0.050 + i * step, next = shown + step;
+        const double now = gpu_free;
+        switch (pull_choice(now, shown, now + cost, i + 1 < 240 ? next : 0)) {
+        case PullChoice::make:
+            CHECK(now < shown);
+            gpu_free = now + cost;
+            made++;
+            break;
+        case PullChoice::passed: passed++; break;
+        case PullChoice::later_nearer: nearer++; break;
+        }
+    }
+    CHECK(made >= 95 && made <= 105);
+    CHECK(made + passed + nearer == 240);
+}
+
 int main() {
     test_upload();
     test_decode();
@@ -461,6 +542,8 @@ int main() {
     test_blend();
     test_builder();
     test_between();
+    test_budget();
+    test_pull();
     if (failures != 0) {
         std::fprintf(stderr, "scn_core_test: %d failed\n", failures);
         return 1;

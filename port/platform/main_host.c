@@ -71,8 +71,9 @@ static void usage(void) {
           "                     compared run by run\n"
           "  --native-draw on|off  with --renderer scene: VU1's mesh batches drawn from their vertices and matrices\n"
           "                     by the GPU, not from the strips VU1 makes of them (on)\n"
-          "  --frame-rate 30|60 with --renderer scene and --native-draw on: 60 draws a picture between each two of\n"
-          "                     the game's frames, its 3D moved half way (60); 30 shows each frame twice, as the PS2\n"
+          "  --frame-rate 30|60|120|180|240 with --renderer scene and --native-draw on: 60 draws a picture between\n"
+          "                     each two of the game's frames, its 3D moved half way (60); above 60 more pictures\n"
+          "                     between, as many as fit; 30 shows each frame twice, as the PS2\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --trace-player N   (developers) log the player's position every N vblanks\n"
           "  --record-gs FILE   (developers) record what the GS is given (from vblank V with --record-from V), for\n"
@@ -161,7 +162,8 @@ static void parse_options(int argc, char **argv) {
             }
         } else if (strcmp(arg, "--frame-rate") == 0 && i + 1 < argc) {
             port_options.frame_rate = (int)strtol(argv[++i], NULL, 10);
-            if (port_options.frame_rate != 30 && port_options.frame_rate != 60) {
+            if (port_options.frame_rate != 30 && (port_options.frame_rate % 60 != 0 || port_options.frame_rate < 60 ||
+                                                  port_options.frame_rate > 240)) {
                 usage();
                 exit(2);
             }
