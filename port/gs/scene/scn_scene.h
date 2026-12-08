@@ -153,11 +153,17 @@ struct Step {
         fill,           // block_lists[index] of the GPU's copy read into surface `surface`
         local_copy,     // copies[index]: a copy within the GPU's copy (TRXDIR 2)
         texture_decode, // textures[index] decoded on the GPU from its copy
-        feedback_copy,  // surface `surface` copied for the draws after that read it as they draw into it
+        feedback_copy,  // feedback_rects[index] of surface `surface` copied for the draws after that read it as they
+                        // draw into it
     };
     Kind kind;
     uint32_t index = 0;
     uint32_t surface = no_surface;
+};
+
+// A rectangle of a surface in the GS's pixels (the drawer scales it)
+struct PixelRect {
+    uint32_t x = 0, y = 0, width = 0, height = 0;
 };
 
 struct GpuUpload {
@@ -179,6 +185,7 @@ struct Scene {
     std::vector<uint8_t> block_bytes; // (blocks_to_gpu's, 256 a block, in the steps' order)
     std::vector<GpuUpload> uploads;
     std::vector<LocalCopy> copies;
+    std::vector<PixelRect> feedback_rects;
     std::vector<TextureMake> textures; // made this vblank (CPU ones uploaded before every step)
     std::vector<uint32_t> textures_dropped;
     // surfaces made (or remade) and dropped this vblank: made before every step, dropped after
@@ -195,6 +202,7 @@ struct Scene {
         block_bytes.clear();
         uploads.clear();
         copies.clear();
+        feedback_rects.clear();
         textures.clear();
         textures_dropped.clear();
         surfaces_made.clear();

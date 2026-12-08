@@ -83,6 +83,7 @@ uint32_t depth_max(uint32_t zpsm) {
 struct Rect {
     int32_t x0, y0, x1, y1; // inclusive
     bool overlaps(const Rect &o) const { return x0 <= o.x1 && o.x0 <= x1 && y0 <= o.y1 && o.y0 <= y1; }
+    bool contains(const Rect &o) const { return x0 <= o.x0 && o.x1 <= x1 && y0 <= o.y0 && o.y1 <= y1; }
 };
 
 struct Surface {
@@ -90,6 +91,7 @@ struct Surface {
     SurfaceDesc desc;
     // the feedback copy (Step::Kind::feedback_copy): made in this vblank's scene and nothing drawn since over `written`
     bool copy_made = false;
+    Rect copied{};             // (the part of it copied: the rest is not this vblank's)
     std::vector<Rect> written; // since the copy
     bool written_all = false;
     // the pages known to be its, written by it last (claim()), while the books stand at owned_at
@@ -623,18 +625,36 @@ struct Builder::State {
                     static_cast<int32_t>(std::ceil(hi_u)) - 1, static_cast<int32_t>(std::ceil(hi_v)) - 1};
     }
 
-    void feedback(uint32_t index, const Rect &reads) {
+    // The part of a surface a feedback copy takes for a draw reading `reads` of it: those texels and two more on each
+    // side (the GS's bilinear and its sample point), or the whole surface where the draw may read anywhere (a region
+    // clamp or repeat, texels outside the surface, wrapped)
+    static Rect feedback_rect(const SurfaceDesc &d, const Rect &reads, bool anywhere) {
+        constexpr int32_t pad = 2;
+        const Rect whole{0, 0, static_cast<int32_t>(d.width) - 1, static_cast<int32_t>(d.height) - 1};
+        if (anywhere || !whole.contains(reads)) {
+            return whole;
+        }
+        return Rect{std::max(reads.x0 - pad, 0), std::max(reads.y0 - pad, 0), std::min(reads.x1 + pad, whole.x1),
+                    std::min(reads.y1 + pad, whole.y1)};
+    }
+
+    void feedback(uint32_t index, const Rect &reads, bool anywhere) {
         Surface &s = surfaces[index];
-        bool stale = !s.copy_made || s.written_all;
+        const Rect need = feedback_rect(s.desc, reads, anywhere);
+        bool stale = !s.copy_made || s.written_all || !s.copied.contains(need);
 
         for (const Rect &w : s.written) {
-            stale |= w.overlaps(reads);
+            stale |= w.overlaps(need);
         }
         if (!stale) {
             return;
         }
-        add_step(Step::Kind::feedback_copy, 0, s.id);
+        scene.feedback_rects.push_back(PixelRect{static_cast<uint32_t>(need.x0), static_cast<uint32_t>(need.y0),
+                                                 static_cast<uint32_t>(need.x1 - need.x0 + 1),
+                                                 static_cast<uint32_t>(need.y1 - need.y0 + 1)});
+        add_step(Step::Kind::feedback_copy, static_cast<uint32_t>(scene.feedback_rects.size() - 1), s.id);
         s.copy_made = true;
+        s.copied = need;
         s.written.clear();
         s.written_all = false;
         stats.feedback_copies++;
@@ -941,7 +961,8 @@ void Builder::draw(const GsPrim &prim) {
         tex = s.sample(p, colour);
         if (tex.feedback) {
             TextureFormat f = texture_format(p.ctx.tex0, p.texa);
-            s.feedback(colour, State::read_rect(p, f));
+            uint64_t wrap = p.ctx.clamp;
+            s.feedback(colour, State::read_rect(p, f), field(wrap, 0, 2) >= 2 || field(wrap, 2, 2) >= 2);
             tex.source = TextureSource::copy;
         }
         uint64_t clamp = p.ctx.clamp;

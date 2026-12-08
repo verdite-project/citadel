@@ -47,7 +47,7 @@ What the trace of vblank 6001 shows (one game frame of the first area):
 
 ### P. Waste: the same work done again
 - [x] P1. GPU-decoded textures looked up again while their blocks have not changed (the 140 decodes a frame).
-- [ ] P2. Feedback copies: only the rectangle the draw reads, not the whole surface.
+- [x] P2. Feedback copies: only the rectangle the draw reads, not the whole surface.
 - [ ] P3. Draws merged: a run of draws with the same state (pipeline, texture, surfaces, scissor) one draw call.
 - [ ] P4. Barriers: a full barrier after each step; only where the next step reads what the last wrote.
 
@@ -71,5 +71,11 @@ What the trace of vblank 6001 shows (one game frame of the first area):
   ("CLUT loads", the decodes, 0.33 -> 0.04; draws 0.61 -> 0.41: the decodes' barriers between them), sta-scene's
   build and record 0.60 -> 0.42. Pictures byte for byte the base's at 30 and 60 (53 dumps each). ASan + UBSan and
   sync validation on the walk clean; tidy clean. tests: test_gpu_texture_reused.
+- 09:20 P2: a feedback copy takes the texels the draw reads and two more each side (the whole surface where a
+  region clamp or repeat or texels outside it may be read), and stands for later draws only inside what it took.
+  The profiler's "gpu copies" split into spills, fills, feedback copies and texture decodes (new GpuWork kinds).
+  The walk at 1x: feedback copies 0.127 -> 0.069 ms a picture (21 a picture); at 3x the saving is 9 times the
+  pixels. The rest of "copies" is the spills (0.157, 12) and fills (0.144, 14): N1 next. Pictures byte for byte the
+  base's (walk at 30 and 60); motion_compare over all 31 cases the same numbers as the base's.
 
 ## Next (not started)

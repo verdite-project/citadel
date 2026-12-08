@@ -1496,7 +1496,7 @@ struct Recorder {
         } c{si.desc.base, si.desc.width_64, si.desc.psm, g->scale,
             1.0f / static_cast<float>(si.desc.psm == GS_PSMZ32 ? 4294967295.0 : si.desc.psm == GS_PSMZ24 ? 16777215.0 : 65535.0),
             si.image.depth ? 1u : 0u};
-        kind(GPU_WORK_COPY);
+        kind(GPU_WORK_FILL);
         vt().vkCmdBeginRendering(cmd(), &info);
         VkViewport vp{0, 0, static_cast<float>(si.image.width), static_cast<float>(si.image.height), 0.0f, 1.0f};
         VkRect2D sc{{0, 0}, {si.image.width, si.image.height}};
@@ -1532,7 +1532,7 @@ struct Recorder {
         } c{si.desc.base, si.desc.width_64, si.desc.psm, g->scale,
             static_cast<float>(si.desc.psm == GS_PSMZ32 ? 4294967295.0 : si.desc.psm == GS_PSMZ24 ? 16777215.0 : 65535.0),
             si.image.depth ? 1u : 0u, si.desc.width, si.desc.height};
-        kind(GPU_WORK_COPY);
+        kind(GPU_WORK_SPILL);
         vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g->spill);
         bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(w));
         vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(c), &c);
@@ -1617,7 +1617,7 @@ struct Recorder {
         const TextureFormat &f = t.format;
         uint32_t c[8] = {f.tbp, f.tbw, f.psm, t.width, t.height, f.cpsm, f.csa,
                          f.ta0 | f.ta1 << 8 | (f.aem ? 1u << 16 : 0u)};
-        kind(GPU_WORK_CLUT);
+        kind(GPU_WORK_DECODE);
         vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g->decode);
         bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(w));
         vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(c), c);
@@ -1625,7 +1625,7 @@ struct Recorder {
         barrier();
     }
 
-    void feedback_copy(const Step &step) {
+    void feedback_copy(const Scene &s, const Step &step) {
         SurfaceImages *found = surface(step.surface);
         if (found == nullptr) {
             return;
@@ -1648,8 +1648,17 @@ struct Recorder {
         VkImageAspectFlags aspect = si.image.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
         region.srcSubresource = {aspect, 0, 0, 1};
         region.dstSubresource = {aspect, 0, 0, 1};
-        region.extent = {si.image.width, si.image.height, 1};
-        kind(GPU_WORK_COPY);
+        // the part the draws read, scaled, inside the image
+        const PixelRect &r = s.feedback_rects[step.index];
+        const uint32_t x = std::min(r.x * g->scale, si.image.width), y = std::min(r.y * g->scale, si.image.height);
+        region.srcOffset = {static_cast<int32_t>(x), static_cast<int32_t>(y), 0};
+        region.dstOffset = region.srcOffset;
+        region.extent = {std::min(r.width * g->scale, si.image.width - x),
+                         std::min(r.height * g->scale, si.image.height - y), 1};
+        if (region.extent.width == 0 || region.extent.height == 0) {
+            return;
+        }
+        kind(GPU_WORK_FEEDBACK);
         vt().vkCmdCopyImage(cmd(), si.image.image, VK_IMAGE_LAYOUT_GENERAL, si.copy.image, VK_IMAGE_LAYOUT_GENERAL, 1,
                             &region);
         barrier();
@@ -1900,7 +1909,7 @@ void record_steps(Recorder &r, const Scene &s) {
         case Step::Kind::fill: r.fill(s, step); break;
         case Step::Kind::local_copy: r.local_copy(s, step); break;
         case Step::Kind::texture_decode: r.texture_decode(s, step); break;
-        case Step::Kind::feedback_copy: r.feedback_copy(step); break;
+        case Step::Kind::feedback_copy: r.feedback_copy(s, step); break;
         case Step::Kind::draw: break;
         }
     }

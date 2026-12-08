@@ -288,6 +288,9 @@ static void test_builder() {
     }
     CHECK(copied);
     CHECK(!scene.draws.empty() && scene.draws.back().source == TextureSource::copy);
+    // only the texels it reads copied (0 to 15 across and down) and two more each side, inside the frame
+    CHECK(scene.feedback_rects.size() == 1 && scene.feedback_rects[0].x == 0 && scene.feedback_rects[0].width == 18 &&
+          scene.feedback_rects[0].height == 18);
 }
 
 
