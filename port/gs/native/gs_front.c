@@ -478,10 +478,14 @@ void gs_front_gif(GsFront *front, int path_number, const void *data, size_t byte
                 reglist_word(front, path, hi);
             }
             break;
-        default: /* IMAGE (and 3, which the GS treats as IMAGE) */
-            image_data(front, p, 16);
-            path->loops_left--;
+        default: { /* IMAGE (and 3, which the GS treats as IMAGE): every qword of it in the packet in one call */
+            size_t run = qwords - i < path->loops_left ? qwords - i : path->loops_left;
+            image_data(front, p, run * 16);
+            path->loops_left -= (uint32_t)run;
+            i += run - 1;
+            p += (run - 1) * 16;
             break;
+        }
         }
         if (path->loops_left == 0) {
             path->active = 0;
