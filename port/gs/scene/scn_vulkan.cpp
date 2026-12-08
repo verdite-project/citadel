@@ -265,6 +265,14 @@ struct VkState {
     struct {
         uint64_t shown = 0, checked = 0, differ = 0;
     } repeats; // (the log at the end)
+    struct {
+        uint64_t count = 0;
+        double total_ms = 0, most_ms = 0;
+    } pipelines_made; // draw pipelines made at their first draw (the log at the end)
+    struct {
+        size_t count = 0;
+        uint64_t bytes = 0;
+    } textures_most; // the most textures held at a vblank (the log at the end)
 };
 
 const VolkDeviceTable &vt() {
@@ -789,7 +797,12 @@ VkPipeline draw_pipeline(const PipelineKey &key, VkFormat depth_format) {
     if (it != g->draw_pipelines.end()) {
         return it->second;
     }
+    double begun = port_wall_seconds();
     VkPipeline p = graphics_pipeline(key.mesh ? g->mesh_vert : g->draw_vert, g->draw_frag, key, depth_format, true, true);
+    double ms = (port_wall_seconds() - begun) * 1e3;
+    g->pipelines_made.count++;
+    g->pipelines_made.total_ms += ms;
+    g->pipelines_made.most_ms = std::max(g->pipelines_made.most_ms, ms);
     g->draw_pipelines.emplace(k, p);
     return p;
 }
@@ -2191,6 +2204,17 @@ void scene_close() {
                          static_cast<unsigned long long>(g->pulled.no_room),
                          g->budget.cpu_s(PictureKind::between) * 1e3, g->budget.gpu_s(PictureKind::between) * 1e3);
         }
+        if (g->textures_most.count != 0) {
+            std::fprintf(stderr, "[port] scene renderer: at most %zu textures held, %.1f MB\n", g->textures_most.count,
+                         static_cast<double>(g->textures_most.bytes) / (1 << 20));
+        }
+        if (g->pipelines_made.count != 0) {
+            std::fprintf(stderr,
+                         "[port] scene renderer: %llu draw pipelines made at their first draws, %.1f ms in all, %.1f ms "
+                         "the most\n",
+                         static_cast<unsigned long long>(g->pipelines_made.count), g->pipelines_made.total_ms,
+                         g->pipelines_made.most_ms);
+        }
         if (g->repeats.shown != 0 || g->repeats.checked != 0) {
             std::fprintf(stderr,
                          "[port] scene renderer: %llu vblanks' pictures shown again with no GPU work (the last one's: "
@@ -2866,6 +2890,18 @@ void make_own(const VblankPicture &v, const std::vector<MeshMatrices> &moved, ui
     }
 }
 
+// (the log at the end) The textures held now, if the most so far
+void note_textures_held() {
+    uint64_t bytes = 0;
+    for (const auto &[id, im] : g->textures) {
+        bytes += static_cast<uint64_t>(im.width) * im.height * 4;
+    }
+    if (bytes > g->textures_most.bytes) {
+        g->textures_most.bytes = bytes;
+        g->textures_most.count = g->textures.size();
+    }
+}
+
 // (the renderer's thread) A vblank: its scene built and recorded (or its picture the last one's again), its picture
 // handed out, the sender answered
 void vsync_now(VblankPicture &v) {
@@ -2916,6 +2952,7 @@ void vsync_now(VblankPicture &v) {
         th->pixels.put(give(g->slots[g->given], th->pixels.open(v.want)));
         g->given = -1;
     }
+    note_textures_held();
     th->inbox.vblank_done();
 }
 
