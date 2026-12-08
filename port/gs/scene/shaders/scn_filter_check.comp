@@ -1,0 +1,36 @@
+#version 450
+// Whether the GPU's filter gives the GS's bilinear (scn_filter.glsl's two ways the same), checked once at the start:
+// an image of random texels (binding 6, linear; clamped or repeated as the push constant says), each invocation a
+// point in it, its fraction one of the 16 steps and a bit over (as a draw's are), near the image or far off it, both
+// ways compared channel by channel; the channels that differ counted into binding 0's first word.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std430, binding = 0) buffer Count { uint differ; } count;
+layout(set = 0, binding = 6) uniform sampler2D image;
+layout(push_constant) uniform Check { uint clamped; } check;
+
+#include "scn_filter.glsl"
+
+uint hash(uvec2 id) {
+    uint h = (id.x * 73856093u) ^ (id.y * 19349663u);
+    return (h ^ (h >> 13)) * 1274126177u;
+}
+
+void main() {
+    uvec2 id = gl_GlobalInvocationID.xy; // 16 points a texel across 64 x 64 texels, each a step of 1/16
+    uint h = hash(id), h2 = hash(id + 7777u);
+    vec2 size = vec2(textureSize(image, 0));
+    vec2 over = vec2(float(h & 0xFFu), float((h >> 8) & 0xFFu)) / (256.0 * 16.0); // under a step more
+    vec2 where = vec2(float(h >> 16 & 0x3FFu), float(h >> 22)) - 64.0;             // near the image, either side
+    if ((h2 & 3u) == 0u) {
+        where += (vec2(float(h2 >> 2 & 0x3FFFu), float(h2 >> 16 & 0x3FFFu)) - 8192.0) * size; // far off it
+    }
+    vec2 p = vec2(id) / 16.0 + where + over - 0.5;
+    bool clamped = check.clamped != 0u;
+    bvec4 same = equal(gs_bilinear_fetch4(image, p, clamped, clamped), gs_bilinear_unit(image, p, clamped, clamped));
+    uint n = uint(!same.x) + uint(!same.y) + uint(!same.z) + uint(!same.w);
+    if (n != 0u) {
+        atomicAdd(count.differ, n);
+    }
+}

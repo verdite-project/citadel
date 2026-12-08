@@ -358,4 +358,35 @@ void rect_blocks(uint32_t psm, uint32_t base_block, uint32_t width_64, uint32_t 
     }
 }
 
+PixelRect blocks_rect(const SurfaceDesc &buffer, std::span<const uint32_t> blocks) {
+    const uint32_t width = buffer.width, height = buffer.height, width_64 = buffer.width_64;
+    const uint32_t base_block = buffer.base;
+    const GsLayoutInfo *info = gs_layout_info(gs_layout_of(buffer.psm));
+    const PixelRect whole{0, 0, width, height};
+
+    if (info == nullptr || width == 0 || height == 0) {
+        return PixelRect{};
+    }
+    uint32_t across = info->page_width == 128 ? width_64 / 2 : width_64;
+    if (across == 0) {
+        return whole;
+    }
+    uint32_t x0 = width, y0 = height, x1 = 0, y1 = 0; // (x1, y1 past the end)
+    for (uint32_t b : blocks) {
+        uint32_t page = ((b % block_count) + block_count - base_block % block_count) % block_count / GS_PAGE_BLOCKS;
+        uint32_t px = page % across * info->page_width, py = page / across * info->page_height;
+        if (px >= width || py >= height) {
+            continue;
+        }
+        x0 = std::min(x0, px);
+        y0 = std::min(y0, py);
+        x1 = std::max(x1, std::min(px + info->page_width, width));
+        y1 = std::max(y1, std::min(py + info->page_height, height));
+    }
+    if (x1 <= x0 || y1 <= y0) {
+        return PixelRect{};
+    }
+    return PixelRect{x0, y0, x1 - x0, y1 - y0};
+}
+
 } // namespace scn

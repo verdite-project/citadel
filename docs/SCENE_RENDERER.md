@@ -44,10 +44,14 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
   the depth buffer read as a texture, a buffer used as a Z buffer then as colour) is handled by the books in
   scn_blocks: a surface that draws over blocks it is not in sync with first gets their content, through the GPU's
   copy of GS memory (a buffer in the GS's layout, the native renderer's): from the CPU's copy (`blocks_to_gpu`) or
-  from another surface (`spill`), then `fill`ed into it. A texture that is a surface's buffer is sampled from the
-  surface's image; one drawn into in another format is decoded on the GPU from its copy (`texture_decode`).
+  from another surface (`spill`), then `fill`ed into it; not for a depth buffer neither tested nor written. A texture that is a surface's buffer is sampled from the
+  surface's image; one drawn into in another format is decoded on the GPU from its copy (`texture_decode`),
+  only the texels the draw reads (and two more each side; all of it where a repeat or region wraps), once a vblank
+  while its blocks and the GPU's copy of them stand (the first area drew a 16x16 one 140 times a frame,
+  each a decode of its own).
 - **A draw that reads the surface it draws into** (the frame's own strips) reads a copy made before it
-  (`feedback_copy`), made again only when an earlier draw wrote where it reads.
+  (`feedback_copy`) of the texels it reads and two more each side, made again only when an earlier draw wrote where
+  it reads or it reads outside what was copied.
 - **The alpha test's fail modes** are two draws over the same vertices: where it passes, and where it fails with
   AFAIL's writes.
 
@@ -96,7 +100,10 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     were 25 to 99% of pixels off paraLLEl-GS (whole areas drawn where the PS2 shows only the fog colour); after, every
     area's median at most 0.05%, every case's worst picture at most 0.69%.
 - **The GS's arithmetic** (2026-12-08): textures filtered bilinear as the GS does (four texels weighed by 4 bits of
-  fraction, truncated: `gs_bilinear`, Holyland's read_level) where the GPU's sampler weighs finer and rounds; the
+  fraction, truncated: scn_filter.glsl, Holyland's read_level) where the GPU's sampler weighs finer and rounds. Where
+  the GPU's filter keeps enough of its sum (checked at the start, scn_filter_check.comp: a million points, clamped and
+  repeated, far off the image too; RADV yes, llvmpipe no) it is done by the GPU's filter, the point moved to its 4
+  bits of fraction and the sum truncated, one sample for four fetches (`STA_SCENE_FILTER=fetch4|unit` chooses); the
   blend's sum truncated as the GS's (the blend unit rounds: the shader moves the source part by just under half a
   level, `DRAW_BLEND_DOWN`/`UP`; each blended pass was up to a level bright, area 70 2 to 8 levels over the whole
   picture); the fog FOGCOL + ((C - FOGCOL) * F + 128) >> 8 with F rounded (paraLLEl-GS's and Holyland's). Mean
@@ -124,7 +131,8 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     the PS2. Batches not in the frame before (come into view) are drawn where the frame has them.
   - **Stand-ins.** The frame's steps are recorded again, and everything they write goes into a stand-in: each surface
     drawn or filled (copied from the surface as the frame left it), its feedback copy, the textures decoded on the GPU,
-    the GPU's copy of GS memory (4 MB, copied). The frame's own surfaces, textures and memory are never drawn into, so
+    the GPU's copy of GS memory (4 MB, copied for a kept frame's first picture between, after
+    that only where the one before wrote; `STA_SCENE_STANDIN_WHOLE=1` copies it whole every time). The frame's own surfaces, textures and memory are never drawn into, so
     the next frame finds them as without pictures between (Holyland: no exact restore). The stand-ins' images are
     pooled by size and format. The picture is read out of the frame's buffer's stand-in (the buffer shown before the
     one shown now) where the PCRTC reads the buffer shown.
@@ -287,6 +295,10 @@ Developers' tools:
   twice, pictures at set vblanks and a stretch of the turn compared byte for byte, and the last dumped alone. Every
   comparison tool stands on it. `tools/sta_runs.py`: the walk and the run, shared by the tools.
 - `STA_SCENE_TRACE=V`: vblank V's scene on stderr (surfaces, steps, draws, the builder's counts).
+  `STA_SCENE_STEP_TIMES=V`: vblank V's picture's steps timed on the GPU (a timestamp after each; a picture between's
+  too, with the stand-ins' copies before them), the time by kind of step and the 40 dearest steps, a 2D draw with the area of its triangles at 1x (the pixels it shades, overlaps counted again).
+  Times swing with the GPU's clock: compare runs made alike. The profiler's GPU lane splits the scene renderer's work into draws, spills, fills, feedback copies, texture decodes
+  and uploads.
   `STA_SCENE_STEPS=N`: each scene's first N steps only.
 
 `ctest -R scn_core`: the CPU side without a GPU (transfers in every format against gs_swizzle, CLUT and texture

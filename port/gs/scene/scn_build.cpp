@@ -9,6 +9,7 @@
 #include "scn_build.h"
 
 #include <algorithm>
+#include <optional>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -83,6 +84,7 @@ uint32_t depth_max(uint32_t zpsm) {
 struct Rect {
     int32_t x0, y0, x1, y1; // inclusive
     bool overlaps(const Rect &o) const { return x0 <= o.x1 && o.x0 <= x1 && y0 <= o.y1 && o.y0 <= y1; }
+    bool contains(const Rect &o) const { return x0 <= o.x0 && o.x1 <= x1 && y0 <= o.y0 && o.y1 <= y1; }
 };
 
 struct Surface {
@@ -90,6 +92,7 @@ struct Surface {
     SurfaceDesc desc;
     // the feedback copy (Step::Kind::feedback_copy): made in this vblank's scene and nothing drawn since over `written`
     bool copy_made = false;
+    Rect copied{};             // (the part of it copied: the rest is not this vblank's)
     std::vector<Rect> written; // since the copy
     bool written_all = false;
     // the pages known to be its, written by it last (claim()), while the books stand at owned_at
@@ -120,14 +123,15 @@ struct UploadKey {
 struct UploadKeyHash {
     size_t operator()(const UploadKey &k) const { return mix64(k.bitbltbuf ^ mix64(k.trxpos ^ mix64(k.trxreg))); }
 };
-// An upload done: its bytes' hash, the blocks it wrote and their newest version after it
+// An upload done: its bytes, the blocks it wrote and their newest version after it
 struct UploadSeen {
-    uint64_t content = 0;
+    std::vector<uint8_t> data;
     std::vector<uint32_t> blocks;
     uint32_t newest = 0;
 };
 
 constexpr uint64_t texture_keep_vblanks = 600;
+constexpr size_t uploads_seen_most = 64u << 20;
 constexpr uint32_t surfaces_most = 64;
 constexpr size_t written_most = 32;
 
@@ -143,11 +147,20 @@ struct Builder::State {
     uint32_t next_surface_id = 0, next_texture_id = 0;
     std::unordered_map<TextureKey, Texture, TextureKeyHash> textures;
     std::vector<uint32_t> gpu_textures; // decoded on the GPU this vblank (dropped at its end)
+    // those of them looked up again while the GPU's copy of their blocks stands as it was decoded from
+    struct GpuTexture {
+        uint32_t id = no_texture;
+        Rect decoded{};              // the texels decoded
+        std::vector<uint32_t> blocks; // theirs
+        uint32_t newest = 0;         // the blocks' newest version when decoded
+    };
+    std::unordered_map<TextureKey, GpuTexture, TextureKeyHash> gpu_decoded;
     uint64_t clut_hash = 0;
     uint64_t vblank = 0;
     // the transfer being received, and those done (to skip one that changes nothing)
     std::vector<uint8_t> upload_data;
     std::unordered_map<UploadKey, UploadSeen, UploadKeyHash> uploads_seen;
+    size_t uploads_seen_bytes = 0; // (their bytes kept: let go of all past uploads_seen_most)
     uint64_t upload_regs[3] = {};
     bool uploading = false;
     // the batch being added to: its draws (one, or two for the alpha test's two passes) end the scene's
@@ -424,19 +437,25 @@ struct Builder::State {
         return no_surface;
     }
 
-    Sampled texture_from_cpu(const TextureFormat &f, uint64_t tex0, uint64_t texa) {
-        // TBP, TBW, PSM, TW and TH; the CLUT's format and offset (TCC, TFX and the CLUT's load fields left out)
+    // What a texture's texels are made from besides its blocks: TBP, TBW, PSM, TW and TH; the CLUT's format and
+    // offset (TCC, TFX and the CLUT's load fields left out); TEXA where it is used; the CLUT's content for a palette
+    TextureKey texture_key(const TextureFormat &f, uint64_t tex0, uint64_t texa) const {
         TextureKey key{(tex0 & 0x3FFFFFFFFull) | (static_cast<uint64_t>(f.cpsm) << 40) |
                            (static_cast<uint64_t>(f.csa) << 48),
                        0, 0};
-        Sampled out;
-
         if (!is_palette(f.psm) && f.psm != GS_PSMCT32 && f.psm != GS_PSMZ32) {
             key.texa = texa & 0x000000FF000080FFull;
         }
         if (is_palette(f.psm)) {
             key.clut = clut_hash;
         }
+        return key;
+    }
+
+    Sampled texture_from_cpu(const TextureFormat &f, uint64_t tex0, uint64_t texa) {
+        TextureKey key = texture_key(f, tex0, texa);
+        Sampled out;
+
         Texture &t = textures[key];
         t.last_used = vblank;
         out.source = TextureSource::texture;
@@ -482,26 +501,69 @@ struct Builder::State {
         return h;
     }
 
-    Sampled texture_from_gpu(const TextureFormat &f) {
-        gpu_in_sync(scratch_blocks);
+    // Decoded on the GPU from its copy of the blocks (made in sync first), only the texels `needed`; the same texture
+    // decoded earlier this vblank is used again where it decoded those texels and no block of them has changed and the
+    // GPU's copy still holds them all (a surface's later write bumps the version or takes the GPU's copy out of sync)
+    Sampled texture_from_gpu(const TextureFormat &f, uint64_t tex0, uint64_t texa, const Rect &needed) {
+        Sampled out;
+        out.source = TextureSource::texture;
+        out.gpu = true;
+        out.image_w = static_cast<float>(f.width);
+        out.image_h = static_cast<float>(f.height);
+
+        TextureKey key = texture_key(f, tex0, texa);
+        auto found = gpu_decoded.find(key);
+        if (found != gpu_decoded.end() && found->second.decoded.contains(needed) &&
+            found->second.newest == books.newest(found->second.blocks) &&
+            books.in_sync(gpu_holder, found->second.blocks)) {
+            out.texture = found->second.id;
+            stats.textures_reused++;
+            return out;
+        }
+        std::vector<uint32_t> blocks;
+        rect_blocks(f.psm, f.tbp, f.tbw, static_cast<uint32_t>(needed.x0), static_cast<uint32_t>(needed.y0),
+                    static_cast<uint32_t>(needed.x1), static_cast<uint32_t>(needed.y1), blocks);
+        gpu_in_sync(blocks);
         TextureMake make;
         make.texture = next_texture_id++;
         make.width = f.width;
         make.height = f.height;
         make.format = f;
+        make.decoded = PixelRect{static_cast<uint32_t>(needed.x0), static_cast<uint32_t>(needed.y0),
+                                 static_cast<uint32_t>(needed.x1 - needed.x0 + 1),
+                                 static_cast<uint32_t>(needed.y1 - needed.y0 + 1)};
         std::span<const uint16_t> clut = mem.clut();
         std::copy(clut.begin(), clut.end(), make.clut.begin());
         scene.textures.push_back(std::move(make));
         add_step(Step::Kind::texture_decode, static_cast<uint32_t>(scene.textures.size() - 1));
         gpu_textures.push_back(scene.textures.back().texture);
+        uint32_t newest = books.newest(blocks);
+        gpu_decoded[key] = GpuTexture{scene.textures.back().texture, needed, std::move(blocks), newest};
         stats.textures_gpu++;
-        Sampled out;
-        out.source = TextureSource::texture;
-        out.gpu = true;
         out.texture = scene.textures.back().texture;
-        out.image_w = static_cast<float>(f.width);
-        out.image_h = static_cast<float>(f.height);
         return out;
+    }
+
+    // The texels of a texture a draw may read, for decoding: those it reads and two more each side (the GS's bilinear
+    // and its sample point), kept to the texture where it clamps; the whole texture where it may read anywhere: a
+    // region clamp or repeat, or a repeat reaching an edge (it wraps to the other)
+    static Rect texels_needed(const TextureFormat &f, const Rect &reads, uint64_t clamp) {
+        constexpr int32_t pad = 2;
+        const Rect whole{0, 0, static_cast<int32_t>(f.width) - 1, static_cast<int32_t>(f.height) - 1};
+        struct Span {
+            int32_t lo, hi;
+        };
+        // (one axis: the texels read, padded, in 0 to last; none where it may read anywhere)
+        auto axis = [](uint32_t mode, Span read, int32_t last) -> std::optional<Span> {
+            Span padded{read.lo - pad, read.hi + pad};
+            if (mode >= 2 || (mode == 0 && (padded.lo < 0 || padded.hi > last))) {
+                return std::nullopt;
+            }
+            return Span{std::clamp(padded.lo, 0, last), std::clamp(padded.hi, 0, last)};
+        };
+        std::optional<Span> u = axis(field(clamp, 0, 2), Span{reads.x0, reads.x1}, whole.x1);
+        std::optional<Span> v = axis(field(clamp, 2, 2), Span{reads.y0, reads.y1}, whole.y1);
+        return u && v ? Rect{u->lo, v->lo, u->hi, v->hi} : whole;
     }
 
     Sampled last_sampled;
@@ -543,7 +605,7 @@ struct Builder::State {
         if (books.in_sync(cpu_holder, scratch_blocks)) {
             return texture_from_cpu(f, p.ctx.tex0, p.texa);
         }
-        return texture_from_gpu(f);
+        return texture_from_gpu(f, p.ctx.tex0, p.texa, texels_needed(f, reads, p.ctx.clamp));
     }
 
     // The texels a primitive reads (inclusive; whole-texture when it cannot tell)
@@ -598,18 +660,36 @@ struct Builder::State {
                     static_cast<int32_t>(std::ceil(hi_u)) - 1, static_cast<int32_t>(std::ceil(hi_v)) - 1};
     }
 
-    void feedback(uint32_t index, const Rect &reads) {
+    // The part of a surface a feedback copy takes for a draw reading `reads` of it: those texels and two more on each
+    // side (the GS's bilinear and its sample point), or the whole surface where the draw may read anywhere (a region
+    // clamp or repeat, texels outside the surface, wrapped)
+    static Rect feedback_rect(const SurfaceDesc &d, const Rect &reads, bool anywhere) {
+        constexpr int32_t pad = 2;
+        const Rect whole{0, 0, static_cast<int32_t>(d.width) - 1, static_cast<int32_t>(d.height) - 1};
+        if (anywhere || !whole.contains(reads)) {
+            return whole;
+        }
+        return Rect{std::max(reads.x0 - pad, 0), std::max(reads.y0 - pad, 0), std::min(reads.x1 + pad, whole.x1),
+                    std::min(reads.y1 + pad, whole.y1)};
+    }
+
+    void feedback(uint32_t index, const Rect &reads, bool anywhere) {
         Surface &s = surfaces[index];
-        bool stale = !s.copy_made || s.written_all;
+        const Rect need = feedback_rect(s.desc, reads, anywhere);
+        bool stale = !s.copy_made || s.written_all || !s.copied.contains(need);
 
         for (const Rect &w : s.written) {
-            stale |= w.overlaps(reads);
+            stale |= w.overlaps(need);
         }
         if (!stale) {
             return;
         }
-        add_step(Step::Kind::feedback_copy, 0, s.id);
+        scene.feedback_rects.push_back(PixelRect{static_cast<uint32_t>(need.x0), static_cast<uint32_t>(need.y0),
+                                                 static_cast<uint32_t>(need.x1 - need.x0 + 1),
+                                                 static_cast<uint32_t>(need.y1 - need.y0 + 1)});
+        add_step(Step::Kind::feedback_copy, static_cast<uint32_t>(scene.feedback_rects.size() - 1), s.id);
         s.copy_made = true;
+        s.copied = need;
         s.written.clear();
         s.written_all = false;
         stats.feedback_copies++;
@@ -916,7 +996,8 @@ void Builder::draw(const GsPrim &prim) {
         tex = s.sample(p, colour);
         if (tex.feedback) {
             TextureFormat f = texture_format(p.ctx.tex0, p.texa);
-            s.feedback(colour, State::read_rect(p, f));
+            uint64_t wrap = p.ctx.clamp;
+            s.feedback(colour, State::read_rect(p, f), field(wrap, 0, 2) >= 2 || field(wrap, 2, 2) >= 2);
             tex.source = TextureSource::copy;
         }
         uint64_t clamp = p.ctx.clamp;
@@ -929,10 +1010,13 @@ void Builder::draw(const GsPrim &prim) {
     bool writes_colour = fbmsk != 0xFFFFFFFFu && !(fail_only && afail == 2);
     bool writes_depth = use_depth && !zmsk && !(fail_only && (afail == 1 || afail == 3));
     if (writes_colour) {
+        // (not left unfilled where a sprite covers whole pages: the GS's coverage is not every GPU's at the edges;
+        // llvmpipe left rows of an overwritten page as they were)
         s.claim(colour, box, true);
         s.note_written(colour, State::covered_rect(p));
     }
-    if (depth != no_surface) {
+    // (a depth buffer neither read, the test passing always, nor written needs no content)
+    if (depth != no_surface && (writes_depth || ztst != 1)) {
         s.claim(depth, box, writes_depth);
     }
 
@@ -1118,10 +1202,10 @@ void Builder::upload(const GsUpload &u) {
     }
     s.uploading = false;
     // the same bytes to the same place, nothing written there since: the CPU's copy has them already
+    // (compared byte for byte: a memcmp is many times faster than hashing them, and most uploads are the same again)
     UploadKey key{s.upload_regs[0], s.upload_regs[1], s.upload_regs[2]};
-    uint64_t content = hash_bytes(s.upload_data, 0x5EED);
     auto seen = s.uploads_seen.find(key);
-    if (seen != s.uploads_seen.end() && seen->second.content == content &&
+    if (seen != s.uploads_seen.end() && seen->second.data == s.upload_data &&
         s.books.newest(seen->second.blocks) == seen->second.newest &&
         s.books.in_sync(cpu_holder, seen->second.blocks)) {
         s.stats.uploads_skipped++;
@@ -1144,16 +1228,21 @@ void Builder::upload(const GsUpload &u) {
     }
     if (gpu_part.empty()) {
         UploadSeen &u2 = s.uploads_seen[key];
-        u2.content = content;
+        s.uploads_seen_bytes += s.upload_data.size() - u2.data.size();
+        std::swap(u2.data, s.upload_data); // (kept without a copy; the next upload clears what comes back)
         u2.blocks = whole;
         u2.blocks.insert(u2.blocks.end(), part.begin(), part.end());
         u2.newest = s.books.newest(u2.blocks);
-        if (s.uploads_seen.size() > 4096) {
+        if (s.uploads_seen.size() > 4096 || s.uploads_seen_bytes > uploads_seen_most) {
             s.uploads_seen.clear(); // (not met: the game uploads to a few hundred places)
+            s.uploads_seen_bytes = 0;
         }
         return;
     }
-    s.uploads_seen.erase(key);
+    if (auto gone = s.uploads_seen.find(key); gone != s.uploads_seen.end()) {
+        s.uploads_seen_bytes -= gone->second.data.size();
+        s.uploads_seen.erase(gone);
+    }
     // blocks written in part whose newest content the CPU's copy does not have: the transfer is written into the
     // GPU's copy too, made in sync with them first
     s.gpu_in_sync(gpu_part);
@@ -1260,6 +1349,7 @@ void Builder::vblank(const uint64_t *privileged, Scene &out, Scanout &scan) {
     // textures decoded on the GPU are this vblank's alone; textures unused for long are let go
     s.scene.textures_dropped.insert(s.scene.textures_dropped.end(), s.gpu_textures.begin(), s.gpu_textures.end());
     s.gpu_textures.clear();
+    s.gpu_decoded.clear();
     for (auto it = s.textures.begin(); it != s.textures.end();) {
         if (s.vblank - it->second.last_used > texture_keep_vblanks) {
             if (it->second.id != no_texture) {

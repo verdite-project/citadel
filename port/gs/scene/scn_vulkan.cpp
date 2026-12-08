@@ -66,6 +66,7 @@ extern "C" {
 #include "scn_mesh_vert_spv.h"
 #include "scn_fill_frag_spv.h"
 #include "scn_fill_vert_spv.h"
+#include "scn_filter_check_comp_spv.h"
 #include "scn_scan_comp_spv.h"
 #include "scn_spill_comp_spv.h"
 #include "upload_spv.h"
@@ -174,6 +175,12 @@ struct StandIns {
     std::unordered_map<uint32_t, SurfaceImages> surfaces; // by the surface they stand in for
     std::unordered_map<uint32_t, Image> textures;         // by the texture
     Buffer vram;
+    // vram holds the kept frame's GPU copy of GS memory (frame_serial's; 0: none) but for what the last picture
+    // between's steps wrote (vram_written; all of it where they wrote what cannot be told)
+    uint64_t vram_of = 0;
+    std::vector<VkBufferCopy> vram_written;
+    bool vram_written_all = true;
+    bool vram_written_known = false; // (vram_written found for vram_of's frame)
     std::vector<Image> spare; // the last picture between's images, not yet taken by this one
     std::vector<Image> taken; // this one's
 };
@@ -261,12 +268,20 @@ struct VkState {
     int frame_rate = 30; // (as set_frame_rate last asked, at the vblank)
     Scene frame;                 // the last game frame's scene (one with mesh draws), kept to be drawn again
     uint64_t frame_vblank = 0;   // the vblank it came at; 0: none kept
+    uint64_t frame_serial = 0;   // a number of its own for each frame kept
     uint64_t frame_interval = 0; // vblanks from the frame before's to it; 0: no frame before
     FrameMeshes before;          // the frame before's batches
     Drops frame_drops;           // what the frame (and the vblanks after it) let go of: dropped with it
     uint32_t shown = no_surface, shown_before = no_surface; // the buffer the PCRTC reads out, and the one before it
     StandIns stand_ins;
     uint64_t pictures_between = 0;
+    bool filter_unit = false; // the GS's bilinear by the GPU's filter (found exact at the start: check_filter)
+    // STA_SCENE_STEP_TIMES=V (developers): vblank V's steps timed on the GPU (record_steps, print_step_times)
+    struct StepTimes {
+        VkQueryPool pool = VK_NULL_HANDLE;
+        bool armed = false;    // the scene being recorded is timed
+        uint32_t written = 0;  // timestamps written: one before the steps, one after each
+    } step_times;
     BetweenCount between_count;
 
     // Pictures at their times (scn_budget.h, scn_pull.h)
@@ -1210,6 +1225,36 @@ void copy_whole(const Image &from, const Image &to) {
     vt().vkCmdCopyImage(cmd(), from.image, VK_IMAGE_LAYOUT_GENERAL, to.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
 }
 
+// The parts of the GPU's copy of GS memory the scene's steps write (spills, the CPU's blocks copied in), as copy
+// regions of whole runs of blocks; all: they write what cannot be told so (transfers into it, copies within it)
+std::vector<VkBufferCopy> vram_writes(const Scene &scene, bool &all) {
+    constexpr uint32_t blocks = GS_VRAM_BYTES / GS_BLOCK_BYTES;
+    std::vector<bool> written(blocks, false);
+    all = false;
+    for (const Step &step : scene.steps) {
+        if (step.kind == Step::Kind::spill || step.kind == Step::Kind::blocks_to_gpu) {
+            for (uint32_t b : scene.block_lists[step.index]) {
+                written[b % blocks] = true;
+            }
+        } else if (step.kind == Step::Kind::gpu_upload || step.kind == Step::Kind::local_copy) {
+            all = true;
+        }
+    }
+    std::vector<VkBufferCopy> regions;
+    for (uint32_t b = 0; b < blocks; b++) {
+        if (!written[b]) {
+            continue;
+        }
+        VkDeviceSize at = VkDeviceSize{b} * GS_BLOCK_BYTES;
+        if (!regions.empty() && regions.back().srcOffset + regions.back().size == at) {
+            regions.back().size += GS_BLOCK_BYTES;
+        } else {
+            regions.push_back(VkBufferCopy{at, at, GS_BLOCK_BYTES});
+        }
+    }
+    return regions;
+}
+
 // A stand-in for each surface the frame's steps write (draws' targets, fills), as the frame left it, and for the GPU's
 // copy of GS memory; false when one could not be made
 bool make_stand_ins(StandIns &s, const Scene &frame) {
@@ -1222,14 +1267,36 @@ bool make_stand_ins(StandIns &s, const Scene &frame) {
             written.push_back(step.surface);
         }
     }
-    if (s.vram.buffer == VK_NULL_HANDLE &&
-        !create_buffer(s.vram, GS_VRAM_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                       Host::none)) {
-        destroy_buffer(s.vram);
-        return false;
+    if (s.vram.buffer == VK_NULL_HANDLE) {
+        s.vram_of = 0; // (a new buffer holds nothing yet)
+        if (!create_buffer(s.vram, GS_VRAM_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                           Host::none)) {
+            destroy_buffer(s.vram);
+            return false;
+        }
     }
-    VkBufferCopy whole{0, 0, GS_VRAM_BYTES};
-    vt().vkCmdCopyBuffer(cmd(), g->vram.buffer, s.vram.buffer, 1, &whole);
+    // the GPU's copy of GS memory as the frame left it: whole for the frame's first picture between, after it only
+    // what the one before wrote (4 MB a picture between, most of it not written)
+    // (STA_SCENE_STANDIN_WHOLE=1, developers': whole every time, to compare)
+    static const bool whole_always = std::getenv("STA_SCENE_STANDIN_WHOLE") != nullptr;
+    bool again = s.vram_of == g->frame_serial && !whole_always;
+    if (again && !s.vram_written_known) { // (found at the frame's second picture between: the same for each after)
+        s.vram_written = vram_writes(frame, s.vram_written_all);
+        s.vram_written_known = true;
+    }
+    if (again && !s.vram_written_all) {
+        if (!s.vram_written.empty()) {
+            vt().vkCmdCopyBuffer(cmd(), g->vram.buffer, s.vram.buffer, static_cast<uint32_t>(s.vram_written.size()),
+                                 s.vram_written.data());
+        }
+    } else {
+        VkBufferCopy whole{0, 0, GS_VRAM_BYTES};
+        vt().vkCmdCopyBuffer(cmd(), g->vram.buffer, s.vram.buffer, 1, &whole);
+    }
+    if (s.vram_of != g->frame_serial) {
+        s.vram_of = g->frame_serial;
+        s.vram_written_known = false;
+    }
     for (uint32_t id : written) {
         auto live = g->surfaces.find(id);
         if (live == g->surfaces.end() || s.surfaces.count(id) != 0) {
@@ -1430,7 +1497,11 @@ struct Recorder {
         }
         VkRect2D sc{{x0, y0}, {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0)}};
         vt().vkCmdSetScissor(cmd(), 0, 1, &sc);
-        vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(DrawConstants), &d.constants);
+        DrawConstants constants = d.constants;
+        if (g->filter_unit) {
+            constants.flags |= DRAW_FILTER_UNIT;
+        }
+        vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(DrawConstants), &constants);
         vt().vkCmdDraw(cmd(), d.vertex_count, 1, d.first_vertex, 0);
     }
 
@@ -1469,6 +1540,14 @@ struct Recorder {
             return;
         }
         SurfaceImages &si = *found;
+        // only the pages the blocks are in, scaled
+        const PixelRect r = blocks_rect(si.desc, s.block_lists[step.index]);
+        if (r.width == 0) {
+            return;
+        }
+        const VkRect2D area{{static_cast<int32_t>(r.x * g->scale), static_cast<int32_t>(r.y * g->scale)},
+                            {std::min(r.width * g->scale, si.image.width - r.x * g->scale),
+                             std::min(r.height * g->scale, si.image.height - r.y * g->scale)}};
         VkDeviceSize mask_at = put_mask(s.block_lists[step.index]);
         SetWrites w;
         w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
@@ -1481,7 +1560,7 @@ struct Recorder {
         a.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         a.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        info.renderArea = {{0, 0}, {si.image.width, si.image.height}};
+        info.renderArea = area;
         info.layerCount = 1;
         if (si.image.depth) {
             info.pDepthAttachment = &a;
@@ -1496,12 +1575,11 @@ struct Recorder {
         } c{si.desc.base, si.desc.width_64, si.desc.psm, g->scale,
             1.0f / static_cast<float>(si.desc.psm == GS_PSMZ32 ? 4294967295.0 : si.desc.psm == GS_PSMZ24 ? 16777215.0 : 65535.0),
             si.image.depth ? 1u : 0u};
-        kind(GPU_WORK_COPY);
+        kind(GPU_WORK_FILL);
         vt().vkCmdBeginRendering(cmd(), &info);
         VkViewport vp{0, 0, static_cast<float>(si.image.width), static_cast<float>(si.image.height), 0.0f, 1.0f};
-        VkRect2D sc{{0, 0}, {si.image.width, si.image.height}};
         vt().vkCmdSetViewport(cmd(), 0, 1, &vp);
-        vt().vkCmdSetScissor(cmd(), 0, 1, &sc);
+        vt().vkCmdSetScissor(cmd(), 0, 1, &area);
         vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS,
                                !si.image.depth                              ? g->fill_colour
                                : si.image.format == VK_FORMAT_D16_UNORM ? g->fill_d16
@@ -1519,6 +1597,11 @@ struct Recorder {
             return;
         }
         SurfaceImages &si = *found;
+        // only the pages the blocks are in
+        const PixelRect r = blocks_rect(si.desc, s.block_lists[step.index]);
+        if (r.width == 0) {
+            return;
+        }
         VkDeviceSize mask_at = put_mask(s.block_lists[step.index]);
         SetWrites w;
         w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
@@ -1528,15 +1611,15 @@ struct Recorder {
         struct {
             uint32_t base, width_64, psm, scale;
             float depth_max;
-            uint32_t depth, width, height;
+            uint32_t depth, width, height, x0, y0;
         } c{si.desc.base, si.desc.width_64, si.desc.psm, g->scale,
             static_cast<float>(si.desc.psm == GS_PSMZ32 ? 4294967295.0 : si.desc.psm == GS_PSMZ24 ? 16777215.0 : 65535.0),
-            si.image.depth ? 1u : 0u, si.desc.width, si.desc.height};
-        kind(GPU_WORK_COPY);
+            si.image.depth ? 1u : 0u, si.desc.width, si.desc.height, r.x, r.y};
+        kind(GPU_WORK_SPILL);
         vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g->spill);
         bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(w));
         vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(c), &c);
-        vt().vkCmdDispatch(cmd(), (si.desc.width + 7) / 8, (si.desc.height + 7) / 8, 1);
+        vt().vkCmdDispatch(cmd(), (r.width + 7) / 8, (r.height + 7) / 8, 1);
         barrier();
     }
 
@@ -1615,17 +1698,19 @@ struct Recorder {
         w.buffer(2, rec().arena.buffer, at, sizeof(clut));
         w.storage(target->view);
         const TextureFormat &f = t.format;
-        uint32_t c[8] = {f.tbp, f.tbw, f.psm, t.width, t.height, f.cpsm, f.csa,
-                         f.ta0 | f.ta1 << 8 | (f.aem ? 1u << 16 : 0u)};
-        kind(GPU_WORK_CLUT);
+        // only the texels the draws read (the whole texture where none are said)
+        PixelRect r = t.decoded.width != 0 ? t.decoded : PixelRect{0, 0, t.width, t.height};
+        uint32_t c[10] = {f.tbp, f.tbw, f.psm, r.x + r.width, r.y + r.height, f.cpsm, f.csa,
+                          f.ta0 | f.ta1 << 8 | (f.aem ? 1u << 16 : 0u), r.x, r.y};
+        kind(GPU_WORK_DECODE);
         vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g->decode);
         bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(w));
         vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(c), c);
-        vt().vkCmdDispatch(cmd(), (t.width + 7) / 8, (t.height + 7) / 8, 1);
+        vt().vkCmdDispatch(cmd(), (r.width + 7) / 8, (r.height + 7) / 8, 1);
         barrier();
     }
 
-    void feedback_copy(const Step &step) {
+    void feedback_copy(const Scene &s, const Step &step) {
         SurfaceImages *found = surface(step.surface);
         if (found == nullptr) {
             return;
@@ -1648,8 +1733,17 @@ struct Recorder {
         VkImageAspectFlags aspect = si.image.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
         region.srcSubresource = {aspect, 0, 0, 1};
         region.dstSubresource = {aspect, 0, 0, 1};
-        region.extent = {si.image.width, si.image.height, 1};
-        kind(GPU_WORK_COPY);
+        // the part the draws read, scaled, inside the image
+        const PixelRect &r = s.feedback_rects[step.index];
+        const uint32_t x = std::min(r.x * g->scale, si.image.width), y = std::min(r.y * g->scale, si.image.height);
+        region.srcOffset = {static_cast<int32_t>(x), static_cast<int32_t>(y), 0};
+        region.dstOffset = region.srcOffset;
+        region.extent = {std::min(r.width * g->scale, si.image.width - x),
+                         std::min(r.height * g->scale, si.image.height - y), 1};
+        if (region.extent.width == 0 || region.extent.height == 0) {
+            return;
+        }
+        kind(GPU_WORK_FEEDBACK);
         vt().vkCmdCopyImage(cmd(), si.image.image, VK_IMAGE_LAYOUT_GENERAL, si.copy.image, VK_IMAGE_LAYOUT_GENERAL, 1,
                             &region);
         barrier();
@@ -1878,18 +1972,49 @@ bool shown_here(const Draw &d, const Recorder &r) {
     return d.shown == Shown::always || (d.shown == Shown::between_only) == between;
 }
 
+constexpr uint32_t step_times_most = 8192;
+
+// (STA_SCENE_STEP_TIMES) The next scene recorded timed: its query pool made at the first use
+void arm_step_times() {
+    auto &times = g->step_times;
+    if (times.pool == VK_NULL_HANDLE) {
+        VkQueryPoolCreateInfo qp{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qp.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qp.queryCount = step_times_most;
+        if (!check(vt().vkCreateQueryPool(g->device, &qp, nullptr, &times.pool), "vkCreateQueryPool")) {
+            times.pool = VK_NULL_HANDLE;
+            return;
+        }
+    }
+    times.armed = true;
+}
+
 // The scene's steps (put_scene first)
 void record_steps(Recorder &r, const Scene &s) {
     // STA_SCENE_STEPS=N (developers): each scene's first N steps only, to see what a step does to the picture
     static const char *steps_env = std::getenv("STA_SCENE_STEPS");
     size_t step_count = steps_env != nullptr ? std::min<size_t>(s.steps.size(), std::strtoull(steps_env, nullptr, 10))
                                              : s.steps.size();
+    auto &times = g->step_times;
+    bool timed = times.armed && times.pool != VK_NULL_HANDLE;
+    times.written = 0;
+    if (timed) {
+        step_count = std::min<size_t>(step_count, step_times_most - 1);
+        vt().vkCmdResetQueryPool(cmd(), times.pool, 0, step_times_most);
+        vt().vkCmdWriteTimestamp(cmd(), VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, times.pool, times.written++);
+    }
+    auto stamp = [&] {
+        if (timed) {
+            vt().vkCmdWriteTimestamp(cmd(), VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, times.pool, times.written++);
+        }
+    };
     for (size_t i = 0; i < step_count; i++) {
         const Step &step = s.steps[i];
         if (step.kind == Step::Kind::draw) {
             if (shown_here(s.draws[step.index], r)) {
                 r.draw(s, i);
             }
+            stamp();
             continue;
         }
         r.end_pass();
@@ -1900,11 +2025,80 @@ void record_steps(Recorder &r, const Scene &s) {
         case Step::Kind::fill: r.fill(s, step); break;
         case Step::Kind::local_copy: r.local_copy(s, step); break;
         case Step::Kind::texture_decode: r.texture_decode(s, step); break;
-        case Step::Kind::feedback_copy: r.feedback_copy(step); break;
+        case Step::Kind::feedback_copy: r.feedback_copy(s, step); break;
         case Step::Kind::draw: break;
         }
+        stamp();
     }
     r.end_pass();
+}
+
+// (STA_SCENE_STEP_TIMES) The timed scene's steps by GPU time, the dearest first, and the time by kind of step; once
+// its slot's work is done
+void print_step_times(const Scene &s, Slot &slot, bool between) {
+    auto &times = g->step_times;
+    if (times.written < 2) {
+        return;
+    }
+    check(vt().vkWaitForFences(g->device, 1, &slot.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    std::vector<uint64_t> t(times.written);
+    if (!check(vt().vkGetQueryPoolResults(g->device, times.pool, 0, times.written, t.size() * sizeof(uint64_t),
+                                          t.data(), sizeof(uint64_t), VK_QUERY_RESULT_64_BIT),
+               "vkGetQueryPoolResults")) {
+        return;
+    }
+    static const char *const kinds[] = {"draw", "blocks_to_gpu", "gpu_upload", "spill", "fill", "local_copy",
+                                        "texture_decode", "feedback_copy"};
+    const uint64_t mask = g->timestamp_bits >= 64 ? ~0ull : (1ull << g->timestamp_bits) - 1;
+    std::vector<std::pair<double, size_t>> by_cost;
+    double by_kind[std::size(kinds)] = {}, all = 0;
+    for (size_t i = 0; i + 1 < times.written; i++) {
+        double us = static_cast<double>((t[i + 1] - t[i]) & mask) * g->timestamp_ns * 1e-3;
+        by_cost.emplace_back(us, i);
+        by_kind[static_cast<size_t>(s.steps[i].kind)] += us;
+        all += us;
+    }
+    std::sort(by_cost.begin(), by_cost.end(), std::greater<>());
+    // before the steps: the slot's work from its start (a picture between's stand-ins copied, textures uploaded)
+    uint64_t begun = 0;
+    double before = -1;
+    if (slot.stamps != VK_NULL_HANDLE &&
+        vt().vkGetQueryPoolResults(g->device, slot.stamps, stamp_begun, 1, sizeof(begun), &begun, sizeof(begun),
+                                   VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+        before = static_cast<double>((t[0] - begun) & mask) * g->timestamp_ns * 1e-3;
+    }
+    std::fprintf(stderr, "step times: vblank %llu (%s), %zu steps, %.1f us in all, %.1f before them;",
+                 static_cast<unsigned long long>(g->vblanks), between ? "a picture between" : "its own",
+                 by_cost.size(), all, before);
+    for (size_t k = 0; k < std::size(kinds); k++) {
+        if (by_kind[k] > 0) {
+            std::fprintf(stderr, " %s %.1f", kinds[k], by_kind[k]);
+        }
+    }
+    std::fprintf(stderr, "\n");
+    for (size_t n = 0; n < std::min<size_t>(by_cost.size(), 40); n++) {
+        const auto &[us, i] = by_cost[n];
+        const Step &st = s.steps[i];
+        std::fprintf(stderr, "  %7.1f us  step %4zu %s", us, i, kinds[static_cast<size_t>(st.kind)]);
+        if (st.kind == Step::Kind::draw) {
+            const Draw &d = s.draws[st.index];
+            std::fprintf(stderr, " c%d z%d verts %u flags %03x src %d blend %d sc %d,%d-%d,%d", static_cast<int>(d.colour),
+                         static_cast<int>(d.depth), d.vertex_count, d.constants.flags, static_cast<int>(d.source),
+                         d.pipeline.blend.enable, d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3]);
+            if (!d.pipeline.mesh) { // (the triangles' area at 1x: the pixels shaded, overlaps counted again)
+                double area = 0;
+                for (uint32_t v = d.first_vertex; v + 2 < d.first_vertex + d.vertex_count; v += 3) {
+                    const Vertex &a = s.vertices[v], &b = s.vertices[v + 1], &c = s.vertices[v + 2];
+                    area += std::fabs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2;
+                }
+                std::fprintf(stderr, " area %.0f", area);
+            }
+        } else {
+            std::fprintf(stderr, " surface %d", static_cast<int>(st.surface));
+        }
+        std::fprintf(stderr, "\n");
+    }
+    times.armed = false;
 }
 
 // The arena's part every recording of the scene puts there first, its meshes placed by `matrices` (the scene's own,
@@ -2020,6 +2214,7 @@ void back_load_clut(void *, uint64_t tex0, uint64_t texclut) {
 }
 
 void scene_close();
+bool check_filter();
 
 // A slot's command buffer, fence, descriptor sets, arena and timestamps (none when the queue has no timestamps)
 bool create_slot(Slot &slot) {
@@ -2132,6 +2327,24 @@ bool create_late() {
     return check(vt().vkAllocateCommandBuffers(g->device, &alloc, &g->late_cmd), "vkAllocateCommandBuffers");
 }
 
+// A zone of a thread's, as the frame profiler shows it (port/include/port/zones.h)
+class ThreadZone {
+public:
+    ThreadZone(ZoneId *id, const char *name, ZoneKind kind)
+        : zone_(port_zone_named(id, name, kind)), on_(port_zone_begin(zone_)) {}
+    ~ThreadZone() {
+        if (on_) {
+            port_zone_end(zone_);
+        }
+    }
+    ThreadZone(const ThreadZone &) = delete;
+    ThreadZone &operator=(const ThreadZone &) = delete;
+
+private:
+    ZoneId zone_;
+    int on_;
+};
+
 // A slot's whole picture read back now, its work done but its pixels not read with it: waits for the GPU (all the
 // work submitted so far)
 bool read_late(Slot &slot) {
@@ -2163,6 +2376,8 @@ bool read_late(Slot &slot) {
         std::lock_guard<std::recursive_mutex> hold(queue_lock);
         submitted = check(vt().vkQueueSubmit(g->queue, 1, &submit_info, g->late_fence), "vkQueueSubmit");
     }
+    static ZoneId zone;
+    ThreadZone wait(&zone, "scene: pixels read back late", ZONE_WAIT);
     if (!submitted ||
         !check(vt().vkWaitForFences(g->device, 1, &g->late_fence, VK_TRUE, UINT64_MAX), "vkWaitForFences")) {
         return false;
@@ -2177,12 +2392,14 @@ bool read_late(Slot &slot) {
 // (PortGsRenderer::take_picture), so PORT_GS_IMAGE is said given where the window can take it.
 int give(Slot &slot, PortGsFrame *frame) {
     int gave = (frame->want & PORT_GS_IMAGE) && g->swapchain ? PORT_GS_IMAGE : 0;
-    // (a renderer that cannot leave the picture on the GPU gives pixels instead)
-    bool pixels = (frame->want & (PORT_GS_PIXELS | PORT_GS_SMALL)) || gave == 0;
+    // (a renderer that cannot leave the picture on the GPU gives pixels instead; a request without the image, the
+    // flash recorder's small pixels, is not that: it read the whole picture back late, waiting for the GPU, every vblank)
+    bool image_kept_back = (frame->want & PORT_GS_IMAGE) && gave == 0;
+    bool pixels = (frame->want & (PORT_GS_PIXELS | PORT_GS_SMALL)) || image_kept_back;
     if (!pixels) {
         return gave;
     }
-    bool need_full = (frame->want & PORT_GS_PIXELS) || gave == 0;
+    bool need_full = (frame->want & PORT_GS_PIXELS) || image_kept_back;
     if ((slot.readback == Readback::none || (need_full && slot.readback != Readback::full)) && !read_late(slot)) {
         return gave;
     }
@@ -2256,6 +2473,7 @@ int scene_open(PortGsPacing pacing, uint32_t scale) {
     vt().vkCmdFillBuffer(cmd(), g->vram.buffer, 0, VK_WHOLE_SIZE, 0);
     barrier();
     submit();
+    g->filter_unit = check_filter();
     if (g->swapchain) {
         g->shared.instance = g->instance;
         g->shared.physical_device = g->physical;
@@ -2266,6 +2484,65 @@ int scene_open(PortGsPacing pacing, uint32_t scale) {
     }
     start_thread();
     return 1;
+}
+
+// Whether the GPU's filter gives the GS's bilinear exactly (scn_filter.glsl, scn_filter_check.comp): both ways over an
+// image of random texels at a million points, clamped and repeated, on the GPU, waited for. STA_SCENE_FILTER=fetch4 or
+// unit (developers'): the one chosen without the check. One thread: the caller's, at the start.
+bool check_filter() {
+    if (const char *e = std::getenv("STA_SCENE_FILTER"); e != nullptr) {
+        return std::strcmp(e, "unit") == 0;
+    }
+    constexpr uint32_t width = 40, height = 24; // (not powers of two: the wrap's arithmetic is checked too)
+    Image image;
+    Buffer texels, count;
+    VkPipeline pipeline = compute_pipeline(scn_filter_check_comp_spv, sizeof(scn_filter_check_comp_spv));
+    bool exact = false;
+    int index = g->current;
+    if (pipeline != VK_NULL_HANDLE &&
+        create_image(image, width, height, colour_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) &&
+        create_buffer(texels, VkDeviceSize{width} * height * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Host::writes) &&
+        create_buffer(count, 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, Host::reads) &&
+        begin()) {
+        auto *bytes = static_cast<uint8_t *>(texels.mapped);
+        for (uint32_t i = 0; i < width * height * 4; i++) {
+            bytes[i] = static_cast<uint8_t>((i * 2654435761u) >> 24); // (texels all over the range, the same each run)
+        }
+        to_general(image, false);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {width, height, 1};
+        vt().vkCmdCopyBufferToImage(cmd(), texels.buffer, image.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+        vt().vkCmdFillBuffer(cmd(), count.buffer, 0, 4, 0);
+        barrier();
+        vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        for (uint32_t clamped = 0; clamped < 2; clamped++) {
+            SetWrites w;
+            w.buffer(0, count.buffer, 0, 4);
+            w.sampled(6, image.view, g->samplers[clamped != 0 ? 7 : 4]); // (linear: clamped both ways, or repeated)
+            bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(w));
+            vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(clamped), &clamped);
+            vt().vkCmdDispatch(cmd(), 128, 128, 1);
+        }
+        barrier();
+        submit();
+        Slot &slot = g->slots[index];
+        if (check(vt().vkWaitForFences(g->device, 1, &slot.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences")) {
+            uint32_t differ = *static_cast<const uint32_t *>(count.mapped);
+            exact = differ == 0;
+            std::fprintf(stderr, "[port] scene renderer: the GS's bilinear %s\n",
+                         exact ? "by the GPU's filter (exact here)"
+                               : "by four fetches (the GPU's filter is not exact here)");
+        }
+    }
+    vt().vkDeviceWaitIdle(g->device);
+    destroy_image(image);
+    destroy_buffer(texels);
+    destroy_buffer(count);
+    if (pipeline != VK_NULL_HANDLE) {
+        vt().vkDestroyPipeline(g->device, pipeline, nullptr);
+    }
+    return exact;
 }
 
 void scene_close() {
@@ -2338,6 +2615,9 @@ void scene_close() {
                          static_cast<unsigned long long>(g->texture_pool.reused));
         }
         destroy_image(g->dummy);
+        if (g->step_times.pool != VK_NULL_HANDLE) {
+            vt().vkDestroyQueryPool(g->device, g->step_times.pool, nullptr);
+        }
         for (Slot &slot : g->slots) {
             destroy_slot(slot);
         }
@@ -2441,6 +2721,7 @@ void keep_frame(uint64_t vblank) {
     g->frame_drops.add(g->scene);
     std::swap(g->scene, g->frame);
     g->frame_vblank = vblank;
+    g->frame_serial++;
 }
 
 // The time of a picture between, `phase` of a vblank after vblank's own, from the frame shown (0) to the kept frame
@@ -2587,24 +2868,6 @@ size_t message_bytes(const Message &m) {
     }
     return 0;
 }
-
-// A zone of a thread's, as the frame profiler shows it (port/include/port/zones.h)
-class ThreadZone {
-public:
-    ThreadZone(ZoneId *id, const char *name, ZoneKind kind)
-        : zone_(port_zone_named(id, name, kind)), on_(port_zone_begin(zone_)) {}
-    ~ThreadZone() {
-        if (on_) {
-            port_zone_end(zone_);
-        }
-    }
-    ThreadZone(const ThreadZone &) = delete;
-    ThreadZone &operator=(const ThreadZone &) = delete;
-
-private:
-    ZoneId zone_;
-    int on_;
-};
 
 // The queue from the game's thread to the renderer's, and the waits on it (Holyland's Inbox): for room (the packets'
 // bytes held), for a sender's reply, for the renderer to be at most two vblanks behind
@@ -2975,6 +3238,9 @@ void make_own(const VblankPicture &v, const std::vector<MeshMatrices> &moved, ui
     } else {
         submit();
     }
+    if (g->step_times.armed) {
+        print_step_times(between ? g->frame : g->scene, slot, between);
+    }
     if (checked && g->last_own_slot >= 0) {
         g->repeats.checked++;
         if (!same_pictures(slot, g->slots[g->last_own_slot])) {
@@ -3012,6 +3278,10 @@ void vsync_now(VblankPicture &v) {
     g->builder->vblank(v.privileged.data(), g->scene, g->scanout);
     if (const char *t = std::getenv("STA_SCENE_TRACE"); t != nullptr && std::strtoull(t, nullptr, 10) == g->vblanks) {
         trace(g->scene, g->scanout);
+    }
+    if (const char *t = std::getenv("STA_SCENE_STEP_TIMES");
+        t != nullptr && std::strtoull(t, nullptr, 10) == g->vblanks && g->timestamp_bits != 0) {
+        arm_step_times();
     }
     uint64_t vblank = ++g->vblanks;
     note_shown(g->scanout);

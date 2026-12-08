@@ -18,13 +18,6 @@ namespace scn {
 inline constexpr uint32_t no_surface = 0xFFFFFFFFu;
 inline constexpr uint32_t no_texture = 0xFFFFFFFFu;
 
-// A surface: an image a frame or depth buffer is drawn into, at the renderer's scale
-struct SurfaceDesc {
-    uint32_t base = 0, width_64 = 0, psm = 0; // the GS buffer it is (FRAME's FBP * 32 or ZBUF's ZBP * 32, FBW, PSM)
-    uint32_t width = 0, height = 0;           // GS pixels (width_64 * 64; rows, a whole number of pages)
-    bool depth = false;                       // a depth image (the Z formats)
-};
-
 // A primitive's corners as the shaders read them (scn_draw.vert): GS window coordinates (XYOFFSET taken off) in
 // pixels, Z as the GS's integer, the colour (R in the low byte), S T Q (or U V 1 in texels), fog (0 to 255).
 // A mesh's (PipelineKey::mesh, scn_mesh.vert): x y z in object space, S T Q before the divide by w, and in fog's
@@ -79,6 +72,7 @@ enum : uint32_t {
     DRAW_CLAMP_V = 1u << 15,
     DRAW_BLEND_DOWN = 1u << 16, // the blend unit adds the source (add, subtract): it lowered to truncate, not round
     DRAW_BLEND_UP = 1u << 17,   // ... subtracts it (reverse subtract): it raised
+    DRAW_FILTER_UNIT = 1u << 18, // (the drawer's) linear by the GPU's filter, where it was found exact (scn_filter.glsl)
 };
 
 // The push constants of a draw (scn_draw.vert, scn_draw.frag): 64 bytes
@@ -141,6 +135,7 @@ struct TextureMake {
     uint32_t width = 0, height = 0;
     std::vector<uint32_t> rgba;   // empty: decoded on the GPU (format, clut)
     TextureFormat format;
+    PixelRect decoded;            // (decoded on the GPU: the texels decoded, those the draws read; the rest undefined)
     std::array<uint16_t, 512> clut{};
 };
 
@@ -153,7 +148,8 @@ struct Step {
         fill,           // block_lists[index] of the GPU's copy read into surface `surface`
         local_copy,     // copies[index]: a copy within the GPU's copy (TRXDIR 2)
         texture_decode, // textures[index] decoded on the GPU from its copy
-        feedback_copy,  // surface `surface` copied for the draws after that read it as they draw into it
+        feedback_copy,  // feedback_rects[index] of surface `surface` copied for the draws after that read it as they
+                        // draw into it
     };
     Kind kind;
     uint32_t index = 0;
@@ -179,6 +175,7 @@ struct Scene {
     std::vector<uint8_t> block_bytes; // (blocks_to_gpu's, 256 a block, in the steps' order)
     std::vector<GpuUpload> uploads;
     std::vector<LocalCopy> copies;
+    std::vector<PixelRect> feedback_rects;
     std::vector<TextureMake> textures; // made this vblank (CPU ones uploaded before every step)
     std::vector<uint32_t> textures_dropped;
     // surfaces made (or remade) and dropped this vblank: made before every step, dropped after
@@ -195,6 +192,7 @@ struct Scene {
         block_bytes.clear();
         uploads.clear();
         copies.clear();
+        feedback_rects.clear();
         textures.clear();
         textures_dropped.clear();
         surfaces_made.clear();

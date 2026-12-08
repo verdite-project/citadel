@@ -18,7 +18,9 @@
 #define CALIBRATE_EVERY 240 /* collects: the clocks drift apart slowly */
 
 static const char *const work_names[GPU_WORK_KINDS] = {"gpu draws", "gpu uploads", "gpu copies",
-                                                        "gpu CLUT loads", "gpu scanout", "gpu clears"};
+                                                        "gpu CLUT loads", "gpu scanout", "gpu clears",
+                                                        "gpu spills", "gpu fills", "gpu feedback copies",
+                                                        "gpu texture decodes"};
 
 typedef struct {
     VkQueryPool pool;

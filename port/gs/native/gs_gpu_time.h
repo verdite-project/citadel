@@ -25,6 +25,11 @@ typedef enum {
     GPU_WORK_CLUT,    /* clut.comp: a CLUT load */
     GPU_WORK_SCANOUT, /* scanout.comp: the picture read out */
     GPU_WORK_CLEAR,   /* buffers filled (local memory and the CLUT, at the start) */
+    /* the scene renderer's own (port/gs/scene) */
+    GPU_WORK_SPILL,    /* a surface's blocks written into the GPU's copy of GS memory */
+    GPU_WORK_FILL,     /* blocks of the GPU's copy read into a surface */
+    GPU_WORK_FEEDBACK, /* a surface copied for the draws that read it as they draw into it */
+    GPU_WORK_DECODE,   /* a texture decoded from the GPU's copy */
     GPU_WORK_KINDS
 } GpuWork;
 

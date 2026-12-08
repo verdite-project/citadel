@@ -145,6 +145,36 @@ static void test_rect_blocks() {
     }
 }
 
+// The rectangle a block list lies in (blocks_rect): a rectangle's blocks give back that rectangle widened to whole
+// pages and cut to the buffer; one block gives its page; none, or blocks outside the buffer, give nothing
+static void test_blocks_rect() {
+    std::mt19937 rng(5);
+    static const uint32_t formats[] = {GS_PSMCT32, GS_PSMCT16S, GS_PSMZ16S, GS_PSMZ32};
+    for (uint32_t psm : formats) {
+        const GsLayoutInfo *info = gs_layout_info(gs_layout_of(psm));
+        for (int round = 0; round < 50; round++) {
+            uint32_t base = rng() % block_count, w64 = 1 + rng() % 10;
+            uint32_t width = w64 * 64, height = info->page_height * (1 + rng() % 8);
+            uint32_t x0 = rng() % width, y0 = rng() % height;
+            uint32_t x1 = std::min(width - 1, x0 + static_cast<uint32_t>(rng() % 200)), y1 = std::min(height - 1, y0 + static_cast<uint32_t>(rng() % 200));
+            std::vector<uint32_t> blocks;
+            rect_blocks(psm, base, w64, x0, y0, x1, y1, blocks);
+            PixelRect r = blocks_rect(SurfaceDesc{base, w64, psm, width, height, false}, blocks);
+            uint32_t pw = info->page_width, ph = info->page_height;
+            CHECK(r.x == x0 / pw * pw && r.y == y0 / ph * ph);
+            CHECK(r.x + r.width == std::min(width, (x1 / pw + 1) * pw));
+            CHECK(r.y + r.height == std::min(height, (y1 / ph + 1) * ph));
+        }
+        PixelRect one = blocks_rect(SurfaceDesc{100, 4, psm, 256, 4 * info->page_height, false},
+                                    std::vector<uint32_t>{100 + 32 * 5 + 7});
+        CHECK(one.x == info->page_width && one.y == info->page_height && one.width == info->page_width &&
+              one.height == info->page_height);
+        CHECK(blocks_rect(SurfaceDesc{100, 4, psm, 256, 64, false}, std::vector<uint32_t>{}).width == 0);
+        CHECK(blocks_rect(SurfaceDesc{100, 4, psm, 256, info->page_height, false}, std::vector<uint32_t>{100 + 32 * 9}).width ==
+              0);
+    }
+}
+
 static void test_blocks() {
     Blocks books;
     Holder s0 = surface_holder(0), s1 = surface_holder(1);
@@ -288,7 +318,79 @@ static void test_builder() {
     }
     CHECK(copied);
     CHECK(!scene.draws.empty() && scene.draws.back().source == TextureSource::copy);
+    // only the texels it reads copied (0 to 15 across and down) and two more each side, inside the frame
+    CHECK(scene.feedback_rects.size() == 1 && scene.feedback_rects[0].x == 0 && scene.feedback_rects[0].width == 18 &&
+          scene.feedback_rects[0].height == 18);
 }
+
+
+// A texture decoded on the GPU (its blocks drawn into by a surface, read in another format) decoded once while its
+// blocks stand, again once the surface draws there again
+static void test_gpu_texture_reused() {
+    Builder builder(1);
+    GsPrim fill;
+    std::memset(&fill, 0, sizeof(fill));
+    fill.type = GS_SPRITE;
+    fill.v[1].x = 64 << 4;
+    fill.v[1].y = 64 << 4;
+    fill.v[1].rgba = 0x80402010u;
+    fill.ctx.frame = 125ull | 1ull << 16; // FBP 125 (block 4000), FBW 1, CT32
+    fill.ctx.scissor = 63ull << 16 | 63ull << 48;
+    builder.draw(fill);
+
+    GsPrim p;
+    std::memset(&p, 0, sizeof(p));
+    p.type = GS_SPRITE;
+    p.flags = GS_PRIM_TME | GS_PRIM_FST;
+    p.v[1].x = 16 << 4;
+    p.v[1].y = 16 << 4;
+    p.v[1].uv = (16u << 4) | (16u << 4) << 16;
+    p.v[1].rgba = 0x80808080u;
+    p.ctx.frame = 10ull << 16; // FBP 0, FBW 10, CT32
+    p.ctx.scissor = 639ull << 16 | 447ull << 48;
+    p.ctx.tex0 = 4000ull | 1ull << 14 | 2ull << 20 | 4ull << 26 | 4ull << 30; // CT16 16 x 16 over the CT32 surface
+    auto decodes = [](const Scene &scene) {
+        return std::count_if(scene.steps.begin(), scene.steps.end(),
+                             [](const Step &st) { return st.kind == Step::Kind::texture_decode; });
+    };
+    uint64_t privileged[30] = {};
+    Scene scene;
+    Scanout scan;
+
+    builder.draw(p);
+    p.v[0].x = 32 << 4; // (another place: not the same draw)
+    p.v[1].x = 48 << 4;
+    builder.draw(p);
+    builder.vblank(privileged, scene, scan);
+    CHECK(decodes(scene) == 1);
+
+    builder.draw(fill);
+    builder.draw(p);
+    builder.draw(fill); // the surface writes the blocks again: decoded again
+    builder.draw(p);
+    builder.vblank(privileged, scene, scan);
+    CHECK(decodes(scene) == 2);
+    // repeated (CLAMP 0): its edges wrap, so all of it decoded
+    CHECK(scene.textures.back().decoded.width == 16 && scene.textures.back().decoded.height == 16);
+
+    // clamped: only the texels read (0 to 7 across, 0 to 15 down) and two more each side, in the texture; a draw
+    // reading more decodes again
+    GsPrim c = p;
+    c.ctx.clamp = 1u | 1u << 2;
+    c.v[1].uv = (8u << 4) | (16u << 4) << 16;
+    builder.draw(fill);
+    builder.draw(c);
+    GsPrim wider = c;
+    wider.v[0].x = 32 << 4;
+    wider.v[1].x = 48 << 4;
+    wider.v[1].uv = (12u << 4) | (16u << 4) << 16;
+    builder.draw(wider);
+    builder.vblank(privileged, scene, scan);
+    CHECK(decodes(scene) == 2);
+    CHECK(scene.textures.size() == 2 && scene.textures[0].decoded.x == 0 && scene.textures[0].decoded.width == 10 &&
+          scene.textures[0].decoded.height == 16 && scene.textures[1].decoded.width == 14);
+}
+
 
 
 // ---- Pictures between (scn_between) ----------------------------------------------------------------
@@ -606,9 +708,11 @@ int main() {
     test_upload();
     test_decode();
     test_rect_blocks();
+    test_blocks_rect();
     test_blocks();
     test_blend();
     test_builder();
+    test_gpu_texture_reused();
     test_between();
     test_budget();
     test_pull();

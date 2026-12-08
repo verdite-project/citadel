@@ -67,6 +67,22 @@ private:
     std::vector<uint16_t> clut_;
 };
 
+// A rectangle of a buffer in the GS's pixels (the drawer scales it)
+struct PixelRect {
+    uint32_t x = 0, y = 0, width = 0, height = 0;
+};
+
+// A surface: an image a frame or depth buffer is drawn into, at the renderer's scale
+struct SurfaceDesc {
+    uint32_t base = 0, width_64 = 0, psm = 0; // the GS buffer it is (FRAME's FBP * 32 or ZBUF's ZBP * 32, FBW, PSM)
+    uint32_t width = 0, height = 0;           // GS pixels (width_64 * 64; rows, a whole number of pages)
+    bool depth = false;                       // a depth image (the Z formats)
+};
+
+// The pixels of a buffer that the blocks lie in, by whole pages: the smallest rectangle holding them (empty when none
+// is inside the buffer; the whole buffer when its pages cannot be told apart)
+PixelRect blocks_rect(const SurfaceDesc &buffer, std::span<const uint32_t> blocks);
+
 // The blocks a buffer's rectangle (x0..x1, y0..y1 inclusive, pixels) lies in, by whole pages, appended as a sorted
 // list without repeats
 void rect_blocks(uint32_t psm, uint32_t base_block, uint32_t width_64, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1,
