@@ -74,14 +74,32 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
   every triangle the mesh draws marked to be drawn, and the builder makes each triangle from the mesh's vertices
   (found by the front end's vertex serials): `scn_mesh.vert` transforms, divides by w and works out Z and the fog as
   the program does. The triangles 0x096 leaves to its clipper (about 7% in the first area) are drawn whole, clipped
-  by the GPU against the same planes (clip distances from the clip matrix); for what they may cover and sample the
-  builder takes the whole scissor rectangle and texture. Its pieces go only to the renderers that take packets
-  (`port_gs_mesh_piece`): `--compare-renderers`' reference and `--record-gs` get exactly what they got before
-  (recordings byte for byte the same).
-  Positions are the GPU's floats, not the GS's 12.4, so edges move by less than a sixteenth of a GS pixel: at 3x,
-  0.00 to 0.02% of pixels differ by more than 8 from the strips' pictures, all single pixels along edges. It saves no
-  time yet (VU1 still does the work; the meshes' handing over costs about what the strips' parsing saved, the median
-  picture 2.24 to 2.37 ms at 3x); it is what the pictures between game frames will draw with.
+  by the GPU against the same planes (clip distances from the clip matrix) in the pictures between, and in the game's
+  own frame drawn as VU1's clipper pieces (below); for what they may cover and sample the builder takes the whole
+  scissor rectangle and texture. The pieces also go to the renderers that take packets: `--compare-renderers`'
+  reference and `--record-gs` get exactly what they got before (recordings byte for byte the same).
+  Positions are the GPU's floats, not the GS's 12.4, so edges move by less than a sixteenth of a GS pixel.
+  - **As the PS2 draws them** (2026-12-08, found by tools/motion_compare.py over 28 areas; each checked against
+    VU1 wholly interpreted, and `STA_SCENE_MESH_CHECK=1` checks every drawn mesh vertex's place, Z, fog, colour and
+    S T Q against the strip VU1 kicked): (1) VU1 puts its fog's FTOI12 shifted left by one into XYZF2's w, so a fog of
+    4 or more (the game's "no fog" constants, in most areas) carries into bit 15, the ADC, and the GS draws no
+    triangle there: a vertex is drawn only where neither the batch's ADC nor the strip's is set, the clipper's aside,
+    and a clipped triangle is left out where its own fog carried (Vu.fog_carried). (2) The fog constants are read as
+    the VU reads them (`vu_float`: exponent 255 a number, not the host's NaN or Inf) and FTOI12 saturates. (3) The VU
+    clips by |w| (CLIP's test, its clipper by absolute differences), the GPU by w: a triangle the VU does not clip is
+    placed as the GS reads XYZF2 (X and Y in 1/16 pixel, their low 16 bits) with w 1 and not clipped (one wholly
+    behind the camera is drawn mirrored on the PS2); one it clips is drawn in the game's frame as VU1's own clipper
+    pieces (`PortGsRenderer::frame_piece`, `Draw::shown` frame_only) and in the pictures between whole, moved with
+    its batch and clipped by the GPU (`PORT_GS_MESH_BETWEEN_ONLY`, between_only). Before them 15 of the 28 areas
+    were 25 to 99% of pixels off paraLLEl-GS (whole areas drawn where the PS2 shows only the fog colour); after, every
+    area's median at most 0.05%, every case's worst picture at most 0.69%.
+- **The GS's arithmetic** (2026-12-08): textures filtered bilinear as the GS does (four texels weighed by 4 bits of
+  fraction, truncated: `gs_bilinear`, Holyland's read_level) where the GPU's sampler weighs finer and rounds; the
+  blend's sum truncated as the GS's (the blend unit rounds: the shader moves the source part by just under half a
+  level, `DRAW_BLEND_DOWN`/`UP`; each blended pass was up to a level bright, area 70 2 to 8 levels over the whole
+  picture); the fog FOGCOL + ((C - FOGCOL) * F + 128) >> 8 with F rounded (paraLLEl-GS's and Holyland's). Mean
+  difference against paraLLEl-GS in area 10 0.68 to 0.18, area 83 1.69 to 0.76; the GPU's draws 0.06 ms more a
+  picture at 1x.
 
 - **Pictures between** (`--frame-rate 60`, the default with this renderer and native draws; `--frame-rate 30` as the
   PS2). Holyland's design (its `docs/plans/scene-renderer-design.md`, part 7: "the frame's scene drawn again" at time
@@ -253,6 +271,13 @@ Developers' tools:
   same every time; `--dump-at V,A-B,...`: only those vblanks' pictures dumped.
 - `--start-area N`: a new game begins in map file N at its start (Holyland's `--teleport MAP`, cut to a map's own
   start). 28 map files are on the disc (`tools/sta_runs.py`, AREAS); a number with no file stops the game.
+- `tools/motion_compare.py --out DIR [--cases a,b] [-- --scale 3]` (Holyland's): the walk and each of the 28 areas a
+  new game can begin in (`--start-area`), the turn, a walk, an attack, played once with `--compare-renderers`, a
+  field-1 picture every second vblank compared with paraLLEl-GS, the worst ranked and marked (report.md). At 2x or 3x
+  the scene's picture is averaged down first (a check for gross errors: texture detail differs at a scale). 2.5
+  minutes at 1x.
+- `tools/pace_test.py [--rates 60,120,240] [--area N]` (Holyland's): in a window, the pictures' lateness after their
+  times, the pictures between made and left out, the vblanks shown again.
 - `tools/frame_test.py [--renderer scene|native|gs]` (Holyland's): the scripted walk headless with the fixed clock,
   twice, pictures at set vblanks and a stretch of the turn compared byte for byte, and the last dumped alone. Every
   comparison tool stands on it. `tools/sta_runs.py`: the walk and the run, shared by the tools.
