@@ -1,0 +1,117 @@
+/* settings.json's text and which runs keep it (port/include/port/settings.h): no state, no game. */
+#include <stdlib.h>
+#include <string.h>
+
+#include "cJSON.h"
+#include "port/platform.h"
+#include "port/settings.h"
+
+static const struct {
+    const char *name;
+    int renderer;
+} renderers[] = {{"scene", PORT_RENDERER_SCENE}, {"native", PORT_RENDERER_NATIVE}, {"gs", PORT_RENDERER_GS}};
+
+static int read_bool(const cJSON *object, const char *key, int fallback) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, key);
+    return cJSON_IsBool(item) ? cJSON_IsTrue(item) : fallback;
+}
+
+/* The values a setting may take: low to high */
+typedef struct {
+    int low, high;
+} Range;
+
+/* A whole number in its range, else fallback */
+static int read_int(const cJSON *object, const char *key, Range range, int fallback) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, key);
+    if (!cJSON_IsNumber(item) || item->valuedouble < range.low || item->valuedouble > range.high ||
+        item->valuedouble != (double)(int)item->valuedouble) {
+        return fallback;
+    }
+    return (int)item->valuedouble;
+}
+
+static int read_frame_rate(const cJSON *object, int fallback) {
+    int rate = read_int(object, "frame_rate", (Range){30, 240}, fallback);
+    return rate == 30 || rate % 60 == 0 ? rate : fallback;
+}
+
+static int read_renderer(const cJSON *object, int fallback) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, "renderer");
+    if (!cJSON_IsString(item)) {
+        return fallback;
+    }
+    for (size_t i = 0; i < sizeof(renderers) / sizeof(renderers[0]); i++) {
+        if (strcmp(item->valuestring, renderers[i].name) == 0) {
+            return renderers[i].renderer;
+        }
+    }
+    return fallback;
+}
+
+static const char *renderer_name(int renderer) {
+    for (size_t i = 0; i < sizeof(renderers) / sizeof(renderers[0]); i++) {
+        if (renderers[i].renderer == renderer) {
+            return renderers[i].name;
+        }
+    }
+    return "scene";
+}
+
+PortSettings port_settings_parse(const char *json, PortSettings fallback) {
+    cJSON *root = json != NULL ? cJSON_Parse(json) : NULL;
+    PortSettings s = fallback;
+
+    if (!cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return fallback;
+    }
+    s.renderer = read_renderer(root, fallback.renderer);
+    s.scale = read_int(root, "scale", (Range){1, 3}, fallback.scale);
+    s.frame_rate = read_frame_rate(root, fallback.frame_rate);
+    s.native_draw = read_bool(root, "native_draw", fallback.native_draw);
+    s.ps2_scanout = read_bool(root, "ps2_scanout", fallback.ps2_scanout);
+    s.fullscreen = read_bool(root, "fullscreen", fallback.fullscreen);
+    s.sharp = read_bool(root, "sharp", fallback.sharp);
+    cJSON_Delete(root);
+    return s;
+}
+
+char *port_settings_text(const PortSettings *settings) {
+    cJSON *root = cJSON_CreateObject();
+    char *text;
+
+    if (root == NULL) {
+        return NULL;
+    }
+    if (cJSON_AddStringToObject(root, "renderer", renderer_name(settings->renderer)) == NULL ||
+        cJSON_AddNumberToObject(root, "scale", settings->scale) == NULL ||
+        cJSON_AddNumberToObject(root, "frame_rate", settings->frame_rate) == NULL ||
+        cJSON_AddBoolToObject(root, "native_draw", settings->native_draw) == NULL ||
+        cJSON_AddBoolToObject(root, "ps2_scanout", settings->ps2_scanout) == NULL ||
+        cJSON_AddBoolToObject(root, "fullscreen", settings->fullscreen) == NULL ||
+        cJSON_AddBoolToObject(root, "sharp", settings->sharp) == NULL) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    text = cJSON_Print(root);
+    cJSON_Delete(root);
+    return text;
+}
+
+int port_settings_kept(int argc, char **argv) {
+    /* (the options a test or a developer's run gives: such a run is the same whatever the player chose) */
+    static const char *const tests[] = {"--headless",     "--press",       "--dump-frames", "--compare-renderers",
+                                        "--record-gs",    "--frames",      "--fast",        "--event",
+                                        "--debug-at",     "--dev-menu-shot", "--profile-at", "--start-area",
+                                        "--trace-player", "--trace-kernel"};
+
+    for (int i = 1; i < argc; i++) {
+        for (size_t t = 0; t < sizeof(tests) / sizeof(tests[0]); t++) {
+            if (strcmp(argv[i], tests[t]) == 0) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}

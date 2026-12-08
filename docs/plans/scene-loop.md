@@ -57,7 +57,7 @@ docs/SCENE_RENDERER.md and the memory note.
 - [ ] C5. Anisotropic filtering (a setting, off by default).
 
 ### D. Slice 6 for players
-- [ ] D1. settings.json (working folder): the F1 Picture tab's choices kept; the command line wins; headless and
+- [x] D1. settings.json (working folder): the F1 Picture tab's choices kept; the command line wins; headless and
       --press runs read and write none.
 - [ ] D2. tools/pace_test.py: pictures on time at 60/120/240 in a window.
 - [ ] D3. tools/map_tour.py on A2: every area compared with paraLLEl-GS at 1x, 2x and 3x.
@@ -114,3 +114,6 @@ docs/SCENE_RENDERER.md and the memory note.
   draws: against the RX 9070 XT at 0.003 to 0.06% of pixels off by more than 8. Windows CI green since 9ace6e7.
   Synchronisation validation in the window at 240 in area 70 (the turn, the walk, the attack): only the known
   ShaderOutputNotConsumed. Next: D1, settings.json.
+- 04:50 D1: settings.json (port/platform/settings.c, settings_json.c with cJSON 1.7.18 vendored from Holyland,
+  settings_test). Checked by a player's run in a scratch folder: scale 2 and 30 a second taken from the file, the
+  file left alone. Not done: changing the renderer and scale from the menu for the next start.

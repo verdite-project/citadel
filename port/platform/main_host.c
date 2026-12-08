@@ -9,6 +9,7 @@
 #include "port/audio_out.h"
 #include "port/captures.h"
 #include "port/debug_at.h"
+#include "port/settings.h"
 #include "port/vblank_list.h"
 #include "port/dev_menu.h"
 #include "port/ee_heap.h"
@@ -134,14 +135,18 @@ static int parse_clock(const char *text) {
     return 1;
 }
 
-static void parse_options(int argc, char **argv) {
-    int i;
-
+/* The options' defaults, before settings.json and the command line */
+static void set_defaults(void) {
     port_options.renderer = PORT_RENDERER_SCENE;
     port_options.scale = 1;
     port_options.native_draw = 1;
     port_options.frame_rate = 60;
     port_options.dump_every = 1;
+}
+
+static void parse_options(int argc, char **argv) {
+    int i;
+
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
 
@@ -286,6 +291,10 @@ static void parse_options(int argc, char **argv) {
 
 int main(int argc, char **argv) {
     port_name_thread("citadel"); /* (the game's thread: the frame profiler's lane) */
+    set_defaults();
+    if (port_settings_kept(argc, argv)) {
+        port_settings_load(); /* (the player's settings.json over the defaults; the command line over both) */
+    }
     parse_options(argc, argv);
     port_frame_profiler_start();
     if (atexit(port_frame_profiler_stop) != 0) {
@@ -300,6 +309,7 @@ int main(int argc, char **argv) {
     const PortGsDevice *gpu = port_gs_init();
     if (!port_options.headless && port_options.renderer != PORT_RENDERER_NONE) {
         if (port_window_open(gpu)) {
+            port_settings_apply_window();
             port_audio_out_open(); /* sound with the window only: a headless run is silent */
         } else {
             port_log("no window: running headless");

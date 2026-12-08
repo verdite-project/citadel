@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/settings.h"
 #include "port/host.h"
 #include "port/bgm_player.h"
 #include "port/music_stream.h"
@@ -374,6 +375,7 @@ static void vblank_start(void) {
     }
     port_pad_poll(vblank_count);
     port_dev_events_vblank(vblank_count);
+    port_settings_poll();
     sound_vblank();
     port_profile_run_vblank(vblank_count);
     port_host_float_end(mode);

@@ -233,7 +233,13 @@ out/linux-clang/citadel --disc ... --compare-renderers --dump-frames DIR --dump-
 ```
 
 In the developer menu (F1), Picture: the frame rate, native draws and PS2 scanout change live; the renderer and the
-scale are shown (chosen at the start). Kernel: VU1's mesh programs (C, interpreted, compared) change live.
+scale are shown (chosen at the start).
+
+settings.json in the working folder (beside saves/ and captures/; Holyland's settings, cut to these) keeps the
+player's renderer, scale, frame rate, native draws, PS2 scanout, fullscreen and sharp pixels: read at the start in
+place of the defaults, the command line winning for its run, and written when the menu or F11 changes one (a value
+given on the command line is never written). A test's run (--headless, --press, --frames, --dump-frames, ...) reads
+and writes none. The renderer and scale change only by the file for now. Kernel: VU1's mesh programs (C, interpreted, compared) change live.
 
 Developers' tools:
 

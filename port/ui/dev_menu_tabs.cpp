@@ -412,7 +412,7 @@ void picture_tab(Session &s) {
     const bool scene = port_options.renderer == PORT_RENDERER_SCENE;
 
     heading("Renderer");
-    ImGui::TextColored(colour_dim, "Chosen at the start (the command line).");
+    ImGui::TextColored(colour_dim, "Chosen at the start: settings.json, then the command line.");
     row_label("Renderer");
     ImGui::TextUnformatted(renderer_name());
     help("--renderer scene|native|gs (scene is the default); --compare-renderers draws with paraLLEl-GS too.");
@@ -447,7 +447,7 @@ void picture_tab(Session &s) {
         port_gs_set_frame_rate(rate);
     }
     ImGui::EndDisabled();
-    help("--frame-rate 30|60|120|180|240. The game draws 30 frames a second; at 60 the scene renderer draws a picture "
+    help("--frame-rate 30|60|120|180|240, kept in settings.json. The game draws 30 frames a second; at 60 the scene renderer draws a picture "
          "between each two, the 3D moved half way (no added lag); above 60 more pictures between, as many as the "
          "game's thread and the GPU have time for. Needs Native Draws.");
     if (!between) {

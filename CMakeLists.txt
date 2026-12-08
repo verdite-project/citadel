@@ -234,6 +234,9 @@ add_library(sta_port STATIC
     port/platform/vu1_mesh.c
     port/platform/png.c
     port/platform/vblank_list.c
+    port/platform/settings.c
+    port/platform/settings_json.c
+    third_party/cjson/cJSON.c
     port/platform/input.c
     port/platform/dev_events.c
     port/platform/log_ring.c
@@ -262,6 +265,7 @@ add_library(sta_port STATIC
     port/movie/movie_player.c
     port/movie/pss.c)
 target_include_directories(sta_port PUBLIC port/include)
+target_include_directories(sta_port PRIVATE third_party/cjson) # settings.json (port/platform/settings_json.c)
 find_package(Threads REQUIRED)
 target_link_libraries(sta_port PRIVATE Threads::Threads) # the flash recorder's writer (port/platform/flash_recorder.c)
 # The profiler (docs/PROFILING.md), as Holyland's: its counters and the zones' rings (port/include/port/profile.h,
@@ -498,6 +502,9 @@ add_test(NAME png COMMAND png_test ${CMAKE_CURRENT_BINARY_DIR}/png_test.png)
 add_executable(vblank_list_test tests/vblank_list_test.c port/platform/vblank_list.c)
 target_include_directories(vblank_list_test PRIVATE port/include)
 add_test(NAME vblank_list COMMAND vblank_list_test)
+add_executable(settings_test tests/settings_test.c port/platform/settings_json.c third_party/cjson/cJSON.c)
+target_include_directories(settings_test PRIVATE port/include third_party/cjson)
+add_test(NAME settings COMMAND settings_test)
 add_executable(vu1_mesh_test tests/vu1_mesh_test.c port/platform/vu1.c port/platform/vu1_mesh.c port/platform/vif1.c)
 target_include_directories(vu1_mesh_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(vu1_mesh_test PRIVATE m)

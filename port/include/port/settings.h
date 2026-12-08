@@ -1,0 +1,44 @@
+/* The player's picture settings (Holyland's port/include/port/settings.h, cut to what Citadel's developer menu
+   changes): kept in settings.json in the working folder, beside saves/ and captures/. At the start they take the
+   place of the defaults, and the command line wins over them for its run. A run that is headless or presses buttons
+   by script (--press, --dump-frames, --compare-renderers, --record-gs: a test) reads and writes none, so tests are
+   the same whatever the player chose. Written when one changes (port_settings_poll, once a vblank) and at exit. */
+#ifndef PORT_SETTINGS_H
+#define PORT_SETTINGS_H
+
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    int renderer;    /* PORT_RENDERER_*: from the next start */
+    int scale;       /* the scene renderer's, 1 to 3: from the next start */
+    int frame_rate;  /* 30, 60, 120, 180 or 240 */
+    int native_draw; /* 0 or 1 */
+    int ps2_scanout; /* 0 or 1 */
+    int fullscreen;  /* 0 or 1 */
+    int sharp;       /* the picture scaled with each pixel a block: 0 or 1 */
+} PortSettings;
+
+/* settings.json's text as settings: each value that is there and of its kind and range taken, the rest from
+   `fallback`. Text that is no JSON object gives fallback whole. */
+PortSettings port_settings_parse(const char *json, PortSettings fallback);
+/* The settings as settings.json's text: the caller's to free. NULL when out of memory. */
+char *port_settings_text(const PortSettings *settings);
+
+/* (main, before the command line is read) Whether this run keeps settings: not headless, no test options in argv. */
+int port_settings_kept(int argc, char **argv);
+/* (main) settings.json into port_options (the defaults already there), when the run keeps settings */
+void port_settings_load(void);
+/* (main, once the window is open) the window's settings put into it */
+void port_settings_apply_window(void);
+/* (the game's thread, once a vblank) settings.json written if a setting has changed since it was last */
+void port_settings_poll(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
