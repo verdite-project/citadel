@@ -27,6 +27,7 @@
 #include "port/gs_stream.h"
 #include "port/host.h"
 #include "port/platform.h"
+#include "port/picture_shrink.h"
 #include "port/png.h"
 #include "port/vblank_list.h"
 #include "port/window.h"
@@ -40,6 +41,7 @@
 static const PortGsRenderer *renderer, *reference;
 static uint32_t *frame_pixels;     /* the picture read back for the window and --dump-frames: PORT_GS_FRAME_PIXELS */
 static uint32_t *reference_pixels; /* the reference's, when comparing */
+static uint32_t *shrunk_pixels;    /* (comparing at --scale 2 or 3) the picture averaged down to the GS's size */
 static long long vblanks;
 static GsStreamWriter *recording; /* --record-gs */
 
@@ -95,7 +97,8 @@ static void close_renderers(void) {
     }
     free(frame_pixels);
     free(reference_pixels);
-    frame_pixels = reference_pixels = NULL;
+    free(shrunk_pixels);
+    frame_pixels = reference_pixels = shrunk_pixels = NULL;
 }
 
 void port_gs_shutdown(void) {
@@ -313,9 +316,24 @@ static void dump(const PortGsFrame *frame, const char *suffix) {
 /* How far the native picture is from paraLLEl-GS's: the share of pixels off by more than 8 in a channel, and the
    mean difference. The field is logged too: on field 0 of the game's interlaced display paraLLEl-GS mixes the last
    field into the odd lines, which shows as a difference while the picture moves (docs/OVERNIGHT.md). */
-static void compare(const PortGsFrame *native, const PortGsFrame *gs, int field) {
+static void compare(const PortGsFrame *drawn, const PortGsFrame *gs, int field) {
+    PortGsFrame small;
+    const PortGsFrame *native = drawn;
     uint64_t off = 0, sum = 0, pixels;
 
+    if (gs->width != 0 && drawn->width == gs->width * (uint32_t)port_options.scale && port_options.scale > 1 &&
+        drawn->height == gs->height * (uint32_t)port_options.scale) {
+        if (shrunk_pixels == NULL) {
+            shrunk_pixels = alloc_picture();
+        }
+        small = *drawn;
+        small.rgba = shrunk_pixels;
+        small.width = gs->width;
+        small.height = gs->height;
+        if (picture_shrink(drawn->rgba, drawn->width, drawn->height, (uint32_t)port_options.scale, shrunk_pixels)) {
+            native = &small;
+        }
+    }
     if (native->width != gs->width || native->height != gs->height) {
         port_log("compare %lld (field %d): native %ux%u, gs %ux%u", vblanks, field, native->width, native->height,
                  gs->width, gs->height);

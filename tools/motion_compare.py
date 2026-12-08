@@ -5,7 +5,9 @@ every vblank of the case's stretch. Ranks the worst pictures and writes, for eac
 paraLLEl-GS's and the scene's with the pixels off by more than 8 marked red, side by side.
 
     tools/motion_compare.py --out DIR [--disc ISO] [--exe EXE] [--cases a,b|list] [--jobs N] [--top N]
-                            [--every N] [-- extra program arguments]
+                            [--every N] [-- extra program arguments, e.g. --scale 3]
+
+At --scale 2 or 3 the scene renderer's picture is averaged down to the GS's size before it is compared.
 
 Cases: `walk` (the title, the menus and the prologue, then into the first area, the turn), and `area_N` for each map
 file a new game can begin in (tools/sta_runs.py AREAS): the area's start, a turn left, a walk forward, an attack.
@@ -76,8 +78,12 @@ def keep_worst(folder, found, top):
 
 def marked(case_dir, vblank, out_path):
     """scene | paraLLEl-GS | scene with the pixels off by more than 8 in red"""
-    a = np.asarray(Image.open(os.path.join(case_dir, "frame_%06d_scene.png" % vblank)).convert("RGB")).astype(int)
-    b = np.asarray(Image.open(os.path.join(case_dir, "frame_%06d_gs.png" % vblank)).convert("RGB")).astype(int)
+    gs = Image.open(os.path.join(case_dir, "frame_%06d_gs.png" % vblank)).convert("RGB")
+    scene = Image.open(os.path.join(case_dir, "frame_%06d_scene.png" % vblank)).convert("RGB")
+    if scene.size != gs.size:  # (--scale 2 or 3: averaged down, as the program compared it)
+        scene = scene.resize(gs.size, Image.BOX)
+    a = np.asarray(scene).astype(int)
+    b = np.asarray(gs).astype(int)
     off = np.abs(a - b).max(axis=2) > 8
     m = a.copy()
     m[off] = [255, 0, 0]

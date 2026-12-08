@@ -234,6 +234,7 @@ add_library(sta_port STATIC
     port/platform/vu1_mesh.c
     port/platform/png.c
     port/platform/vblank_list.c
+    port/platform/picture_shrink.c
     port/platform/settings.c
     port/platform/settings_json.c
     third_party/cjson/cJSON.c
@@ -502,6 +503,9 @@ add_test(NAME png COMMAND png_test ${CMAKE_CURRENT_BINARY_DIR}/png_test.png)
 add_executable(vblank_list_test tests/vblank_list_test.c port/platform/vblank_list.c)
 target_include_directories(vblank_list_test PRIVATE port/include)
 add_test(NAME vblank_list COMMAND vblank_list_test)
+add_executable(picture_shrink_test tests/picture_shrink_test.c port/platform/picture_shrink.c)
+target_include_directories(picture_shrink_test PRIVATE port/include)
+add_test(NAME picture_shrink COMMAND picture_shrink_test)
 add_executable(settings_test tests/settings_test.c port/platform/settings_json.c third_party/cjson/cJSON.c)
 target_include_directories(settings_test PRIVATE port/include third_party/cjson)
 add_test(NAME settings COMMAND settings_test)

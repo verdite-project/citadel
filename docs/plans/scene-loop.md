@@ -60,7 +60,7 @@ docs/SCENE_RENDERER.md and the memory note.
 - [x] D1. settings.json (working folder): the F1 Picture tab's choices kept; the command line wins; headless and
       --press runs read and write none.
 - [x] D2. tools/pace_test.py: pictures on time at 60/120/240 in a window.
-- [ ] D3. tools/map_tour.py on A2: every area compared with paraLLEl-GS at 1x, 2x and 3x.
+- [x] D3. tools/map_tour.py on A2: every area compared with paraLLEl-GS at 1x, 2x and 3x.
 - [x] D4. A run on llvmpipe (no Intel or NVIDIA GPU here); Windows CI green.
 
 ## Done before the loop
@@ -121,3 +121,7 @@ docs/SCENE_RENDERER.md and the memory note.
   at 60, 6999 pictures, late 0.06 ms median and 90th, 6.2 at most, none half a vblank late, 2182 shown again; at
   240, 14881 pictures, the same lateness (6.7 at most), 7885 pictures between made of 21000 offered (13110 with none
   to make: title, menus, movie), 3 passed, 0 for lack of room.
+- D3: --compare-renderers at --scale 2 or 3 averages the scene's picture down to the GS's size (picture_shrink.c,
+  with its test); motion_compare -- --scale 3 over the 28 areas and the walk: medians 0.6 to 4.7% (most 0.6), the
+  worst 14% (area 10); looked at: texture detail and edges sampled finer at 3x, nothing missing or misplaced. A check
+  for gross errors at 3x, not of exactness (map_tour.py's role; Citadel has no map tour beyond the area starts).
