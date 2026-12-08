@@ -144,6 +144,14 @@ What the trace of vblank 6001 shows (one game frame of the first area):
   tested (ALWAYS) nor written is not brought in sync. After it: llvmpipe 6 of 6 the base's, the walk at 30 and 60
   byte for byte, motion_compare's 31 cases the same. GPU at 1x 0.72 -> 0.78 ms a picture (the walk, headless).
 
+## The end state (5a2cf78, in a window, the walk, vblanks 5500 to 8000)
+
+| | 60, 1x: base / end | 240, 3x: base / end |
+|---|---|---|
+| GPU ms a vblank (its own picture) | 1.50 / 0.95 | 2.77 / 2.00 |
+| a picture between on the GPU (planned) | | 2.98 / 2.05 |
+| sta-scene busy ms a vblank | 2.45 / 1.93 | 11.43 / 3.45 |
+
 ## Next (not started)
 
 - The glow (first area, 4 offset copies of a 256x256 buffer added over the frame, 4 screens of pixels: still the
