@@ -37,7 +37,7 @@ docs/SCENE_RENDERER.md and the memory note.
 - [x] A3. Motion cases (Holyland's motion_compare.py): menus, combat, creatures, shadows, effects, fades, each
       played by the scene renderer and by paraLLEl-GS and compared picture by picture; a report of the worst frames
       (crops and the differing pixels marked), and pictures between at 60/240 judged against their game frames.
-- [ ] A4. The game's speed: game frames a second of play and vblanks a second against the PS2's (30 / 59.94), with
+- [x] A4. The game's speed: game frames a second of play and vblanks a second against the PS2's (30 / 59.94), with
       and without pictures between; what an animation's step is per vblank. Find why animations run fast.
 
 ### B. Fix what A finds
@@ -66,6 +66,15 @@ docs/SCENE_RENDERER.md and the memory note.
 - Slice 5 (15f4d2c); a vblank with nothing new shown again (e8fba28); CI's Windows link fixed (9ace6e7).
 
 ## For the owner
+- **Fast animations (B2): need an example.** Measured: in play the game runs at exactly 30 game frames a second (the
+  walk, vblanks 5500 to 8000: every second vblank sends nothing new), as the PS2 does when it keeps up; the game
+  flips only on an odd field (Gfx_FlipBuffers: sceGsSyncV until field 1) and its animations step a fixed amount a
+  game frame (the EE timer feeds only its own profiler). So Citadel does not run the game fast; it does not slow down
+  where the PS2 did (busy places at 15 or 20 frames a second would be slower on the PS2). An F8 capture of an
+  animation that looks too fast, and where, would tell which.
+- **Shadows: need an example.** The game names nothing "shadow"; the fog and lighting bugs fixed tonight (whole
+  areas drawn unfogged, lit passes dark and tinted in area 70) may be what was seen. Pictures between at 60 looked
+  right in the first area's turn. An F8 capture would pin it down.
 
 ## Log
 
@@ -85,3 +94,5 @@ docs/SCENE_RENDERER.md and the memory note.
   clipped triangles reach behind the camera now draw VU1's own clipper pieces (7% of the walk's batches; the pieces
   do not move in pictures between: B4). STA_SCENE_MESH_CHECK=1 checks every mesh vertex against VU1's strip. Now
   every area's median is at most 1.43% off (most 0.02%), the worst picture 5%.
+- 03:50 A4 done: the game runs at exactly 30 game frames a second in play, animations step a fixed amount a frame;
+  nothing in Citadel speeds it up (notes for the owner above; B2 waits for an example).
