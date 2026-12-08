@@ -82,54 +82,27 @@ docs/SCENE_RENDERER.md and the memory note.
 
 ## Log
 
-- 02:45 A1 done. `--clock` (Holyland's: the drive's clock fixed, run on with the EE's time), `--dump-at` (a list of
-  vblanks, port/platform/vblank_list.c with its test), tools/sta_runs.py (the walk, a run with a fresh card and the
-  clock) and tools/frame_test.py. PASS on the scene renderer and on paraLLEl-GS: 10 pictures and vblanks 6600-6620
-  the same over two runs, the last alone the same (45 s a renderer). Next: A2, getting anywhere.
-- 03:20 A2 done. `--start-area N` sets the game's start_area_id: a new game begins in map file N at its own start.
-  Tried 0 to 159: 28 map files load (tools/sta_runs.py AREAS), a contact sheet of all looked right; in 41, 42, 52,
-  64 and 80 creatures kill the player by 5600 (pictures at 4800, or an invincible switch later). A number with no
-  file stops in File_GetBufSize (the game's own). Next: A3, motion cases against paraLLEl-GS.
-- 03:05 A3 done: tools/motion_compare.py (the walk and 28 areas, both renderers in one run, field 1 every second
-  vblank, worst pictures marked). First run: 15 of 28 areas 25 to 99% off paraLLEl-GS.
-- 03:40 B3, three fixes found by it, each checked against VU1 wholly interpreted: (1) VU1 puts the fog shifted into
-  XYZF2's w and a big fog carries into ADC, so the GS draws no triangle there; native draws drew them (16d7405).
-  (2) The same for triangles left to the clipper (972c82b). (3) The VU clips by |w|, the GPU by w: batches whose
-  clipped triangles reach behind the camera now draw VU1's own clipper pieces (7% of the walk's batches; the pieces
-  do not move in pictures between: B4). STA_SCENE_MESH_CHECK=1 checks every mesh vertex against VU1's strip. Now
-  every area's median is at most 1.43% off (most 0.02%), the worst picture 5%.
-- 03:50 A4 done: the game runs at exactly 30 game frames a second in play, animations step a fixed amount a frame;
-  nothing in Citadel speeds it up (notes for the owner above; B2 waits for an example).
-- 04:20 C1, C2 measured, not needed: 21 draw pipelines on the walk, 21 ms in all cold; at most 263 textures, 34 MB
-  (the builder keeps them by place in GS memory). C6: the GS's bilinear in the shader: every area's median 0.00 to
-  0.58% off (most 0.00), the worst picture 4.9%; draws 0.18 to 0.24 ms a picture on the GPU at 1x. C3 waits.
-- 04:15 The blend rounded where the GS truncates (half a level up for each blended pass, area 70 brighter by 2 to 8
-  levels everywhere); fixed in the shader, then the GS's fog rounding (C3) on it. motion_compare: every median at most
-  0.16%, the worst picture under 2.4% but area 40's attack (4.7%); mean difference area 10 0.63 to 0.18, 70 2.41 to
-  1.64, 83 1.51 to 0.76.
-- 04:40 Native draws place every triangle VU1 did not leave to its clipper as the GS reads XYZF2 (16-bit X and Y,
-  w 1, nothing clipped: the VU passes a triangle by |w|, so one wholly behind the camera is drawn mirrored on the
-  PS2). Every median now at most 0.05%. Left: four single moments (area 40's swing 4.66%, 91 2.32, walk 1.78, 43
-  1.56) where VU1's clipper cuts a triangle in front of the camera differently from the GPU. Drawing every clipped
-  batch from VU1's pieces brings them to 1.04, 0.08, 0.51, 0.14, but the pieces stand still in pictures between:
-  not done until B4 moves them. Scratch space: motion_compare keeps 3 pictures a case (the quota ran out once).
-- 04:25 D4: the walk on llvmpipe (VK_DRIVER_FILES=.../lvp_icd.x86_64.json; no Intel or NVIDIA GPU here) runs and
-  draws: against the RX 9070 XT at 0.003 to 0.06% of pixels off by more than 8. Windows CI green since 9ace6e7.
-  Synchronisation validation in the window at 240 in area 70 (the turn, the walk, the attack): only the known
-  ShaderOutputNotConsumed. Next: D1, settings.json.
-- 04:50 D1: settings.json (port/platform/settings.c, settings_json.c with cJSON 1.7.18 vendored from Holyland,
-  settings_test). Checked by a player's run in a scratch folder: scale 2 and 30 a second taken from the file, the
-  file left alone. Later: F1 > Picture > Next Start chooses the renderer and scale for the next start.
-- D2: tools/pace_test.py (the walk or an area, in a window, at each rate; the renderer's own counts). The walk:
-  at 60, 6999 pictures, late 0.06 ms median and 90th, 6.2 at most, none half a vblank late, 2182 shown again; at
-  240, 14881 pictures, the same lateness (6.7 at most), 7885 pictures between made of 21000 offered (13110 with none
-  to make: title, menus, movie), 3 passed, 0 for lack of room.
-- D3: --compare-renderers at --scale 2 or 3 averages the scene's picture down to the GS's size (picture_shrink.c,
-  with its test); motion_compare -- --scale 3 over the 28 areas and the walk: medians 0.6 to 4.7% (most 0.6), the
-  worst 14% (area 10); looked at: texture detail and edges sampled finer at 3x, nothing missing or misplaced. A check
-  for gross errors at 3x, not of exactness (map_tour.py's role; Citadel has no map tour beyond the area starts).
-- B4 done another way: every batch with a clipped triangle now draws, in the game's frame, VU1's own clipper
-  pieces (exact), and in the pictures between the triangles whole as the mesh, moved (Draw::shown: frame_only,
-  between_only; PortGsRenderer::frame_piece; PORT_GS_MESH_BETWEEN_ONLY). The behind-the-camera test is gone.
-  motion_compare: every median at most 0.05%, every worst picture at most 0.69% (area 40's swing 4.66 -> 0.69, 91
-  2.32 -> 0.08, the walk 1.78 -> 0.51, 43 1.56 -> 0.14). Pictures between at 60 in area 70's turn looked at.
+(Times are the commits'. Each entry's numbers are in its commit message.)
+
+- 02:39 e8fba28: a vblank with nothing new shown again with no GPU work (before the loop); 9ace6e7: Windows CI fixed.
+- 02:50 A1, 2a05f84: --clock, --dump-at, tools/frame_test.py (PASS on scene and paraLLEl-GS).
+- 02:55 A2, f696d72: --start-area N; 28 map files load (tools/sta_runs.py AREAS).
+- 03:12 A3, 4592742: tools/motion_compare.py. First run: 15 of 28 areas 25 to 99% off paraLLEl-GS.
+- 03:12 to 03:32 B3: 16d7405 (the fog carried into ADC), 972c82b (the same for clipped triangles), 09c137e (the
+  clipper's pieces where a clipped triangle reaches behind the camera; STA_SCENE_MESH_CHECK=1).
+- 03:35 A4, 1de9e3e: the game runs at exactly 30 game frames a second in play; animations step a fixed amount a
+  frame; nothing in Citadel speeds them (B2 waits for an example: For the owner).
+- 03:37 C1, C2, 738752e: measured, not needed (21 pipelines, 21 ms in all cold; at most 263 textures, 34 MB).
+- 03:53 C6, 9ee7f4e: the GS's bilinear. 04:01 C3, 12c4d0b: the blend truncates as the GS's, then the GS's fog
+  rounding.
+- 04:13 49fe35f: triangles VU1 does not clip placed as the GS reads XYZF2, not clipped by the GPU.
+- 04:18 D4, 18d00dd: llvmpipe draws as the RX 9070 XT does (0.06% at most); validation at 240 clean.
+- 04:21 D1, 62c83cc: settings.json. 04:47 177ef08: F1 > Picture > Next Start.
+- 04:26 D2, 1e14b2e: tools/pace_test.py (every picture on time at 60, 240).
+- 04:33 D3, 5c6818c: comparing at 2x and 3x (averaged down; texture detail differs, nothing missing).
+- 04:44 B4, 5b019c7: game frames draw VU1's clipper pieces for every clipped triangle, the pictures between the
+  triangles whole and moved. Every area's median at most 0.05% off paraLLEl-GS, every case's worst picture at most
+  0.69%.
+- 04:51 17e2784: docs/SCENE_RENDERER.md brought up to date (ae7c392's message named it, its edit had not applied).
+- The walk at 60 in a window at the end: GPU 1.24 ms a picture, sta-scene 2.45 ms, the game's thread 1.70 ms; the
+  pictures 16.68 ms apart (16.81 at most).
