@@ -1657,7 +1657,7 @@ index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..2f7aa079c6e4cb426a174b9f35ba106b
      q.w[3] = 0;
      out[8] = q;
 diff --git a/src/game/ui/ui_gauge.c b/src/game/ui/ui_gauge.c
-index c360f09d2d53af23dbea585c8a730637a6eb5061..af6b8874f35299b0d9b350c3660d37af00bedf94 100644
+index c360f09d2d53af23dbea585c8a730637a6eb5061..281f2f8b90a577a9810418a96eb992ab23c9bb6e 100644
 --- a/src/game/ui/ui_gauge.c
 +++ b/src/game/ui/ui_gauge.c
 @@ -100,7 +100,7 @@ void Ui_DrawElem(UiElem *elem, UiSpriteGroup *group) {
@@ -1718,15 +1718,17 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..af6b8874f35299b0d9b350c3660d37af
                  sprite->tex = 0;
              }
          }
-@@ -291,7 +291,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
+@@ -291,8 +291,8 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
  
          sprintf(name, ("imgs%04d"), *cur_id);
          if ((image = (*loader_p)->image) != 0) {
 -            sprite->tex = Tex_Find(Tex_HashName(name), image);
+-            (*(ImageSlot **)((s8 *)item_image_small_slots + slot * 4))->used = 1;
 +            sprite->tex = EE_WORD(Tex_Find(Tex_HashName(name), image));
-             (*(ImageSlot **)((s8 *)item_image_small_slots + slot * 4))->used = 1;
++            (*loader_p)->used = 1;
          }
      }
+ }
 @@ -332,7 +332,7 @@ void Ui_LoadMapSheet(s32 sheet) {
  
      if (sheet <= 0) {
