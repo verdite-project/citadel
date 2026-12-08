@@ -51,8 +51,7 @@ docs/SCENE_RENDERER.md and the memory note.
 ### C. Holyland's later scene renderer work, where Citadel needs it
 - [x] C1. Every pipeline made before play (no first-use hitches).
 - [x] C2. Kept textures held to a byte cap (Holyland's 256 MiB); the GPU's memory full does not draw black.
-- [ ] C3. Fog rounded as the GS rounds it. Tried twice (paraLLEl-GS's formula): the mean difference falls in area
-      10 but area 70 gets worse (1.9% off by more than 8): another rounding still leans bright there; find it first.
+- [x] C3. Fog rounded as the GS rounds it, once the blend truncated as the GS's (the bias that hid it).
 - [x] C6. The GS's own bilinear (Holyland's read_level: 4 bits of fraction, truncated) in place of the GPU's.
 - [ ] C4. Holyland's black-screen fixes that apply (lost surfaces, stuck submits).
 - [ ] C5. Anisotropic filtering (a setting, off by default).
@@ -101,3 +100,7 @@ docs/SCENE_RENDERER.md and the memory note.
 - 04:20 C1, C2 measured, not needed: 21 draw pipelines on the walk, 21 ms in all cold; at most 263 textures, 34 MB
   (the builder keeps them by place in GS memory). C6: the GS's bilinear in the shader: every area's median 0.00 to
   0.58% off (most 0.00), the worst picture 4.9%; draws 0.18 to 0.24 ms a picture on the GPU at 1x. C3 waits.
+- 04:15 The blend rounded where the GS truncates (half a level up for each blended pass, area 70 brighter by 2 to 8
+  levels everywhere); fixed in the shader, then the GS's fog rounding (C3) on it. motion_compare: every median at most
+  0.16%, the worst picture under 2.4% but area 40's attack (4.7%); mean difference area 10 0.63 to 0.18, 70 2.41 to
+  1.64, 83 1.51 to 0.76.

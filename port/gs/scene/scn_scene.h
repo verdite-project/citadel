@@ -75,6 +75,8 @@ enum : uint32_t {
     DRAW_LINEAR = 1u << 13,      // the texture filtered bilinear, as the GS does it (4 bits of fraction, truncated)
     DRAW_CLAMP_U = 1u << 14,     // (with it: the image's edge kept to across U, else wrapped)
     DRAW_CLAMP_V = 1u << 15,
+    DRAW_BLEND_DOWN = 1u << 16, // the blend unit adds the source (add, subtract): it lowered to truncate, not round
+    DRAW_BLEND_UP = 1u << 17,   // ... subtracts it (reverse subtract): it raised
 };
 
 // The push constants of a draw (scn_draw.vert, scn_draw.frag): 64 bytes

@@ -1008,6 +1008,11 @@ void Builder::draw(const GsPrim &prim) {
         c.tex |= field(p.ctx.alpha, 32, 8) << 24;
     }
     c.tex |= atst << 2 | aref << 8;
+    if (d.pipeline.blend.enable) {
+        // (the GS truncates the blend's sum, the blend unit rounds it: the shader moves the source by just under half
+        // a level the way that makes the rounding a truncation)
+        flags |= d.pipeline.blend.op == BlendOp::reverse_subtract ? DRAW_BLEND_UP : DRAW_BLEND_DOWN;
+    }
     c.flags = flags;
     d.scissor[0] = static_cast<int32_t>(field(p.ctx.scissor, 0, 11));
     d.scissor[1] = static_cast<int32_t>(field(p.ctx.scissor, 32, 11));

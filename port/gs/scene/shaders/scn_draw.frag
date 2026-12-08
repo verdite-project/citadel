@@ -91,9 +91,11 @@ void main() {
         f = uvec4(rgb, a);
     }
     if ((pc.flags & DRAW_FOG) != 0u) {
-        uint fog = uint(clamp(floor(v_fog), 0.0, 255.0));
-        uvec3 fogcol = uvec3(bits(pc.fogcol, 0u, 8u), bits(pc.fogcol, 8u, 8u), bits(pc.fogcol, 16u, 8u));
-        f.rgb = (f.rgb * fog + fogcol * (255u - fog)) >> 8;
+        // (as paraLLEl-GS and Holyland have it: F rounded, the fog colour plus (C - FOGCOL) * F / 256 rounded, so that
+        // F 255 leaves a colour as it is; truncated, every fogged pixel came out a step darker)
+        int fog = int(roundEven(clamp(v_fog, 0.0, 255.0)));
+        ivec3 fogcol = ivec3(bits(pc.fogcol, 0u, 8u), bits(pc.fogcol, 8u, 8u), bits(pc.fogcol, 16u, 8u));
+        f.rgb = uvec3(fogcol + (((ivec3(f.rgb) - fogcol) * fog + 128) >> 8));
     }
     if ((pc.flags & (DRAW_ALPHA_PASS | DRAW_ALPHA_FAIL)) != 0u) {
         bool passes = compare(bits(pc.tex, 2u, 3u), f.a, bits(pc.tex, 8u, 8u));
@@ -124,6 +126,14 @@ void main() {
     if ((pc.flags & DRAW_16BIT) != 0u) {
         s = vec3(uvec3(clamp(s, 0.0, 255.0)) & 0xF8u);
         a = a >= 0x80u ? 0x80u : 0u;
+    }
+    // (the GS's blend truncates its sum, (A - B) * C >> 7 + D, where the blend unit rounds to the nearest level: just
+    // under half a level off the sum makes the one the other. Up where the unit subtracts the source.)
+    const float half_level = 0.5 - 1.0 / 64.0;
+    if ((pc.flags & DRAW_BLEND_DOWN) != 0u) {
+        s -= half_level;
+    } else if ((pc.flags & DRAW_BLEND_UP) != 0u) {
+        s += half_level;
     }
     out_colour = vec4(s / 255.0, float(a) / 255.0);
     out_factor = vec4(0.0, 0.0, 0.0, min(c, 1.0));
