@@ -528,6 +528,12 @@ if(Python3_FOUND AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
     add_test(NAME layout_check COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/layout_check.py
         --build ${CMAKE_BINARY_DIR})
 endif()
+# the byte-offset check: no PC-compiled game code finds a value by a PS2 byte count (tools/offset_check.py)
+find_program(STA_CLANG_QUERY NAMES clang-query clang-query-22 clang-query-21 clang-query-20 clang-query-19 clang-query-18)
+if(Python3_FOUND AND STA_CLANG_QUERY AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    add_test(NAME offset_check COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/offset_check.py
+        --build ${CMAKE_BINARY_DIR})
+endif()
 
 # gs_replay (tools/gs_replay.c): a --record-gs recording played into a renderer without the game
 add_executable(gs_replay tools/gs_replay.c port/platform/png.c port/platform/host_time.c)
