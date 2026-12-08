@@ -55,7 +55,7 @@ What the trace of vblank 6001 shows (one game frame of the first area):
 - [ ] N1. (first step done: each only over the pages its blocks are in) Spills and fills (a surface's content moved to another through the GS-layout buffer): image to image
       where the two have the same layout (a copy or a draw), the buffer only where the formats differ.
 - [ ] N2. A draw that covers whole pages of a surface needs no fill of them first (SCENE_RENDERER.md's Next 4).
-- [ ] N3. (uploads compared byte for byte: done) The renderer thread's packets (1.81 ms): where it goes (the front end, the upload copy into the CPU's GS
+- [ ] N3. (uploads compared byte for byte, the front end's image in one call, the late readback: done) The renderer thread's packets (1.81 ms): where it goes (the front end, the upload copy into the CPU's GS
       memory, the hashing), and the biggest piece cut.
 - [ ] N4. The texture decodes on the CPU for big new textures: on the GPU (SCENE_RENDERER.md's Next 4).
 
@@ -99,5 +99,22 @@ What the trace of vblank 6001 shows (one game frame of the first area):
   hit the last already; the misses are the dear ones, after the books change).
   The renderer thread's CPU (sampled, the walk): GIF packets to primitives and draws 41% (claim 13.5%, the texture
   lookup's misses 11%), uploads 26%, meshes 19%, recording 13%.
+
+- 10:20 5f15e05: the GS front end gives an IMAGE tag's qwords in a packet in one call (it gave them 16 bytes at a
+  time: a vector insert and a memmove each, found by gdb's stacks of the renderer thread; the in-house sampler's
+  frame-pointer walk loses a leaf memcpy's caller).
+- 10:24 da7789c: **the flash recorder's small pixels read the whole picture back late, every vblank in a window**:
+  give() took a request without the image for a renderer that cannot keep the picture on the GPU, so the renderer
+  thread waited for the GPU to finish and copied the full picture each vblank (5.2 ms a vblank at 3x; the flash
+  recorder kept 0.4 s of full-size pictures instead of 2 s). The wait is a zone of its own now.
+- In a window, the walk (vblanks 5500 to 8000), base 3674a3a against now:
+
+  | | 60, 1x: base / now | 240, 3x: base / now |
+  |---|---|---|
+  | GPU ms a vblank (its own picture) | 1.50 / 0.98 | 2.77 / 2.02 |
+  | a picture between on the GPU (planned, 90th percentile) | | 2.98 / 2.06 |
+  | sta-scene busy ms a vblank | 2.45 / 2.01 | 11.43 / 3.52 |
+  | ... a vblank built and recorded | 0.67 / 0.60 | 7.83 / 0.52 |
+  | ... packets taken in | 1.78 / 1.41 | 1.77 / 1.37 |
 
 ## Next (not started)
