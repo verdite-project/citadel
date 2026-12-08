@@ -61,6 +61,7 @@ int main(int argc, char **argv) {
     const PortGsRenderer *r, *other = NULL;
     const char *dir = NULL;
     long long every = 1, from = 0, v = 0;
+    uint32_t scale = 1;
     GsStreamReader *in;
     GsStreamRecord rec;
     PortGsFrame f = {0, 0, NULL}, g = {0, 0, NULL};
@@ -69,7 +70,8 @@ int main(int argc, char **argv) {
 
     r = argc >= 3 ? by_name(argv[2]) : NULL;
     if (r == NULL) {
-        fprintf(stderr, "usage: gs_replay FILE native|scene|gs [--dump DIR] [--every N] [--from V] [--compare NAME]\n");
+        fprintf(stderr, "usage: gs_replay FILE native|scene|gs [--dump DIR] [--every N] [--from V] [--compare NAME] "
+                        "[--scale 1|2|3]\n");
         return 2;
     }
     for (int i = 3; i + 1 < argc; i += 2) {
@@ -79,6 +81,8 @@ int main(int argc, char **argv) {
             every = strtoll(argv[i + 1], NULL, 10);
         } else if (strcmp(argv[i], "--from") == 0) {
             from = strtoll(argv[i + 1], NULL, 10);
+        } else if (strcmp(argv[i], "--scale") == 0) {
+            scale = (uint32_t)strtoul(argv[i + 1], NULL, 10);
         } else if (strcmp(argv[i], "--compare") == 0 && by_name(argv[i + 1]) != NULL) {
             other = by_name(argv[i + 1]);
         } else {
@@ -89,8 +93,8 @@ int main(int argc, char **argv) {
     in = gs_stream_open(argv[1]);
     f.rgba = malloc((size_t)PORT_GS_FRAME_PIXELS * 4);
     g.rgba = malloc((size_t)PORT_GS_FRAME_PIXELS * 4);
-    if (in == NULL || f.rgba == NULL || g.rgba == NULL || !r->open(PORT_GS_PICTURE_SAME_VBLANK) ||
-        (other != NULL && !other->open(PORT_GS_PICTURE_SAME_VBLANK))) {
+    if (in == NULL || f.rgba == NULL || g.rgba == NULL || !r->open(PORT_GS_PICTURE_SAME_VBLANK, scale) ||
+        (other != NULL && !other->open(PORT_GS_PICTURE_SAME_VBLANK, scale))) {
         free(f.rgba);
         free(g.rgba);
         return 1;

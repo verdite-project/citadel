@@ -49,6 +49,14 @@ struct MeshMatrices {
 };
 static_assert(sizeof(MeshMatrices) == 160);
 
+// A mesh batch drawn: its shape, to find it again in the next game frame, and its matrices (the four in
+// Scene::mesh_matrices from `matrices`). For the pictures between (scn_between.h).
+struct MeshInstance {
+    uint64_t shape = 0;    // its vertices in object space and their matrix indices, hashed (scn_between.h)
+    uint32_t matrices = 0;
+    uint32_t used = 0;     // which of the four its vertices use (bit k: matrices + k)
+};
+
 // What the fragment shader does (scn_draw.frag's push constants, after the vertex shader's)
 enum : uint32_t {
     DRAW_TEXTURE = 1u << 0,   // TME
@@ -154,6 +162,7 @@ struct Scene {
     std::vector<Draw> draws;
     std::vector<Vertex> vertices;
     std::vector<MeshMatrices> mesh_matrices;
+    std::vector<MeshInstance> mesh_instances; // (the batches that drew, in the stream's order)
     std::vector<std::vector<uint32_t>> block_lists;
     std::vector<uint8_t> block_bytes; // (blocks_to_gpu's, 256 a block, in the steps' order)
     std::vector<GpuUpload> uploads;
@@ -169,6 +178,7 @@ struct Scene {
         draws.clear();
         vertices.clear();
         mesh_matrices.clear();
+        mesh_instances.clear();
         block_lists.clear();
         block_bytes.clear();
         uploads.clear();

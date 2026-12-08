@@ -28,6 +28,8 @@ typedef struct {
     int ps2_scanout;         /* --ps2-scanout: the game's pictures for an interlaced TV (port_whole_frame() 0) */
     int vu1;                 /* --vu1: PORT_VU1_* */
     int native_draw;         /* --native-draw on|off: VU1's mesh batches to a renderer that takes them as meshes */
+    int frame_rate;          /* --frame-rate 30|60: pictures a second in play (PortGsRenderer::set_frame_rate) */
+    int scale;               /* --scale 1|2|3: the scene renderer's pictures against the GS's size */
     const char *record_gs;   /* --record-gs FILE: what the GS is given, recorded (port/include/port/gs_stream.h) */
     long long record_from;   /* --record-from V: from vblank V (0) */
 } PortOptions;
@@ -211,6 +213,11 @@ struct PortGsMesh;
 int port_gs_takes_meshes(void);
 void port_gs_mesh(const struct PortGsMesh *mesh);
 void port_gs_mesh_piece(const void *data, size_t bytes);
+/* Pictures between the game's frames (PortGsRenderer::set_frame_rate): 1 when the renderer makes them (the scene
+   renderer, not compared with paraLLEl-GS); they need its meshes too (--native-draw on). port_gs_set_frame_rate
+   (30 or 60) changes --frame-rate at any vblank. */
+int port_gs_makes_pictures_between(void);
+void port_gs_set_frame_rate(int pictures_a_second);
 void port_pad_poll(long long vblank); /* port/sdk/libpad.c: read the controller */
 
 /* ---- The disc (port/platform/disc.c) ------------------------------------------------------- */

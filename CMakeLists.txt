@@ -338,7 +338,7 @@ foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.
     list(APPEND scene_shader_headers ${header})
 endforeach()
 add_library(sta_scene_core STATIC port/gs/scene/scn_memory.cpp port/gs/scene/scn_blocks.cpp
-    port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c)
+    port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c)
 target_include_directories(sta_scene_core PUBLIC port/gs/scene port/gs/native port/include)
 set_target_properties(sta_scene_core PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(sta_scene_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wshadow>)

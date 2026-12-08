@@ -1,0 +1,239 @@
+// Pictures between game frames: each mesh batch found in the frame before and moved (scn_between.h)
+#include "scn_between.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <optional>
+#include <unordered_map>
+
+namespace scn {
+namespace {
+
+// A 4x4 matrix in doubles, column after column as the scene keeps them: m[at(column, row)]
+using Matrix = std::array<double, 16>;
+
+constexpr size_t at(size_t column, size_t row) {
+    return column * 4 + row;
+}
+
+Matrix widen(const float m[16]) {
+    Matrix out;
+    for (size_t i = 0; i < 16; i++) {
+        out[i] = m[i];
+    }
+    return out;
+}
+
+Matrix multiply(const Matrix &a, const Matrix &b) {
+    Matrix out{};
+    for (size_t column = 0; column < 4; column++) {
+        for (size_t row = 0; row < 4; row++) {
+            double sum = 0.0;
+            for (size_t k = 0; k < 4; k++) {
+                sum += a[at(k, row)] * b[at(column, k)];
+            }
+            out[at(column, row)] = sum;
+        }
+    }
+    return out;
+}
+
+// The inverse by Gauss-Jordan elimination with partial pivoting; false when m has none (a pivot under 1e-12 of the
+// largest entry)
+bool invert(const Matrix &m, Matrix &out) {
+    double a[4][8];
+    double largest = 0.0;
+
+    for (size_t row = 0; row < 4; row++) {
+        for (size_t column = 0; column < 4; column++) {
+            a[row][column] = m[at(column, row)];
+            a[row][column + 4] = row == column ? 1.0 : 0.0;
+            largest = std::max(largest, std::fabs(a[row][column]));
+        }
+    }
+    if (largest == 0.0) {
+        return false;
+    }
+    for (size_t column = 0; column < 4; column++) {
+        size_t pivot = column;
+        for (size_t row = column + 1; row < 4; row++) {
+            if (std::fabs(a[row][column]) > std::fabs(a[pivot][column])) {
+                pivot = row;
+            }
+        }
+        if (std::fabs(a[pivot][column]) < largest * 1e-12) {
+            return false;
+        }
+        for (size_t k = 0; k < 8; k++) {
+            std::swap(a[column][k], a[pivot][k]);
+        }
+        double scale = 1.0 / a[column][column];
+        for (size_t k = 0; k < 8; k++) {
+            a[column][k] *= scale;
+        }
+        for (size_t row = 0; row < 4; row++) {
+            if (row == column || a[row][column] == 0.0) {
+                continue;
+            }
+            double f = a[row][column];
+            for (size_t k = 0; k < 8; k++) {
+                a[row][k] -= f * a[column][k];
+            }
+        }
+    }
+    for (size_t row = 0; row < 4; row++) {
+        for (size_t column = 0; column < 4; column++) {
+            out[at(column, row)] = a[row][column + 4];
+        }
+    }
+    return true;
+}
+
+struct ScreenPlace {
+    double x, y; // GS pixels
+};
+
+// Where the matrices put the batch's origin on the screen; none when it is out of view (outside the clip volume: near
+// the eye's plane it is no measure, the divide by a small w throws it far)
+std::optional<ScreenPlace> origin_on_screen(const MeshMatrices &m) {
+    double cw = m.clip[15];
+    if (!(cw > 0.0) || std::fabs(m.clip[12]) > cw || std::fabs(m.clip[13]) > cw || std::fabs(m.clip[14]) > cw ||
+        !(m.screen[15] > 0.0f)) {
+        return std::nullopt;
+    }
+    double w = m.screen[15];
+    return ScreenPlace{m.screen[12] / w, m.screen[13] / w};
+}
+
+// How far two clip matrices are apart: the sum of their entries' differences
+double distance(const float a[16], const float b[16]) {
+    double sum = 0.0;
+    for (int i = 0; i < 16; i++) {
+        sum += std::fabs(static_cast<double>(a[i]) - static_cast<double>(b[i]));
+    }
+    return sum;
+}
+
+uint32_t first_used(uint32_t used) {
+    for (uint32_t k = 0; k < 4; k++) {
+        if (used & (1u << k)) {
+            return k;
+        }
+    }
+    return 0;
+}
+
+// Whether any matrix the batch uses jumped from a's to b's
+bool batch_cut(const FrameMeshes &before, const MeshInstance &a, const Scene &frame, const MeshInstance &b) {
+    for (uint32_t k = 0; k < 4; k++) {
+        if ((b.used & (1u << k)) &&
+            is_cut(before.matrices[a.matrices + k], frame.mesh_matrices[b.matrices + k])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+void matrix_between(const float a[16], const float b[16], float t, float out[16]) {
+    for (int i = 0; i < 16; i++) {
+        out[i] = a[i] + (b[i] - a[i]) * t;
+    }
+}
+
+bool is_cut(const MeshMatrices &a, const MeshMatrices &b) {
+    Matrix inverse;
+    if (!invert(widen(a.clip), inverse)) {
+        return true;
+    }
+    // clip(b) clip(a)^-1 is the projection's view of the batch's rigid move: its trace is a rigid move's, 2 + 2 cos
+    Matrix move = multiply(widen(b.clip), inverse);
+    double trace = move[0] + move[5] + move[10] + move[15];
+    double turn = std::acos(std::clamp((trace - 2.0) / 2.0, -1.0, 1.0));
+    if (!(turn <= between_max_turn)) {
+        return true;
+    }
+    std::optional<ScreenPlace> from = origin_on_screen(a), to = origin_on_screen(b);
+    return from && to && std::hypot(to->x - from->x, to->y - from->y) > between_max_move_pixels;
+}
+
+std::vector<MeshMatrices> matrices_between(const FrameMeshes &before, const Scene &frame, float t,
+                                           BetweenCount &count) {
+    std::vector<MeshMatrices> out = frame.mesh_matrices;
+    std::unordered_multimap<uint64_t, size_t> by_shape; // the frame before's batches not yet taken
+    by_shape.reserve(before.instances.size());
+    for (size_t i = 0; i < before.instances.size(); i++) {
+        const MeshInstance &a = before.instances[i];
+        if (a.matrices + 4 <= before.matrices.size()) {
+            by_shape.emplace(a.shape, i);
+        }
+    }
+    for (const MeshInstance &b : frame.mesh_instances) {
+        if (b.matrices + 4 > frame.mesh_matrices.size() || b.used == 0) {
+            continue;
+        }
+        const uint32_t k0 = first_used(b.used);
+        auto [first, last] = by_shape.equal_range(b.shape);
+        auto nearest = by_shape.end();
+        double nearest_distance = std::numeric_limits<double>::infinity();
+        for (auto it = first; it != last; ++it) {
+            const MeshInstance &a = before.instances[it->second];
+            double d = distance(before.matrices[a.matrices + k0].clip, frame.mesh_matrices[b.matrices + k0].clip);
+            if (d < nearest_distance) {
+                nearest_distance = d;
+                nearest = it;
+            }
+        }
+        if (nearest == by_shape.end()) {
+            count.unpaired++;
+            continue;
+        }
+        const MeshInstance &a = before.instances[nearest->second];
+        by_shape.erase(nearest);
+        if (batch_cut(before, a, frame, b)) {
+            count.cut++;
+            continue;
+        }
+        for (uint32_t k = 0; k < 4; k++) {
+            if (!(b.used & (1u << k))) {
+                continue;
+            }
+            const MeshMatrices &from = before.matrices[a.matrices + k];
+            MeshMatrices &to = out[b.matrices + k];
+            const MeshMatrices &at_frame = frame.mesh_matrices[b.matrices + k];
+            matrix_between(from.screen, at_frame.screen, t, to.screen);
+            matrix_between(from.clip, at_frame.clip, t, to.clip);
+        }
+        count.moved++;
+    }
+    return out;
+}
+
+MeshInstance mesh_instance(std::span<const PortGsMeshVertex> vertices, uint32_t matrices) {
+    // FNV-1a over 32-bit words: the position's bits and the matrix index of each vertex
+    uint64_t h = 0xCBF29CE484222325ull;
+    uint32_t used = 0;
+
+    for (const PortGsMeshVertex &v : vertices) {
+        uint32_t words[4];
+        std::memcpy(&words[0], &v.x, 4);
+        std::memcpy(&words[1], &v.y, 4);
+        std::memcpy(&words[2], &v.z, 4);
+        words[3] = v.matrix;
+        for (uint32_t w : words) {
+            h = (h ^ w) * 0x100000001B3ull;
+        }
+        used |= 1u << (v.matrix & 3u);
+    }
+    MeshInstance m;
+    m.shape = h;
+    m.matrices = matrices;
+    m.used = used;
+    return m;
+}
+
+} // namespace scn

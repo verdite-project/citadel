@@ -39,6 +39,27 @@ bool button(const char *label, const char *help_text) {
     return pressed;
 }
 
+// one of a few choices as a row of radio buttons; true when it changed
+struct Choice {
+    int value;
+    const char *label;
+};
+bool choose(const char *id, const Choice *choices, int count, int &value) {
+    bool changed = false;
+    ImGui::PushID(id);
+    for (int i = 0; i < count; i++) {
+        if (i != 0) {
+            ImGui::SameLine();
+        }
+        if (ImGui::RadioButton(choices[i].label, value == choices[i].value)) {
+            changed = value != choices[i].value;
+            value = choices[i].value;
+        }
+    }
+    ImGui::PopID();
+    return changed;
+}
+
 // ---- Run: the game's time --------------------------------------------------------------------------------------------
 void run_tab(Session &s) {
     heading("Game Time");
@@ -325,6 +346,22 @@ void kernel_tab(Session &) {
     }
     ImGui::TextColored(colour_dim, "The vblank comes while the threads wait or poll, so none may show as running.");
 
+    heading("VU1");
+    row_label("Mesh Programs");
+    static const Choice vu1_modes[] = {
+        {PORT_VU1_C, "C"}, {PORT_VU1_INTERP, "Interpreted"}, {PORT_VU1_CHECK, "Both, compared"}};
+    int mode = port_options.vu1;
+    if (choose("vu1", vu1_modes, COUNT(vu1_modes), mode)) {
+        port_options.vu1 = mode;
+    }
+    help("--vu1 c|interp|check: VU1's mesh programs in C (fast), interpreted, or both, each run compared (slow; "
+         "differences go to the Log). Interpreted and compared draw no native meshes, so no pictures between.");
+    if (port_options.vu1 == PORT_VU1_CHECK) {
+        ImGui::SameLine();
+        ImGui::TextColored(colour_dim, "  %llu runs, %llu differed", (unsigned long long)port_vu1_check_runs,
+                           (unsigned long long)port_vu1_check_differ);
+    }
+
     heading("EE Memory");
     row_label("Clock");
     ImGui::Text("%" PRIu64 " bus cycles", port_ee_cycles());
@@ -369,11 +406,23 @@ void write_screenshot() {
     }
 }
 
+const Choice frame_rates[] = {{30, "30 (as the PS2)"}, {60, "60"}};
+
 void picture_tab(Session &s) {
+    const bool scene = port_options.renderer == PORT_RENDERER_SCENE;
+
     heading("Renderer");
+    ImGui::TextColored(colour_dim, "Chosen at the start (the command line).");
     row_label("Renderer");
     ImGui::TextUnformatted(renderer_name());
-    help("--renderer native|scene|gs; --compare-renderers draws with both. Chosen at the start.");
+    help("--renderer scene|native|gs (scene is the default); --compare-renderers draws with paraLLEl-GS too.");
+    row_label("Scale");
+    if (scene) {
+        ImGui::Text("%dx", port_options.scale);
+    } else {
+        ImGui::TextColored(colour_dim, "1x (the scene renderer only)");
+    }
+    help("--scale 1|2|3: the scene renderer draws at 1, 2 or 3 times the PS2's size.");
     row_label("Picture");
     if (s.picture.width != 0) {
         ImGui::Text("%u x %u", s.picture.width, s.picture.height);
@@ -389,7 +438,48 @@ void picture_tab(Session &s) {
         ImGui::TextColored(colour_dim, "off (--dump-frames DIR)");
     }
 
+    heading("Motion");
+    row_label("Frame Rate");
+    const bool between = port_gs_makes_pictures_between() != 0;
+    ImGui::BeginDisabled(!between);
+    int rate = port_options.frame_rate;
+    if (choose("frame_rate", frame_rates, COUNT(frame_rates), rate)) {
+        port_gs_set_frame_rate(rate);
+    }
+    ImGui::EndDisabled();
+    help("--frame-rate 30|60. The game draws 30 frames a second; at 60 the scene renderer draws a picture between "
+         "each two, the 3D moved half way (no added lag). Needs Native Draws.");
+    if (!between) {
+        ImGui::SameLine();
+        ImGui::TextColored(colour_dim, scene ? "(not while compared)" : "(the scene renderer only)");
+    } else if (rate == 60 && !port_options.native_draw) {
+        ImGui::SameLine();
+        ImGui::TextColored(colour_bad, "needs Native Draws");
+    }
+    row_label("Native Draws");
+    bool native = port_options.native_draw != 0;
+    ImGui::BeginDisabled(!scene);
+    if (ImGui::Checkbox("##native_draw", &native)) {
+        port_options.native_draw = native ? 1 : 0;
+    }
+    ImGui::EndDisabled();
+    help("--native-draw on|off: VU1's mesh batches placed by the GPU from their vertices and matrices. Off: drawn from "
+         "the strips VU1 makes (no pictures between).");
+    row_label("PS2 Scanout");
+    bool ps2 = port_options.ps2_scanout != 0;
+    if (ImGui::Checkbox("##ps2_scanout", &ps2)) {
+        port_options.ps2_scanout = ps2 ? 1 : 0;
+    }
+    help("--ps2-scanout: the frame before shifted over the even lines as the view turns, for an interlaced TV. On a PC "
+         "screen it shows as hatching.");
+
     heading("Window");
+    row_label("Fullscreen");
+    bool fullscreen = port_window_fullscreen() != 0;
+    if (ImGui::Checkbox("##fullscreen", &fullscreen)) {
+        port_window_set_fullscreen(fullscreen ? 1 : 0);
+    }
+    help("The window over the whole screen, the picture 4:3 in it. F11 does the same.");
     row_label("Sharp Pixels");
     bool sharp = port_window_sharp() != 0;
     if (ImGui::Checkbox("##sharp", &sharp)) {

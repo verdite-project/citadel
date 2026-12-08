@@ -98,11 +98,12 @@ const PortGsDevice *port_gs_init(void) {
         return NULL;
     }
     /* compared pictures must be the same vblank's */
-    if (!renderer->open(reference != NULL ? PORT_GS_PICTURE_SAME_VBLANK : PORT_GS_PICTURE_LATER)) {
+    if (!renderer->open(reference != NULL ? PORT_GS_PICTURE_SAME_VBLANK : PORT_GS_PICTURE_LATER,
+                        (uint32_t)port_options.scale)) {
         renderer = NULL;
         PORT_FATAL("the renderer did not start (--renderer none runs without one)");
     }
-    if (reference != NULL && !reference->open(PORT_GS_PICTURE_SAME_VBLANK)) {
+    if (reference != NULL && !reference->open(PORT_GS_PICTURE_SAME_VBLANK, (uint32_t)port_options.scale)) {
         reference = NULL;
         PORT_FATAL("paraLLEl-GS did not start: nothing to compare with");
     }
@@ -110,6 +111,9 @@ const PortGsDevice *port_gs_init(void) {
        run after these close */
     if (atexit(close_renderers) != 0) {
         PORT_FATAL("atexit");
+    }
+    if (port_gs_makes_pictures_between()) {
+        renderer->set_frame_rate(port_options.frame_rate);
     }
     frame_pixels = alloc_picture();
     if (reference != NULL) {
@@ -137,6 +141,18 @@ void port_gs_gif(int path, const void *data, size_t bytes) {
     }
     if (zoned) {
         port_zone_end(zone);
+    }
+}
+
+/* (compared pictures are each the vblank's own) */
+int port_gs_makes_pictures_between(void) {
+    return renderer != NULL && renderer->set_frame_rate != NULL && reference == NULL;
+}
+
+void port_gs_set_frame_rate(int pictures_a_second) {
+    port_options.frame_rate = pictures_a_second;
+    if (port_gs_makes_pictures_between()) {
+        renderer->set_frame_rate(pictures_a_second);
     }
 }
 

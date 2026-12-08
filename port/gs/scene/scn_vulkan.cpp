@@ -30,6 +30,7 @@ extern "C" {
 #include "port/gs_backend.h"
 #include "port/profile.h"
 }
+#include "scn_between.h"
 #include "scn_build.h"
 
 #include "copy_spv.h"
@@ -105,6 +106,29 @@ struct Slot {
     std::vector<Image> garbage; // let go of in its scene: destroyed when it is taken back
 };
 
+// What a scene let go of: its images destroyed once the work that uses them is done
+struct Drops {
+    std::vector<uint32_t> textures, surfaces;
+
+    void add(const Scene &s) {
+        textures.insert(textures.end(), s.textures_dropped.begin(), s.textures_dropped.end());
+        surfaces.insert(surfaces.end(), s.surfaces_dropped.begin(), s.surfaces_dropped.end());
+    }
+};
+
+// Stand-ins: what a picture between draws into. A picture between draws the kept frame's steps again
+// (scn_between.h); everything they write goes into a stand-in instead: each surface's image and feedback copy, the textures decoded on the GPU, the GPU's copy of GS memory. A
+// surface's stand-in starts as the frame left the surface, so the frame's own surfaces, textures and memory are
+// never drawn into. The images are pooled by size and format: kept for the next picture between, let go of when it
+// does not use them.
+struct StandIns {
+    std::unordered_map<uint32_t, SurfaceImages> surfaces; // by the surface they stand in for
+    std::unordered_map<uint32_t, Image> textures;         // by the texture
+    Buffer vram;
+    std::vector<Image> spare; // the last picture between's images, not yet taken by this one
+    std::vector<Image> taken; // this one's
+};
+
 struct PipelineKeyHash {
     size_t operator()(const std::pair<PipelineKey, VkFormat> &k) const {
         const PipelineKey &p = k.first;
@@ -169,6 +193,18 @@ struct VkState {
     Scanout scanout;
     GsGpuTime *gpu_time = nullptr;
     uint64_t vblanks = 0;
+
+    // Pictures between game frames (scn_between.h)
+    int frame_rate = 30;
+    Scene frame;                 // the last game frame's scene (one with mesh draws), kept to be drawn again
+    uint64_t frame_vblank = 0;   // the vblank it came at; 0: none kept
+    uint64_t frame_interval = 0; // vblanks from the frame before's to it; 0: no frame before
+    FrameMeshes before;          // the frame before's batches
+    Drops frame_drops;           // what the frame (and the vblanks after it) let go of: dropped with it
+    uint32_t shown = no_surface, shown_before = no_surface; // the buffer the PCRTC reads out, and the one before it
+    StandIns stand_ins;
+    uint64_t pictures_between = 0;
+    BetweenCount between_count;
 };
 
 const VolkDeviceTable &vt() {
@@ -903,9 +939,109 @@ bool ensure_arena(Slot &slot, VkDeviceSize bytes) {
                          Host::writes);
 }
 
+// ---- Stand-ins (StandIns, above) ------------------------------------------------------------------
+
+VkImageUsageFlags stand_in_usage(VkFormat format) {
+    const VkImageUsageFlags both = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                   VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    return format == colour_format ? both | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+                                   : both | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+}
+
+// An image of that size and format in the general layout, its content any: from the spares, else made. Its image is
+// VK_NULL_HANDLE when none could be made.
+Image take_stand_in(StandIns &s, uint32_t width, uint32_t height, VkFormat format) {
+    for (size_t i = 0; i < s.spare.size(); i++) {
+        const Image &im = s.spare[i];
+        if (im.width == width && im.height == height && im.format == format) {
+            Image found = im;
+            s.spare.erase(s.spare.begin() + static_cast<std::ptrdiff_t>(i));
+            s.taken.push_back(found);
+            return found;
+        }
+    }
+    Image im;
+    if (!create_image(im, width, height, format, stand_in_usage(format))) {
+        destroy_image(im);
+        return Image();
+    }
+    to_general(im, false);
+    s.taken.push_back(im);
+    return im;
+}
+
+// The whole of one image into another of the same size and format (both general)
+void copy_whole(const Image &from, const Image &to) {
+    VkImageCopy region{};
+    VkImageAspectFlags aspect = from.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    region.srcSubresource = {aspect, 0, 0, 1};
+    region.dstSubresource = {aspect, 0, 0, 1};
+    region.extent = {from.width, from.height, 1};
+    vt().vkCmdCopyImage(cmd(), from.image, VK_IMAGE_LAYOUT_GENERAL, to.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+}
+
+// A stand-in for each surface the frame's steps write (draws' targets, fills), as the frame left it, and for the GPU's
+// copy of GS memory; false when one could not be made
+bool make_stand_ins(StandIns &s, const Scene &frame) {
+    std::vector<uint32_t> written;
+    for (const Step &step : frame.steps) {
+        if (step.kind == Step::Kind::draw) {
+            written.push_back(frame.draws[step.index].colour);
+            written.push_back(frame.draws[step.index].depth);
+        } else if (step.kind == Step::Kind::fill) {
+            written.push_back(step.surface);
+        }
+    }
+    if (s.vram.buffer == VK_NULL_HANDLE &&
+        !create_buffer(s.vram, GS_VRAM_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                       Host::none)) {
+        destroy_buffer(s.vram);
+        return false;
+    }
+    VkBufferCopy whole{0, 0, GS_VRAM_BYTES};
+    vt().vkCmdCopyBuffer(cmd(), g->vram.buffer, s.vram.buffer, 1, &whole);
+    for (uint32_t id : written) {
+        auto live = g->surfaces.find(id);
+        if (live == g->surfaces.end() || s.surfaces.count(id) != 0) {
+            continue;
+        }
+        SurfaceImages stand_in;
+        stand_in.desc = live->second.desc;
+        stand_in.image = take_stand_in(s, live->second.image.width, live->second.image.height, live->second.image.format);
+        if (stand_in.image.image == VK_NULL_HANDLE) {
+            return false;
+        }
+        copy_whole(live->second.image, stand_in.image);
+        s.surfaces.emplace(id, stand_in);
+    }
+    return true;
+}
+
+// The picture between recorded: its images kept for the next one, the spares it did not take let go of
+void put_back_stand_ins(StandIns &s) {
+    Slot &slot = g->slots[g->current];
+    slot.garbage.insert(slot.garbage.end(), s.spare.begin(), s.spare.end());
+    s.spare = std::move(s.taken);
+    s.taken.clear();
+    s.surfaces.clear();
+    s.textures.clear();
+}
+
+void destroy_stand_ins(StandIns &s) {
+    for (Image &im : s.spare) {
+        destroy_image(im);
+    }
+    for (Image &im : s.taken) {
+        destroy_image(im);
+    }
+    destroy_buffer(s.vram);
+    s = StandIns();
+}
+
 // ---- Recording a scene --------------------------------------------------------------------------
 struct Recorder {
     Arena arena;
+    StandIns *stand_ins = nullptr; // drawing a picture between: what the steps write goes into these
     VkDeviceSize vertices_at = 0, block_bytes_at = 0, matrices_at = 0, matrices_bytes = 0;
     size_t block_bytes_used = 0;
     bool in_pass = false;
@@ -914,6 +1050,33 @@ struct Recorder {
     std::unordered_map<uint64_t, VkDescriptorSet> draw_sets;
     VkPipeline bound = VK_NULL_HANDLE;
     VkDescriptorSet bound_set = VK_NULL_HANDLE;
+
+    // a surface's images: its stand-in's in a picture between, else the surface's own; nullptr when there are none
+    SurfaceImages *surface(uint32_t id) {
+        if (stand_ins != nullptr) {
+            auto it = stand_ins->surfaces.find(id);
+            if (it != stand_ins->surfaces.end()) {
+                return &it->second;
+            }
+        }
+        auto it = g->surfaces.find(id);
+        return it != g->surfaces.end() ? &it->second : nullptr;
+    }
+
+    const Image *texture(uint32_t id) {
+        if (stand_ins != nullptr) {
+            auto it = stand_ins->textures.find(id);
+            if (it != stand_ins->textures.end()) {
+                return &it->second;
+            }
+        }
+        auto it = g->textures.find(id);
+        return it != g->textures.end() ? &it->second : nullptr;
+    }
+
+    VkBuffer vram() const {
+        return stand_ins != nullptr ? stand_ins->vram.buffer : g->vram.buffer;
+    }
 
     void kind(GpuWork w) {
         if (w != work) {
@@ -934,7 +1097,7 @@ struct Recorder {
         VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
         VkRenderingAttachmentInfo c{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         VkRenderingAttachmentInfo d{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        SurfaceImages &cs = g->surfaces.at(colour);
+        SurfaceImages &cs = *surface(colour);
 
         c.imageView = cs.image.view;
         c.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
@@ -945,7 +1108,7 @@ struct Recorder {
         info.colorAttachmentCount = 1;
         info.pColorAttachments = &c;
         if (depth != no_surface) {
-            SurfaceImages &zs = g->surfaces.at(depth);
+            SurfaceImages &zs = *surface(depth);
             d.imageView = zs.image.view;
             d.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
             d.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
@@ -970,12 +1133,11 @@ struct Recorder {
     VkDescriptorSet texture_set(const Draw &d) {
         VkImageView view = g->dummy.view;
         if (d.source == TextureSource::texture) {
-            auto it = g->textures.find(d.texture);
-            view = it != g->textures.end() ? it->second.view : g->dummy.view;
+            const Image *im = texture(d.texture);
+            view = im != nullptr ? im->view : g->dummy.view;
         } else if (d.source == TextureSource::surface || d.source == TextureSource::copy) {
-            auto it = g->surfaces.find(d.texture);
-            if (it != g->surfaces.end()) {
-                const Image &im = d.source == TextureSource::copy ? it->second.copy : it->second.image;
+            if (const SurfaceImages *si = surface(d.texture)) {
+                const Image &im = d.source == TextureSource::copy ? si->copy : si->image;
                 view = im.view != VK_NULL_HANDLE && !im.depth ? im.view : g->dummy.view;
             }
         }
@@ -997,9 +1159,9 @@ struct Recorder {
 
     void draw(const Scene &s, size_t step_index) {
         const Draw &d = s.draws[s.steps[step_index].index];
-        auto cit = g->surfaces.find(d.colour);
+        const SurfaceImages *colour = surface(d.colour);
 
-        if (cit == g->surfaces.end() || d.vertex_count == 0) {
+        if (colour == nullptr || d.vertex_count == 0 || (d.depth != no_surface && surface(d.depth) == nullptr)) {
             return;
         }
         if (!in_pass || pass_colour != d.colour || (d.depth != no_surface && d.depth != pass_depth)) {
@@ -1012,9 +1174,9 @@ struct Recorder {
                 }
                 depth = s.draws[s.steps[i].index].depth;
             }
-            begin_pass(d.colour, depth);
+            begin_pass(d.colour, surface(depth) != nullptr ? depth : no_surface);
         }
-        VkFormat depth_format = pass_depth != no_surface ? g->surfaces.at(pass_depth).image.format : VK_FORMAT_UNDEFINED;
+        VkFormat depth_format = pass_depth != no_surface ? surface(pass_depth)->image.format : VK_FORMAT_UNDEFINED;
         VkPipeline p = draw_pipeline(d.pipeline, depth_format);
         if (p != bound) {
             vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p);
@@ -1025,7 +1187,7 @@ struct Recorder {
             bind_set(VK_PIPELINE_BIND_POINT_GRAPHICS, set);
             bound_set = set;
         }
-        const Image &target = cit->second.image;
+        const Image &target = colour->image;
         int32_t x0 = d.scissor[0] * static_cast<int32_t>(g->scale), y0 = d.scissor[1] * static_cast<int32_t>(g->scale);
         int32_t x1 = (d.scissor[2] + 1) * static_cast<int32_t>(g->scale);
         int32_t y1 = (d.scissor[3] + 1) * static_cast<int32_t>(g->scale);
@@ -1064,20 +1226,20 @@ struct Recorder {
         }
         block_bytes_used += blocks.size();
         kind(GPU_WORK_UPLOAD);
-        vt().vkCmdCopyBuffer(cmd(), g->slots[g->current].arena.buffer, g->vram.buffer,
+        vt().vkCmdCopyBuffer(cmd(), g->slots[g->current].arena.buffer, vram(),
                              static_cast<uint32_t>(regions.size()), regions.data());
         barrier();
     }
 
     void fill(const Scene &s, const Step &step) {
-        auto it = g->surfaces.find(step.surface);
-        if (it == g->surfaces.end()) {
+        SurfaceImages *found = surface(step.surface);
+        if (found == nullptr) {
             return;
         }
-        SurfaceImages &si = it->second;
+        SurfaceImages &si = *found;
         VkDeviceSize mask_at = put_mask(s.block_lists[step.index]);
         SetWrites w;
-        w.buffer(0, g->vram.buffer, 0, VK_WHOLE_SIZE);
+        w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
         w.buffer(1, g->tables.buffer, 0, VK_WHOLE_SIZE);
         w.buffer(3, g->slots[g->current].arena.buffer, mask_at, mask_words * 4);
         VkDescriptorSet set = make_set(w);
@@ -1120,14 +1282,14 @@ struct Recorder {
     }
 
     void spill(const Scene &s, const Step &step) {
-        auto it = g->surfaces.find(step.surface);
-        if (it == g->surfaces.end()) {
+        SurfaceImages *found = surface(step.surface);
+        if (found == nullptr) {
             return;
         }
-        SurfaceImages &si = it->second;
+        SurfaceImages &si = *found;
         VkDeviceSize mask_at = put_mask(s.block_lists[step.index]);
         SetWrites w;
-        w.buffer(0, g->vram.buffer, 0, VK_WHOLE_SIZE);
+        w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
         w.buffer(1, g->tables.buffer, 0, VK_WHOLE_SIZE);
         w.buffer(3, g->slots[g->current].arena.buffer, mask_at, mask_words * 4);
         w.sampled(6, si.image.view, g->samplers[3]);
@@ -1156,7 +1318,7 @@ struct Recorder {
                          field(u.trxpos, 32, 11),   field(u.trxpos, 48, 11),   field(u.trxreg, 0, 12),
                          field(u.trxreg, 0, 12) * field(u.trxreg, 32, 12), 0};
         SetWrites w;
-        w.buffer(0, g->vram.buffer, 0, VK_WHOLE_SIZE);
+        w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
         w.buffer(1, g->tables.buffer, 0, VK_WHOLE_SIZE);
         w.buffer(4, g->slots[g->current].arena.buffer, at, align_up(u.data.size() + 8));
         if (c[5] == 0) {
@@ -1178,7 +1340,7 @@ struct Recorder {
                           field(l.bitbltbuf, 48, 6),  field(l.bitbltbuf, 56, 6), field(l.trxpos, 32, 11),
                           field(l.trxpos, 48, 11),    field(l.trxreg, 0, 12),    field(l.trxreg, 32, 12)};
         SetWrites w;
-        w.buffer(0, g->vram.buffer, 0, VK_WHOLE_SIZE);
+        w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
         w.buffer(1, g->tables.buffer, 0, VK_WHOLE_SIZE);
         kind(GPU_WORK_COPY);
         vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g->copy);
@@ -1188,10 +1350,26 @@ struct Recorder {
         barrier();
     }
 
+    // where a texture is decoded to: in a picture between a stand-in of it
+    const Image *decode_target(const TextureMake &t) {
+        if (stand_ins == nullptr || g->textures.count(t.texture) == 0) {
+            return texture(t.texture);
+        }
+        auto it = stand_ins->textures.find(t.texture);
+        if (it == stand_ins->textures.end()) {
+            Image im = take_stand_in(*stand_ins, t.width, t.height, colour_format);
+            if (im.image == VK_NULL_HANDLE) {
+                return nullptr;
+            }
+            it = stand_ins->textures.emplace(t.texture, im).first;
+        }
+        return &it->second;
+    }
+
     void texture_decode(const Scene &s, const Step &step) {
         const TextureMake &t = s.textures[step.index];
-        auto it = g->textures.find(t.texture);
-        if (it == g->textures.end()) {
+        const Image *target = decode_target(t);
+        if (target == nullptr) {
             return;
         }
         uint32_t clut[512];
@@ -1200,10 +1378,10 @@ struct Recorder {
         }
         VkDeviceSize at = arena.put(clut, sizeof(clut));
         SetWrites w;
-        w.buffer(0, g->vram.buffer, 0, VK_WHOLE_SIZE);
+        w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
         w.buffer(1, g->tables.buffer, 0, VK_WHOLE_SIZE);
         w.buffer(2, g->slots[g->current].arena.buffer, at, sizeof(clut));
-        w.storage(it->second.view);
+        w.storage(target->view);
         const TextureFormat &f = t.format;
         uint32_t c[8] = {f.tbp, f.tbw, f.psm, t.width, t.height, f.cpsm, f.csa,
                          f.ta0 | f.ta1 << 8 | (f.aem ? 1u << 16 : 0u)};
@@ -1216,12 +1394,17 @@ struct Recorder {
     }
 
     void feedback_copy(const Step &step) {
-        auto it = g->surfaces.find(step.surface);
-        if (it == g->surfaces.end()) {
+        SurfaceImages *found = surface(step.surface);
+        if (found == nullptr) {
             return;
         }
-        SurfaceImages &si = it->second;
-        if (si.copy.image == VK_NULL_HANDLE) {
+        SurfaceImages &si = *found;
+        if (si.copy.image == VK_NULL_HANDLE && stand_ins != nullptr && stand_ins->surfaces.count(step.surface) != 0) {
+            si.copy = take_stand_in(*stand_ins, si.image.width, si.image.height, si.image.format);
+            if (si.copy.image == VK_NULL_HANDLE) {
+                return;
+            }
+        } else if (si.copy.image == VK_NULL_HANDLE) {
             if (!create_image(si.copy, si.image.width, si.image.height, si.image.format,
                               VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
                 destroy_image(si.copy);
@@ -1375,9 +1558,9 @@ void record_picture(Recorder &r, Slot &slot, const Scanout &scan, unsigned want)
     for (int i = 0; i < 2; i++) {
         const Scanout::Circuit &sc = scan.c[i];
         VkImageView view = g->dummy.view;
-        auto it = g->surfaces.find(sc.surface);
-        if (sc.enabled && it != g->surfaces.end()) {
-            view = it->second.image.view;
+        const SurfaceImages *si = r.surface(sc.surface);
+        if (sc.enabled && si != nullptr) {
+            view = si->image.view;
             c.c[i][0] = 1;
         }
         c.c[i][1] = sc.dbx;
@@ -1408,22 +1591,8 @@ void record_picture(Recorder &r, Slot &slot, const Scanout &scan, unsigned want)
                   VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
 }
 
-void record_scene(const Scene &s, const Scanout &scan, unsigned want) {
-    Slot &slot = g->slots[g->current];
-    Recorder r;
-
-    r.arena.buffer = &slot.arena;
-    for (const auto &[id, desc] : s.surfaces_made) {
-        make_surface(id, desc);
-    }
-    if (!s.surfaces_made.empty()) {
-        barrier();
-    }
-    r.vertices_at = r.arena.put(s.vertices.data(), s.vertices.size() * sizeof(Vertex));
-    r.matrices_bytes = s.mesh_matrices.size() * sizeof(MeshMatrices);
-    r.matrices_at = r.arena.put(s.mesh_matrices.data(), r.matrices_bytes);
-    r.block_bytes_at = r.arena.put(s.block_bytes.data(), s.block_bytes.size());
-    make_textures(r, s);
+// The scene's steps (put_scene first)
+void record_steps(Recorder &r, const Scene &s) {
     // STA_SCENE_STEPS=N (developers): each scene's first N steps only, to see what a step does to the picture
     static const char *steps_env = std::getenv("STA_SCENE_STEPS");
     size_t step_count = steps_env != nullptr ? std::min<size_t>(s.steps.size(), std::strtoull(steps_env, nullptr, 10))
@@ -1447,18 +1616,45 @@ void record_scene(const Scene &s, const Scanout &scan, unsigned want) {
         }
     }
     r.end_pass();
+}
 
+// The arena's part every recording of the scene puts there first, its meshes placed by `matrices` (the scene's own,
+// or moved for a picture between)
+void put_scene(Recorder &r, const Scene &s, const std::vector<MeshMatrices> &matrices) {
+    r.vertices_at = r.arena.put(s.vertices.data(), s.vertices.size() * sizeof(Vertex));
+    r.matrices_bytes = matrices.size() * sizeof(MeshMatrices);
+    r.matrices_at = r.arena.put(matrices.data(), r.matrices_bytes);
+    r.block_bytes_at = r.arena.put(s.block_bytes.data(), s.block_bytes.size());
+}
+
+void record_scene(const Scene &s, const Scanout &scan, unsigned want) {
+    Slot &slot = g->slots[g->current];
+    Recorder r;
+
+    r.arena.buffer = &slot.arena;
+    for (const auto &[id, desc] : s.surfaces_made) {
+        make_surface(id, desc);
+    }
+    if (!s.surfaces_made.empty()) {
+        barrier();
+    }
+    put_scene(r, s, s.mesh_matrices);
+    make_textures(r, s);
+    record_steps(r, s);
     record_picture(r, slot, scan, want);
+}
 
-    // what the scene let go of, destroyed once this slot's work is done
-    for (uint32_t id : s.textures_dropped) {
+// What was let go of, destroyed once the current slot's work is done
+void drop(const Drops &drops) {
+    Slot &slot = g->slots[g->current];
+    for (uint32_t id : drops.textures) {
         auto it = g->textures.find(id);
         if (it != g->textures.end()) {
             slot.garbage.push_back(it->second);
             g->textures.erase(it);
         }
     }
-    for (uint32_t id : s.surfaces_dropped) {
+    for (uint32_t id : drops.surfaces) {
         drop_surface(id);
     }
 }
@@ -1532,12 +1728,6 @@ void back_load_clut(void *, uint64_t tex0, uint64_t texclut) {
 }
 
 void scene_close();
-
-uint32_t scale_from_environment() {
-    const char *s = std::getenv("STA_SCENE_SCALE");
-    long v = s != nullptr ? std::strtol(s, nullptr, 10) : 1;
-    return static_cast<uint32_t>(std::clamp(v, 1L, 3L));
-}
 
 // A slot's picture image, the smaller one for readback at the GS's size, and the buffer read back into
 bool create_picture(Slot &slot) {
@@ -1648,12 +1838,12 @@ int give(Slot &slot, PortGsFrame *frame) {
     return gave | (slot.readback == Readback::full ? PORT_GS_PIXELS : PORT_GS_SMALL);
 }
 
-int scene_open(PortGsPacing pacing) {
+int scene_open(PortGsPacing pacing, uint32_t scale) {
     static const GsBackEnd back = {nullptr, back_draw, back_upload, back_copy, back_load_clut};
 
     g = new VkState();
     g->pacing = pacing;
-    g->scale = scale_from_environment();
+    g->scale = std::clamp(scale, 1u, 3u);
     if (!create_instance() || !pick_device() || !create_device() || !create_layout() || !create_pipelines() ||
         !create_samplers()) {
         std::fprintf(stderr, "[port] scene renderer: did not start\n");
@@ -1661,7 +1851,9 @@ int scene_open(PortGsPacing pacing) {
         return 0;
     }
     if (!create_buffer(g->vram, GS_VRAM_BYTES,
-                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, Host::none) ||
+                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                           VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                       Host::none) ||
         !create_buffer(g->tables, (32 + GS_SWIZZLE_TABLE_ENTRIES) * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                        Host::writes)) {
         scene_close();
@@ -1746,6 +1938,16 @@ void scene_close() {
     if (g->device != VK_NULL_HANDLE) {
         vt().vkDeviceWaitIdle(g->device);
         gs_gpu_time_destroy(g->gpu_time);
+        if (g->pictures_between != 0) {
+            std::fprintf(stderr,
+                         "[port] scene renderer: %llu pictures between; batches moved %llu, cut %llu, not in the "
+                         "frame before %llu\n",
+                         static_cast<unsigned long long>(g->pictures_between),
+                         static_cast<unsigned long long>(g->between_count.moved),
+                         static_cast<unsigned long long>(g->between_count.cut),
+                         static_cast<unsigned long long>(g->between_count.unpaired));
+        }
+        destroy_stand_ins(g->stand_ins);
         for (auto &[id, si] : g->surfaces) {
             destroy_image(si.image);
             destroy_image(si.copy);
@@ -1818,6 +2020,147 @@ void scene_gif(int path, const void *data, size_t bytes) {
     gs_front_gif(g->front, path, data, bytes);
 }
 
+// ---- Pictures between game frames (scn_between.h) ------------------------------------------------------------------
+// In play the game draws a frame every second vblank into the buffer not shown (two buffers, swapped): the scene of
+// vblank V draws frame B while A is shown, at V and V + 1; B is shown from V + 2. So at V + 1 the next picture is
+// already drawn, and the picture between shows B moved half way back toward A: nothing is shown later than on the
+// PS2. Holyland's frame_interp.c works out the same, for KF4.
+
+bool has_mesh_draw(const Scene &s) {
+    return std::any_of(s.draws.begin(), s.draws.end(), [](const Draw &d) { return d.pipeline.mesh; });
+}
+
+// A scene with nothing drawn or moved (what it lets go of aside: the builder lets go of textures at a vblank too)
+bool sends_nothing(const Scene &s) {
+    return s.steps.empty() && s.surfaces_made.empty() && s.textures.empty();
+}
+
+// The buffer the PCRTC reads out (circuit 2's, else circuit 1's)
+uint32_t shown_surface(const Scanout &scan) {
+    return scan.c[1].enabled ? scan.c[1].surface : scan.c[0].enabled ? scan.c[0].surface : no_surface;
+}
+
+void note_shown(const Scanout &scan) {
+    uint32_t now = shown_surface(scan);
+    if (now != g->shown) {
+        g->shown_before = g->shown;
+        g->shown = now;
+    }
+}
+
+// The kept frame let go of (a scene that is no game frame came): what it dropped, dropped now
+void release_frame() {
+    drop(g->frame_drops);
+    g->frame_drops = Drops();
+    g->frame_vblank = 0;
+    g->frame_interval = 0;
+    g->before.instances.clear();
+    g->before.matrices.clear();
+}
+
+// The scene just recorded (a game frame) kept, to be drawn again before the next; the kept one's batches become the
+// frame before's. What the scene drops waits until it is let go of.
+void keep_frame(uint64_t vblank) {
+    drop(g->frame_drops);
+    if (g->frame_vblank != 0) {
+        g->before.instances = g->frame.mesh_instances;
+        g->before.matrices = g->frame.mesh_matrices;
+        g->frame_interval = vblank - g->frame_vblank;
+    } else {
+        g->before.instances.clear();
+        g->before.matrices.clear();
+        g->frame_interval = 0;
+    }
+    g->frame_drops = Drops();
+    g->frame_drops.add(g->scene);
+    std::swap(g->scene, g->frame);
+    g->frame_vblank = vblank;
+}
+
+// The time of a vblank's picture between, from the frame shown (0) to the kept frame (1); 0 when it has none: under
+// --frame-rate 60, a vblank after the kept frame and before the next is due (by the frames' own interval, 2 to 4
+// vblanks), with a frame before it to move from
+float between_time(uint64_t vblank) {
+    if (g->frame_rate < 60 || g->frame_vblank == 0 || g->frame_interval < 2 || g->frame_interval > 4 ||
+        g->before.instances.empty()) {
+        return 0.0f;
+    }
+    uint64_t since = vblank - g->frame_vblank;
+    if (since == 0 || since >= g->frame_interval) {
+        return 0.0f;
+    }
+    return static_cast<float>(since) / static_cast<float>(g->frame_interval);
+}
+
+// The surface the kept frame's world went into, to be shown next: the buffer shown before the one shown now, drawn
+// into by the frame's meshes; no_surface when there is none such
+uint32_t frame_target() {
+    uint32_t target = g->shown_before;
+    if (target == no_surface || target == g->shown || g->surfaces.count(target) == 0) {
+        return no_surface;
+    }
+    bool drawn = std::any_of(g->frame.draws.begin(), g->frame.draws.end(),
+                             [&](const Draw &d) { return d.pipeline.mesh && d.colour == target; });
+    return drawn ? target : no_surface;
+}
+
+// The kept frame drawn again with its meshes placed by `matrices`, everything it writes into stand-ins, and the
+// picture made from the frame's buffer (`target`'s stand-in) where the PCRTC reads out the buffer shown now. False
+// when the stand-ins could not be made.
+bool record_between(Slot &slot, const Scanout &scan, unsigned want, const std::vector<MeshMatrices> &matrices,
+                    uint32_t target) {
+    Recorder r;
+    r.arena.buffer = &slot.arena;
+    r.stand_ins = &g->stand_ins;
+    barrier(); // (the work before done first: the last picture between's use of the stand-ins too)
+    if (!make_stand_ins(g->stand_ins, g->frame)) {
+        put_back_stand_ins(g->stand_ins);
+        return false;
+    }
+    barrier();
+    put_scene(r, g->frame, matrices);
+    record_steps(r, g->frame);
+    Scanout shows = scan;
+    for (Scanout::Circuit &c : shows.c) {
+        if (c.enabled && c.surface == g->shown) {
+            c.surface = target;
+        }
+    }
+    record_picture(r, slot, shows, want);
+    put_back_stand_ins(g->stand_ins);
+    return true;
+}
+
+// The kept frame's matrices moved to time t, when its batches can be: empty when they cannot (no target to show, or
+// a cut: more batches jumped than moved)
+std::vector<MeshMatrices> moved_matrices(float t, uint32_t &target) {
+    target = frame_target();
+    if (target == no_surface) {
+        if (std::getenv("STA_SCENE_BETWEEN_LOG") != nullptr) {
+            std::fprintf(stderr, "[port] between at vblank %llu: the frame's buffer not found (shown %d, before %d)\n",
+                         static_cast<unsigned long long>(g->vblanks), static_cast<int>(g->shown),
+                         static_cast<int>(g->shown_before));
+        }
+        return {};
+    }
+    BetweenCount count;
+    std::vector<MeshMatrices> moved = matrices_between(g->before, g->frame, t, count);
+    // STA_SCENE_BETWEEN_LOG=1 (developers): each picture between's batches
+    static const bool log = std::getenv("STA_SCENE_BETWEEN_LOG") != nullptr;
+    if (log) {
+        std::fprintf(stderr, "[port] between at vblank %llu, t %.2f: moved %u, cut %u, not in the frame before %u%s\n",
+                     static_cast<unsigned long long>(g->vblanks), static_cast<double>(t), count.moved, count.cut,
+                     count.unpaired, count.cut > count.moved ? ": a cut, none drawn" : "");
+    }
+    if (count.cut > count.moved) {
+        return {};
+    }
+    g->between_count.moved += count.moved;
+    g->between_count.cut += count.cut;
+    g->between_count.unpaired += count.unpaired;
+    return moved;
+}
+
 int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame) {
     (void)field_parity;
     port_profile_picture();
@@ -1825,10 +2168,31 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
     if (const char *t = std::getenv("STA_SCENE_TRACE"); t != nullptr && std::strtoull(t, nullptr, 10) == g->vblanks) {
         trace(g->scene, g->scanout);
     }
-    g->vblanks++;
+    uint64_t vblank = ++g->vblanks;
+    note_shown(g->scanout);
+    bool game_frame = g->frame_rate >= 60 && has_mesh_draw(g->scene);
+    bool nothing = sends_nothing(g->scene);
+    if (!game_frame && !nothing) {
+        release_frame();
+    }
+    float t = nothing ? between_time(vblank) : 0.0f;
+    if (std::getenv("STA_SCENE_BETWEEN_LOG") != nullptr && t == 0.0f && !game_frame) {
+        std::fprintf(stderr, "[port] no between at vblank %llu: %s, kept frame %llu, interval %llu, batches before %zu\n",
+                     static_cast<unsigned long long>(vblank), nothing ? "nothing sent" : "a scene that is no frame",
+                     static_cast<unsigned long long>(g->frame_vblank), static_cast<unsigned long long>(g->frame_interval),
+                     g->before.instances.size());
+    }
+    uint32_t target = no_surface;
+    std::vector<MeshMatrices> moved = t > 0.0f ? moved_matrices(t, target) : std::vector<MeshMatrices>();
+    unsigned want = frame != nullptr ? frame->want : 0u;
     Slot &slot = g->slots[g->current];
-    if (ensure_arena(slot, arena_bytes(g->scene)) && begin()) {
-        record_scene(g->scene, g->scanout, frame != nullptr ? frame->want : 0u);
+    VkDeviceSize arena = std::max(arena_bytes(g->scene), moved.empty() ? 0 : arena_bytes(g->frame));
+    if (ensure_arena(slot, arena) && begin()) {
+        if (!moved.empty() && record_between(slot, g->scanout, want, moved, target)) {
+            g->pictures_between++;
+        } else {
+            record_scene(g->scene, g->scanout, want);
+        }
         if (g->pacing == PORT_GS_PICTURE_SAME_VBLANK) {
             g->given = -1; // (only this vblank's)
             submit();
@@ -1839,12 +2203,31 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
             submit();
         }
     }
+    if (game_frame) {
+        keep_frame(vblank);
+    } else if (nothing && g->frame_vblank != 0) {
+        g->frame_drops.add(g->scene); // (the kept frame may still draw with them)
+    } else {
+        Drops drops;
+        drops.add(g->scene);
+        drop(drops);
+    }
     if (frame == nullptr || g->given < 0) {
         return 0;
     }
     int gave = give(g->slots[g->given], frame);
     g->given = -1;
     return gave;
+}
+
+void scene_set_frame_rate(int pictures_a_second) {
+    int rate = pictures_a_second >= 60 ? 60 : 30;
+    if (rate != g->frame_rate) {
+        std::fprintf(stderr, "[port] scene renderer: %s\n",
+                     rate == 60 ? "pictures between the game's frames (60 a second)"
+                                : "no pictures between the game's frames (30 a second, as the PS2)");
+    }
+    g->frame_rate = rate;
 }
 
 // A mesh batch: its strip to the front end as VU1 kicks it, except that the triangles VU1 leaves to its clipper are
@@ -1879,4 +2262,4 @@ const PortGsDevice *scene_device() {
 
 extern "C" const PortGsRenderer port_gs_scene = {"scene",          scn::scene_open,   scn::scene_close,
                                                  scn::scene_gif,   scn::scene_vsync,  scn::scene_device,
-                                                 scn::scene_mesh};
+                                                 scn::scene_mesh,  scn::scene_set_frame_rate};

@@ -15,6 +15,7 @@
 #include <cstring>
 #include <unordered_map>
 
+#include "scn_between.h"
 #include "scn_blocks.h"
 
 extern "C" {
@@ -1027,6 +1028,7 @@ void Builder::draw(const GsPrim &prim) {
     if (from_mesh) {
         if (s.mesh_matrices == no_matrices) {
             s.mesh_matrices = place_matrices(s.scene, *s.mesh, p);
+            s.scene.mesh_instances.push_back(mesh_instance({s.mesh->vertices, s.mesh->count}, s.mesh_matrices));
         }
         mesh_corners(p, mesh_v, s.mesh_matrices, s.scene.vertices);
     } else {

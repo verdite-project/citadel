@@ -233,6 +233,9 @@ static void handle_events(void) {
             if (event.key.scancode == SDL_SCANCODE_F8 && !event.key.repeat) {
                 port_flash_record();
             }
+            if (event.key.scancode == SDL_SCANCODE_F11 && !event.key.repeat) {
+                port_window_set_fullscreen(!port_window_fullscreen());
+            }
             break;
         case SDL_EVENT_QUIT:
             port_window_close();
@@ -297,6 +300,16 @@ int port_window_sharp(void) {
 void port_window_set_sharp(int value) {
     sharp = value != 0;
     apply_scale_mode();
+}
+
+int port_window_fullscreen(void) {
+    return window != NULL && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
+void port_window_set_fullscreen(int fullscreen) {
+    if (window != NULL && !SDL_SetWindowFullscreen(window, fullscreen != 0)) {
+        port_log("window: %s", SDL_GetError());
+    }
 }
 
 void port_window_request_shot(void) {

@@ -32,5 +32,8 @@ double port_window_pictures_per_second(void);
 /* How the picture is scaled to the window: 1 sharp (each pixel a block), 0 smooth (bilinear, the default). */
 int port_window_sharp(void);
 void port_window_set_sharp(int sharp);
+/* The window over the whole screen (1; F11 changes it) or a window (0, the default). */
+int port_window_fullscreen(void);
+void port_window_set_fullscreen(int fullscreen);
 
 #endif

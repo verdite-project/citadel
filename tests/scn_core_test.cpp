@@ -1,4 +1,5 @@
-// The scene renderer's CPU side (port/gs/scene: scn_memory, scn_blocks, scn_blend, scn_build), without a GPU.
+// The scene renderer's CPU side (port/gs/scene: scn_memory, scn_blocks, scn_blend, scn_build, scn_between), without a
+// GPU.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -7,6 +8,7 @@
 #include <random>
 #include <vector>
 
+#include "scn_between.h"
 #include "scn_blend.h"
 #include "scn_blocks.h"
 #include "scn_build.h"
@@ -284,6 +286,173 @@ static void test_builder() {
     CHECK(!scene.draws.empty() && scene.draws.back().source == TextureSource::copy);
 }
 
+
+// ---- Pictures between (scn_between) ----------------------------------------------------------------
+// 4x4 matrices as the scene keeps them: column after column, m[column * 4 + row]
+struct M4 {
+    float m[16] = {};
+};
+
+static M4 mul(const M4 &a, const M4 &b) {
+    M4 out;
+    for (int c = 0; c < 4; c++) {
+        for (int r = 0; r < 4; r++) {
+            float sum = 0.0f;
+            for (int k = 0; k < 4; k++) {
+                sum += a.m[k * 4 + r] * b.m[c * 4 + k];
+            }
+            out.m[c * 4 + r] = sum;
+        }
+    }
+    return out;
+}
+
+static M4 identity() {
+    M4 out;
+    for (size_t i = 0; i < 16; i += 5) {
+        out.m[i] = 1.0f;
+    }
+    return out;
+}
+
+struct Xyz {
+    float x, y, z;
+};
+
+// a turn about the vertical axis, then a move
+static M4 place(float angle, Xyz to) {
+    M4 out = identity();
+    out.m[0] = std::cos(angle);
+    out.m[2] = -std::sin(angle);
+    out.m[8] = std::sin(angle);
+    out.m[10] = std::cos(angle);
+    out.m[12] = to.x;
+    out.m[13] = to.y;
+    out.m[14] = to.z;
+    return out;
+}
+
+// object to clip space (a perspective looking down +z, w = z) and to the GS's screen (2048 + 320 x / w, ...)
+static MeshMatrices seen_from(float camera_turn, const M4 &object) {
+    M4 projection;
+    projection.m[0] = 1.0f;
+    projection.m[5] = 1.0f;
+    projection.m[10] = 1.02f;
+    projection.m[11] = 1.0f;
+    projection.m[14] = -2.0f;
+    M4 viewport = identity();
+    viewport.m[0] = 320.0f;
+    viewport.m[5] = 224.0f;
+    viewport.m[12] = 2048.0f;
+    viewport.m[13] = 2048.0f;
+    M4 clip = mul(projection, mul(place(camera_turn, {0.0f, 0.0f, 0.0f}), object));
+    M4 screen = mul(viewport, clip);
+    MeshMatrices out{};
+    std::memcpy(out.clip, clip.m, sizeof(out.clip));
+    std::memcpy(out.screen, screen.m, sizeof(out.screen));
+    return out;
+}
+
+static bool near(const float a[16], const float b[16]) {
+    for (int i = 0; i < 16; i++) {
+        if (std::fabs(a[i] - b[i]) > 1e-4f * (1.0f + std::fabs(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A batch of a scene: its four matrices (the first as given, the others the same) and its instance
+static void add_batch(Scene &scene, std::vector<MeshInstance> &instances, uint64_t shape, const MeshMatrices &m) {
+    MeshInstance i;
+    i.shape = shape;
+    i.matrices = static_cast<uint32_t>(scene.mesh_matrices.size());
+    i.used = 1;
+    for (int k = 0; k < 4; k++) {
+        scene.mesh_matrices.push_back(m);
+    }
+    instances.push_back(i);
+}
+
+static void test_between() {
+    // t of the way, element by element
+    {
+        float a[16], b[16], out[16];
+        for (int i = 0; i < 16; i++) {
+            a[i] = static_cast<float>(i);
+            b[i] = static_cast<float>(i * 3);
+        }
+        matrix_between(a, b, 0.0f, out);
+        CHECK(near(out, a));
+        matrix_between(a, b, 1.0f, out);
+        CHECK(near(out, b));
+        matrix_between(a, b, 0.5f, out);
+        CHECK(out[5] == 10.0f);
+    }
+    // the turn and the move that make a cut
+    {
+        M4 object = place(0.3f, {1.0f, 0.5f, 20.0f});
+        MeshMatrices a = seen_from(0.0f, object);
+        CHECK(!is_cut(a, a));
+        CHECK(!is_cut(a, seen_from(0.1f, object)));       // a fast turn of the camera
+        CHECK(!is_cut(a, seen_from(-0.7f, object)));
+        CHECK(is_cut(a, seen_from(1.0f, object)));        // a jump
+        CHECK(!is_cut(a, seen_from(0.0f, place(0.3f, {1.5f, 0.5f, 20.0f})))); // a step aside: 24 pixels
+        CHECK(is_cut(a, seen_from(0.0f, place(0.3f, {-19.5f, 0.5f, 20.0f})))); // ... and across the screen: 328
+        // far off to the side and near the eye, the origin's screen place is no measure
+        MeshMatrices side = seen_from(0.0f, place(0.0f, {30.0f, 0.0f, 0.5f}));
+        CHECK(!is_cut(side, seen_from(0.0f, place(0.0f, {30.0f, 0.0f, 0.4f}))));
+        MeshMatrices none{};
+        CHECK(is_cut(none, a)); // no inverse
+    }
+    // each batch found in the frame before by its shape, the nearest of several; moved half way
+    {
+        Scene frame;
+        FrameMeshes before;
+        const M4 left = place(0.0f, {-4.0f, 0.0f, 30.0f}), right = place(0.0f, {4.0f, 0.0f, 30.0f});
+        const M4 spinner = place(0.0f, {0.0f, 2.0f, 25.0f}), spun = place(2.0f, {0.0f, 2.0f, 25.0f});
+        Scene before_scene;
+        add_batch(before_scene, before.instances, 7, seen_from(0.0f, right));
+        add_batch(before_scene, before.instances, 7, seen_from(0.0f, left));
+        add_batch(before_scene, before.instances, 9, seen_from(0.0f, spinner));
+        before.matrices = before_scene.mesh_matrices;
+        // the frame: the camera turned 0.1; the pillars, the spinner spun, a lamp come into view
+        add_batch(frame, frame.mesh_instances, 7, seen_from(0.1f, left));
+        add_batch(frame, frame.mesh_instances, 7, seen_from(0.1f, right));
+        add_batch(frame, frame.mesh_instances, 9, seen_from(0.1f, spun));
+        add_batch(frame, frame.mesh_instances, 11, seen_from(0.1f, spinner));
+        BetweenCount count;
+        std::vector<MeshMatrices> moved = matrices_between(before, frame, 0.5f, count);
+        CHECK(count.moved == 2 && count.cut == 1 && count.unpaired == 1);
+        CHECK(moved.size() == frame.mesh_matrices.size());
+        float half[16];
+        matrix_between(seen_from(0.0f, left).clip, seen_from(0.1f, left).clip, 0.5f, half);
+        CHECK(near(moved[0].clip, half));
+        matrix_between(seen_from(0.0f, right).screen, seen_from(0.1f, right).screen, 0.5f, half);
+        CHECK(near(moved[4].screen, half));
+        CHECK(near(moved[8].clip, frame.mesh_matrices[8].clip));   // the cut: where the frame has it
+        CHECK(near(moved[12].clip, frame.mesh_matrices[12].clip)); // the lamp
+        // the matrices the batch does not use are left as they are
+        CHECK(near(moved[1].clip, frame.mesh_matrices[1].clip));
+    }
+    // a batch's shape: its places and matrix indices, not its colours or texture coordinates
+    {
+        PortGsMeshVertex v[3] = {{1.0f, 2.0f, 3.0f, 0, 0.1f, 0.2f, 1.0f, 0xFF00FF00u, 0},
+                                 {4.0f, 5.0f, 6.0f, 2, 0.3f, 0.4f, 1.0f, 0xFF00FF00u, 0},
+                                 {7.0f, 8.0f, 9.0f, 0, 0.5f, 0.6f, 1.0f, 0xFF00FF00u, 0}};
+        MeshInstance a = mesh_instance(v, 40);
+        CHECK(a.matrices == 40 && a.used == 5);
+        v[0].rgba = 0x12345678u;
+        v[1].s = 0.9f;
+        CHECK(mesh_instance(v, 0).shape == a.shape);
+        v[2].matrix = 1;
+        CHECK(mesh_instance(v, 0).shape != a.shape);
+        v[2].matrix = 0;
+        v[2].z = 9.5f;
+        CHECK(mesh_instance(v, 0).shape != a.shape);
+    }
+}
+
 int main() {
     test_upload();
     test_decode();
@@ -291,6 +460,7 @@ int main() {
     test_blocks();
     test_blend();
     test_builder();
+    test_between();
     if (failures != 0) {
         std::fprintf(stderr, "scn_core_test: %d failed\n", failures);
         return 1;

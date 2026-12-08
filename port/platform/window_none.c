@@ -43,6 +43,14 @@ void port_window_set_sharp(int sharp) {
     (void)sharp;
 }
 
+int port_window_fullscreen(void) {
+    return 0;
+}
+
+void port_window_set_fullscreen(int fullscreen) {
+    (void)fullscreen;
+}
+
 void port_window_request_shot(void) {
     port_log("shot: built without a window");
 }

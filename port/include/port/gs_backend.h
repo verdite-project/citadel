@@ -90,8 +90,9 @@ typedef enum {
 typedef struct {
     const char *name;
     /* Starts the renderer on a Vulkan device; 0 when there is none it can use (it says why on stderr). A renderer
-       may give its pictures at the same vblank whatever the pacing asks. */
-    int (*open)(PortGsPacing pacing);
+       may give its pictures at the same vblank whatever the pacing asks. scale: the pictures' size against the GS's,
+       1 to 3 (--scale); a renderer that draws only at the GS's own size draws at 1 whatever it is asked. */
+    int (*open)(PortGsPacing pacing, uint32_t scale);
     /* Takes it down (before exit). Nothing may call it after, and nothing may still use its device. */
     void (*close)(void);
     /* A GIF packet on PATH1, 2 or 3: whole qwords. */
@@ -107,6 +108,12 @@ typedef struct {
     /* A mesh batch, where VU1 kicks its strip: drawn whole, the triangles VU1's clipper would cut among them (its
        pieces are not given). NULL when the renderer takes only packets. */
     void (*mesh)(const PortGsMesh *mesh);
+    /* Pictures a second in play: 30 (the default) shows each of the game's frames for both its vblanks, as the PS2;
+       60 shows at the vblank between them a picture between (docs/SCENE_RENDERER.md, "Pictures between"): the frame
+       drawn for the next vblank, its meshes moved half way back to where the frame shown has them. It needs the
+       meshes (PortGsRenderer::mesh). At any vblank (the developer menu changes it); NULL when the renderer makes
+       none. */
+    void (*set_frame_rate)(int pictures_a_second);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */
