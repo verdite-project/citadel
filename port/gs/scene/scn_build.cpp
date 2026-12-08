@@ -334,8 +334,9 @@ struct Builder::State {
 
     // The surface made the holder of the pages under a rectangle it draws over (in sync with them, and when it writes,
     // their writer). Pages already known to be its are skipped: Surface::owned, which stands while the books do not
-    // change.
-    void claim(uint32_t index, const Rect &box, bool writes) {
+    // change. Pages wholly inside `overwritten` (pixels the draw certainly writes, whatever was there: none when
+    // empty) are not brought in sync first: their content is the draw's.
+    void claim(uint32_t index, const Rect &box, bool writes, const Rect &overwritten = Rect{0, 0, -1, -1}) {
         Surface &sf = surfaces[index];
         const GsLayoutInfo *info = gs_layout_info(gs_layout_of(sf.desc.psm));
         uint32_t across = std::max(info->page_width == 128 ? sf.desc.width_64 / 2 : sf.desc.width_64, 1u);
@@ -363,7 +364,18 @@ struct Builder::State {
             owned &= writes ? books.writer(b) == holder(index) : books.in_sync(holder(index), b);
         }
         if (!owned) {
-            surface_in_sync(index, blocks);
+            if (writes && overwritten.x0 <= overwritten.x1) {
+                std::vector<uint32_t> needed = blocks;
+                std::vector<uint32_t> whole;
+                rect_blocks(sf.desc.psm, sf.desc.base, sf.desc.width_64, static_cast<uint32_t>(overwritten.x0),
+                            static_cast<uint32_t>(overwritten.y0), static_cast<uint32_t>(overwritten.x1),
+                            static_cast<uint32_t>(overwritten.y1), whole);
+                std::erase_if(needed, [&](uint32_t b) { return std::binary_search(whole.begin(), whole.end(), b); });
+                stats.fills_skipped += blocks.size() - needed.size();
+                surface_in_sync(index, needed);
+            } else {
+                surface_in_sync(index, blocks);
+            }
             if (writes) {
                 for (uint32_t b : blocks) {
                     books.wrote(holder(index), b);
@@ -597,6 +609,27 @@ struct Builder::State {
         }
         // a pixel is covered when its top-left point is inside: from ceil(lo) to ceil(hi) - 1
         return Rect{(lx + 15) >> 4, (ly + 15) >> 4, ((hx + 15) >> 4) - 1, ((hy + 15) >> 4) - 1};
+    }
+
+    // The whole pages of a surface a sprite certainly writes every pixel of (empty when it may leave some as they
+    // were: draws whose every pixel is written are the caller's to tell): its covered pixels (the GS's rule, which the
+    // drawer's sprites keep to: they draw as paraLLEl-GS does), in the scissor, cut to whole pages
+    static Rect pages_overwritten(const GsPrim &p, const SurfaceDesc &d) {
+        const Rect none{0, 0, -1, -1};
+        const GsLayoutInfo *info = gs_layout_info(gs_layout_of(d.psm));
+        if (p.type != GS_SPRITE || info == nullptr) {
+            return none;
+        }
+        Rect c = covered_rect(p);
+        uint64_t sc = p.ctx.scissor;
+        int32_t x0 = std::max(c.x0, static_cast<int32_t>(field(sc, 0, 11)));
+        int32_t y0 = std::max(c.y0, static_cast<int32_t>(field(sc, 32, 11)));
+        int32_t x1 = std::min({c.x1, static_cast<int32_t>(field(sc, 16, 11)), static_cast<int32_t>(d.width) - 1});
+        int32_t y1 = std::min({c.y1, static_cast<int32_t>(field(sc, 48, 11)), static_cast<int32_t>(d.height) - 1});
+        auto pw = static_cast<int32_t>(info->page_width), ph = static_cast<int32_t>(info->page_height);
+        Rect out{(std::max(x0, 0) + pw - 1) / pw * pw, (std::max(y0, 0) + ph - 1) / ph * ph, (x1 + 1) / pw * pw - 1,
+                 (y1 + 1) / ph * ph - 1};
+        return out.x0 <= out.x1 && out.y0 <= out.y1 ? out : none;
     }
 
     static Rect read_rect(const GsPrim &p, const TextureFormat &f) {
@@ -976,11 +1009,19 @@ void Builder::draw(const GsPrim &prim) {
     // the surfaces brought in sync with the pages drawn over, then written
     bool writes_colour = fbmsk != 0xFFFFFFFFu && !(fail_only && afail == 2);
     bool writes_depth = use_depth && !zmsk && !(fail_only && (afail == 1 || afail == 3));
+    // (a sprite whose every pixel is written whole: no blend, no masked bits, no destination alpha test, every alpha
+    // test's outcome writing the whole colour, every depth test passing, every line; a 24-bit buffer keeps the bits
+    // above its colour)
+    bool every_pixel = !from_mesh && !s.frame_piece && fbmsk == 0 && (p.flags & GS_PRIM_ABE) == 0 &&
+                       field(test, 14, 1) == 0 && (!ate || (fail_only && afail == 1)) && (!use_depth || ztst == 1) &&
+                       (p.flags & GS_PRIM_SCANMSK_MASK) == 0 && fpsm != GS_PSMCT24;
     if (writes_colour) {
-        s.claim(colour, box, true);
+        s.claim(colour, box, true,
+                every_pixel ? State::pages_overwritten(p, s.surfaces[colour].desc) : Rect{0, 0, -1, -1});
         s.note_written(colour, State::covered_rect(p));
     }
-    if (depth != no_surface) {
+    // (a depth buffer neither read, the test passing always, nor written needs no content)
+    if (depth != no_surface && (writes_depth || ztst != 1)) {
         s.claim(depth, box, writes_depth);
     }
 

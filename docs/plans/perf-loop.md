@@ -54,7 +54,7 @@ What the trace of vblank 6001 shows (one game frame of the first area):
 ### N. The GS's way done the PC's way
 - [ ] N1. (first step done: each only over the pages its blocks are in) Spills and fills (a surface's content moved to another through the GS-layout buffer): image to image
       where the two have the same layout (a copy or a draw), the buffer only where the formats differ.
-- [ ] N2. A draw that covers whole pages of a surface needs no fill of them first (SCENE_RENDERER.md's Next 4).
+- [x] N2. A draw that covers whole pages of a surface needs no fill of them first (SCENE_RENDERER.md's Next 4).
 - [ ] N3. (uploads compared byte for byte, the front end's image in one call, the late readback: done) The renderer thread's packets (1.81 ms): where it goes (the front end, the upload copy into the CPU's GS
       memory, the hashing), and the biggest piece cut.
 - [ ] N4. The texture decodes on the CPU for big new textures: on the GPU (SCENE_RENDERER.md's Next 4).
@@ -116,5 +116,12 @@ What the trace of vblank 6001 shows (one game frame of the first area):
   | sta-scene busy ms a vblank | 2.45 / 2.01 | 11.43 / 3.52 |
   | ... a vblank built and recorded | 0.67 / 0.60 | 7.83 / 0.52 |
   | ... packets taken in | 1.78 / 1.41 | 1.77 / 1.37 |
+
+- N2: a sprite that writes every pixel of whole pages (no blend, no masked bits, no destination alpha test, each alpha
+  test outcome writing the whole colour, each depth test passing, every line, not 24-bit) is not given those pages'
+  old content first; a depth buffer neither read (ZTST always) nor written is not brought in sync at all. The walk:
+  fills 10,630 -> 8,765, 2 M blocks not filled; draws 137k -> 128k (fewer batches cut by fills). GPU at 1x 0.81 ->
+  0.74 ms a picture (spills 0.141 -> 0.108, fills 0.133 -> 0.088), at 3x 1.87 -> 1.73. Pictures byte for byte (the
+  walk at 30, 60, 3x; motion_compare's 31 cases the same). tests: test_overwrite_no_fill.
 
 ## Next (not started)
