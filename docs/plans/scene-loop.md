@@ -61,7 +61,7 @@ docs/SCENE_RENDERER.md and the memory note.
       --press runs read and write none.
 - [ ] D2. tools/pace_test.py: pictures on time at 60/120/240 in a window.
 - [ ] D3. tools/map_tour.py on A2: every area compared with paraLLEl-GS at 1x, 2x and 3x.
-- [ ] D4. A run on llvmpipe (no Intel or NVIDIA GPU here); Windows CI green.
+- [x] D4. A run on llvmpipe (no Intel or NVIDIA GPU here); Windows CI green.
 
 ## Done before the loop
 - Slice 5 (15f4d2c); a vblank with nothing new shown again (e8fba28); CI's Windows link fixed (9ace6e7).
@@ -110,3 +110,7 @@ docs/SCENE_RENDERER.md and the memory note.
   1.56) where VU1's clipper cuts a triangle in front of the camera differently from the GPU. Drawing every clipped
   batch from VU1's pieces brings them to 1.04, 0.08, 0.51, 0.14, but the pieces stand still in pictures between:
   not done until B4 moves them. Scratch space: motion_compare keeps 3 pictures a case (the quota ran out once).
+- 04:25 D4: the walk on llvmpipe (VK_DRIVER_FILES=.../lvp_icd.x86_64.json; no Intel or NVIDIA GPU here) runs and
+  draws: against the RX 9070 XT at 0.003 to 0.06% of pixels off by more than 8. Windows CI green since 9ace6e7.
+  Synchronisation validation in the window at 240 in area 70 (the turn, the walk, the attack): only the known
+  ShaderOutputNotConsumed. Next: D1, settings.json.
