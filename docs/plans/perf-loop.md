@@ -59,6 +59,8 @@ What the trace of vblank 6001 shows (one game frame of the first area):
       memory, the hashing), and the biggest piece cut.
 - [ ] N4. The texture decodes on the CPU for big new textures: on the GPU (SCENE_RENDERER.md's Next 4).
 
+- [x] N5. The GS's bilinear by the GPU's filter where it is exact (found by STA_SCENE_STEP_TIMES; done 09:23).
+
 ### M. Measure at the owner's settings
 - [ ] M1. The same tables at 3x (pixel work), in a window, at 60 and 240.
 
@@ -66,23 +68,23 @@ What the trace of vblank 6001 shows (one game frame of the first area):
 
 ## Log
 
-- 08:50 P1: a texture decoded on the GPU is looked up again (by its key, as the CPU's) while its blocks' newest version
+- 08:22 P1, 13463d8: a texture decoded on the GPU is looked up again (by its key, as the CPU's) while its blocks' newest version
   is the one decoded and the GPU's copy still holds them all. The walk at 60, 1x: GPU 1.34 -> 0.86 ms a picture
   ("CLUT loads", the decodes, 0.33 -> 0.04; draws 0.61 -> 0.41: the decodes' barriers between them), sta-scene's
   build and record 0.60 -> 0.42. Pictures byte for byte the base's at 30 and 60 (53 dumps each). ASan + UBSan and
   sync validation on the walk clean; tidy clean. tests: test_gpu_texture_reused.
-- 09:20 P2: a feedback copy takes the texels the draw reads and two more each side (the whole surface where a
+- 08:39 P2, 9798b86: a feedback copy takes the texels the draw reads and two more each side (the whole surface where a
   region clamp or repeat or texels outside it may be read), and stands for later draws only inside what it took.
   The profiler's "gpu copies" split into spills, fills, feedback copies and texture decodes (new GpuWork kinds).
   The walk at 1x: feedback copies 0.127 -> 0.069 ms a picture (21 a picture); at 3x the saving is 9 times the
   pixels. The rest of "copies" is the spills (0.157, 12) and fills (0.144, 14): N1 next. Pictures byte for byte the
   base's (walk at 30 and 60); motion_compare over all 31 cases the same numbers as the base's.
-- 09:55 N1 (first step): a spill's dispatch and a fill's draw cover only the pages its blocks are in (blocks_rect),
+- 08:54 N1 (first step), 4b2e50d: a spill's dispatch and a fill's draw cover only the pages its blocks are in (blocks_rect),
   not the whole surface: spills 0.157 -> 0.141, fills 0.144 -> 0.133 ms at 1x (most move whole buffers). Pictures
   byte for byte. Tool: STA_SCENE_STEP_TIMES=V, each step of vblank V timed on the GPU, the dearest listed. At 3x it
   showed one draw, a glow (four offset copies of a 256x256 buffer over the frame, 4 screens of pixels), 0.40 ms of
   the frame's 1.73, shading at 25 Gpixel/s against the clear's 130: the GS's bilinear done as four fetches.
-- 10:55 The GS's bilinear by the GPU's filter (new item, from the step times): the point moved to its 4 bits of
+- 09:23 fda3d56, the GS's bilinear by the GPU's filter (new item, from the step times): the point moved to its 4 bits of
   fraction, one sample, the sum truncated; exact where the GPU's filter keeps 1/256 of a level, so checked on the GPU at
   the start (scn_filter_check.comp; RADV exact, llvmpipe rounds: it keeps the four fetches). Found on the way: the
   sampler's own wrap of a far-off coordinate (a sliver of a triangle, area 40's swing) differs from the integer wrap;
