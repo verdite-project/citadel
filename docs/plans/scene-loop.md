@@ -124,3 +124,13 @@ docs/SCENE_RENDERER.md and the memory note.
   the driver (the game re-uploads its textures all the time); released ones are now kept (64 MB at most) and reused.
   The walk at 60: 620 made, 77,456 reused; sta-scene 2.45 -> 1.99 ms a picture (a vblank built and recorded 0.91 ->
   0.53). Pictures as before; validation at 240, ASan + UBSan on the walk at 60 clean.
+- 05:40 The end state, motion_compare over all 32 cases (the walk, 28 areas, 2 pause menus... and area 63): every
+  median at most 0.05% of pixels off by more than 8, every worst picture at most 0.69% (area 40's swing).
+
+## Next (not started)
+- The renderer thread's CPU: the upload copy into the CPU's GS memory (scn_memory.cpp upload: about 10% of the thread,
+  a pixel at a time already by tables: a block at a time would need SIMD) and the uploads' content hashing (mix64,
+  about 6%). Together about 0.2 ms a picture.
+- The 2D moved in pictures between (Holyland's gif_moves.h; its older interpolation machinery: a port of its own).
+- Rates by the screen's clock (144, 165 Hz), Holyland's picture clock.
+- Anisotropic filtering (a setting) on top of the GS's bilinear: needs the texture's levels made on the PC.
