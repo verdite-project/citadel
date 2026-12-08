@@ -45,9 +45,11 @@ Run > Step lets 1, 3 (one of the game's 20 Hz ticks) or 60 vblanks through, then
 | Input | | the keyboard and controller now, and the pad as the game last read it (with `--press`), buttons and sticks |
 | Audio | | each output line (music and movies, effects, area music): its volume, mute, and the sound queued |
 | Kernel | EE Threads | each thread's status, priority, what it waits for, its wakeups and its fiber's stack |
+| | VU1 | Mesh Programs: C, interpreted, or both compared (`--vu1`, live), with the check's counts |
 | | EE Memory | the EE bus clock; the C heap's largest free block |
-| Picture | Renderer | the renderer, the picture's size, the frame dumps |
-| | Window | Sharp Pixels (nearest-neighbour scaling); Save PNG: the last picture, without the menu, as `citadel_VBLANK.png` in the working folder |
+| Picture | Renderer | the renderer and its scale (`--renderer`, `--scale`: chosen at the start), the picture's size, the frame dumps |
+| | Motion | Frame Rate 30 or 60 (`--frame-rate`, live; 60: pictures between, the scene renderer with native draws), Native Draws (`--native-draw`, live), PS2 Scanout (`--ps2-scanout`, live) |
+| | Window | Fullscreen (F11 too); Sharp Pixels (nearest-neighbour scaling); Save PNG: the last picture, without the menu, as `citadel_VBLANK.png` in the working folder |
 | Log | | the last 1024 lines of `port_log` (`port/platform/log_ring.c`): filter, follow, copy, clear |
 
 Nothing the menu changes is saved: each run starts with the defaults.

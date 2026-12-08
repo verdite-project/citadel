@@ -1,0 +1,317 @@
+# The scene renderer
+
+`--renderer scene` (port/gs/scene/). Holyland's direction for Citadel: draw the game's frames the way a PC game
+draws, on the GPU's own rasteriser, depth test and blending, instead of emulating the GS pixel by pixel. Slice 1
+(2026-12-07): the GS's stream drawn as a scene of passes and draws, matching paraLLEl-GS, at 1x, 2x or 3x. Slice 2
+(2026-12-07): the window shows the picture from the GPU, so 2x and 3x cost no more than 1x. Slice 3 (2026-12-07):
+native draws, VU1's mesh batches placed by the GPU from their vertices and matrices (`--native-draw`, on). Slice 4
+(2026-12-08): pictures between the game's frames (`--frame-rate 60`, on): the game's 30 frames a second shown at 60.
+Slice 5 (2026-12-08): pictures at their times, Holyland's formula: the renderer on a thread of its own, each picture
+handed out with the time it is shown, the pictures between by pull, and rates above 60 (`--frame-rate 120|180|240`).
+Since 2026-12-08 the scene renderer is the default (`--renderer native` for the compute renderer).
+
+## Why
+
+The native renderer (port/gs/native/) is the GS in compute shaders: the 4 MB of GS memory as one buffer in the GS's
+own layout; every texel read and pixel write through its swizzle tables; depth test and blending by hand; each
+pixel of a batch's rectangle looping over the batch's primitives; a barrier after every dispatch. Once VU1's mesh
+programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the biggest cost left.
+
+## How it works
+
+| part | file | what it does |
+|---|---|---|
+| front end | port/gs/native/gs_front.c (shared) | GIF packets to primitives with their registers, transfers, copies, CLUT loads |
+| builder | scn_build.cpp | a vblank's work as a `scn::Scene` (scn_scene.h), in the stream's order: surfaces, textures, draws in batches, the moves of memory between them |
+| CPU copy of GS memory | scn_memory.cpp | transfers written in the GS's layout; CLUT loads; textures decoded to RGBA8 |
+| who holds each block | scn_blocks.cpp | per 256-byte block: a version, and which holders (the CPU's copy, the GPU's copy, each surface) are in sync |
+| blending | scn_blend.cpp | the GS's (A-B)*C+D as the GPU's blend: the source's part in the shader, the destination's by dual-source blending |
+| drawer | scn_vulkan.cpp, shaders/ | Vulkan 1.3 dynamic rendering: records the scene at the vblank, three slots in flight as the native renderer |
+| meshes | port/platform/vu1_mesh.c, scn_build.cpp, shaders/scn_mesh.vert | --native-draw: VU1's mesh batches as meshes, placed by the GPU |
+| pictures between | scn_between.cpp (pairing, moving), scn_vulkan.cpp (the frame kept, stand-ins) | --frame-rate 60: the frame drawn again with its meshes moved half way |
+| window | port/platform/window_sdl.c | SDL's Vulkan renderer on the drawer's device: the picture's image drawn as a texture, the overlays and the menu over it |
+| its thread | scn_vulkan.cpp (`Inbox`, `ScanoutRing`), port/platform/gs.c | the renderer on `sta-scene`; the pictures shown at their times by the game's thread |
+| pull | scn_pull.h, scn_budget.h | which picture between to draw, and when to begin it (Holyland's pcr_pull.h and pcr_budget.h) |
+| shown again | scn_repeat.h | a vblank with nothing new: the last picture handed out again, no GPU work (Holyland's scanout_unchanged) |
+
+- **Surfaces.** Each frame or depth buffer drawn into (FRAME's or ZBUF's base, width and format) is an image of its
+  own: RGBA8 for colour, D16 for the 16-bit Z buffers, D32F for 24/32-bit Z. Depth is the GPU's: Z as a fraction of
+  the format's largest, clamped per pixel by the depth clamp, GEQUAL/GREATER as ZTST says.
+- **Textures** are decoded on the CPU from its copy and kept by their content. STA re-uploads the same textures
+  every frame; an upload of the same bytes to the same place with nothing written there since is skipped
+  altogether, so the texture's blocks keep their version and the texture its image.
+- **Memory shared between buffers** (the game does this a lot: a 16-bit scratch buffer drawn over its texture pool,
+  the depth buffer read as a texture, a buffer used as a Z buffer then as colour) is handled by the books in
+  scn_blocks: a surface that draws over blocks it is not in sync with first gets their content, through the GPU's
+  copy of GS memory (a buffer in the GS's layout, the native renderer's): from the CPU's copy (`blocks_to_gpu`) or
+  from another surface (`spill`), then `fill`ed into it; not for a depth buffer neither tested nor written. A texture that is a surface's buffer is sampled from the
+  surface's image; one drawn into in another format is decoded on the GPU from its copy (`texture_decode`),
+  only the texels the draw reads (and two more each side; all of it where a repeat or region wraps), once a vblank
+  while its blocks and the GPU's copy of them stand (the first area drew a 16x16 one 140 times a frame,
+  each a decode of its own).
+- **A draw that reads the surface it draws into** (the frame's own strips) reads a copy made before it
+  (`feedback_copy`) of the texels it reads and two more each side, made again only when an earlier draw wrote where
+  it reads or it reads outside what was copied.
+- **The alpha test's fail modes** are two draws over the same vertices: where it passes, and where it fails with
+  AFAIL's writes.
+
+- **The picture stays on the GPU.** Each slot's scanout writes an image of its own (2048 square, the picture at its
+  top left, its last column and row repeated once for the window's filter). The drawer's instance has the surface
+  extensions and its device VK_KHR_swapchain, and hands them out (`PortGsRenderer::device`,
+  port/include/port/gs_backend.h); the window opens SDL's Vulkan renderer on that device and queue and wraps each
+  slot's image as a texture (`SDL_PROP_TEXTURE_CREATE_VULKAN_TEXTURE_NUMBER`). The image is shader-read-only between
+  vblanks; the slot's next scanout waits, by its barrier on the same queue, for the window's draws of it. If the
+  window cannot open on the device (no presenting from that queue, no Vulkan renderer in SDL) it says why and takes
+  pixels as before.
+- **Pixels only when asked** (`PORT_GS_PIXELS`, `PORT_GS_SMALL`): read back with the slot's work when its vsync asks
+  for them, so the flash recorder, which asks every vblank, never waits; asked now and then (`--dump-frames`) the
+  picture is read late, with a wait. The flash recorder takes them at the GS's own size (a blit down), 1.1 MB a
+  picture at any scale. The developer menu's Save PNG has the window read its picture back
+  (`port_window_picture`).
+
+- **Native draws** (`--native-draw on`, the default with this renderer). Where VU1's mesh programs (MSCAL 0x096 and
+  0x372, port/platform/vu1_mesh.c) kick a batch's strip, the batch goes to the renderer as a mesh instead
+  (`PortGsMesh`, port/include/port/gs_backend.h): its vertices in object space with their matrix index, S T Q
+  before the divide, the colours as the program lit them, and the matrices from VU1's memory (screen and clip, by
+  index, and the fog's constants). The program still runs whole, so VU1's memory and registers are as before;
+  only where its packets go changes. The scene renderer gives the strip to the front end for the GS's state, with
+  every triangle the mesh draws marked to be drawn, and the builder makes each triangle from the mesh's vertices
+  (found by the front end's vertex serials): `scn_mesh.vert` transforms, divides by w and works out Z and the fog as
+  the program does. The triangles 0x096 leaves to its clipper (about 7% in the first area) are drawn whole, clipped
+  by the GPU against the same planes (clip distances from the clip matrix) in the pictures between, and in the game's
+  own frame drawn as VU1's clipper pieces (below); for what they may cover and sample the builder takes the whole
+  scissor rectangle and texture. The pieces also go to the renderers that take packets: `--compare-renderers`'
+  reference and `--record-gs` get exactly what they got before (recordings byte for byte the same).
+  Positions are the GPU's floats, not the GS's 12.4, so edges move by less than a sixteenth of a GS pixel.
+  - **As the PS2 draws them** (2026-12-08, found by tools/motion_compare.py over 28 areas; each checked against
+    VU1 wholly interpreted, and `STA_SCENE_MESH_CHECK=1` checks every drawn mesh vertex's place, Z, fog, colour and
+    S T Q against the strip VU1 kicked): (1) VU1 puts its fog's FTOI12 shifted left by one into XYZF2's w, so a fog of
+    4 or more (the game's "no fog" constants, in most areas) carries into bit 15, the ADC, and the GS draws no
+    triangle there: a vertex is drawn only where neither the batch's ADC nor the strip's is set, the clipper's aside,
+    and a clipped triangle is left out where its own fog carried (Vu.fog_carried). (2) The fog constants are read as
+    the VU reads them (`vu_float`: exponent 255 a number, not the host's NaN or Inf) and FTOI12 saturates. (3) The VU
+    clips by |w| (CLIP's test, its clipper by absolute differences), the GPU by w: a triangle the VU does not clip is
+    placed as the GS reads XYZF2 (X and Y in 1/16 pixel, their low 16 bits) with w 1 and not clipped (one wholly
+    behind the camera is drawn mirrored on the PS2); one it clips is drawn in the game's frame as VU1's own clipper
+    pieces (`PortGsRenderer::frame_piece`, `Draw::shown` frame_only) and in the pictures between whole, moved with
+    its batch and clipped by the GPU (`PORT_GS_MESH_BETWEEN_ONLY`, between_only); but a batch whose clipped triangle
+    reaches behind the camera draws the pieces in every picture, standing still between frames, as the GPU's cut is
+    wrong there moved or not (tools/between_check.py found area 70's lit passes dark in its pictures between). Before them 15 of the 28 areas
+    were 25 to 99% of pixels off paraLLEl-GS (whole areas drawn where the PS2 shows only the fog colour); after, every
+    area's median at most 0.05%, every case's worst picture at most 0.69%.
+- **The GS's arithmetic** (2026-12-08): textures filtered bilinear as the GS does (four texels weighed by 4 bits of
+  fraction, truncated: scn_filter.glsl, Holyland's read_level) where the GPU's sampler weighs finer and rounds. Where
+  the GPU's filter keeps enough of its sum (checked at the start, scn_filter_check.comp: a million points, clamped and
+  repeated, far off the image too; RADV yes, llvmpipe no) it is done by the GPU's filter, the point moved to its 4
+  bits of fraction and the sum truncated, one sample for four fetches (`STA_SCENE_FILTER=fetch4|unit` chooses); the
+  blend's sum truncated as the GS's (the blend unit rounds: the shader moves the source part by just under half a
+  level, `DRAW_BLEND_DOWN`/`UP`; each blended pass was up to a level bright, area 70 2 to 8 levels over the whole
+  picture); the fog FOGCOL + ((C - FOGCOL) * F + 128) >> 8 with F rounded (paraLLEl-GS's and Holyland's). Mean
+  difference against paraLLEl-GS in area 10 0.68 to 0.18, area 83 1.69 to 0.76; the GPU's draws 0.06 ms more a
+  picture at 1x.
+
+- **Pictures between** (`--frame-rate 60`, the default with this renderer and native draws; `--frame-rate 30` as the
+  PS2). Holyland's design (its `docs/plans/scene-renderer-design.md`, part 7: "the frame's scene drawn again" at time
+  t), cut to what Citadel's scene has. In play the game draws a frame every second vblank into the buffer not shown:
+  the scene of vblank V draws frame B while A is shown, at V and V + 1, and B is shown from V + 2. So at V + 1 the
+  next picture is already drawn, and the picture between is B's scene drawn again with each mesh batch's matrices
+  half way back toward A's: nothing is shown later than on the PS2 (no added lag), as Holyland's frame_interp.c.
+  - **The frame kept.** A scene with mesh draws is a game frame: kept (swapped out, not copied) with what it lets go
+    of held until it goes, so its textures and surfaces stay for drawing it again. A vblank that sends nothing after it
+    (only textures let go of, which wait too) gets a picture between, at t = (vblanks since the frame) / (the frames'
+    own interval, 2 to 4). Any other scene lets the kept frame go.
+  - **Each batch found again** (scn_between.cpp): by its shape (its vertices' places and matrix indices hashed:
+    `MeshInstance`, made where its first triangle is drawn), the nearest by its first clip matrix where a shape is drawn
+    more than once, each of the frame before's taken once. Its matrices (those its vertices use) go t of the way,
+    element by element: each is the same projection times a rigid move, so this is the move t of the way, a turn
+    shrunk to cos(a / 2) half way (0.13% at 0.1 radians a game frame). Holyland slerps its camera; Citadel's scene has
+    no camera of its own. A batch that turned more than 0.8 radians (Holyland's INTERP_MAX_TURN, as the projection
+    sees it: the trace of clip(B) clip(A)^-1), or whose origin, in view in both, moved more than half the screen, is a
+    cut, drawn where the frame has it; when more batches are cuts than moved, the vblank shows the frame before, as
+    the PS2. Batches not in the frame before (come into view) are drawn where the frame has them.
+  - **Stand-ins.** The frame's steps are recorded again, and everything they write goes into a stand-in: each surface
+    drawn or filled (copied from the surface as the frame left it), its feedback copy, the textures decoded on the GPU,
+    the GPU's copy of GS memory (4 MB, copied for a kept frame's first picture between, after
+    that only where the one before wrote; `STA_SCENE_STANDIN_WHOLE=1` copies it whole every time). The frame's own surfaces, textures and memory are never drawn into, so
+    the next frame finds them as without pictures between (Holyland: no exact restore). The stand-ins' images are
+    pooled by size and format. The picture is read out of the frame's buffer's stand-in (the buffer shown before the
+    one shown now) where the PCRTC reads the buffer shown.
+  - **Not moved**: the 2D (the HUD, the menus) and what VU1's other programs draw (still interpreted, as packets):
+    drawn as in frame B, a vblank early. Triangles VU1 culled for B (backs, outside) stay culled. A surface the frame
+    reads before drawing it (none found in the first area) reads B's, not A's.
+  - `STA_SCENE_BETWEEN_LOG=1`: each picture between's batches (moved, cut, not found), and why a vblank had none.
+  - The game's own frames are the same pixels at 60 as at 30 (`--dump-frames`, the walk, byte for byte). In a turn the
+    picture is half way: the left turn of the walk moves the picture 21 pixels a game frame, the picture between 11
+    and 11. Over the walk, from the first area on every vblank between two frames had one (1,319); of the batches
+    1.2% cuts (a thing spinning fast), 0.3% not in the frame before.
+  - Its cost, in the window at 1x (the walk, vblanks 5500 to 10000, `--frame-rate 60` against 30): the renderer's
+    vsync 0.70 to 0.96 ms a picture on average (about 0.5 ms a picture between: the scene recorded again), the GPU
+    0.63 to 1.25 ms a picture (about 1.2 ms a picture between: the draws, the textures decoded again, the stand-ins'
+    copies). The median picture is unchanged (18.4 and 18.0 ms with the pacing).
+
+- **Pictures at their times** (slice 5, Holyland's formula: its kf4-pc, `pcr_pull.h`, `pcr_budget.h`, the scanout ring,
+  `port_video_wait`; its `docs/plans/scene-slice5-results.md` and `pull-pacing.md`).
+  - **Why.** Measured in slice 4's form at 240: the game's thread built and recorded each vblank (3 to 7 ms on a game
+    frame's) and showed every picture, so its busy time came in two lengths, about 2 and 9 ms by turns. The vblank's
+    picture was shown when the build ended, 10 and 23 ms apart by turns (60's pictures between too), and of the pictures
+    at phases after it a third had their time come while the thread was busy.
+  - **The renderer's thread** (`sta-scene`). The game's thread posts the GIF packets, the meshes (copied) and the vblanks
+    to its inbox and goes on; it waits only when the renderer is two vblanks behind (Holyland's `wait_behind_at_most`),
+    when the packets held reach 32 MB, or for pixels that must be a given vblank's (`--dump-frames`, comparing, a window
+    that takes pixels). Each packet is built in its sender's float mode (an EE fiber's rounds toward zero), as before.
+    The queue is shared with the window under a lock (`PortGsDevice::lock_queue`, Holyland's `pcr_queue_lock`).
+    `STA_SCENE_THREAD=0` (developers'): each message done on the game's thread as it is posted, for comparing.
+  - **Times.** The vblank's own picture is shown at the vblank's time on the pacing's clock (`port_vblank_due_s`): the
+    end of the pacing's wait, with the window's events and the menu drawn. It is the vblank's own picture, not two
+    vblanks old: the window's draw of it is queued after its work, so nothing waits for the GPU. Above 60 gs.c offers
+    the moments between, at phases i / n of the vblank after it (n = 2, 3, 4 at 120, 180, 240), as Holyland's gs.c
+    offers its phases. Each picture handed out goes into the scanout ring with its time; the game's thread takes the
+    newest whose time has come while the pacing waits (sleeping until the next one's) and between its packets to the GS
+    (a picture between only: no events, the menu and overlays as last drawn), the ones before it passed.
+  - **Pull** (`scn_pull.h`). A picture between is begun no sooner than its cost before its time (`scn_budget.h`: the last
+    32 of each kind, the 90th percentile 1.1 times over, the GPU's time by timestamps), the game's packets queued behind
+    it taken in meanwhile (Holyland's `take_packet_ahead`: never past a vblank; the pictures between draw the kept frame,
+    which the packets do not touch until their vblank); once the GPU has only the picture before it in flight; and left
+    out only when its moment has passed or the next moment offered would be ready no later (`pull_choice`). Nothing is
+    left out for a predicted cost, nothing retried. Each is drawn into a slot of its own (eight, with their images), the
+    kept frame moved to (vblanks since it + phase) / its interval.
+  - **Measured** (RX 9070 XT, the walk, a real window at 1x; 10,000 vblanks; the profiler over vblanks 5500 to 10000):
+
+    | | committed (slice 4) at 60 | slice 5 at 60 | slice 5 at 240 |
+    |---|---|---|---|
+    | the vblanks' pictures apart: median / 99th percentile / most (ms) | 15.81 / 26.95 / 42.25 | 16.68 / 16.78 / 17.03 | 16.68 / 16.77 / 17.54 |
+    | pictures shown after their time: median / 90th percentile (ms) | | 0.06 / 0.06 | 0.06 / 0.06 |
+    | ... more than half a vblank late | | 4 of 9,999 | 1 of 26,877 |
+    | pictures between made / offered with a frame to move | | | 16,881 / 16,892 (10 passed, 1 nearer) |
+    | the game's thread busy a vblank | 3.99 ms | 1.75 ms | 1.96 ms |
+    | `sta-scene` busy a vblank | | | 3.83 ms (0.91 the vblank, 1.38 three pictures between, 1.54 packets) |
+    | GPU a vblank | 1.12 ms | 1.14 ms | 1.10 ms (the pictures between's on their own slots: 0.73 ms each) |
+
+    The 13,108 moments offered with nothing to make at 240 are the title, movies and menus (no game frame kept). A
+    picture is shown a vblank and more sooner than before: the vblank's own at its time, not two vblanks on.
+  - **Exact**: headless (`--dump-frames`, the walk, every 37th vblank to 7600) the same bytes as the committed version at
+    30, 60 and 240. Vulkan's validation with synchronisation at 240 in the window: nothing reported. ASan and UBSan: only
+    the decomp's misaligned `ScrVal` (known). ThreadSanitizer (a build of its own, `-DSTA_SANITIZE=thread`): no race in
+    Citadel's code; two lock-order reports inside PipeWire's and D-Bus's libraries at SDL's start and close.
+  - Before exit the renderers are closed (`port_gs_shutdown`): exit's handlers (the flash recorder's, the Vulkan layers')
+    must not take down what the thread is using.
+
+- **A vblank shown again** (`scn_repeat.h`; Holyland's `scanout_unchanged`, its slice 5). A vblank whose scene sends
+  nothing (no draw, copy, upload or fill, no surface made, no texture decoded), lets go of no buffer the PCRTC reads,
+  and reads out the same as the last vblank's own picture is that picture again: its slot handed out once more under
+  the vblank's time, with no GPU work, and the flash recorder's newest pixels given again. At 30 that is the second
+  vblank of every game frame; in the title, menus and movies' still frames, every vblank with nothing new; at 60 and
+  above, a vblank whose picture between is a cut. Not for pixels that must be the vblank's own (dumps, comparing),
+  and not where the vblank's own picture was a picture between. `STA_SCENE_REPEAT=0`: every picture made, as before.
+  `STA_SCENE_REPEAT_CHECK=1` (developers'): each picture that would be shown again made all the same, both read back
+  and compared byte for byte.
+  - Citadel's test is whole-scene where Holyland's is per rectangle (its builder forgets the last scanout where a
+    write meets it). Citadel's frames draw into the buffer shown next, so a scene that draws anything is a game
+    frame's and is made; a scene drawing only away from what is shown would be made again needlessly (none seen).
+  - **Measured** (the walk headless, 8000 vblanks, `STA_SCENE_REPEAT_CHECK=1`): at 30, 3,995 vblanks would be shown
+    again, every one byte for byte the picture made; at 60, 2,182 (the title, menus and movies), all the same. In a
+    real window at 30 (10,000 vblanks): 4,996 shown again; the GPU's time a picture 0.67 to 0.56 ms (the scanout 0.17 to
+    0.08 ms: one a game frame); pictures taken 0.06 ms after their times as before.
+
+Not done (counted in `BuildStats`, said when met): DATE, PABE, region clamp/repeat wrap modes, FBMSK masks other than
+whole bytes, C = Ad blends, lines and points by the GS's rules (drawn as thin quads), mipmapping, COLCLAMP off. The
+first area uses none of them.
+
+## Measured (2026-12-07, RX 9070 XT, the scripted walk into the first area, vblanks 5500 to 10000)
+
+Slice 2, in the window (the flash recorder on, as it is by default):
+
+| | slice 1, 1x | slice 2, 1x | slice 1, 3x | slice 2, 3x |
+|---|---|---|---|---|
+| median picture (game thread) | 4.12 ms | 2.25 ms | 6.30 ms | 2.30 ms |
+| mean picture (game thread) | 3.91 ms | 3.29 ms | 6.62 ms | 3.27 ms |
+| window: the picture shown | 0.63 ms | 0.08 ms | 0.85 ms | 0.08 ms |
+| the renderer's vsync | 0.63 ms | 0.62 ms | 2.16 ms | 0.61 ms |
+| GPU a picture | 0.65 ms | 0.65 ms | 2.47 ms | 1.19 ms |
+| ... the scanout (with what is read back) | 0.16 ms | 0.17 ms | 1.43 ms | 0.20 ms |
+
+Pictures against paraLLEl-GS are as before (0.0 to 0.3% off by more than 8 over the walk); the window's picture read
+back is the dumped one, byte for byte.
+
+Slice 1, headless:
+
+| | native | scene 1x | scene 3x |
+|---|---|---|---|
+| GPU a picture | 1.77 ms | 0.63 ms | 2.28 ms |
+| ... of it drawing | 1.41 ms | 0.18 ms | 0.38 ms |
+| ... the picture read out to the CPU | 0.17 ms | 0.16 ms | 1.44 ms |
+| median picture (game thread) | 1.28 ms | 1.87 ms | 2.77 ms |
+| pictures off paraLLEl-GS by more than 8 | | 0.0 to 0.6% (title, menus, movies, prologue, the area) | |
+
+The game thread is a little slower than with the native renderer: the builder's CPU work (about 1 ms a game frame:
+the ownership books, textures, uploads into the CPU's copy) against the native renderer handing everything to the
+GPU. Streaming a new area's textures shows as spikes of 15 to 30 ms (decoding new textures on the CPU).
+
+At 3x the drawing is cheap; the cost was reading the picture back to the CPU for the SDL window (10 MB a picture),
+which slice 2 took away.
+
+## Using it
+
+```
+out/linux-clang/citadel --disc ...                    # the scene renderer, 1x, 60 pictures a second
+out/linux-clang/citadel --disc ... --scale 3          # 3x (1920x1344)
+out/linux-clang/citadel --disc ... --frame-rate 30    # each game frame shown twice, as the PS2
+out/linux-clang/citadel --disc ... --frame-rate 240   # four pictures a vblank, the three between by pull
+out/linux-clang/citadel --disc ... --compare-renderers --dump-frames DIR --dump-every 251
+```
+
+In the developer menu (F1), Picture: the frame rate, native draws and PS2 scanout change live; the renderer and the
+scale are shown (chosen at the start).
+
+settings.json in the working folder (beside saves/ and captures/; Holyland's settings, cut to these) keeps the
+player's renderer, scale, frame rate, native draws, PS2 scanout, fullscreen and sharp pixels: read at the start in
+place of the defaults, the command line winning for its run, and written when the menu or F11 changes one (a value
+given on the command line is never written). A test's run (--headless, --press, --frames, --dump-frames, ...) reads
+and writes none. The menu's Next Start row chooses the renderer and scale the next start takes. Kernel: VU1's mesh programs (C, interpreted, compared) change live.
+
+Developers' tools:
+
+- `--record-gs FILE [--record-from V]`: what the GS is given (GIF packets and vblanks), port/include/port/gs_stream.h.
+  About 1 MB a vblank in the area.
+- `gs_replay FILE native|scene|gs [--compare NAME] [--dump DIR] [--every N] [--from V] [--scale N]`: a recording played into
+  renderers without the game: to compare, dump or time them.
+- `gs_census FILE [FIRST LAST]`: what the recorded frames hold (targets, textures read from targets, blends, depth,
+  uploads, CLUT loads).
+- `--clock YYYY-MM-DDTHH:MM:SS`: the PS2's clock fixed at the start (it runs on with the EE's time), so a run is the
+  same every time; `--dump-at V,A-B,...`: only those vblanks' pictures dumped.
+- `--start-area N`: a new game begins in map file N at its start (Holyland's `--teleport MAP`, cut to a map's own
+  start). 28 map files are on the disc (`tools/sta_runs.py`, AREAS); a number with no file stops the game.
+- `tools/motion_compare.py --out DIR [--cases a,b] [-- --scale 3]` (Holyland's): the walk and each of the 28 areas a
+  new game can begin in (`--start-area`), the turn, a walk, an attack, played once with `--compare-renderers`, a
+  field-1 picture every second vblank compared with paraLLEl-GS, the worst ranked and marked (report.md). At 2x or 3x
+  the scene's picture is averaged down first (a check for gross errors: texture detail differs at a scale). 2.5
+  minutes at 1x.
+- `tools/between_check.py --out DIR` (Holyland's motion_compare judges its pictures between so): at 60, each picture
+  rated by (d(P, A) + d(P, B)) / d(A, B) against its neighbouring game frames: about 1.6 moved half way, 1.0 repeated,
+  well above for something left standing or garbled.
+- `tools/pace_test.py [--rates 60,120,240] [--area N]` (Holyland's): in a window, the pictures' lateness after their
+  times, the pictures between made and left out, the vblanks shown again.
+- `tools/frame_test.py [--renderer scene|native|gs]` (Holyland's): the scripted walk headless with the fixed clock,
+  twice, pictures at set vblanks and a stretch of the turn compared byte for byte, and the last dumped alone. Every
+  comparison tool stands on it. `tools/sta_runs.py`: the walk and the run, shared by the tools.
+- `STA_SCENE_TRACE=V`: vblank V's scene on stderr (surfaces, steps, draws, the builder's counts).
+  `STA_SCENE_STEP_TIMES=V`: vblank V's picture's steps timed on the GPU (a timestamp after each; a picture between's
+  too, with the stand-ins' copies before them), the time by kind of step and the 40 dearest steps, a 2D draw with the area of its triangles at 1x (the pixels it shades, overlaps counted again).
+  Times swing with the GPU's clock: compare runs made alike. The profiler's GPU lane splits the scene renderer's work into draws, spills, fills, feedback copies, texture decodes
+  and uploads.
+  `STA_SCENE_STEPS=N`: each scene's first N steps only.
+
+`ctest -R scn_core`: the CPU side without a GPU (transfers in every format against gs_swizzle, CLUT and texture
+decoding, block lists, the books, every blend against the GS's formula, the builder on a small stream).
+
+## Next
+
+1. ~~Present from the GPU~~ (slice 2).
+2. ~~Native draws~~ (slice 3). Left: the program's transform, fog and clipper still run on the CPU for VU1's state;
+   a mode that skips them (when nothing reads what they leave) would save their time.
+3. ~~Pictures between game frames~~ (slice 4). ~~Rates above 60, pictures at their times, on a thread of its own~~
+   (slice 5). Left: the 2D moved by its pairs (Holyland's gif_moves.h); rates that are no multiple of 60 (a 144 or 165 Hz
+   screen: moments by the screen's clock, Holyland's picture clock); mouse look from the scene. ~~A vblank with
+   nothing new shown again without GPU work~~ (Holyland's `scanout_unchanged`, its slice 5: done 2026-12-08).
+4. The builder's CPU time: decode new textures on the GPU when they are big, and fewer fills and spills for the
+   scratch buffers (a draw that covers a whole page needs no fill).

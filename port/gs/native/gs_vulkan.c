@@ -229,7 +229,7 @@ static int create_device(void) {
     vt.vkGetDeviceQueue(vk.device, vk.family, 0, &vk.queue);
     vkGetPhysicalDeviceProperties(vk.physical, &props);
     fprintf(stderr, "[port] native renderer on %s\n", props.deviceName);
-    vk.gpu_time = gs_gpu_time_create(&vt, vk.physical, vk.device, vk.family, SLOTS, calibrated);
+    vk.gpu_time = gs_gpu_time_create(&vt, vk.physical, vk.device, vk.family, SLOTS, calibrated, "GPU native");
     return 1;
 }
 
@@ -624,8 +624,10 @@ static void back_draw(void *ctx, const GsPrim *prim) {
     b->z = buffer_blocks(field(zbuf, 0, 9) * GS_PAGE_BLOCKS, fbw, field(zbuf, 24, 4) | 0x30, b->y1 + 1);
     slot = (GsPrim *)slot_mapped(BIND_PRIMS, vk.current) + vk.prims_used++;
     *slot = *prim;
-    slot->pad[0] = x0 | y0 << 16;
-    slot->pad[1] = x1 | y1 << 16;
+    /* (the GPU's copy keeps the batch's box where XYOFFSET was, which the shader does not read: raster.comp's
+       P_BOX_MIN and P_BOX_MAX) */
+    slot->xyoffset[0] = (int32_t)(x0 | y0 << 16);
+    slot->xyoffset[1] = (int32_t)(x1 | y1 << 16);
     b->count++;
 }
 
@@ -777,7 +779,8 @@ static int scan_constants(const uint64_t *privileged, ScanConstants *s) {
 /* ---- The renderer ---------------------------------------------------------------------------- */
 static void native_close(void);
 
-static int native_open(PortGsPacing pacing) {
+static int native_open(PortGsPacing pacing, uint32_t scale) {
+    (void)scale; /* (the GS's own size only) */
     VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     VkCommandBufferAllocateInfo alloc = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     VkFenceCreateInfo fence = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};

@@ -47,7 +47,8 @@ SDL_Window *window;
 SDL_Renderer *renderer;
 bool ready;
 bool is_open;
-Session session = {false, true, 0, false, {0, 0, nullptr}, {}, 0, 0};
+bool drew;                 // the last dev_menu_draw drew the menu (ImGui's draw data is its)
+Session session = {false, true, 0, false, {0, 0, nullptr, 0, {}, 0}, {}, 0, 0};
 int tab_now;               // the tab shown
 int tab_request = -1;      // a tab to select at the next frame (L1 / R1, Ctrl+Tab)
 bool focus_request;        // the window takes the keyboard and controller focus at the next frame
@@ -586,6 +587,7 @@ extern "C" void dev_menu_draw(const PortGsFrame *picture) {
     time_picture();
     session.picture = *picture;
     shot_begin();
+    drew = false;
     if (!is_open && !session.show_fps && !session.paused) {
         return;
     }
@@ -609,5 +611,16 @@ extern "C" void dev_menu_draw(const PortGsFrame *picture) {
     draw_pause_badge();
     ImGui::Render();
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+    drew = true;
     shot_end();
+}
+
+extern "C" void dev_menu_draw_again(void) {
+    if (!ready) {
+        return;
+    }
+    time_picture();
+    if (drew && ImGui::GetDrawData() != nullptr) {
+        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+    }
 }

@@ -1,0 +1,61 @@
+// Pictures between game frames (docs/SCENE_RENDERER.md, "Pictures between"): Holyland's design (its
+// docs/plans/scene-renderer-design.md, part 7: "the frame's scene drawn again" at time t) cut to what Citadel's scene
+// has. A picture between at time t (0: the game frame shown, 1: the frame drawn after it, shown next) is the frame
+// drawn's scene drawn again, each mesh batch's matrices t of the way from where the frame before had them. This file
+// finds each batch of the frame in the frame before, by its shape, and moves its matrices; the drawer
+// (scn_vulkan.cpp) draws the scene again with them.
+//
+// No Vulkan, no state: any thread.
+#pragma once
+
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "port/gs_backend.h"
+#include "scn_scene.h"
+
+namespace scn {
+
+// A batch that turned more than this between two game frames (radians, as Holyland's INTERP_MAX_TURN), or whose
+// origin moved on the screen by more than between_max_move_pixels, jumped: a cut, drawn where the frame has it (a
+// thing spinning fast, a jump of the camera)
+inline constexpr double between_max_turn = 0.8;
+inline constexpr double between_max_move_pixels = 320.0; // (half the picture's width)
+
+// A game frame's mesh batches, kept to be found again in the next one
+struct FrameMeshes {
+    std::vector<MeshInstance> instances;
+    std::vector<MeshMatrices> matrices;
+};
+
+// What matrices_between did with the frame's batches
+struct BetweenCount {
+    uint32_t moved = 0;    // found in the frame before and moved
+    uint32_t cut = 0;      // found, but jumped (is_cut): drawn where the frame has them
+    uint32_t unpaired = 0; // not in the frame before (come into view, or their vertices changed)
+};
+
+// Matrix a (the frame before's) t of the way to b (the frame's), element by element. Each is a projection (the same
+// in both) times where the batch is seen from (the camera and the batch's own place, a rigid move), so this is the
+// rigid move t of the way, element by element: a turn by an angle a comes out shrunk to |1 - t + t e^(ia)| of its
+// size (cos(a / 2) half way: 0.13% smaller at the 0.1 radians a game frame of a fast turn). Holyland slerps its
+// camera; Citadel's scene has no camera of its own, only each batch's matrices.
+void matrix_between(const float a[16], const float b[16], float t, float out[16]);
+
+// Whether moving a batch from a (the frame before's matrices, one index) to b (the frame's) is a cut: turned by more
+// than between_max_turn (the angle of clip(b) times clip(a)'s inverse, a turn as the projection sees it), or its
+// origin, in view in both, moved by more than between_max_move_pixels on the screen. Matrices with no inverse are a
+// cut.
+bool is_cut(const MeshMatrices &a, const MeshMatrices &b);
+
+// The frame's mesh matrices (frame.mesh_matrices) at time t, each batch found in `before` (the same shape; of several,
+// the nearest by its first clip matrix, each taken once) moved t of the way from there
+std::vector<MeshMatrices> matrices_between(const FrameMeshes &before, const Scene &frame, float t,
+                                           BetweenCount &count);
+
+// A batch as the scene keeps it (its matrices the four from `matrices`): the shape of its vertices (object space, and
+// the matrix that places each), and which matrices they use
+MeshInstance mesh_instance(std::span<const PortGsMeshVertex> vertices, uint32_t matrices);
+
+} // namespace scn

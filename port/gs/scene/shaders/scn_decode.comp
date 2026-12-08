@@ -1,0 +1,39 @@
+#version 450
+// A texture decoded from the GPU's copy of the GS's memory (scn_scene.h's Step::Kind::texture_decode), as
+// scn_memory.cpp's Memory::decode decodes it on the CPU; the CLUT is the one the builder had (binding 2,
+// an entry a word, as the native renderer keeps it).
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "../../native/shaders/common.glsl"
+
+layout(set = 0, binding = 8, rgba8) uniform writeonly image2D texels;
+
+layout(push_constant) uniform Decode {
+    uint tbp, tbw, psm, width, height, cpsm, csa, texa; // TA0 0-7, TA1 8-15, AEM 16
+    uint x0, y0; // the texels decoded: from (x0, y0) to (width, height), those the draws read
+} dc;
+
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy + uvec2(dc.x0, dc.y0);
+    if (p.x >= dc.width || p.y >= dc.height) {
+        return;
+    }
+    uint ta0 = bits(dc.texa, 0u, 8u), ta1 = bits(dc.texa, 8u, 8u);
+    bool aem = bits(dc.texa, 16u, 1u) != 0u;
+    uint raw = read_pixel(dc.psm, dc.tbp, dc.tbw, p.x, p.y);
+    uvec4 c;
+    switch (dc.psm) {
+    case PSMCT32: case PSMZ32: c = unpack32(raw); break;
+    case PSMCT24: case PSMZ24: c = uvec4(unpack32(raw).rgb, (aem && raw == 0u) ? 0u : ta0); break;
+    case PSMCT16: case PSMCT16S: case PSMZ16: case PSMZ16S: c = unpack16(raw, ta0, ta1, aem); break;
+    default:
+        if (dc.cpsm == PSMCT32 || dc.cpsm == PSMCT24) {
+            uint e = (raw + dc.csa * 16u) & 0xFFu;
+            c = unpack32(clut[e] | clut[e + 256u] << 16);
+        } else {
+            c = unpack16(clut[(raw + dc.csa * 16u) & 0x1FFu], ta0, ta1, aem);
+        }
+        break;
+    }
+    imageStore(texels, ivec2(p), vec4(c) / 255.0);
+}

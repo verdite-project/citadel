@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/settings.h"
 #include "port/host.h"
 #include "port/bgm_player.h"
 #include "port/music_stream.h"
@@ -316,7 +317,14 @@ static void zone_resume(void) {
     game_work_open = port_zone_begin(port_zone_named(&game_work_zone, "game: its work between vblanks", ZONE_WORK));
 }
 
-/* Until the vblank is due on the wall clock (not with --fast) */
+double port_vblank_due_s(void) {
+    double due = pace_start_wall + (double)ee_cycle / (double)EE_BUS_HZ;
+    double now = port_wall_seconds();
+
+    return port_options.fast || now - due > 0.25 ? now : due;
+}
+
+/* Until the vblank is due on the wall clock (not with --fast); the pictures due meanwhile shown (port/platform/gs.c) */
 static void pace(void) {
     static ZoneId zone;
     double due = pace_start_wall + (double)ee_cycle / (double)EE_BUS_HZ;
@@ -325,10 +333,12 @@ static void pace(void) {
     if (now - due > 0.25) {
         /* the host fell behind (a breakpoint, a slow load): start counting again from here */
         pace_start_wall = now - (double)ee_cycle / (double)EE_BUS_HZ;
-    } else if (due > now) {
-        int zoned = port_zone_begin(port_zone_named(&zone, "vblank: pacing to 59.94 a second", ZONE_WAIT));
+        port_gs_wait_until(now);
+    } else {
+        int zoned = due > now ? port_zone_begin(port_zone_named(&zone, "vblank: pacing to 59.94 a second", ZONE_WAIT))
+                              : 0;
 
-        port_sleep(due - now);
+        port_gs_wait_until(due);
         if (zoned) {
             port_zone_end(zone);
         }
@@ -365,6 +375,7 @@ static void vblank_start(void) {
     }
     port_pad_poll(vblank_count);
     port_dev_events_vblank(vblank_count);
+    port_settings_poll();
     sound_vblank();
     port_profile_run_vblank(vblank_count);
     port_host_float_end(mode);
@@ -591,8 +602,12 @@ void port_kernel_init(void) {
 static int (*game_main)(void);
 
 static void main_entry(void *unused) {
+    int status;
+
     (void)unused;
-    exit(game_main());
+    status = game_main();
+    port_gs_shutdown();
+    exit(status);
 }
 
 int port_kernel_run(int (*main_function)(void)) {
@@ -707,6 +722,7 @@ int TerminateThread(int id) {
 
 void Exit(int status) {
     fprintf(stderr, "[port] the game called Exit(%d)\n", status);
+    port_gs_shutdown();
     exit(status);
 }
 
@@ -1052,6 +1068,7 @@ void scePrintf(char *fmt, ...) {
 static void frame_end(void) {
     if (port_options.frames > 0 && vblank_count >= (uint64_t)port_options.frames) {
         port_log("stop: %lld vblanks run", port_options.frames);
+        port_gs_shutdown();
         exit(0);
     }
 }

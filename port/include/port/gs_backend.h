@@ -1,18 +1,91 @@
-/* The GS renderers behind port/platform/gs.c: the native one (port/gs/native/, --renderer native) and paraLLEl-GS
-   (port/gs/gs_parallel.cpp, --renderer gs). Each is a table of the calls below. All calls on the game's thread. */
+/* The GS renderers behind port/platform/gs.c: the native one (port/gs/native/, --renderer native), the scene renderer
+   (port/gs/scene/, --renderer scene) and paraLLEl-GS (port/gs/gs_parallel.cpp, --renderer gs). Each is a table of the
+   calls below. All calls on the game's thread (the scene renderer draws on a thread of its own behind them). */
 #ifndef PORT_GS_BACKEND_H
 #define PORT_GS_BACKEND_H
+
 
 #include <stddef.h>
 #include <stdint.h>
 
 #define PORT_GS_FRAME_PIXELS (2048u * 2048u)
 
-/* A picture as scanned out: width * height pixels, R in the low byte. */
+/* What a vsync is asked for of its picture, and what it gave (bits) */
+enum {
+    PORT_GS_PIXELS = 1, /* rgba at the picture's own size (--dump-frames, comparing, a window that takes pixels) */
+    PORT_GS_SMALL = 2,  /* rgba at the GS's own size or more: a renderer drawing bigger may give them smaller (the
+                           flash recorder). PORT_GS_PIXELS, when given, does for it too. */
+    PORT_GS_IMAGE = 4,  /* the picture left on the renderer's device (PortGsDevice): image */
+};
+
+/* A picture on the renderer's device: a VkImage, VK_FORMAT_R8G8B8A8_UNORM, in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+   between vsyncs, the picture at its top left. It is the renderer's, made at open and kept until close; it holds this
+   picture until the next vsync. A user on the renderer's queue samples it in the fragment shader, submitted before
+   the next vsync: the renderer's next write waits for that. */
 typedef struct {
-    uint32_t width, height;
-    uint32_t *rgba; /* PORT_GS_FRAME_PIXELS, the caller's */
+    uint64_t handle;              /* VkImage */
+    uint32_t width, height;       /* the picture's */
+    uint32_t image_width, image_height; /* the image's: the picture's right column and bottom row are repeated past
+                                           it, so a filter that reads one texel beyond sees the picture's edge */
+} PortGsImage;
+
+/* A picture as scanned out. */
+typedef struct {
+    uint32_t width, height; /* rgba's */
+    uint32_t *rgba;         /* PORT_GS_FRAME_PIXELS, the caller's: R in the low byte */
+    unsigned want;          /* PORT_GS_* asked for: a renderer without PORT_GS_IMAGE gives pixels whatever it asks */
+    PortGsImage image;      /* with PORT_GS_IMAGE given */
+    double shown_s;         /* asked: when the window shows this vblank's picture (port_wall_seconds); 0: now. A
+                               renderer with take_picture hands its image out there, at that time, not here. */
 } PortGsFrame;
+
+/* A renderer's Vulkan device, for a window that draws on it (port/include/port/window.h). The instance has the
+   surface extensions the loader offers, the device VK_KHR_swapchain. Its queue (the family's first) is shared by the
+   renderer and the window: each uses it holding lock_queue (a renderer drawing on a thread of its own submits from
+   there; Holyland's pcr_queue_lock), which may be taken again by the thread holding it. */
+typedef struct PortGsDevice {
+    void *instance;        /* VkInstance */
+    void *physical_device; /* VkPhysicalDevice */
+    void *device;          /* VkDevice */
+    uint32_t queue_family; /* graphics and compute */
+    void (*lock_queue)(void);
+    void (*unlock_queue)(void);
+} PortGsDevice;
+
+/* A mesh batch as VU1's mesh programs draw it (port/platform/vu1_mesh.c, MSCAL 0x096 and 0x372): a triangle strip
+   in object space, its colours lit, with the matrices that place it. A renderer that takes it (--native-draw) does
+   the transform, the divide and the clipping itself, where VU1 kicks the strip; the others are given the strip. */
+enum {
+    PORT_GS_MESH_DRAWN = 1,   /* the triangle this vertex ends is drawn (the batch's ADC clear) */
+    PORT_GS_MESH_CLIPPED = 2, /* ... and it crosses the clip volume: VU1 leaves it to its clipper, and the strip's
+                                 XYZF2 for it is no place to go by */
+    PORT_GS_MESH_BETWEEN_ONLY = 4, /* ... drawn in pictures between only: a game frame draws the clipper's pieces of
+                                      it (PortGsRenderer::frame_piece), which do not move */
+};
+
+typedef struct {
+    float x, y, z;   /* object space */
+    uint32_t matrix; /* which of the mesh's matrices place it: 0 to 3 */
+    float s, t, q;   /* the texture coordinates before the divide (the strip's ST is these times 1/w) */
+    uint32_t rgba;   /* lit; R in the low byte */
+    uint32_t flags;  /* PORT_GS_MESH_* */
+} PortGsMeshVertex;
+
+typedef struct PortGsMesh {
+    const void *strip;   /* the strip as VU1 kicks it on PATH1: its GIF tag, then ST, RGBAQ and XYZF2 a vertex */
+    size_t strip_bytes;
+    const PortGsMeshVertex *vertices; /* the strip's, in its order */
+    uint32_t count;
+    /* VU1's matrices, each four columns of four (as its memory holds them): object to the GS's screen (x and y
+       in GS pixels before XYOFFSET is taken off, z the GS's Z, after the divide by w), and object to clip space
+       (inside where |x|, |y| and |z| are at most w) */
+    float screen[4][16];
+    float clip[4][16];
+    /* fog = min(max((fog[1] - w) * fog[2], fog[3]), fog[0]); the GS's F is (int)(fog * 4096) >> 3 */
+    float fog[4];
+    int clip_test; /* 1 (MSCAL 0x096): clipped against clip[], fog by its w; 0 (0x372): not clipped, fog by the
+                      screen's w */
+} PortGsMesh;
 
 /* When a vblank's picture comes out of vsync. */
 typedef enum {
@@ -24,18 +97,50 @@ typedef enum {
 typedef struct {
     const char *name;
     /* Starts the renderer on a Vulkan device; 0 when there is none it can use (it says why on stderr). A renderer
-       may give its pictures at the same vblank whatever the pacing asks. */
-    int (*open)(PortGsPacing pacing);
-    /* Takes it down (before exit). Nothing may call it after. */
+       may give its pictures at the same vblank whatever the pacing asks. scale: the pictures' size against the GS's,
+       1 to 3 (--scale); a renderer that draws only at the GS's own size draws at 1 whatever it is asked. */
+    int (*open)(PortGsPacing pacing, uint32_t scale);
+    /* Takes it down (before exit). Nothing may call it after, and nothing may still use its device. */
     void (*close)(void);
     /* A GIF packet on PATH1, 2 or 3: whole qwords. */
     void (*gif)(int path, const void *data, size_t bytes);
     /* A vblank: the privileged registers PMODE..BGCOLOR (0xF0 bytes, a register every 16 bytes) and the field (0
-       even, 1 odd). With frame, the picture is read back into it; returns 1 when it was. */
+       even, 1 odd). With frame, the picture is given as frame->want asks; returns the PORT_GS_* bits given (0: no
+       picture). A renderer asked for PORT_GS_PIXELS or PORT_GS_SMALL at each vblank gives them without waiting
+       for the GPU; asked only now and then, it may wait. */
     int (*vsync)(const uint64_t *privileged, int field, PortGsFrame *frame);
+    /* Its device, for the window; NULL (the member or what it returns) when it has none to share. Valid from open
+       to close. */
+    const PortGsDevice *(*device)(void);
+    /* A mesh batch, where VU1 kicks its strip: drawn whole, the triangles VU1's clipper would cut among them (its
+       pieces are not given). NULL when the renderer takes only packets. */
+    void (*mesh)(const PortGsMesh *mesh);
+    /* Pictures a second in play: 30 (the default) shows each of the game's frames for both its vblanks, as the PS2;
+       60 shows at the vblank between them a picture between (docs/SCENE_RENDERER.md, "Pictures between"): the frame
+       drawn for the next vblank, its meshes moved half way back to where the frame shown has them. 120, 180 and 240
+       offer pictures between at moments within each vblank too (between). It needs the meshes
+       (PortGsRenderer::mesh). At any vblank (the developer menu changes it); NULL when the renderer makes none. */
+    void (*set_frame_rate)(int pictures_a_second);
+
+    /* Pictures at their times (docs/SCENE_RENDERER.md, "Pictures at their times"; Holyland's scene renderer): a renderer
+       drawing on a thread of its own hands each picture for the window out when it is made, with the time it is to
+       be shown; the window takes them by their times. NULL (both) for a renderer that gives its image in vsync. */
+    /* A picture between offered (above 60 a second): `phase` (0 to 1) of a vblank after the last vsync's own picture,
+       to be shown at shown_s (port_wall_seconds). Drawn by pull: when the GPU has room, begun no sooner than its cost
+       before its time, left out when its moment has passed. */
+    void (*between)(float phase, double shown_s);
+    /* The newest picture handed out whose time has come by now_s: 1 and *image (the renderer's, held until a few
+       vblanks on), the ones before it passed (not shown); 0 when none has. *next_s: when the next one handed out is
+       shown (0: none handed out yet). */
+    int (*take_picture)(double now_s, PortGsImage *image, double *next_s);
+    /* A piece of VU1's clipper, a GIF packet on PATH1, drawn in the game's own frames only: it stands in for a mesh
+       triangle marked PORT_GS_MESH_BETWEEN_ONLY, which the pictures between draw whole and moved. NULL when the
+       renderer takes no meshes. */
+    void (*frame_piece)(const void *data, size_t bytes);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */
+extern const PortGsRenderer port_gs_scene;    /* port/gs/scene/scn_vulkan.cpp */
 extern const PortGsRenderer port_gs_parallel; /* port/gs/gs_parallel.cpp */
 
 #endif

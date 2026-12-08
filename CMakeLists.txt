@@ -233,6 +233,11 @@ add_library(sta_port STATIC
     port/platform/vu1.c
     port/platform/vu1_mesh.c
     port/platform/png.c
+    port/platform/vblank_list.c
+    port/platform/picture_shrink.c
+    port/platform/settings.c
+    port/platform/settings_json.c
+    third_party/cjson/cJSON.c
     port/platform/input.c
     port/platform/dev_events.c
     port/platform/log_ring.c
@@ -261,6 +266,7 @@ add_library(sta_port STATIC
     port/movie/movie_player.c
     port/movie/pss.c)
 target_include_directories(sta_port PUBLIC port/include)
+target_include_directories(sta_port PRIVATE third_party/cjson) # settings.json (port/platform/settings_json.c)
 find_package(Threads REQUIRED)
 target_link_libraries(sta_port PRIVATE Threads::Threads) # the flash recorder's writer (port/platform/flash_recorder.c)
 # The profiler (docs/PROFILING.md), as Holyland's: its counters and the zones' rings (port/include/port/profile.h,
@@ -324,7 +330,43 @@ add_library(sta_native STATIC port/gs/native/gs_vulkan.c port/gs/native/gs_front
 target_include_directories(sta_native PRIVATE port/include port/gs/native ${CMAKE_BINARY_DIR}/native_shaders)
 target_link_libraries(sta_native PRIVATE granite-volk granite-volk-headers sta_profile)
 
-target_link_libraries(sta_port PRIVATE sta_chdr sta_gs sta_native)
+# the scene renderer (port/gs/scene, docs/SCENE_RENDERER.md: Vulkan 1.3's graphics pipeline): --renderer scene. It
+# uses the native renderer's front end, memory layout, GPU timing and its upload and copy shaders.
+set(scene_shader_dir ${CMAKE_SOURCE_DIR}/port/gs/scene/shaders)
+set(scene_shader_headers)
+foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_spill.comp scn_decode.comp scn_scan.comp
+               scn_filter_check.comp)
+    string(REPLACE "." "_" name ${shader})
+    set(header ${CMAKE_BINARY_DIR}/scene_shaders/${name}_spv.h)
+    add_custom_command(OUTPUT ${header}
+        COMMAND ${STA_GLSLANG} -V --target-env vulkan1.3 --vn ${name}_spv -o ${header} ${scene_shader_dir}/${shader}
+        DEPENDS ${scene_shader_dir}/${shader} ${scene_shader_dir}/scn_constants.glsl ${scene_shader_dir}/scn_filter.glsl
+                ${native_shader_dir}/common.glsl
+        COMMENT "scene renderer: ${shader}")
+    list(APPEND scene_shader_headers ${header})
+endforeach()
+add_library(sta_scene_core STATIC port/gs/scene/scn_memory.cpp port/gs/scene/scn_blocks.cpp
+    port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c)
+target_include_directories(sta_scene_core PUBLIC port/gs/scene port/gs/native port/include)
+set_target_properties(sta_scene_core PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(sta_scene_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wshadow>)
+add_library(sta_scene STATIC port/gs/scene/scn_vulkan.cpp ${scene_shader_headers})
+target_include_directories(sta_scene PRIVATE port/include port/gs/native ${CMAKE_BINARY_DIR}/native_shaders
+    ${CMAKE_BINARY_DIR}/scene_shaders)
+set_target_properties(sta_scene PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(sta_scene PRIVATE -Wall -Wextra -Wshadow -Wno-missing-field-initializers) # ({sType} structs)
+add_dependencies(sta_scene sta_native)
+target_link_libraries(sta_scene PRIVATE sta_scene_core granite-volk granite-volk-headers sta_profile)
+
+# the GS stream's recordings (port/include/port/gs_stream.h): --record-gs, and the tools that read them
+add_library(sta_gs_stream STATIC port/platform/gs_stream.c)
+target_include_directories(sta_gs_stream PUBLIC port/include)
+target_compile_options(sta_gs_stream PRIVATE -Wall -Wextra -Wshadow)
+add_executable(gs_census tools/gs_census.c port/gs/native/gs_front.c port/gs/native/gs_swizzle.c)
+target_include_directories(gs_census PRIVATE port/gs/native)
+target_link_libraries(gs_census PRIVATE sta_gs_stream)
+
+target_link_libraries(sta_port PRIVATE sta_chdr sta_gs sta_native sta_scene sta_gs_stream)
 if(WIN32)
     target_link_libraries(sta_port PRIVATE winmm pdh powrprof) # timeBeginPeriod (host_time.c); pdh, powrprof (host_load.c)
 endif()
@@ -460,10 +502,23 @@ add_test(NAME mc_path COMMAND mc_path_test)
 add_executable(png_test tests/png_test.c port/platform/png.c)
 target_include_directories(png_test PRIVATE port/include)
 add_test(NAME png COMMAND png_test ${CMAKE_CURRENT_BINARY_DIR}/png_test.png)
+add_executable(vblank_list_test tests/vblank_list_test.c port/platform/vblank_list.c)
+target_include_directories(vblank_list_test PRIVATE port/include)
+add_test(NAME vblank_list COMMAND vblank_list_test)
+add_executable(picture_shrink_test tests/picture_shrink_test.c port/platform/picture_shrink.c)
+target_include_directories(picture_shrink_test PRIVATE port/include)
+add_test(NAME picture_shrink COMMAND picture_shrink_test)
+add_executable(settings_test tests/settings_test.c port/platform/settings_json.c third_party/cjson/cJSON.c)
+target_include_directories(settings_test PRIVATE port/include third_party/cjson)
+add_test(NAME settings COMMAND settings_test)
 add_executable(vu1_mesh_test tests/vu1_mesh_test.c port/platform/vu1.c port/platform/vu1_mesh.c port/platform/vif1.c)
 target_include_directories(vu1_mesh_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(vu1_mesh_test PRIVATE m)
 add_test(NAME vu1_mesh COMMAND vu1_mesh_test)
+add_executable(scn_core_test tests/scn_core_test.cpp)
+target_link_libraries(scn_core_test PRIVATE sta_scene_core)
+set_target_properties(scn_core_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME scn_core COMMAND scn_core_test)
 add_executable(vu0_macro_test tests/vu0_macro_test.c)
 target_link_libraries(vu0_macro_test PRIVATE sta_port m)
 add_test(NAME vu0_macro COMMAND vu0_macro_test)
@@ -473,3 +528,12 @@ if(Python3_FOUND AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
     add_test(NAME layout_check COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/layout_check.py
         --build ${CMAKE_BINARY_DIR})
 endif()
+
+# gs_replay (tools/gs_replay.c): a --record-gs recording played into a renderer without the game
+add_executable(gs_replay tools/gs_replay.c port/platform/png.c port/platform/host_time.c)
+target_include_directories(gs_replay PRIVATE port/include)
+target_link_libraries(gs_replay PRIVATE sta_scene sta_native sta_gs sta_gs_stream sta_profile m)
+if(WIN32)
+    target_link_libraries(gs_replay PRIVATE winmm) # timeBeginPeriod (host_time.c)
+endif()
+set_target_properties(gs_replay PROPERTIES LINKER_LANGUAGE CXX)

@@ -1,0 +1,164 @@
+/* The player's picture settings in settings.json (port/include/port/settings.h). The game's thread only.
+
+   What is kept is what the player chose: the file's values (or the defaults) at the start, then each setting the run
+   changes (the developer menu, F11) as it changes. A value the command line gives is this run's alone and is never
+   written. */
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "port/gs_backend.h"
+#include "port/platform.h"
+#include "port/settings.h"
+#include "port/window.h"
+
+#define SETTINGS_PATH "settings.json"
+#define SETTINGS_MOST_BYTES ((size_t)64 * 1024)
+
+static struct {
+    int active;         /* the run keeps settings (port_settings_load ran) */
+    int seen;           /* `last` taken (the first poll) */
+    PortSettings kept;  /* what settings.json holds or will */
+    PortSettings last;  /* the run's settings at the last poll */
+} settings;
+
+/* The run's settings now (the renderer and scale: this run's; the menu does not change them) */
+static PortSettings now(void) {
+    PortSettings s;
+
+    s.renderer = port_options.renderer;
+    s.scale = port_options.scale;
+    s.frame_rate = port_options.frame_rate;
+    s.native_draw = port_options.native_draw;
+    s.ps2_scanout = port_options.ps2_scanout;
+    s.fullscreen = port_window_is_open() ? port_window_fullscreen() : settings.kept.fullscreen;
+    s.sharp = port_window_is_open() ? port_window_sharp() : settings.kept.sharp;
+    return s;
+}
+
+/* settings.json's text, read whole: the caller's to free; NULL when there is none or it is too big */
+static char *read_file(void) {
+    FILE *f = fopen(SETTINGS_PATH, "rb");
+    char *text;
+    size_t got;
+
+    if (f == NULL) {
+        return NULL;
+    }
+    text = malloc(SETTINGS_MOST_BYTES + 1);
+    if (text == NULL) {
+        fclose(f);
+        return NULL;
+    }
+    got = fread(text, 1, SETTINGS_MOST_BYTES + 1, f);
+    fclose(f);
+    if (got > SETTINGS_MOST_BYTES) {
+        port_log("settings: %s is more than %zu bytes: not read", SETTINGS_PATH, SETTINGS_MOST_BYTES);
+        free(text);
+        return NULL;
+    }
+    text[got] = '\0';
+    return text;
+}
+
+static void write_file(void) {
+    char *text = port_settings_text(&settings.kept);
+    FILE *f;
+    int ok;
+
+    if (text == NULL) {
+        port_log("settings: no memory to write %s", SETTINGS_PATH);
+        return;
+    }
+    f = fopen(SETTINGS_PATH, "wb");
+    ok = f != NULL && fputs(text, f) >= 0 && fputc('\n', f) != EOF;
+    if (f != NULL && fclose(f) != 0) {
+        ok = 0;
+    }
+    if (!ok) {
+        port_log("settings: %s not written", SETTINGS_PATH);
+    }
+    free(text);
+}
+
+void port_settings_load(void) {
+    PortSettings defaults = {port_options.renderer, port_options.scale, port_options.frame_rate,
+                             port_options.native_draw, port_options.ps2_scanout, 0, 0};
+    char *text = read_file();
+
+    settings.kept = port_settings_parse(text, defaults);
+    free(text);
+    settings.active = 1;
+    port_options.renderer = settings.kept.renderer;
+    port_options.scale = settings.kept.scale;
+    port_options.frame_rate = settings.kept.frame_rate;
+    port_options.native_draw = settings.kept.native_draw;
+    port_options.ps2_scanout = settings.kept.ps2_scanout;
+}
+
+void port_settings_apply_window(void) {
+    if (!settings.active || !port_window_is_open()) {
+        return;
+    }
+    port_window_set_fullscreen(settings.kept.fullscreen);
+    port_window_set_sharp(settings.kept.sharp);
+}
+
+/* One setting: taken into what is kept when the run changed it. 1 when it did */
+static int take(int *kept, int was, int is) {
+    if (is == was) {
+        return 0;
+    }
+    *kept = is;
+    return 1;
+}
+
+/* Each setting the run changed since the last poll taken into what is kept: 1 when any was */
+static int take_changes(const PortSettings *was, const PortSettings *is) {
+    int changed = 0;
+
+    changed |= take(&settings.kept.frame_rate, was->frame_rate, is->frame_rate);
+    changed |= take(&settings.kept.native_draw, was->native_draw, is->native_draw);
+    changed |= take(&settings.kept.ps2_scanout, was->ps2_scanout, is->ps2_scanout);
+    changed |= take(&settings.kept.fullscreen, was->fullscreen, is->fullscreen);
+    changed |= take(&settings.kept.sharp, was->sharp, is->sharp);
+    return changed;
+}
+
+int port_settings_active(void) {
+    return settings.active;
+}
+
+void port_settings_set_next_start(int renderer, int scale) {
+    if (!settings.active || (renderer == settings.kept.renderer && scale == settings.kept.scale)) {
+        return;
+    }
+    settings.kept.renderer = renderer;
+    settings.kept.scale = scale < 1 ? 1 : scale > 3 ? 3 : scale;
+    write_file();
+}
+
+int port_settings_next_renderer(void) {
+    return settings.active ? settings.kept.renderer : port_options.renderer;
+}
+
+int port_settings_next_scale(void) {
+    return settings.active ? settings.kept.scale : port_options.scale;
+}
+
+void port_settings_poll(void) {
+    PortSettings is;
+
+    if (!settings.active) {
+        return;
+    }
+    is = now();
+    if (!settings.seen) {
+        settings.last = is;
+        settings.seen = 1;
+        return;
+    }
+    if (take_changes(&settings.last, &is)) {
+        write_file();
+    }
+    settings.last = is;
+}

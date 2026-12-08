@@ -6,13 +6,31 @@
 
 #include "port/gs_backend.h"
 
-/* Opens the window; 0 when there is none (built without SDL3, or SDL could not make one: it says why). */
-int port_window_open(void);
+/* Opens the window; 0 when there is none (built without SDL3, or SDL could not make one: it says why). With gpu (the
+   renderer's device, port/include/port/gs_backend.h) the window draws with SDL's Vulkan renderer on it, so it can
+   show pictures left on the GPU (port_window_takes_images); without, or when that does not work (it says why), with
+   SDL's own choice of renderer. */
+int port_window_open(const PortGsDevice *gpu);
+/* Closes it, if open: before the device it draws on goes. */
+void port_window_close(void);
 /* 1 while the window is open. */
 int port_window_is_open(void);
-/* Shows a picture and handles the window's events (closing it ends the program). While the developer menu holds the
-   game (port/include/port/dev_menu.h) it does not return: it keeps showing the picture, with the menu, until let go. */
+/* 1 when the window draws on the renderer's device: give it pictures as PORT_GS_IMAGE */
+int port_window_takes_images(void);
+/* Shows a picture (its image when frame gave PORT_GS_IMAGE, else its pixels when it has a size) and handles the
+   window's events (closing it ends the program). While the developer menu holds the game
+   (port/include/port/dev_menu.h) it does not return: it keeps showing the picture, with the menu, until let go. */
 void port_window_present(const PortGsFrame *frame);
+/* Shows a picture between (port/include/port/gs_backend.h's PortGsRenderer::take_picture) with the overlays and the
+   developer menu as last drawn. No events are handled and nothing the menu does is done: it may be called while the
+   game is between vblanks. */
+void port_window_present_later(const PortGsImage *image);
+/* The window's events handled (closing it ends the program) and, while the developer menu holds the game, the
+   picture kept shown with the menu: port_window_present's without a picture to show (its picture comes at its time). */
+void port_window_poll(void);
+/* The last picture shown, at its own size (read back from the GPU when it was shown from there): the developer
+   menu's screenshot. NULL when there is none. Valid until the next present. */
+const PortGsFrame *port_window_picture(void);
 /* The window as the next present shows it (the picture, the overlays and the developer menu) written to the captures
    folder (port/include/port/captures.h) as shot_<vblank>_<time>.png: --debug-at shot@V. Without a window: said so. */
 void port_window_request_shot(void);
@@ -21,5 +39,8 @@ double port_window_pictures_per_second(void);
 /* How the picture is scaled to the window: 1 sharp (each pixel a block), 0 smooth (bilinear, the default). */
 int port_window_sharp(void);
 void port_window_set_sharp(int sharp);
+/* The window over the whole screen (1; F11 changes it) or a window (0, the default). */
+int port_window_fullscreen(void);
+void port_window_set_fullscreen(int fullscreen);
 
 #endif

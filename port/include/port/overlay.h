@@ -23,6 +23,8 @@ int port_overlay_event(const void *sdl_event);
 
 /* After the picture was drawn into the window's renderer, before the developer menu and the present */
 void port_overlay_draw(void);
+/* For a later picture: the overlays drawn again as port_overlay_draw last drew them */
+void port_overlay_draw_again(void);
 
 /* A notice: text (a line, or two split by '\n') near the foot of the picture for that many seconds, in place of the one
    showing. Logged as well, with or without a window. */

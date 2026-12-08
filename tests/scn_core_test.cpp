@@ -1,0 +1,727 @@
+// The scene renderer's CPU side (port/gs/scene: scn_memory, scn_blocks, scn_blend, scn_build, scn_between, scn_budget, scn_pull, scn_repeat), without a
+// GPU.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <random>
+#include <vector>
+
+#include "scn_between.h"
+#include "scn_blend.h"
+#include "scn_blocks.h"
+#include "scn_budget.h"
+#include "scn_pull.h"
+#include "scn_repeat.h"
+#include "scn_build.h"
+#include "scn_memory.h"
+
+extern "C" {
+#include "gs_swizzle.h"
+}
+
+using namespace scn;
+
+static int failures = 0;
+
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            std::fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #cond);                                            \
+            failures++;                                                                                                \
+        }                                                                                                              \
+    } while (0)
+
+static uint64_t bitbltbuf(uint32_t dbp, uint32_t dbw, uint32_t psm) {
+    return static_cast<uint64_t>(dbp) << 32 | static_cast<uint64_t>(dbw) << 48 | static_cast<uint64_t>(psm) << 56;
+}
+static uint64_t trxpos(uint32_t x, uint32_t y) {
+    return static_cast<uint64_t>(x) << 32 | static_cast<uint64_t>(y) << 48;
+}
+static uint64_t trxreg(uint32_t w, uint32_t h) {
+    return static_cast<uint64_t>(w) | static_cast<uint64_t>(h) << 32;
+}
+
+// A transfer's pixels read back as written, in every format; whole and part blocks as counted by hand
+static void test_upload() {
+    static const uint32_t formats[] = {GS_PSMCT32, GS_PSMCT24, GS_PSMCT16, GS_PSMCT16S, GS_PSMT8, GS_PSMT4,
+                                       GS_PSMT8H,  GS_PSMT4HL, GS_PSMT4HH, GS_PSMZ32,   GS_PSMZ16S};
+    std::mt19937 rng(7);
+
+    for (uint32_t psm : formats) {
+        for (int round = 0; round < 20; round++) {
+            Memory mem;
+            uint32_t bpp = bits_per_pixel(psm), dbw = 2 + rng() % 4 * 2, w = 1 + rng() % 70, h = 1 + rng() % 40;
+            uint32_t x = rng() % 64, y = rng() % 64, dbp = rng() % 512 * 32;
+            std::vector<uint8_t> data((static_cast<size_t>(w) * h * bpp + 7) / 8);
+            for (uint8_t &b : data) {
+                b = static_cast<uint8_t>(rng());
+            }
+            std::vector<uint32_t> whole, part;
+            mem.upload(bitbltbuf(dbp, dbw, psm), trxpos(x, y), trxreg(w, h), data, whole, part);
+            // every pixel reads back
+            std::vector<uint32_t> per_block(block_count, 0);
+            const GsLayoutInfo *info = gs_layout_info(gs_layout_of(psm));
+            for (uint32_t n = 0; n < w * h; n++) {
+                uint64_t bit = static_cast<uint64_t>(n) * bpp;
+                uint32_t v = 0;
+                for (uint32_t i = 0; i < bpp; i++) {
+                    v |= ((data[(bit + i) >> 3] >> ((bit + i) & 7)) & 1u) << i;
+                }
+                uint32_t px = x + n % w, py = y + n / w;
+                CHECK(mem.read(psm, dbp, dbw, px, py) == v);
+                per_block[gs_swizzle_address(gs_layout_of(psm), dbp, dbw, px, py) / info->units_per_block]++;
+            }
+            for (uint32_t b = 0; b < block_count; b++) {
+                bool in_whole = std::find(whole.begin(), whole.end(), b) != whole.end();
+                bool in_part = std::find(part.begin(), part.end(), b) != part.end();
+                CHECK(in_whole == (per_block[b] == info->units_per_block));
+                CHECK(in_part == (per_block[b] != 0 && per_block[b] < info->units_per_block));
+            }
+            CHECK(std::is_sorted(whole.begin(), whole.end()) && std::is_sorted(part.begin(), part.end()));
+        }
+    }
+}
+
+// A palette texture decoded through a CLUT loaded as the GS loads it (CSM1, 32-bit colours)
+static void test_decode() {
+    Memory mem;
+    std::vector<uint32_t> whole, part;
+    // the CLUT: 256 colours at block 1000 as a 16x16 CT32 buffer, entry i where CSM1 puts it
+    for (uint32_t i = 0; i < 256; i++) {
+        uint32_t x = (i & 7u) | ((i & 0x10u) >> 1), y = ((i >> 3) & 1u) | ((i >> 5) << 1);
+        mem.write(GS_PSMCT32, 1000, 1, x, y, 0x80000000u | i * 0x010203u);
+    }
+    // a 16x16 T8 texture at block 2000, texel (u, v) index u + 16 v
+    std::vector<uint8_t> texels(256);
+    for (uint32_t i = 0; i < 256; i++) {
+        texels[i] = static_cast<uint8_t>(i);
+    }
+    mem.upload(bitbltbuf(2000, 2, GS_PSMT8), trxpos(0, 0), trxreg(16, 16), texels, whole, part);
+    uint64_t tex0 = 2000ull | 2ull << 14 | static_cast<uint64_t>(GS_PSMT8) << 20 | 4ull << 26 | 4ull << 30 |
+                    1000ull << 37;
+    mem.load_clut(tex0, 0);
+    TextureFormat f = texture_format(tex0, 0);
+    std::vector<uint32_t> rgba;
+    mem.decode(f, rgba);
+    CHECK(rgba.size() == 256);
+    for (uint32_t i = 0; i < 256; i++) {
+        CHECK(rgba[i] == (0x80000000u | i * 0x010203u));
+    }
+    // a 16-bit texture: alpha from TEXA by bit 15, AEM makes black transparent
+    std::vector<uint8_t> h16 = {0x1F, 0x80, 0x00, 0x00, 0xE0, 0x03, 0x00, 0x80};
+    mem.upload(bitbltbuf(3000, 1, GS_PSMCT16), trxpos(0, 0), trxreg(4, 1), h16, whole, part);
+    uint64_t t16 = 3000ull | 1ull << 14 | static_cast<uint64_t>(GS_PSMCT16) << 20 | 2ull << 26;
+    uint64_t texa = 0x10ull | 1ull << 15 | 0x70ull << 32;
+    mem.decode(texture_format(t16, texa), rgba);
+    CHECK(rgba[0] == (0xF8u | 0x70u << 24)); // red, bit 15: TA1
+    CHECK(rgba[1] == 0u);                    // black, AEM: transparent
+    CHECK(rgba[2] == (0xF800u | 0x10u << 24)); // green, TA0
+    CHECK(rgba[3] == (0x70u << 24));          // black with bit 15: TA1
+}
+
+// rect_blocks: sorted, no repeats, and every pixel's block in it
+static void test_rect_blocks() {
+    std::mt19937 rng(3);
+    static const uint32_t formats[] = {GS_PSMCT32, GS_PSMCT16S, GS_PSMT8, GS_PSMT4, GS_PSMZ16S};
+    for (uint32_t psm : formats) {
+        for (int round = 0; round < 50; round++) {
+            uint32_t base = rng() % block_count, w64 = 1 + rng() % 10;
+            uint32_t x0 = rng() % 700, y0 = rng() % 500, x1 = x0 + rng() % 400, y1 = y0 + rng() % 300;
+            std::vector<uint32_t> blocks;
+            rect_blocks(psm, base, w64, x0, y0, x1, y1, blocks);
+            CHECK(std::is_sorted(blocks.begin(), blocks.end()));
+            CHECK(std::adjacent_find(blocks.begin(), blocks.end()) == blocks.end());
+            const GsLayoutInfo *info = gs_layout_info(gs_layout_of(psm));
+            for (uint32_t y = y0; y <= y1; y += 7) {
+                for (uint32_t x = x0; x <= x1; x += 5) {
+                    uint32_t b = gs_swizzle_address(gs_layout_of(psm), base, w64, x, y) / info->units_per_block;
+                    CHECK(std::binary_search(blocks.begin(), blocks.end(), b));
+                }
+            }
+        }
+    }
+}
+
+// The rectangle a block list lies in (blocks_rect): a rectangle's blocks give back that rectangle widened to whole
+// pages and cut to the buffer; one block gives its page; none, or blocks outside the buffer, give nothing
+static void test_blocks_rect() {
+    std::mt19937 rng(5);
+    static const uint32_t formats[] = {GS_PSMCT32, GS_PSMCT16S, GS_PSMZ16S, GS_PSMZ32};
+    for (uint32_t psm : formats) {
+        const GsLayoutInfo *info = gs_layout_info(gs_layout_of(psm));
+        for (int round = 0; round < 50; round++) {
+            uint32_t base = rng() % block_count, w64 = 1 + rng() % 10;
+            uint32_t width = w64 * 64, height = info->page_height * (1 + rng() % 8);
+            uint32_t x0 = rng() % width, y0 = rng() % height;
+            uint32_t x1 = std::min(width - 1, x0 + static_cast<uint32_t>(rng() % 200)), y1 = std::min(height - 1, y0 + static_cast<uint32_t>(rng() % 200));
+            std::vector<uint32_t> blocks;
+            rect_blocks(psm, base, w64, x0, y0, x1, y1, blocks);
+            PixelRect r = blocks_rect(SurfaceDesc{base, w64, psm, width, height, false}, blocks);
+            uint32_t pw = info->page_width, ph = info->page_height;
+            CHECK(r.x == x0 / pw * pw && r.y == y0 / ph * ph);
+            CHECK(r.x + r.width == std::min(width, (x1 / pw + 1) * pw));
+            CHECK(r.y + r.height == std::min(height, (y1 / ph + 1) * ph));
+        }
+        PixelRect one = blocks_rect(SurfaceDesc{100, 4, psm, 256, 4 * info->page_height, false},
+                                    std::vector<uint32_t>{100 + 32 * 5 + 7});
+        CHECK(one.x == info->page_width && one.y == info->page_height && one.width == info->page_width &&
+              one.height == info->page_height);
+        CHECK(blocks_rect(SurfaceDesc{100, 4, psm, 256, 64, false}, std::vector<uint32_t>{}).width == 0);
+        CHECK(blocks_rect(SurfaceDesc{100, 4, psm, 256, info->page_height, false}, std::vector<uint32_t>{100 + 32 * 9}).width ==
+              0);
+    }
+}
+
+static void test_blocks() {
+    Blocks books;
+    Holder s0 = surface_holder(0), s1 = surface_holder(1);
+
+    CHECK(books.in_sync(cpu_holder, 5));
+    CHECK(!books.in_sync(gpu_holder, 5));
+    CHECK(books.source(5) == cpu_holder);
+    // a surface writes: only it in sync
+    books.wrote(s0, 5);
+    CHECK(books.in_sync(s0, 5) && !books.in_sync(cpu_holder, 5));
+    CHECK(books.writer(5) == s0 && books.source(5) == s0);
+    // spilled to the GPU's copy: both in sync, and its next write bumps the version again
+    books.copied(gpu_holder, 5);
+    CHECK(books.in_sync(gpu_holder, 5) && books.in_sync(s0, 5));
+    CHECK(books.writer(5) == Blocks::none_holder);
+    uint64_t before = books.changes();
+    books.wrote(s0, 5);
+    CHECK(!books.in_sync(gpu_holder, 5));
+    CHECK(books.changes() != before);
+    // a surface writing again what only it holds changes nothing
+    before = books.changes();
+    books.wrote(s0, 5);
+    CHECK(books.changes() == before);
+    // the CPU's copy's writes always count (its versions are compared)
+    books.wrote(cpu_holder, 6);
+    uint32_t v1 = books.newest(std::vector<uint32_t>{6});
+    books.wrote(cpu_holder, 6);
+    CHECK(books.newest(std::vector<uint32_t>{6}) != v1);
+    // forgetting a holder
+    books.wrote(s1, 7);
+    books.forget(s1);
+    CHECK(!books.in_sync(s1, 7));
+}
+
+// Each blend chosen does what the GS's formula does, where it says it is exact
+static void test_blend() {
+    std::mt19937 rng(11);
+    for (uint32_t a = 0; a < 3; a++) {
+        for (uint32_t b = 0; b < 3; b++) {
+            for (uint32_t c = 0; c < 3; c++) {
+                for (uint32_t d = 0; d < 3; d++) {
+                    uint32_t fix = 0x40;
+                    uint64_t alpha = a | b << 2 | c << 4 | d << 6 | static_cast<uint64_t>(fix) << 32;
+                    BlendChoice k = choose_blend(alpha);
+                    if (!k.exact) {
+                        continue; // (C = Ad, or 1 + C: drawn approximately, said so)
+                    }
+                    for (int i = 0; i < 20; i++) {
+                        float cs = static_cast<float>(rng() % 256), cd = static_cast<float>(rng() % 256);
+                        float as = static_cast<float>(rng() % 129), ad = static_cast<float>(rng() % 129);
+                        float C = (c == 0 ? as : c == 1 ? ad : static_cast<float>(fix)) / 128.0f;
+                        auto pick = [&](uint32_t s) { return s == 0 ? cs : s == 1 ? cd : 0.0f; };
+                        float gs = (pick(a) - pick(b)) * C + pick(d);
+                        gs = std::min(std::max(gs, 0.0f), 255.0f);
+                        float kc = k.c == BlendC::fix ? static_cast<float>(fix) / 128.0f : as / 128.0f;
+                        float S = k.source == SourceScale::zero  ? 0.0f
+                                  : k.source == SourceScale::one ? cs
+                                  : k.source == SourceScale::c   ? cs * kc
+                                                                 : cs * (1.0f - kc);
+                        S = std::min(S, 255.0f);
+                        float D = k.dest == DestFactor::zero  ? 0.0f
+                                  : k.dest == DestFactor::one ? cd
+                                  : k.dest == DestFactor::c   ? cd * std::min(kc, 1.0f)
+                                                              : cd * (1.0f - std::min(kc, 1.0f));
+                        float gpu = k.op == BlendOp::add        ? S + D
+                                    : k.op == BlendOp::subtract ? S - D
+                                                                : D - S;
+                        gpu = std::min(std::max(gpu, 0.0f), 255.0f);
+                        if (std::abs(gpu - gs) > 0.01f) {
+                            std::fprintf(stderr, "blend A%u B%u C%u D%u: %f against %f\n", a, b, c, d, gpu, gs);
+                            failures++;
+                            i = 20;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The builder: a texture uploaded and drawn as a sprite into a frame buffer, then shown
+static void test_builder() {
+    Builder builder(1);
+    std::vector<uint8_t> texels(16 * 16 * 4, 0x7F);
+    GsUpload u{bitbltbuf(4000, 1, GS_PSMCT32), trxpos(0, 0), trxreg(16, 16), 0, texels.data(), texels.size()};
+    builder.upload(u);
+
+    GsPrim p;
+    std::memset(&p, 0, sizeof(p));
+    p.type = GS_SPRITE;
+    p.flags = GS_PRIM_TME | GS_PRIM_FST;
+    p.v[0].x = 0;
+    p.v[0].y = 0;
+    p.v[1].x = 64 << 4;
+    p.v[1].y = 32 << 4;
+    p.v[1].uv = (16u << 4) | (16u << 4) << 16;
+    p.v[1].rgba = 0x80808080u;
+    p.ctx.frame = 10ull << 16; // FBP 0, FBW 10, CT32
+    p.ctx.scissor = 639ull << 16 | 447ull << 48;
+    p.ctx.tex0 = 4000ull | 1ull << 14 | 4ull << 26 | 4ull << 30;
+    builder.draw(p);
+    builder.draw(p); // the same state: the same batch
+
+    uint64_t privileged[30] = {};
+    privileged[0] = 2;                                             // PMODE: circuit 2
+    privileged[9 * 2] = 10ull << 9;                                // DISPFB2: FBP 0, FBW 10, CT32
+    privileged[10 * 2] = 2559ull << 32 | 447ull << 44 | 3ull << 23; // DISPLAY2: 640 x 448 (MAGH 4)
+    Scene scene;
+    Scanout scan;
+    builder.vblank(privileged, scene, scan);
+    // the frame buffer: made for the sprite's rows, then remade taller for the display's 448
+    CHECK(scene.surfaces_made.size() == 2 && scene.surfaces_made.back().second.height == 448);
+    CHECK(scene.surfaces_dropped.size() == 1 && scene.surfaces_dropped[0] == scene.surfaces_made[0].first);
+    CHECK(scene.textures.size() == 1 && scene.textures[0].rgba.size() == 256);
+    CHECK(scene.draws.size() == 1 && scene.draws[0].vertex_count == 12);
+    CHECK(scene.draws[0].source == TextureSource::texture);
+    CHECK(scan.width == 640 && scan.height == 448 && scan.c[1].enabled);
+    CHECK(scan.c[1].surface == scene.surfaces_made.back().first);
+
+    // the same upload again changes nothing: skipped, and the texture kept
+    builder.upload(u);
+    builder.draw(p);
+    builder.vblank(privileged, scene, scan);
+    CHECK(builder.stats().uploads_skipped == 1);
+    CHECK(scene.textures.empty());
+    // another upload there, then the first again: not skipped
+    std::vector<uint8_t> other(16 * 16 * 4, 0x20);
+    GsUpload u2 = u;
+    u2.data = other.data();
+    builder.upload(u2);
+    builder.upload(u);
+    CHECK(builder.stats().uploads_skipped == 1);
+    // the frame read as a texture where it was drawn: a copy of it first
+    GsPrim self = p;
+    self.ctx.tex0 = 0ull | 10ull << 14 | 10ull << 26 | 9ull << 30;
+    builder.draw(self);
+    builder.vblank(privileged, scene, scan);
+    bool copied = false;
+    for (const Step &st : scene.steps) {
+        copied |= st.kind == Step::Kind::feedback_copy;
+    }
+    CHECK(copied);
+    CHECK(!scene.draws.empty() && scene.draws.back().source == TextureSource::copy);
+    // only the texels it reads copied (0 to 15 across and down) and two more each side, inside the frame
+    CHECK(scene.feedback_rects.size() == 1 && scene.feedback_rects[0].x == 0 && scene.feedback_rects[0].width == 18 &&
+          scene.feedback_rects[0].height == 18);
+}
+
+
+// A texture decoded on the GPU (its blocks drawn into by a surface, read in another format) decoded once while its
+// blocks stand, again once the surface draws there again
+static void test_gpu_texture_reused() {
+    Builder builder(1);
+    GsPrim fill;
+    std::memset(&fill, 0, sizeof(fill));
+    fill.type = GS_SPRITE;
+    fill.v[1].x = 64 << 4;
+    fill.v[1].y = 64 << 4;
+    fill.v[1].rgba = 0x80402010u;
+    fill.ctx.frame = 125ull | 1ull << 16; // FBP 125 (block 4000), FBW 1, CT32
+    fill.ctx.scissor = 63ull << 16 | 63ull << 48;
+    builder.draw(fill);
+
+    GsPrim p;
+    std::memset(&p, 0, sizeof(p));
+    p.type = GS_SPRITE;
+    p.flags = GS_PRIM_TME | GS_PRIM_FST;
+    p.v[1].x = 16 << 4;
+    p.v[1].y = 16 << 4;
+    p.v[1].uv = (16u << 4) | (16u << 4) << 16;
+    p.v[1].rgba = 0x80808080u;
+    p.ctx.frame = 10ull << 16; // FBP 0, FBW 10, CT32
+    p.ctx.scissor = 639ull << 16 | 447ull << 48;
+    p.ctx.tex0 = 4000ull | 1ull << 14 | 2ull << 20 | 4ull << 26 | 4ull << 30; // CT16 16 x 16 over the CT32 surface
+    auto decodes = [](const Scene &scene) {
+        return std::count_if(scene.steps.begin(), scene.steps.end(),
+                             [](const Step &st) { return st.kind == Step::Kind::texture_decode; });
+    };
+    uint64_t privileged[30] = {};
+    Scene scene;
+    Scanout scan;
+
+    builder.draw(p);
+    p.v[0].x = 32 << 4; // (another place: not the same draw)
+    p.v[1].x = 48 << 4;
+    builder.draw(p);
+    builder.vblank(privileged, scene, scan);
+    CHECK(decodes(scene) == 1);
+
+    builder.draw(fill);
+    builder.draw(p);
+    builder.draw(fill); // the surface writes the blocks again: decoded again
+    builder.draw(p);
+    builder.vblank(privileged, scene, scan);
+    CHECK(decodes(scene) == 2);
+    // repeated (CLAMP 0): its edges wrap, so all of it decoded
+    CHECK(scene.textures.back().decoded.width == 16 && scene.textures.back().decoded.height == 16);
+
+    // clamped: only the texels read (0 to 7 across, 0 to 15 down) and two more each side, in the texture; a draw
+    // reading more decodes again
+    GsPrim c = p;
+    c.ctx.clamp = 1u | 1u << 2;
+    c.v[1].uv = (8u << 4) | (16u << 4) << 16;
+    builder.draw(fill);
+    builder.draw(c);
+    GsPrim wider = c;
+    wider.v[0].x = 32 << 4;
+    wider.v[1].x = 48 << 4;
+    wider.v[1].uv = (12u << 4) | (16u << 4) << 16;
+    builder.draw(wider);
+    builder.vblank(privileged, scene, scan);
+    CHECK(decodes(scene) == 2);
+    CHECK(scene.textures.size() == 2 && scene.textures[0].decoded.x == 0 && scene.textures[0].decoded.width == 10 &&
+          scene.textures[0].decoded.height == 16 && scene.textures[1].decoded.width == 14);
+}
+
+
+
+// ---- Pictures between (scn_between) ----------------------------------------------------------------
+// 4x4 matrices as the scene keeps them: column after column, m[column * 4 + row]
+struct M4 {
+    float m[16] = {};
+};
+
+static M4 mul(const M4 &a, const M4 &b) {
+    M4 out;
+    for (int c = 0; c < 4; c++) {
+        for (int r = 0; r < 4; r++) {
+            float sum = 0.0f;
+            for (int k = 0; k < 4; k++) {
+                sum += a.m[k * 4 + r] * b.m[c * 4 + k];
+            }
+            out.m[c * 4 + r] = sum;
+        }
+    }
+    return out;
+}
+
+static M4 identity() {
+    M4 out;
+    for (size_t i = 0; i < 16; i += 5) {
+        out.m[i] = 1.0f;
+    }
+    return out;
+}
+
+struct Xyz {
+    float x, y, z;
+};
+
+// a turn about the vertical axis, then a move
+static M4 place(float angle, Xyz to) {
+    M4 out = identity();
+    out.m[0] = std::cos(angle);
+    out.m[2] = -std::sin(angle);
+    out.m[8] = std::sin(angle);
+    out.m[10] = std::cos(angle);
+    out.m[12] = to.x;
+    out.m[13] = to.y;
+    out.m[14] = to.z;
+    return out;
+}
+
+// object to clip space (a perspective looking down +z, w = z) and to the GS's screen (2048 + 320 x / w, ...)
+static MeshMatrices seen_from(float camera_turn, const M4 &object) {
+    M4 projection;
+    projection.m[0] = 1.0f;
+    projection.m[5] = 1.0f;
+    projection.m[10] = 1.02f;
+    projection.m[11] = 1.0f;
+    projection.m[14] = -2.0f;
+    M4 viewport = identity();
+    viewport.m[0] = 320.0f;
+    viewport.m[5] = 224.0f;
+    viewport.m[12] = 2048.0f;
+    viewport.m[13] = 2048.0f;
+    M4 clip = mul(projection, mul(place(camera_turn, {0.0f, 0.0f, 0.0f}), object));
+    M4 screen = mul(viewport, clip);
+    MeshMatrices out{};
+    std::memcpy(out.clip, clip.m, sizeof(out.clip));
+    std::memcpy(out.screen, screen.m, sizeof(out.screen));
+    return out;
+}
+
+static bool near(const float a[16], const float b[16]) {
+    for (int i = 0; i < 16; i++) {
+        if (std::fabs(a[i] - b[i]) > 1e-4f * (1.0f + std::fabs(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A batch of a scene: its four matrices (the first as given, the others the same) and its instance
+static void add_batch(Scene &scene, std::vector<MeshInstance> &instances, uint64_t shape, const MeshMatrices &m) {
+    MeshInstance i;
+    i.shape = shape;
+    i.matrices = static_cast<uint32_t>(scene.mesh_matrices.size());
+    i.used = 1;
+    for (int k = 0; k < 4; k++) {
+        scene.mesh_matrices.push_back(m);
+    }
+    instances.push_back(i);
+}
+
+static void test_between() {
+    // t of the way, element by element
+    {
+        float a[16], b[16], out[16];
+        for (int i = 0; i < 16; i++) {
+            a[i] = static_cast<float>(i);
+            b[i] = static_cast<float>(i * 3);
+        }
+        matrix_between(a, b, 0.0f, out);
+        CHECK(near(out, a));
+        matrix_between(a, b, 1.0f, out);
+        CHECK(near(out, b));
+        matrix_between(a, b, 0.5f, out);
+        CHECK(out[5] == 10.0f);
+    }
+    // the turn and the move that make a cut
+    {
+        M4 object = place(0.3f, {1.0f, 0.5f, 20.0f});
+        MeshMatrices a = seen_from(0.0f, object);
+        CHECK(!is_cut(a, a));
+        CHECK(!is_cut(a, seen_from(0.1f, object)));       // a fast turn of the camera
+        CHECK(!is_cut(a, seen_from(-0.7f, object)));
+        CHECK(is_cut(a, seen_from(1.0f, object)));        // a jump
+        CHECK(!is_cut(a, seen_from(0.0f, place(0.3f, {1.5f, 0.5f, 20.0f})))); // a step aside: 24 pixels
+        CHECK(is_cut(a, seen_from(0.0f, place(0.3f, {-19.5f, 0.5f, 20.0f})))); // ... and across the screen: 328
+        // far off to the side and near the eye, the origin's screen place is no measure
+        MeshMatrices side = seen_from(0.0f, place(0.0f, {30.0f, 0.0f, 0.5f}));
+        CHECK(!is_cut(side, seen_from(0.0f, place(0.0f, {30.0f, 0.0f, 0.4f}))));
+        MeshMatrices none{};
+        CHECK(is_cut(none, a)); // no inverse
+    }
+    // each batch found in the frame before by its shape, the nearest of several; moved half way
+    {
+        Scene frame;
+        FrameMeshes before;
+        const M4 left = place(0.0f, {-4.0f, 0.0f, 30.0f}), right = place(0.0f, {4.0f, 0.0f, 30.0f});
+        const M4 spinner = place(0.0f, {0.0f, 2.0f, 25.0f}), spun = place(2.0f, {0.0f, 2.0f, 25.0f});
+        Scene before_scene;
+        add_batch(before_scene, before.instances, 7, seen_from(0.0f, right));
+        add_batch(before_scene, before.instances, 7, seen_from(0.0f, left));
+        add_batch(before_scene, before.instances, 9, seen_from(0.0f, spinner));
+        before.matrices = before_scene.mesh_matrices;
+        // the frame: the camera turned 0.1; the pillars, the spinner spun, a lamp come into view
+        add_batch(frame, frame.mesh_instances, 7, seen_from(0.1f, left));
+        add_batch(frame, frame.mesh_instances, 7, seen_from(0.1f, right));
+        add_batch(frame, frame.mesh_instances, 9, seen_from(0.1f, spun));
+        add_batch(frame, frame.mesh_instances, 11, seen_from(0.1f, spinner));
+        BetweenCount count;
+        std::vector<MeshMatrices> moved = matrices_between(before, frame, 0.5f, count);
+        CHECK(count.moved == 2 && count.cut == 1 && count.unpaired == 1);
+        CHECK(moved.size() == frame.mesh_matrices.size());
+        float half[16];
+        matrix_between(seen_from(0.0f, left).clip, seen_from(0.1f, left).clip, 0.5f, half);
+        CHECK(near(moved[0].clip, half));
+        matrix_between(seen_from(0.0f, right).screen, seen_from(0.1f, right).screen, 0.5f, half);
+        CHECK(near(moved[4].screen, half));
+        CHECK(near(moved[8].clip, frame.mesh_matrices[8].clip));   // the cut: where the frame has it
+        CHECK(near(moved[12].clip, frame.mesh_matrices[12].clip)); // the lamp
+        // the matrices the batch does not use are left as they are
+        CHECK(near(moved[1].clip, frame.mesh_matrices[1].clip));
+    }
+    // a batch's shape: its places and matrix indices, not its colours or texture coordinates
+    {
+        PortGsMeshVertex v[3] = {{1.0f, 2.0f, 3.0f, 0, 0.1f, 0.2f, 1.0f, 0xFF00FF00u, 0},
+                                 {4.0f, 5.0f, 6.0f, 2, 0.3f, 0.4f, 1.0f, 0xFF00FF00u, 0},
+                                 {7.0f, 8.0f, 9.0f, 0, 0.5f, 0.6f, 1.0f, 0xFF00FF00u, 0}};
+        MeshInstance a = mesh_instance(v, 40);
+        CHECK(a.matrices == 40 && a.used == 5);
+        v[0].rgba = 0x12345678u;
+        v[1].s = 0.9f;
+        CHECK(mesh_instance(v, 0).shape == a.shape);
+        v[2].matrix = 1;
+        CHECK(mesh_instance(v, 0).shape != a.shape);
+        v[2].matrix = 0;
+        v[2].z = 9.5f;
+        CHECK(mesh_instance(v, 0).shape != a.shape);
+    }
+}
+
+// The pictures' costs (scn_budget.h): a high percentile of the last few, when a picture is ready, the GPU's queue
+static void test_budget() {
+    {
+        RecentTimes r(5);
+        CHECK(r.high_s() == 5);
+        for (int i = 0; i < 9; i++) {
+            r.add(1);
+        }
+        r.add(10);
+        CHECK(r.high_s() == 1); // (one in ten is past the 90th percentile)
+        r.add(10);
+        CHECK(r.high_s() == 10);
+        for (int i = 0; i < 40; i++) {
+            r.add(2);
+        }
+        CHECK(r.high_s() == 2 && r.count() == RecentTimes::kept);
+        r.add(-1); // (not a time)
+        CHECK(r.count() == RecentTimes::kept);
+    }
+    {
+        PictureBudget b;
+        for (int i = 0; i < 40; i++) {
+            b.made(PictureKind::between, 0.001, 0.003);
+        }
+        CHECK(std::fabs(b.cpu_s(PictureKind::between) - 0.0011) < 1e-9);
+        CHECK(std::fabs(b.gpu_s(PictureKind::between) - 0.0033) < 1e-9);
+        CHECK(b.measured(PictureKind::frame) == 0);
+        // begun its cost before it is shown; done after the GPU's work queued before it
+        CHECK(std::fabs(b.begin_at_s(PictureKind::between, 1.0) - (1.0 - 0.0044 - PictureBudget::slack_s)) < 1e-9);
+        CHECK(std::fabs(b.done_s(PictureKind::between, 1.0, 0) - 1.0044) < 1e-9);
+        CHECK(std::fabs(b.done_s(PictureKind::between, 1.0, 1.010) - 1.0133) < 1e-9);
+    }
+    {
+        GpuQueueTime q;
+        CHECK(q.free_s() == 0);
+        q.submitted(1, 1.0, 0.004);
+        q.submitted(2, 1.001, 0.004);
+        CHECK(std::fabs(q.free_s() - 1.008) < 1e-9 && q.in_flight() == 2);
+        q.done(1, 1.003);
+        CHECK(std::fabs(q.free_s() - 1.008) < 1e-9 && q.in_flight() == 1);
+        q.done(2, 1.006);
+        CHECK(q.free_s() == 0 && q.in_flight() == 0);
+    }
+}
+
+// Pictures between by pull (scn_pull.h, Holyland's pcr_pull_test): made unless its moment has passed or the next
+// moment offered is no later than it would be ready; over moments coming faster than the GPU draws, as many made as it
+// draws, none for a moment already gone
+static void test_pull() {
+    CHECK(pull_choice(10.0, 10.010, 10.005, 0) == PullChoice::make);
+    CHECK(pull_choice(10.0, 10.010, 10.005, 10.014) == PullChoice::make);
+    CHECK(pull_choice(10.0, 10.004, 10.010, 0) == PullChoice::make); // (late rather than not at all)
+    CHECK(pull_choice(10.0, 10.004, 10.010, 10.008) == PullChoice::later_nearer);
+    CHECK(pull_choice(10.0, 10.004, 10.010, 10.012) == PullChoice::make);
+    CHECK(pull_choice(10.0, 9.999, 10.001, 0) == PullChoice::passed);
+    CHECK(pull_choice(10.0, 10.0, 10.001, 10.004) == PullChoice::passed);
+    CHECK(pull_choice(10.0, 10.004, 10.010, 10.004) == PullChoice::make);
+    CHECK(pull_choice(10.0, 10.004, 10.010, 9.0) == PullChoice::make);
+
+    const double step = 1.0 / 240.0, cost = 0.010;
+    double gpu_free = 0;
+    int made = 0, passed = 0, nearer = 0;
+    for (int i = 0; i < 240; i++) {
+        const double shown = 0.050 + i * step, next = shown + step;
+        const double now = gpu_free;
+        switch (pull_choice(now, shown, now + cost, i + 1 < 240 ? next : 0)) {
+        case PullChoice::make:
+            CHECK(now < shown);
+            gpu_free = now + cost;
+            made++;
+            break;
+        case PullChoice::passed: passed++; break;
+        case PullChoice::later_nearer: nearer++; break;
+        }
+    }
+    CHECK(made >= 95 && made <= 105);
+    CHECK(made + passed + nearer == 240);
+}
+
+// A vblank shown again (scn_repeat.h): only a scene that sends nothing, lets go of no buffer shown and reads out the
+// same as the last picture
+static void test_repeat() {
+    Scanout scan;
+    scan.width = 640;
+    scan.height = 448;
+    scan.pmode = 0x66;
+    scan.c[1].enabled = true;
+    scan.c[1].surface = 3;
+    scan.c[1].dby = 448;
+    Scene nothing;
+    LastPicture last{true, scan};
+
+    CHECK(shows_again(last, nothing, scan));
+    CHECK(!shows_again(LastPicture{}, nothing, scan));
+
+    Scanout other = scan;
+    other.c[1].surface = 4; // (the buffers swapped)
+    CHECK(!shows_again(last, nothing, other));
+    other = scan;
+    other.c[1].dby = 0;
+    CHECK(!shows_again(last, nothing, other));
+    other = scan;
+    other.bgcolor = 1;
+    CHECK(!shows_again(last, nothing, other));
+    other = scan;
+    other.width = 0; // (nothing shown)
+    CHECK(!shows_again(LastPicture{true, other}, nothing, other));
+
+    Scene drew;
+    drew.steps.push_back(Step{});
+    CHECK(!shows_again(last, drew, scan));
+    Scene made;
+    made.surfaces_made.push_back({5, SurfaceDesc{}});
+    CHECK(!shows_again(last, made, scan));
+    Scene decoded;
+    decoded.textures.push_back(TextureMake{});
+    CHECK(!shows_again(last, decoded, scan));
+
+    Scene dropped_shown;
+    dropped_shown.surfaces_dropped.push_back(3);
+    CHECK(!shows_again(last, dropped_shown, scan));
+    Scene dropped_other;
+    dropped_other.surfaces_dropped.push_back(7);
+    dropped_other.textures_dropped.push_back(2);
+    CHECK(shows_again(last, dropped_other, scan));
+}
+
+// VU floats (scn_build.h's vu_float): exponent 255 is a number on the VU, the host's largest in its place
+static void test_vu_float() {
+    auto from_bits = [](uint32_t bits) {
+        float f;
+        std::memcpy(&f, &bits, 4);
+        return f;
+    };
+    CHECK(vu_float(1.5f) == 1.5f);
+    CHECK(vu_float(-3.0e37f) == -3.0e37f);
+    CHECK(vu_float(from_bits(0x7FFFFFFFu)) == std::numeric_limits<float>::max());
+    CHECK(vu_float(from_bits(0xFFFFFFFFu)) == -std::numeric_limits<float>::max());
+    CHECK(vu_float(from_bits(0x7F800000u)) == std::numeric_limits<float>::max());
+    // the game's "no fog" (area 92): start -7.7e37, scale 0x7FFFFFFF, least and most 3.8e37: fog the most, F 255
+    float most = 3.82817e37f, start = -7.65635e37f, scale = vu_float(from_bits(0x7FFFFFFFu));
+    float fog = std::min(std::max((start - 977.0f) * scale, most), most);
+    CHECK(!std::isnan(fog) && fog == most);
+}
+
+int main() {
+    test_upload();
+    test_decode();
+    test_rect_blocks();
+    test_blocks_rect();
+    test_blocks();
+    test_blend();
+    test_builder();
+    test_gpu_texture_reused();
+    test_between();
+    test_budget();
+    test_pull();
+    test_repeat();
+    test_vu_float();
+    if (failures != 0) {
+        std::fprintf(stderr, "scn_core_test: %d failed\n", failures);
+        return 1;
+    }
+    std::printf("scn_core_test: all passed\n");
+    return 0;
+}

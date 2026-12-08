@@ -1,5 +1,6 @@
 /* The program's entry: reads the command line, sets up the PS2's stand-ins, and runs the game's main as
    the EE's main thread (port/platform/kernel.c). */
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +9,8 @@
 #include "port/audio_out.h"
 #include "port/captures.h"
 #include "port/debug_at.h"
+#include "port/settings.h"
+#include "port/vblank_list.h"
 #include "port/dev_menu.h"
 #include "port/ee_heap.h"
 #include "port/flash_recorder.h"
@@ -52,23 +55,36 @@ void port_log(const char *fmt, ...) {
 }
 
 static void usage(void) {
-    fputs("usage: citadel --disc PATH [--frames N] [--fast] [--headless] [--renderer native|gs|none]\n"
+    fputs("usage: citadel --disc PATH [--frames N] [--fast] [--headless] [--renderer scene|native|gs|none]\n"
           "               [--dump-frames DIR [--dump-every N] [--dump-from V]] [--trace-kernel]\n"
           "  --disc PATH        your Shadow Tower Abyss disc (SLPS-25217) as an .iso or .chd\n"
           "  --frames N         stop after N vblanks\n"
           "  --fast             do not hold the game to 59.94 vblanks a second\n"
           "  --headless         no window\n"
-          "  --renderer NAME    native: the port's Vulkan 1.1 renderer (the default); gs: paraLLEl-GS, the\n"
-          "                     reference; none: draw nothing\n"
-          "  --compare-renderers draw with both; --dump-frames writes each one's picture and says how they differ\n"
+          "  --renderer NAME    scene: the scene renderer, Vulkan 1.3's rasteriser (the default); native: the\n"
+          "                     port's Vulkan 1.1 compute renderer; gs: paraLLEl-GS, the reference; none: draw nothing\n"
+          "  --scale 1|2|3      with --renderer scene: draw at 1, 2 or 3 times the PS2's size (1)\n"
+          "  --compare-renderers draw with the renderer chosen and paraLLEl-GS; --dump-frames writes each one's\n"
+          "                     picture and says how they differ\n"
           "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every, from\n"
           "                     vblank V with --dump-from)\n"
+          "  --dump-at V,V,...  with --dump-frames: only these vblanks' pictures\n"
+          "  --clock YYYY-MM-DDTHH:MM:SS  the PS2's clock starts there and runs with the game (a run is the same\n"
+          "                     every time); the host's time by default\n"
           "  --saves DIR        the memory card is the folder DIR/mc0 (saves/mc0)\n"
           "  --ps2-scanout      draw for an interlaced TV, as the PS2 did (the even-line shift as the view turns)\n"
           "  --vu1 c|interp|check  (developers) VU1's mesh programs in C (the default), interpreted, or both,\n"
           "                     compared run by run\n"
+          "  --native-draw on|off  with --renderer scene: VU1's mesh batches drawn from their vertices and matrices\n"
+          "                     by the GPU, not from the strips VU1 makes of them (on)\n"
+          "  --frame-rate 30|60|120|180|240 with --renderer scene and --native-draw on: 60 draws a picture between\n"
+          "                     each two of the game's frames, its 3D moved half way (60); above 60 more pictures\n"
+          "                     between, as many as fit; 30 shows each frame twice, as the PS2\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --trace-player N   (developers) log the player's position every N vblanks\n"
+          "  --start-area N     (developers) a new game begins in map file N, at its start (10, the first area)\n"
+          "  --record-gs FILE   (developers) record what the GS is given (from vblank V with --record-from V), for\n"
+          "                     gs_replay and gs_census\n"
           "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n"
           "  --dev-menu-shot TAB@V[,...] (developers) open the F1 menu on TAB at vblank V and write the window to\n"
           "                     dev_TAB_V.png\n"
@@ -88,12 +104,49 @@ int port_whole_frame(void) {
 }
 
 static float flash_asked = -1.0f; /* --flash-recorder's seconds (-1: not given) */
+static int start_area = -1;       /* --start-area (-1: not given) */
+
+/* --clock YYYY-MM-DDTHH:MM:SS (Holyland's parse_clock): exactly that shape, digits where they go */
+static int parse_clock(const char *text) {
+    static const char shape[] = "0000-00-00T00:00:00";
+    static const int at[6] = {0, 5, 8, 11, 14, 17}, digits[6] = {4, 2, 2, 2, 2, 2};
+    int *f = port_options.clock_fields;
+
+    if (strlen(text) != sizeof(shape) - 1) {
+        return 0;
+    }
+    for (size_t k = 0; k < sizeof(shape) - 1; k++) {
+        if (shape[k] == '0' ? !isdigit((unsigned char)text[k]) : text[k] != shape[k]) {
+            return 0;
+        }
+    }
+    for (int k = 0; k < 6; k++) {
+        f[k] = 0;
+        for (int d = 0; d < digits[k]; d++) {
+            f[k] = f[k] * 10 + (text[at[k] + d] - '0');
+        }
+    }
+    if (f[0] < 2000 ||
+        f[0] > 2099 || f[1] < 1 || f[1] > 12 || f[2] < 1 || f[2] > 31 || f[3] < 0 || f[3] > 23 || f[4] < 0 ||
+        f[4] > 59 || f[5] < 0 || f[5] > 59) {
+        return 0;
+    }
+    port_options.clock_fixed = 1;
+    return 1;
+}
+
+/* The options' defaults, before settings.json and the command line */
+static void set_defaults(void) {
+    port_options.renderer = PORT_RENDERER_SCENE;
+    port_options.scale = 1;
+    port_options.native_draw = 1;
+    port_options.frame_rate = 60;
+    port_options.dump_every = 1;
+}
 
 static void parse_options(int argc, char **argv) {
     int i;
 
-    port_options.renderer = PORT_RENDERER_NATIVE;
-    port_options.dump_every = 1;
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
 
@@ -112,6 +165,8 @@ static void parse_options(int argc, char **argv) {
                 port_options.renderer = PORT_RENDERER_GS;
             } else if (strcmp(name, "native") == 0) {
                 port_options.renderer = PORT_RENDERER_NATIVE;
+            } else if (strcmp(name, "scene") == 0) {
+                port_options.renderer = PORT_RENDERER_SCENE;
             } else if (strcmp(name, "none") == 0) {
                 port_options.renderer = PORT_RENDERER_NONE;
             } else {
@@ -131,10 +186,51 @@ static void parse_options(int argc, char **argv) {
                 usage();
                 exit(2);
             }
+        } else if (strcmp(arg, "--native-draw") == 0 && i + 1 < argc) {
+            const char *value = argv[++i];
+
+            if (strcmp(value, "on") == 0 || strcmp(value, "off") == 0) {
+                port_options.native_draw = strcmp(value, "on") == 0;
+            } else {
+                usage();
+                exit(2);
+            }
+        } else if (strcmp(arg, "--scale") == 0 && i + 1 < argc) {
+            port_options.scale = (int)strtol(argv[++i], NULL, 10);
+            if (port_options.scale < 1 || port_options.scale > 3) {
+                usage();
+                exit(2);
+            }
+        } else if (strcmp(arg, "--frame-rate") == 0 && i + 1 < argc) {
+            port_options.frame_rate = (int)strtol(argv[++i], NULL, 10);
+            if (port_options.frame_rate != 30 && (port_options.frame_rate % 60 != 0 || port_options.frame_rate < 60 ||
+                                                  port_options.frame_rate > 240)) {
+                usage();
+                exit(2);
+            }
         } else if (strcmp(arg, "--compare-renderers") == 0) {
             port_options.compare_renderers = 1;
         } else if (strcmp(arg, "--dump-frames") == 0 && i + 1 < argc) {
             port_options.dump_frames = argv[++i];
+        } else if (strcmp(arg, "--clock") == 0 && i + 1 < argc) {
+            if (!parse_clock(argv[++i])) {
+                fprintf(stderr, "--clock wants YYYY-MM-DDTHH:MM:SS (2000 to 2099), not %s\n", argv[i]);
+                exit(2);
+            }
+        } else if (strcmp(arg, "--start-area") == 0 && i + 1 < argc) {
+            char *end;
+            long id = strtol(argv[++i], &end, 10);
+            if (*end != '\0' || end == argv[i] || id < 0 || id > 99) {
+                fprintf(stderr, "--start-area %s: not a map file's number (0 to 99)\n", argv[i]);
+                exit(2);
+            }
+            start_area = (int)id;
+        } else if (strcmp(arg, "--dump-at") == 0 && i + 1 < argc) {
+            port_options.dump_at = argv[++i];
+            if (!vblank_list_valid(port_options.dump_at)) {
+                fprintf(stderr, "--dump-at %s: not V[,V|A-B...]\n", port_options.dump_at);
+                exit(2);
+            }
         } else if (strcmp(arg, "--dump-every") == 0 && i + 1 < argc) {
             port_options.dump_every = strtoll(argv[++i], NULL, 10);
         } else if (strcmp(arg, "--dump-from") == 0 && i + 1 < argc) {
@@ -178,6 +274,10 @@ static void parse_options(int argc, char **argv) {
                                 "at most %d)\n", argv[i], DEBUG_AT_MOST);
                 exit(2);
             }
+        } else if (strcmp(arg, "--record-gs") == 0 && i + 1 < argc) {
+            port_options.record_gs = argv[++i];
+        } else if (strcmp(arg, "--record-from") == 0 && i + 1 < argc) {
+            port_options.record_from = strtoll(argv[++i], NULL, 10);
         } else if (strcmp(arg, "--trace-kernel") == 0) {
             port_options.trace_kernel = 1;
         } else if (strcmp(arg, "--trace-player") == 0 && i + 1 < argc) {
@@ -191,6 +291,10 @@ static void parse_options(int argc, char **argv) {
 
 int main(int argc, char **argv) {
     port_name_thread("citadel"); /* (the game's thread: the frame profiler's lane) */
+    set_defaults();
+    if (port_settings_kept(argc, argv)) {
+        port_settings_load(); /* (the player's settings.json over the defaults; the command line over both) */
+    }
     parse_options(argc, argv);
     port_frame_profiler_start();
     if (atexit(port_frame_profiler_stop) != 0) {
@@ -202,9 +306,10 @@ int main(int argc, char **argv) {
     port_int_divide_init();
     port_disc_open(port_options.disc);
     port_sound_driver_init();
-    port_gs_init();
+    const PortGsDevice *gpu = port_gs_init();
     if (!port_options.headless && port_options.renderer != PORT_RENDERER_NONE) {
-        if (port_window_open()) {
+        if (port_window_open(gpu)) {
+            port_settings_apply_window();
             port_audio_out_open(); /* sound with the window only: a headless run is silent */
         } else {
             port_log("no window: running headless");
@@ -212,6 +317,9 @@ int main(int argc, char **argv) {
     }
     /* the flash recorder: on with a window unless asked otherwise, off without one unless asked for */
     port_flash_set_seconds(flash_asked >= 0.0f ? flash_asked : port_window_is_open() ? FLASH_SECONDS_DEFAULT : 0.0f);
+    if (start_area >= 0) {
+        port_dev_set_start_area(start_area);
+    }
     port_kernel_init();
     return port_kernel_run(sta_game_main);
 }

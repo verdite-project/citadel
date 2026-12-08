@@ -5,16 +5,35 @@
 #include "port/platform.h"
 #include "port/window.h"
 
-int port_window_open(void) {
+int port_window_open(const PortGsDevice *gpu) {
+    (void)gpu;
     return 0;
+}
+
+void port_window_close(void) {
 }
 
 int port_window_is_open(void) {
     return 0;
 }
 
+int port_window_takes_images(void) {
+    return 0;
+}
+
+const PortGsFrame *port_window_picture(void) {
+    return NULL;
+}
+
 void port_window_present(const PortGsFrame *frame) {
     (void)frame;
+}
+
+void port_window_present_later(const PortGsImage *image) {
+    (void)image;
+}
+
+void port_window_poll(void) {
 }
 
 /* (the developer menu draws in the window: port/include/port/dev_menu.h) */
@@ -29,6 +48,14 @@ int port_window_sharp(void) {
 
 void port_window_set_sharp(int sharp) {
     (void)sharp;
+}
+
+int port_window_fullscreen(void) {
+    return 0;
+}
+
+void port_window_set_fullscreen(int fullscreen) {
+    (void)fullscreen;
 }
 
 void port_window_request_shot(void) {
@@ -55,6 +82,9 @@ int port_overlay_event(const void *sdl_event) {
 }
 
 void port_overlay_draw(void) {
+}
+
+void port_overlay_draw_again(void) {
 }
 
 void port_overlay_notice(const char *text, double seconds) {

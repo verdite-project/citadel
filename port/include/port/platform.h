@@ -20,13 +20,21 @@ typedef struct {
     int trace_kernel;     /* --trace-kernel: log thread and semaphore calls */
     long long trace_player_every; /* --trace-player N: log the player's position every N vblanks (0: never) */
     int renderer;         /* --renderer: PORT_RENDERER_* */
-    int compare_renderers; /* --compare-renderers: the native renderer and paraLLEl-GS both draw */
+    int compare_renderers; /* --compare-renderers: the renderer chosen and paraLLEl-GS both draw */
     const char *dump_frames; /* --dump-frames DIR: the scanned-out pictures as PNG files there */
     long long dump_every;    /* --dump-every N: every Nth vblank's picture (1) */
     long long dump_from;     /* --dump-from V: none before vblank V (0) */
     const char *saves;       /* --saves DIR: where the memory card's folder is (saves) */
     int ps2_scanout;         /* --ps2-scanout: the game's pictures for an interlaced TV (port_whole_frame() 0) */
     int vu1;                 /* --vu1: PORT_VU1_* */
+    int native_draw;         /* --native-draw on|off: VU1's mesh batches to a renderer that takes them as meshes */
+    int frame_rate;          /* --frame-rate 30|60|120|180|240: pictures a second in play (PortGsRenderer::set_frame_rate) */
+    int scale;               /* --scale 1|2|3: the scene renderer's pictures against the GS's size */
+    const char *record_gs;   /* --record-gs FILE: what the GS is given, recorded (port/include/port/gs_stream.h) */
+    long long record_from;   /* --record-from V: from vblank V (0) */
+    int clock_fixed;         /* --clock: the drive's clock starts at clock_fields and runs with the EE's time */
+    int clock_fields[6];     /* year, month (1-12), day, hour, minute, second */
+    const char *dump_at;     /* --dump-at V,V,...: only these vblanks' pictures dumped (with --dump-frames) */
 } PortOptions;
 enum {
     PORT_VU1_C,      /* the mesh programs in C (port/platform/vu1_mesh.c), the rest interpreted */
@@ -37,6 +45,7 @@ enum {
     PORT_RENDERER_NONE, /* the GIF packets are dropped: nothing is drawn */
     PORT_RENDERER_GS,   /* paraLLEl-GS (port/gs/gs_parallel.cpp) */
     PORT_RENDERER_NATIVE, /* the native renderer (port/gs/native) */
+    PORT_RENDERER_SCENE,  /* the scene renderer (port/gs/scene) */
 };
 extern PortOptions port_options;
 
@@ -182,6 +191,9 @@ void port_gs_gif(int path, const void *data, size_t bytes);
 /* ---- What the kernel calls once a vblank (each defined where its part lives) ----------------- */
 /* --event VBLANK:ID (port/platform/dev_events.c): 1 when understood; the vblank hook asks for the events due */
 int port_dev_event_add(const char *spec);
+/* --start-area N (port/platform/dev_events.c): a new game begins in map file N (the game's start_area_id; 10, the
+   first area, by default) at its start, as Holyland's --teleport MAP does for a map's own start. Before the game. */
+void port_dev_set_start_area(int area_id);
 void port_dev_events_vblank(long long vblank);
 /* The developer menu's view of the game (port/platform/dev_events.c) */
 typedef struct {
@@ -194,9 +206,42 @@ PortPlayerView port_dev_player_view(void);
 /* Asks for the game's menu ID now, as --event does at its vblank: 1 when the game took the request */
 int port_dev_event_request(int id);
 
-/* Starts the renderer --renderer names (after the disc and before the game). */
-void port_gs_init(void);
+/* Starts the renderer --renderer names (after the disc and before the game). Returns its Vulkan device for the
+   window (port/include/port/gs_backend.h), or NULL when it has none to share. */
+struct PortGsDevice;
+const struct PortGsDevice *port_gs_init(void);
+/* The window and the renderers closed, before the program exits: the scene renderer's thread stopped before the exit
+   handlers (the flash recorder's, the Vulkan layers') take down what it may be using. Again later does nothing. */
+void port_gs_shutdown(void);
 void port_gs_vblank(void);   /* port/platform/gs.c: the field turns over, the picture is shown */
+/* VU1's mesh batches (port/platform/vu1_mesh.c, port/include/port/gs_backend.h's PortGsMesh): 1 when the renderer
+   takes them as meshes (--native-draw on, a renderer with PortGsRenderer::mesh). Then a batch's strip goes through
+   port_gs_mesh, and the clipper's pieces of it through port_gs_mesh_drawn_piece: the renderer that takes meshes draws
+   the mesh, and the pieces in the game's frame in place of the triangles they cut; the others (--compare-renderers'
+   reference, --record-gs) get the strip and the pieces (port_gs_mesh_piece). */
+struct PortGsMesh;
+int port_gs_takes_meshes(void);
+void port_gs_mesh(const struct PortGsMesh *mesh);
+void port_gs_mesh_piece(const void *data, size_t bytes);
+/* A piece of the clipper's with native draws: to the reference and recordings (port_gs_mesh_piece), and to the
+   renderer that takes meshes, drawn in every picture (a batch whose clipped triangles reach behind the camera: the
+   mesh leaves them out) ... */
+void port_gs_mesh_drawn_piece(const void *data, size_t bytes);
+/* ... or in the game's own frame only (PortGsRenderer::frame_piece: its pictures between draw the mesh's triangle
+   whole instead, PORT_GS_MESH_BETWEEN_ONLY) */
+void port_gs_mesh_frame_piece(const void *data, size_t bytes);
+/* Pictures between the game's frames (PortGsRenderer::set_frame_rate): 1 when the renderer makes them (the scene
+   renderer, not compared with paraLLEl-GS); they need its meshes too (--native-draw on). port_gs_set_frame_rate
+   (30, 60, 120, 180 or 240) changes --frame-rate at any vblank. */
+int port_gs_makes_pictures_between(void);
+void port_gs_set_frame_rate(int pictures_a_second);
+/* The pacing's wait (port/platform/kernel.c): until the wall clock (port_wall_seconds) reaches due, the pictures due
+   meanwhile shown at their times, and the vblank's own picture at the end (port/platform/gs.c's "Pictures at their
+   times"). Those due later are shown between vblanks, as the GS is given packets. */
+void port_gs_wait_until(double due);
+/* port/platform/kernel.c: when the vblank being run is due on the wall clock (port_wall_seconds), as the pacing waits
+   for it; now with --fast, or when the host fell behind */
+double port_vblank_due_s(void);
 void port_pad_poll(long long vblank); /* port/sdk/libpad.c: read the controller */
 
 /* ---- The disc (port/platform/disc.c) ------------------------------------------------------- */

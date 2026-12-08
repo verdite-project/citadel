@@ -66,10 +66,12 @@ public:
     }
     void notice(const char *text, double seconds);
     void draw();
+    void draw_again();
 
 private:
     bool notice_showing();
     void draw_frame(const ui::Frame &frame);
+    void draw_triangles(const ui::Frame &frame);
 
     SDL_Window *window_ = nullptr;
     SDL_Renderer *renderer_ = nullptr;
@@ -83,6 +85,7 @@ private:
     std::string notice_text_;
     double notice_until_ = 0.0; // (port_wall_seconds)
     bool notice_shown_ = false;
+    bool drew_ = false; // (draw_again) the last draw drew a frame
     std::unordered_map<ui::TextureId, SDL_Texture *> textures_;
     std::vector<float> xy_, uv_;
     std::vector<SDL_FColor> colours_;
@@ -149,6 +152,7 @@ bool Overlays::notice_showing() {
 
 void Overlays::draw() {
     bool notice_now = notice_showing();
+    drew_ = false;
     if (!profiler_.shown() && !notice_now) {
         return;
     }
@@ -156,6 +160,7 @@ void Overlays::draw() {
     if (!SDL_GetCurrentRenderOutputSize(renderer_, &width, &height) || width <= 0 || height <= 0) {
         return; // (minimised)
     }
+    drew_ = true;
     float dp = std::max(std::min(float(width) / LAYOUT_WIDTH_DP, float(height) / LAYOUT_HEIGHT_DP), LEAST_DP);
     recorder_.begin_frame(width, height);
     context_->SetDimensions(Rml::Vector2i(width, height));
@@ -168,6 +173,13 @@ void Overlays::draw() {
     context_->Render();
     recorder_.end_frame();
     draw_frame(recorder_.frame());
+}
+
+// The last frame drawn again (its textures already made, none let go)
+void Overlays::draw_again() {
+    if (drew_) {
+        draw_triangles(recorder_.frame());
+    }
 }
 
 // The recorded frame (ui_frame.hpp) on SDL's renderer, in its output's pixels: its new textures made, its triangles
@@ -188,6 +200,18 @@ void Overlays::draw_frame(const ui::Frame &frame) {
         }
         textures_[upload.id] = texture;
     }
+    draw_triangles(frame);
+    for (ui::TextureId id : frame.releases) {
+        auto found = textures_.find(id);
+        if (found != textures_.end()) {
+            SDL_DestroyTexture(found->second);
+            textures_.erase(found);
+        }
+    }
+}
+
+// The frame's triangles, its textures made
+void Overlays::draw_triangles(const ui::Frame &frame) {
     if (!SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND_PREMULTIPLIED)) {
         port_log("overlay: %s", SDL_GetError());
     }
@@ -234,13 +258,6 @@ void Overlays::draw_frame(const ui::Frame &frame) {
     if (!SDL_SetRenderClipRect(renderer_, nullptr) || !SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE)) {
         port_log("overlay: %s", SDL_GetError());
     }
-    for (ui::TextureId id : frame.releases) {
-        auto found = textures_.find(id);
-        if (found != textures_.end()) {
-            SDL_DestroyTexture(found->second);
-            textures_.erase(found);
-        }
-    }
 }
 
 std::unique_ptr<Overlays> overlays;
@@ -267,6 +284,12 @@ extern "C" int port_overlay_event(const void *sdl_event) {
 extern "C" void port_overlay_draw(void) {
     if (overlays != nullptr) {
         overlays->draw();
+    }
+}
+
+extern "C" void port_overlay_draw_again(void) {
+    if (overlays != nullptr) {
+        overlays->draw_again();
     }
 }
 

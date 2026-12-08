@@ -131,7 +131,8 @@ int main(void) {
     CHECK((rec.prims[3].flags & GS_PRIM_SCANMSK_MASK) >> GS_PRIM_SCANMSK_SHIFT == GS_SCANMSK_SKIP_ODD);
     CHECK(rec.prims[3].type == GS_SPRITE && (rec.prims[4].flags & GS_PRIM_SCANMSK_MASK) == 0);
 
-    /* an image transfer of 8x2 32-bit pixels (64 bytes) split over two packets, the tag in the first */
+    /* an image transfer of 8x2 32-bit pixels (64 bytes) split over two packets, the tag in the first: each packet's
+       image qwords given in one call */
     at = 0;
     qword(tag(4, 0, 0, 0, 0, 1), 0xE);
     qword((uint64_t)GS_PSMCT32 << 56 | 1ull << 48, 0x50);
@@ -146,8 +147,28 @@ int main(void) {
     qword(3, 3);
     qword(4, 4);
     gs_front_gif(front, 3, packet, at);
-    CHECK(rec.upload_count == 4 && rec.upload_bytes == 64);
-    CHECK(rec.upload_first[0] == 0 && rec.upload_first[3] == 48);
+    CHECK(rec.upload_count == 2 && rec.upload_bytes == 64);
+    CHECK(rec.upload_first[0] == 0 && rec.upload_first[1] == 32);
+
+    /* an image of 2 qwords then a PACKED tag in the same packet: the image stops at its 2, the sprite after it drawn */
+    at = 0;
+    qword(tag(4, 0, 0, 0, 0, 1), 0xE);
+    qword((uint64_t)GS_PSMCT32 << 56 | 1ull << 48, 0x50);
+    qword(0, 0x51);
+    qword(8 | 1ull << 32, 0x52);
+    qword(0, 0x53);
+    qword(tag(2, 0, 0, 0, 2, 0), 0);
+    qword(5, 5);
+    qword(6, 6);
+    qword(tag(1, 1, 1, GS_SPRITE, 0, 2), 0x5 | 0x5 << 4);
+    qword(0, 0);
+    qword(16, 0);
+    rec.upload_count = 0;
+    rec.upload_bytes = 0;
+    rec.prim_count = 0;
+    gs_front_gif(front, 3, packet, at);
+    CHECK(rec.upload_count == 1 && rec.upload_bytes == 32);
+    CHECK(rec.prim_count == 1 && rec.prims[0].type == GS_SPRITE);
 
     /* TEX0 with CLD 1: an 8-bit texture loads the CLUT, a 32-bit one does not; CLD 4 only when CBP changes */
     gs_front_write(front, 0x06, (uint64_t)GS_PSMT8 << 20 | 5ull << 37 | 1ull << 61);

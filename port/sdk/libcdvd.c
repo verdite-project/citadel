@@ -5,6 +5,7 @@
 #include <time.h>
 
 #include "port/host.h"
+#include "port/libc_ps2.h"
 #include "port/platform.h"
 #include "sdk/libcdvd.h"
 
@@ -70,16 +71,42 @@ static unsigned char bcd(int value) {
     return (unsigned char)(((value / 10) << 4) | (value % 10));
 }
 
-/* The drive's clock, in BCD: the host's time in Japan's (UTC+9), which a PS2 keeps whatever its region. */
+/* --clock's time, run on by the EE's time (port_ee_cycles), as gmtime's fields. newlib's mktime normalises them
+   (port/sdk/libc_ps2.c). Holyland's port/sdk/libcdvd.c. */
+static void fixed_clock(struct tm *out) {
+    int fields[9] = {0};
+
+    fields[0] = port_options.clock_fields[5] + (int)(port_ee_cycles() / EE_BUS_HZ);
+    fields[1] = port_options.clock_fields[4];
+    fields[2] = port_options.clock_fields[3];
+    fields[3] = port_options.clock_fields[2];
+    fields[4] = port_options.clock_fields[1] - 1;
+    fields[5] = port_options.clock_fields[0] - 1900;
+    ps2_mktime(fields);
+    memset(out, 0, sizeof(*out));
+    out->tm_sec = fields[0];
+    out->tm_min = fields[1];
+    out->tm_hour = fields[2];
+    out->tm_mday = fields[3];
+    out->tm_mon = fields[4];
+    out->tm_year = fields[5];
+}
+
+/* The drive's clock, in BCD: the host's time in Japan's (UTC+9), which a PS2 keeps whatever its region; or
+   --clock's, which runs with the EE's time so that a run is the same every time and the play time still counts. */
 int sceCdReadClock(sceCdCLOCK *rtc) {
-    time_t now = time(NULL) + 9 * 60 * 60;
     struct tm utc;
 
+    if (port_options.clock_fixed) {
+        fixed_clock(&utc);
+    } else {
+        time_t now = time(NULL) + (time_t)9 * 60 * 60;
 #ifdef _WIN32
-    gmtime_s(&utc, &now);
+        gmtime_s(&utc, &now);
 #else
-    gmtime_r(&now, &utc);
+        gmtime_r(&now, &utc);
 #endif
+    }
     rtc->stat = 0;
     rtc->second = bcd(utc.tm_sec);
     rtc->minute = bcd(utc.tm_min);
