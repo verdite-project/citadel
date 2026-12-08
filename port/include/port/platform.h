@@ -20,13 +20,15 @@ typedef struct {
     int trace_kernel;     /* --trace-kernel: log thread and semaphore calls */
     long long trace_player_every; /* --trace-player N: log the player's position every N vblanks (0: never) */
     int renderer;         /* --renderer: PORT_RENDERER_* */
-    int compare_renderers; /* --compare-renderers: the native renderer and paraLLEl-GS both draw */
+    int compare_renderers; /* --compare-renderers: the renderer chosen and paraLLEl-GS both draw */
     const char *dump_frames; /* --dump-frames DIR: the scanned-out pictures as PNG files there */
     long long dump_every;    /* --dump-every N: every Nth vblank's picture (1) */
     long long dump_from;     /* --dump-from V: none before vblank V (0) */
     const char *saves;       /* --saves DIR: where the memory card's folder is (saves) */
     int ps2_scanout;         /* --ps2-scanout: the game's pictures for an interlaced TV (port_whole_frame() 0) */
     int vu1;                 /* --vu1: PORT_VU1_* */
+    const char *record_gs;   /* --record-gs FILE: what the GS is given, recorded (port/include/port/gs_stream.h) */
+    long long record_from;   /* --record-from V: from vblank V (0) */
 } PortOptions;
 enum {
     PORT_VU1_C,      /* the mesh programs in C (port/platform/vu1_mesh.c), the rest interpreted */
@@ -37,6 +39,7 @@ enum {
     PORT_RENDERER_NONE, /* the GIF packets are dropped: nothing is drawn */
     PORT_RENDERER_GS,   /* paraLLEl-GS (port/gs/gs_parallel.cpp) */
     PORT_RENDERER_NATIVE, /* the native renderer (port/gs/native) */
+    PORT_RENDERER_SCENE,  /* the scene renderer (port/gs/scene) */
 };
 extern PortOptions port_options;
 

@@ -1,7 +1,9 @@
-/* The GS renderers behind port/platform/gs.c: the native one (port/gs/native/, --renderer native) and paraLLEl-GS
-   (port/gs/gs_parallel.cpp, --renderer gs). Each is a table of the calls below. All calls on the game's thread. */
+/* The GS renderers behind port/platform/gs.c: the native one (port/gs/native/, --renderer native), the scene renderer
+   (port/gs/scene/, --renderer scene) and paraLLEl-GS (port/gs/gs_parallel.cpp, --renderer gs). Each is a table of the
+   calls below. All calls on the game's thread. */
 #ifndef PORT_GS_BACKEND_H
 #define PORT_GS_BACKEND_H
+
 
 #include <stddef.h>
 #include <stdint.h>
@@ -36,6 +38,7 @@ typedef struct {
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */
+extern const PortGsRenderer port_gs_scene;    /* port/gs/scene/scn_vulkan.cpp */
 extern const PortGsRenderer port_gs_parallel; /* port/gs/gs_parallel.cpp */
 
 #endif

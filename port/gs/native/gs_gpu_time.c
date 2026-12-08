@@ -36,6 +36,7 @@ struct GsGpuTime {
     uint64_t valid_mask;  /* the timestamps' valid bits */
     /* the GPU lane (the frame profiler's): made at the first timed collect while the zones record */
     int calibrated_extension; /* 0: none, 1: KHR, 2: EXT */
+    const char *lane_name; /* "GPU native", "GPU scene" */
     ZoneLane *lane;
     int lane_refused;
     int since_calibrated;
@@ -157,10 +158,10 @@ static ZoneLane *lane_of(GsGpuTime *t) {
     if (t->lane == NULL) {
         if (!calibrate(t)) {
             t->lane_refused = 1;
-            fprintf(stderr, "[port] native renderer: no calibrated timestamps: the frame profiler has no GPU lane\n");
+            fprintf(stderr, "[port] %s: no calibrated timestamps: the frame profiler has no GPU lane\n", t->lane_name);
             return NULL;
         }
-        t->lane = port_zone_lane_make("GPU native", 1);
+        t->lane = port_zone_lane_make(t->lane_name, 1);
         t->lane_refused = t->lane == NULL;
         return t->lane;
     }
@@ -180,7 +181,7 @@ static ZoneId kind_id(GsGpuTime *t, GpuWork work) {
 /* ---- the slots ---- */
 
 GsGpuTime *gs_gpu_time_create(const struct VolkDeviceTable *vt, VkPhysicalDevice physical, VkDevice device,
-                              uint32_t family, int slots, const char *extension) {
+                              uint32_t family, int slots, const char *extension, const char *lane_name) {
     VkQueueFamilyProperties families[16];
     uint32_t family_count = 16;
     VkPhysicalDeviceProperties props;
@@ -192,13 +193,14 @@ GsGpuTime *gs_gpu_time_create(const struct VolkDeviceTable *vt, VkPhysicalDevice
     vkGetPhysicalDeviceProperties(physical, &props);
     valid_bits = family < family_count ? families[family].timestampValidBits : 0;
     if (valid_bits == 0 || props.limits.timestampPeriod <= 0.0f) {
-        fprintf(stderr, "[port] native renderer: its queue has no timestamps: no GPU times for the profiler\n");
+        fprintf(stderr, "[port] %s: its queue has no timestamps: no GPU times for the profiler\n", lane_name);
         return NULL;
     }
     t = calloc(1, sizeof(*t));
     if (t == NULL) {
         return NULL;
     }
+    t->lane_name = lane_name;
     t->slot = calloc((size_t)slots, sizeof(SlotTimes));
     if (t->slot == NULL) {
         free(t);
@@ -216,7 +218,7 @@ GsGpuTime *gs_gpu_time_create(const struct VolkDeviceTable *vt, VkPhysicalDevice
     info.queryCount = QUERIES;
     for (int i = 0; i < slots; i++) {
         if (vt->vkCreateQueryPool(device, &info, NULL, &t->slot[i].pool) != VK_SUCCESS) {
-            fprintf(stderr, "[port] native renderer: no query pool: no GPU times for the profiler\n");
+            fprintf(stderr, "[port] %s: no query pool: no GPU times for the profiler\n", lane_name);
             gs_gpu_time_destroy(t);
             return NULL;
         }

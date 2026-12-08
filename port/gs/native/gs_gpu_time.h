@@ -36,9 +36,9 @@ const char *gs_gpu_time_extension(VkPhysicalDevice physical);
 
 /* After the device is made: a query pool for each of slots command buffers. NULL when the queue family has no
    timestamps (said on stderr): every call below then does nothing. extension: what gs_gpu_time_extension gave, as
-   enabled, or NULL. */
+   enabled, or NULL. lane_name: the frame profiler's GPU lane's ("GPU native"), kept. */
 GsGpuTime *gs_gpu_time_create(const struct VolkDeviceTable *vt, VkPhysicalDevice physical, VkDevice device,
-                              uint32_t family, int slots, const char *extension);
+                              uint32_t family, int slots, const char *extension, const char *lane_name);
 /* Before the device goes, its work done */
 void gs_gpu_time_destroy(GsGpuTime *t);
 

@@ -1,0 +1,110 @@
+#version 450
+// The GS's pixel pipeline as far as the shader does it (GS User's Manual 3.4): the texture and its function, fog,
+// the alpha test, the source's part of the blend (scn_blend.h), dithering, a 16-bit buffer's precision and FBA.
+// The depth test and the destination's part of the blend are the GPU's.
+#extension GL_GOOGLE_include_directive : require
+#include "scn_constants.glsl"
+
+layout(set = 0, binding = 6) uniform sampler2D tex;
+
+layout(location = 0) noperspective in vec4 v_rgba;
+layout(location = 1) noperspective in vec3 v_stq;
+layout(location = 2) noperspective in float v_fog;
+
+layout(location = 0, index = 0) out vec4 out_colour;
+layout(location = 0, index = 1) out vec4 out_factor;
+
+uint bits(uint v, uint lo, uint n) {
+    return (v >> lo) & ((1u << n) - 1u);
+}
+
+bool compare(uint test, uint a, uint ref) {
+    switch (test) {
+    case 0u: return false;
+    case 1u: return true;
+    case 2u: return a < ref;
+    case 3u: return a <= ref;
+    case 4u: return a == ref;
+    case 5u: return a >= ref;
+    case 6u: return a > ref;
+    default: return a != ref;
+    }
+}
+
+uvec4 sample_texture() {
+    vec2 uv;
+    if ((pc.flags & DRAW_UV) != 0u) {
+        uv = v_stq.xy;
+    } else {
+        uv = v_stq.xy / v_stq.z * pc.tex_size;
+    }
+    if ((pc.flags & DRAW_REPEAT_U) != 0u) {
+        uv.x = mod(uv.x, pc.tex_size.x);
+    }
+    if ((pc.flags & DRAW_REPEAT_V) != 0u) {
+        uv.y = mod(uv.y, pc.tex_size.y);
+    }
+    uvec4 t = uvec4(texture(tex, uv * pc.image_inv) * 255.0 + 0.5);
+    uint ta0 = bits(pc.texa, 0u, 8u), ta1 = bits(pc.texa, 8u, 8u);
+    bool aem = bits(pc.texa, 16u, 1u) != 0u;
+    if ((pc.flags & DRAW_TEX_ALPHA24) != 0u) {
+        t.a = (aem && t.rgb == uvec3(0u)) ? 0u : ta0;
+    } else if ((pc.flags & DRAW_TEX_ALPHA16) != 0u) {
+        t.a = t.a >= 0x80u ? ta1 : ((aem && t.rgb == uvec3(0u)) ? 0u : ta0);
+    }
+    return t;
+}
+
+void main() {
+    uvec4 f = uvec4(clamp(floor(v_rgba), 0.0, 255.0));
+    if ((pc.flags & DRAW_TEXTURE) != 0u) {
+        uvec4 t = sample_texture();
+        bool tcc = (pc.flags & DRAW_TCC) != 0u;
+        uvec3 rgb;
+        uint a = f.a;
+        switch (bits(pc.tex, 0u, 2u)) {
+        case 0u: rgb = min((t.rgb * f.rgb) >> 7, uvec3(255u)); a = tcc ? min((t.a * f.a) >> 7, 255u) : f.a; break;
+        case 1u: rgb = t.rgb; a = tcc ? t.a : f.a; break;
+        case 2u: rgb = min(((t.rgb * f.rgb) >> 7) + f.a, uvec3(255u)); a = tcc ? min(t.a + f.a, 255u) : f.a; break;
+        default: rgb = min(((t.rgb * f.rgb) >> 7) + f.a, uvec3(255u)); a = tcc ? t.a : f.a; break;
+        }
+        f = uvec4(rgb, a);
+    }
+    if ((pc.flags & DRAW_FOG) != 0u) {
+        uint fog = uint(clamp(floor(v_fog), 0.0, 255.0));
+        uvec3 fogcol = uvec3(bits(pc.fogcol, 0u, 8u), bits(pc.fogcol, 8u, 8u), bits(pc.fogcol, 16u, 8u));
+        f.rgb = (f.rgb * fog + fogcol * (255u - fog)) >> 8;
+    }
+    if ((pc.flags & (DRAW_ALPHA_PASS | DRAW_ALPHA_FAIL)) != 0u) {
+        bool passes = compare(bits(pc.tex, 2u, 3u), f.a, bits(pc.tex, 8u, 8u));
+        if (passes == ((pc.flags & DRAW_ALPHA_FAIL) != 0u)) {
+            discard;
+        }
+    }
+    // the blend's C (As or FIX, 0x80 is 1) and the source's part
+    uint csel = bits(pc.tex, 18u, 2u);
+    float c = float(csel == 2u ? bits(pc.tex, 24u, 8u) : f.a) / 128.0;
+    vec3 s = vec3(f.rgb);
+    switch (bits(pc.tex, 16u, 2u)) {
+    case 0u: s = vec3(0.0); break;
+    case 1u: break;
+    case 2u: s = s * c; break;
+    default: s = s * (1.0 - c); break;
+    }
+    if ((pc.flags & DRAW_DITHER) != 0u) {
+        uvec2 p = uvec2(gl_FragCoord.xy / pc.scale) & 3u;
+        uint at = p.y * 16u + p.x * 4u;
+        uint raw = at < 32u ? bits(pc.dimx.x, at, 3u) : bits(pc.dimx.y, at - 32u, 3u);
+        s += float(int(raw) - (raw >= 4u ? 8 : 0));
+    }
+    uint a = f.a;
+    if ((pc.flags & DRAW_FBA) != 0u) {
+        a |= 0x80u;
+    }
+    if ((pc.flags & DRAW_16BIT) != 0u) {
+        s = vec3(uvec3(clamp(s, 0.0, 255.0)) & 0xF8u);
+        a = a >= 0x80u ? 0x80u : 0u;
+    }
+    out_colour = vec4(s / 255.0, float(a) / 255.0);
+    out_factor = vec4(0.0, 0.0, 0.0, min(c, 1.0));
+}

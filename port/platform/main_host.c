@@ -52,15 +52,17 @@ void port_log(const char *fmt, ...) {
 }
 
 static void usage(void) {
-    fputs("usage: citadel --disc PATH [--frames N] [--fast] [--headless] [--renderer native|gs|none]\n"
+    fputs("usage: citadel --disc PATH [--frames N] [--fast] [--headless] [--renderer native|scene|gs|none]\n"
           "               [--dump-frames DIR [--dump-every N] [--dump-from V]] [--trace-kernel]\n"
           "  --disc PATH        your Shadow Tower Abyss disc (SLPS-25217) as an .iso or .chd\n"
           "  --frames N         stop after N vblanks\n"
           "  --fast             do not hold the game to 59.94 vblanks a second\n"
           "  --headless         no window\n"
-          "  --renderer NAME    native: the port's Vulkan 1.1 renderer (the default); gs: paraLLEl-GS, the\n"
+          "  --renderer NAME    native: the port's Vulkan 1.1 renderer (the default); scene: the scene renderer\n"
+          "                     (Vulkan 1.3's rasteriser; STA_SCENE_SCALE=2 or 3 draws bigger); gs: paraLLEl-GS, the\n"
           "                     reference; none: draw nothing\n"
-          "  --compare-renderers draw with both; --dump-frames writes each one's picture and says how they differ\n"
+          "  --compare-renderers draw with the renderer chosen and paraLLEl-GS; --dump-frames writes each one's\n"
+          "                     picture and says how they differ\n"
           "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every, from\n"
           "                     vblank V with --dump-from)\n"
           "  --saves DIR        the memory card is the folder DIR/mc0 (saves/mc0)\n"
@@ -69,6 +71,8 @@ static void usage(void) {
           "                     compared run by run\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --trace-player N   (developers) log the player's position every N vblanks\n"
+          "  --record-gs FILE   (developers) record what the GS is given (from vblank V with --record-from V), for\n"
+          "                     gs_replay and gs_census\n"
           "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n"
           "  --dev-menu-shot TAB@V[,...] (developers) open the F1 menu on TAB at vblank V and write the window to\n"
           "                     dev_TAB_V.png\n"
@@ -112,6 +116,8 @@ static void parse_options(int argc, char **argv) {
                 port_options.renderer = PORT_RENDERER_GS;
             } else if (strcmp(name, "native") == 0) {
                 port_options.renderer = PORT_RENDERER_NATIVE;
+            } else if (strcmp(name, "scene") == 0) {
+                port_options.renderer = PORT_RENDERER_SCENE;
             } else if (strcmp(name, "none") == 0) {
                 port_options.renderer = PORT_RENDERER_NONE;
             } else {
@@ -178,6 +184,10 @@ static void parse_options(int argc, char **argv) {
                                 "at most %d)\n", argv[i], DEBUG_AT_MOST);
                 exit(2);
             }
+        } else if (strcmp(arg, "--record-gs") == 0 && i + 1 < argc) {
+            port_options.record_gs = argv[++i];
+        } else if (strcmp(arg, "--record-from") == 0 && i + 1 < argc) {
+            port_options.record_from = strtoll(argv[++i], NULL, 10);
         } else if (strcmp(arg, "--trace-kernel") == 0) {
             port_options.trace_kernel = 1;
         } else if (strcmp(arg, "--trace-player") == 0 && i + 1 < argc) {

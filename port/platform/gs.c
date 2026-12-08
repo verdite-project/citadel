@@ -4,7 +4,7 @@
    --dump-frames writes them as PNG files, and the flash recorder (F8, port/include/port/flash_recorder.h) keeps the
    last seconds of them. Each picture shown marks a frame for the frame profiler (port_zone_picture). With
    --compare-renderers the native renderer and paraLLEl-GS both get
-   every packet; at each dumped vblank both pictures are written (frame_N_native.png, frame_N_gs.png) and how far
+   every packet; at each dumped vblank both pictures are written (frame_N_native.png or frame_N_scene.png, and frame_N_gs.png) and how far
    they differ is logged.
 
    The game's thread only: the DMA controller runs on it (port/platform/dmac.c), and so do vblanks
@@ -16,6 +16,7 @@
 #include "port/debug_at.h"
 #include "port/flash_recorder.h"
 #include "port/gs_backend.h"
+#include "port/gs_stream.h"
 #include "port/host.h"
 #include "port/platform.h"
 #include "port/png.h"
@@ -31,6 +32,32 @@ static const PortGsRenderer *renderer, *reference;
 static uint32_t *frame_pixels;     /* the picture read back for the window and --dump-frames: PORT_GS_FRAME_PIXELS */
 static uint32_t *reference_pixels; /* the reference's, when comparing */
 static long long vblanks;
+static GsStreamWriter *recording; /* --record-gs */
+
+static void close_recording(void) {
+    if (!gs_stream_close(recording)) {
+        port_log("record-gs: %s is incomplete (a write failed)", port_options.record_gs);
+    }
+    recording = NULL;
+}
+
+/* --record-gs FILE: from vblank --record-from on */
+static int recording_now(void) {
+    if (port_options.record_gs == NULL || vblanks < port_options.record_from) {
+        return 0;
+    }
+    if (recording == NULL) {
+        recording = gs_stream_create(port_options.record_gs);
+        if (recording == NULL) {
+            PORT_FATAL("--record-gs: the file cannot be written");
+        }
+        if (atexit(close_recording) != 0) {
+            PORT_FATAL("atexit");
+        }
+        port_log("record-gs: recording to %s from vblank %lld", port_options.record_gs, vblanks);
+    }
+    return 1;
+}
 
 static void close_renderers(void) {
     if (renderer != NULL) {
@@ -57,10 +84,12 @@ static uint32_t *alloc_picture(void) {
 
 void port_gs_init(void) {
     if (port_options.compare_renderers) {
-        renderer = &port_gs_native;
+        renderer = port_options.renderer == PORT_RENDERER_SCENE ? &port_gs_scene : &port_gs_native;
         reference = &port_gs_parallel;
     } else if (port_options.renderer == PORT_RENDERER_NATIVE) {
         renderer = &port_gs_native;
+    } else if (port_options.renderer == PORT_RENDERER_SCENE) {
+        renderer = &port_gs_scene;
     } else if (port_options.renderer == PORT_RENDERER_GS) {
         renderer = &port_gs_parallel;
     } else {
@@ -92,6 +121,9 @@ void port_gs_gif(int path, const void *data, size_t bytes) {
 
     if (bytes == 0) {
         return;
+    }
+    if (recording_now()) {
+        gs_stream_gif(recording, path, data, bytes);
     }
     zoned = port_zone_begin(port_zone_named(&zone, "gs: GIF packets", ZONE_WORK));
     if (renderer != NULL) {
@@ -174,6 +206,9 @@ void port_gs_vblank(void) {
     PortGsFrame frame = {0, 0, frame_pixels};
     int dumping, showing, keeping, got;
 
+    if (recording_now()) {
+        gs_stream_vsync(recording, privileged, field);
+    }
     vblanks++;
     port_debug_at_vblank(port_vblank_count());
     port_flash_vblank();
@@ -192,7 +227,7 @@ void port_gs_vblank(void) {
         PortGsFrame other = {0, 0, reference_pixels};
 
         if (reference->vsync(privileged, field, dumping ? &other : NULL) && got && dumping) {
-            dump(&frame, "_native");
+            dump(&frame, port_options.renderer == PORT_RENDERER_SCENE ? "_scene" : "_native");
             dump(&other, "_gs");
             compare(&frame, &other, field);
         }

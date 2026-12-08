@@ -1,0 +1,59 @@
+#version 450
+// The picture as the PCRTC reads it out (the native renderer's scanout.comp, from surfaces): each enabled circuit's
+// surface (bindings 6 and 7) at the renderer's scale, merged by PMODE (ALP or circuit 1's alpha, over circuit 2 or
+// BGCOLOR), into RGBA rows (binding 5).
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std430, binding = 5) writeonly buffer Picture { uint picture[]; };
+layout(set = 0, binding = 6) uniform sampler2D circuit1;
+layout(set = 0, binding = 7) uniform sampler2D circuit2;
+
+struct Circuit {
+    uint enabled, dbx, dby, out_x, out_y, y_shift, kind, pad; // kind: 0 32-bit, 1 24-bit, 2 16-bit
+};
+
+layout(push_constant) uniform Scan {
+    uint width, height, pmode, bgcolor, scale, pad0, pad1, pad2;
+    Circuit c[2];
+} sc;
+
+uint bits(uint v, uint lo, uint n) {
+    return (v >> lo) & ((1u << n) - 1u);
+}
+
+vec4 read_circuit(uint i, uvec2 p, out bool inside) {
+    Circuit c = sc.c[i];
+    uvec2 out_at = uvec2(c.out_x, c.out_y) * sc.scale;
+    inside = c.enabled != 0u && p.x >= out_at.x && p.y >= out_at.y;
+    if (!inside) {
+        return vec4(0.0);
+    }
+    uvec2 q = p - out_at;
+    q.y >>= c.y_shift;
+    ivec2 at = ivec2(uvec2(c.dbx, c.dby) * sc.scale + q);
+    vec4 v = i == 0u ? texelFetch(circuit1, at, 0) : texelFetch(circuit2, at, 0);
+    v *= 255.0;
+    if (c.kind == 1u) {
+        v.a = 128.0;
+    }
+    return v;
+}
+
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= sc.width || p.y >= sc.height) {
+        return;
+    }
+    bool in1, in2;
+    vec4 c1 = read_circuit(0u, p, in1), c2 = read_circuit(1u, p, in2);
+    vec3 bg = vec3(bits(sc.bgcolor, 0u, 8u), bits(sc.bgcolor, 8u, 8u), bits(sc.bgcolor, 16u, 8u));
+    vec3 under = bits(sc.pmode, 7u, 1u) != 0u ? bg : (in2 ? c2.rgb : bg);
+    vec3 o = under;
+    if (in1) {
+        float a = bits(sc.pmode, 5u, 1u) != 0u ? float(bits(sc.pmode, 8u, 8u)) / 255.0 : min(c1.a * 2.0, 255.0) / 255.0;
+        o = mix(under, c1.rgb, a);
+    }
+    uvec3 rgb = uvec3(clamp(o + 0.5, 0.0, 255.0));
+    picture[p.y * sc.width + p.x] = rgb.r | rgb.g << 8 | rgb.b << 16 | 0xFF000000u;
+}

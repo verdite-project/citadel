@@ -229,7 +229,7 @@ static int create_device(void) {
     vt.vkGetDeviceQueue(vk.device, vk.family, 0, &vk.queue);
     vkGetPhysicalDeviceProperties(vk.physical, &props);
     fprintf(stderr, "[port] native renderer on %s\n", props.deviceName);
-    vk.gpu_time = gs_gpu_time_create(&vt, vk.physical, vk.device, vk.family, SLOTS, calibrated);
+    vk.gpu_time = gs_gpu_time_create(&vt, vk.physical, vk.device, vk.family, SLOTS, calibrated, "GPU native");
     return 1;
 }
 

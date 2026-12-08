@@ -1,0 +1,37 @@
+#version 450
+// A surface's blocks written into the GPU's copy of the GS's memory (scn_scene.h's Step::Kind::spill): one
+// invocation a GS pixel of the surface, written where its block is in the step's list (binding 3), from the image
+// pixel at the GS pixel's place (its top-left one at the renderer's scale).
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+#include "../../native/shaders/common.glsl"
+
+layout(std430, binding = 3) readonly buffer Mask { uint mask[]; };
+layout(set = 0, binding = 6) uniform sampler2D surface;
+
+layout(push_constant) uniform Spill {
+    uint base, width_64, psm, scale;
+    float depth_max;
+    uint depth, width, height;
+} sp;
+
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= sp.width || p.y >= sp.height) {
+        return;
+    }
+    uint a = swizzle(layout_of(sp.psm), sp.base, sp.width_64, p.x, p.y);
+    uint block = a / tables[layout_of(sp.psm) * 4u + 2u];
+    if ((mask[block >> 5] & (1u << (block & 31u))) == 0u) {
+        return;
+    }
+    vec4 v = texelFetch(surface, ivec2(p * sp.scale), 0);
+    uint raw;
+    if (sp.depth != 0u) {
+        raw = uint(clamp(v.r * sp.depth_max + 0.5, 0.0, sp.depth_max));
+    } else {
+        uvec4 c = uvec4(v * 255.0 + 0.5);
+        raw = bits_of(sp.psm) == 16u ? pack16(c) : pack32(c);
+    }
+    write_pixel(sp.psm, sp.base, sp.width_64, p.x, p.y, raw, 0xFFFFFFFFu);
+}
