@@ -138,3 +138,16 @@ What the trace of vblank 6001 shows (one game frame of the first area):
   exercise it: under validation no picture between is made in time.
 
 ## Next (not started)
+
+- The glow (first area, 4 offset copies of a 256x256 buffer added over the frame, 4 screens of pixels: still the
+  dearest draw, ~0.25 ms at 3x): one pass sampling the four. Exact only if the shader's coverage and texture
+  coordinates match the rasteriser's to the last bit; Holyland's like fusion (KF4_SCN_FUSE_280) stayed off.
+- Spill-then-fill between surfaces of the same format as image copies page by page (the layout within a page does not
+  depend on the buffer's width): fewer passes, and at 2x and 3x the detail kept (a spill takes the top-left pixel).
+- The frame's end: full-screen triangles scissored one row past the picture (to 448) make the frame surface 480 rows,
+  over the Z buffer's first pages, so they are filled and spilled back and forth each frame.
+- A picture between copies each surface the frame writes into its stand-in (~70 us at 3x a picture between).
+- The renderer thread: uploads' swizzled writes (16% of it), the per-primitive claim and texture lookups (a mesh
+  batch could claim once for its box).
+- Tools: the in-house sampler's frame-pointer walk loses a leaf function's (memcpy's) caller; gdb's batch stacks of
+  the thread found it (ptrace is allowed here; perf is not, perf_event_paranoid 2).
