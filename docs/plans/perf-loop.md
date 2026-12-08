@@ -1,0 +1,75 @@
+# The scene renderer's speed: the morning loop (2026-12-08, 08:00 to 12:30)
+
+The owner's goal: where the scene renderer still does the GS's work the GS's way (memory in the GS's layout, copies
+and decodes through it, one draw at a time), do it the PC's way; and find GPU time spent for nothing (Holyland's
+lesson: its skinned parts alternated two pipelines draw by draw, so nothing could be merged) and consolidate it.
+Branch `scene-perf` off `scene-renderer`, a draft PR stacked on PR #4.
+
+## Rules (each round)
+
+1. Read this file. Take the first item not done in the backlog (one blocked on the owner: skip it, note why under
+   "For the owner").
+2. Read Holyland's version first where it has one (memory: follow-holyland); deviate only where Citadel forces it.
+3. Do the item whole: code, a unit test for logic testable alone, docs. Measure before and after (the walk, the
+   profiler's GPU kinds and lanes; at 1x and at 3x where the item is pixel work). **The pictures must not change**:
+   the walk's dumps (`--dump-at`, frame_test's vblanks and the turn) byte for byte against the branch's base, at 30
+   and 60; where an item cannot be exact, motion_compare over every area no worse than the base. Checks: build,
+   ctest, ASan + UBSan on changed C/C++ touching memory or parsing (out/linux-clang-asan), Vulkan synchronisation
+   validation for renderer changes, clang-tidy (bugprone, clang-analyzer, performance) on the changed lines.
+4. Commit on `scene-perf` (no Co-Authored-By, no session URL) and push. Never merge, never touch `main` or
+   `scene-renderer`, never rewrite history.
+5. Write the result in the log below, and the next round's starting point. Update the draft PR's description every
+   few rounds, not every round.
+6. After 12:00 start no new item that will not finish by 12:30. The last round: the PR's description, the memory note
+   scene-renderer, and stop the loop.
+
+Practical: disc ../sta-decomp/baserom/sta_jp.iso; --saves an empty scratch folder; recordings and dumps in the
+scratchpad (quota ~6 GB). Measuring: the walk headless to 8000 with STA_PROFILE=1 STA_PROFILE_OUT=F,
+tools/sampler/frames_report.py F --skip 5500; STA_SCENE_TRACE=V shows a vblank's steps.
+
+## The base (3674a3a, the walk at 60, 1x, headless, vblanks 5500 to 8000, RX 9070 XT)
+
+| lane | ms a picture | |
+|---|---|---|
+| GPU scene | 1.34 | draws 0.61 (80 calls), copies 0.37 (24), "CLUT loads" 0.33 (60: the texture decodes on the GPU), uploads 0.03 |
+| sta-scene | 2.42 | packets taken in 1.81, a vblank built and recorded 0.60 |
+| citadel (the game) | 1.76 | VU1 0x096 0.54, 0x372 0.27, 0x000 0.22, DMA 0.20 |
+
+What the trace of vblank 6001 shows (one game frame of the first area):
+- **One 16x16 texture decoded on the GPU 140 times**, each for a draw of one triangle (tbp 12608: written by a
+  surface, so not decoded on the CPU). A GPU-decoded texture is "this draw's alone": never looked up again.
+- **The frame copied whole before each of 12 sprites** (`feedback_copy` of the 640x448 frame: the draws read the
+  frame they draw into, each after the one before wrote there).
+- 211 draws, many of 3 to 30 vertices with the same state in a row; spills and fills (the GS's memory moved between
+  surfaces through the GPU's copy in the GS's layout) around the scratch buffers.
+
+## Backlog
+
+### P. Waste: the same work done again
+- [x] P1. GPU-decoded textures looked up again while their blocks have not changed (the 140 decodes a frame).
+- [ ] P2. Feedback copies: only the rectangle the draw reads, not the whole surface.
+- [ ] P3. Draws merged: a run of draws with the same state (pipeline, texture, surfaces, scissor) one draw call.
+- [ ] P4. Barriers: a full barrier after each step; only where the next step reads what the last wrote.
+
+### N. The GS's way done the PC's way
+- [ ] N1. Spills and fills (a surface's content moved to another through the GS-layout buffer): image to image
+      where the two have the same layout (a copy or a draw), the buffer only where the formats differ.
+- [ ] N2. A draw that covers whole pages of a surface needs no fill of them first (SCENE_RENDERER.md's Next 4).
+- [ ] N3. The renderer thread's packets (1.81 ms): where it goes (the front end, the upload copy into the CPU's GS
+      memory, the hashing), and the biggest piece cut.
+- [ ] N4. The texture decodes on the CPU for big new textures: on the GPU (SCENE_RENDERER.md's Next 4).
+
+### M. Measure at the owner's settings
+- [ ] M1. The same tables at 3x (pixel work), in a window, at 60 and 240.
+
+## For the owner
+
+## Log
+
+- 08:50 P1: a texture decoded on the GPU is looked up again (by its key, as the CPU's) while its blocks' newest version
+  is the one decoded and the GPU's copy still holds them all. The walk at 60, 1x: GPU 1.34 -> 0.86 ms a picture
+  ("CLUT loads", the decodes, 0.33 -> 0.04; draws 0.61 -> 0.41: the decodes' barriers between them), sta-scene's
+  build and record 0.60 -> 0.42. Pictures byte for byte the base's at 30 and 60 (53 dumps each). ASan + UBSan and
+  sync validation on the walk clean; tidy clean. tests: test_gpu_texture_reused.
+
+## Next (not started)

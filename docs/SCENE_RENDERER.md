@@ -45,7 +45,9 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
   scn_blocks: a surface that draws over blocks it is not in sync with first gets their content, through the GPU's
   copy of GS memory (a buffer in the GS's layout, the native renderer's): from the CPU's copy (`blocks_to_gpu`) or
   from another surface (`spill`), then `fill`ed into it. A texture that is a surface's buffer is sampled from the
-  surface's image; one drawn into in another format is decoded on the GPU from its copy (`texture_decode`).
+  surface's image; one drawn into in another format is decoded on the GPU from its copy (`texture_decode`),
+  once a vblank while its blocks and the GPU's copy of them stand (the first area drew a 16x16 one 140 times a frame,
+  each a decode of its own).
 - **A draw that reads the surface it draws into** (the frame's own strips) reads a copy made before it
   (`feedback_copy`), made again only when an earlier draw wrote where it reads.
 - **The alpha test's fail modes** are two draws over the same vertices: where it passes, and where it fails with

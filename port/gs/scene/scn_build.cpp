@@ -143,6 +143,12 @@ struct Builder::State {
     uint32_t next_surface_id = 0, next_texture_id = 0;
     std::unordered_map<TextureKey, Texture, TextureKeyHash> textures;
     std::vector<uint32_t> gpu_textures; // decoded on the GPU this vblank (dropped at its end)
+    // those of them looked up again while the GPU's copy of their blocks stands as it was decoded from
+    struct GpuTexture {
+        uint32_t id = no_texture;
+        uint32_t newest = 0; // the blocks' newest version when decoded
+    };
+    std::unordered_map<TextureKey, GpuTexture, TextureKeyHash> gpu_decoded;
     uint64_t clut_hash = 0;
     uint64_t vblank = 0;
     // the transfer being received, and those done (to skip one that changes nothing)
@@ -424,19 +430,25 @@ struct Builder::State {
         return no_surface;
     }
 
-    Sampled texture_from_cpu(const TextureFormat &f, uint64_t tex0, uint64_t texa) {
-        // TBP, TBW, PSM, TW and TH; the CLUT's format and offset (TCC, TFX and the CLUT's load fields left out)
+    // What a texture's texels are made from besides its blocks: TBP, TBW, PSM, TW and TH; the CLUT's format and
+    // offset (TCC, TFX and the CLUT's load fields left out); TEXA where it is used; the CLUT's content for a palette
+    TextureKey texture_key(const TextureFormat &f, uint64_t tex0, uint64_t texa) const {
         TextureKey key{(tex0 & 0x3FFFFFFFFull) | (static_cast<uint64_t>(f.cpsm) << 40) |
                            (static_cast<uint64_t>(f.csa) << 48),
                        0, 0};
-        Sampled out;
-
         if (!is_palette(f.psm) && f.psm != GS_PSMCT32 && f.psm != GS_PSMZ32) {
             key.texa = texa & 0x000000FF000080FFull;
         }
         if (is_palette(f.psm)) {
             key.clut = clut_hash;
         }
+        return key;
+    }
+
+    Sampled texture_from_cpu(const TextureFormat &f, uint64_t tex0, uint64_t texa) {
+        TextureKey key = texture_key(f, tex0, texa);
+        Sampled out;
+
         Texture &t = textures[key];
         t.last_used = vblank;
         out.source = TextureSource::texture;
@@ -482,7 +494,24 @@ struct Builder::State {
         return h;
     }
 
-    Sampled texture_from_gpu(const TextureFormat &f) {
+    // Decoded on the GPU from its copy of the blocks (made in sync first); the same texture decoded earlier this vblank
+    // is used again while no block of it has changed and the GPU's copy still holds them all (a surface's later write
+    // bumps the version or takes the GPU's copy out of sync)
+    Sampled texture_from_gpu(const TextureFormat &f, uint64_t tex0, uint64_t texa) {
+        Sampled out;
+        out.source = TextureSource::texture;
+        out.gpu = true;
+        out.image_w = static_cast<float>(f.width);
+        out.image_h = static_cast<float>(f.height);
+
+        TextureKey key = texture_key(f, tex0, texa);
+        auto found = gpu_decoded.find(key);
+        if (found != gpu_decoded.end() && found->second.newest == books.newest(scratch_blocks) &&
+            books.in_sync(gpu_holder, scratch_blocks)) {
+            out.texture = found->second.id;
+            stats.textures_reused++;
+            return out;
+        }
         gpu_in_sync(scratch_blocks);
         TextureMake make;
         make.texture = next_texture_id++;
@@ -494,13 +523,9 @@ struct Builder::State {
         scene.textures.push_back(std::move(make));
         add_step(Step::Kind::texture_decode, static_cast<uint32_t>(scene.textures.size() - 1));
         gpu_textures.push_back(scene.textures.back().texture);
+        gpu_decoded[key] = GpuTexture{scene.textures.back().texture, books.newest(scratch_blocks)};
         stats.textures_gpu++;
-        Sampled out;
-        out.source = TextureSource::texture;
-        out.gpu = true;
         out.texture = scene.textures.back().texture;
-        out.image_w = static_cast<float>(f.width);
-        out.image_h = static_cast<float>(f.height);
         return out;
     }
 
@@ -543,7 +568,7 @@ struct Builder::State {
         if (books.in_sync(cpu_holder, scratch_blocks)) {
             return texture_from_cpu(f, p.ctx.tex0, p.texa);
         }
-        return texture_from_gpu(f);
+        return texture_from_gpu(f, p.ctx.tex0, p.texa);
     }
 
     // The texels a primitive reads (inclusive; whole-texture when it cannot tell)
@@ -1260,6 +1285,7 @@ void Builder::vblank(const uint64_t *privileged, Scene &out, Scanout &scan) {
     // textures decoded on the GPU are this vblank's alone; textures unused for long are let go
     s.scene.textures_dropped.insert(s.scene.textures_dropped.end(), s.gpu_textures.begin(), s.gpu_textures.end());
     s.gpu_textures.clear();
+    s.gpu_decoded.clear();
     for (auto it = s.textures.begin(); it != s.textures.end();) {
         if (s.vblank - it->second.last_used > texture_keep_vblanks) {
             if (it->second.id != no_texture) {

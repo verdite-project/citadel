@@ -291,6 +291,55 @@ static void test_builder() {
 }
 
 
+// A texture decoded on the GPU (its blocks drawn into by a surface, read in another format) decoded once while its
+// blocks stand, again once the surface draws there again
+static void test_gpu_texture_reused() {
+    Builder builder(1);
+    GsPrim fill;
+    std::memset(&fill, 0, sizeof(fill));
+    fill.type = GS_SPRITE;
+    fill.v[1].x = 64 << 4;
+    fill.v[1].y = 64 << 4;
+    fill.v[1].rgba = 0x80402010u;
+    fill.ctx.frame = 125ull | 1ull << 16; // FBP 125 (block 4000), FBW 1, CT32
+    fill.ctx.scissor = 63ull << 16 | 63ull << 48;
+    builder.draw(fill);
+
+    GsPrim p;
+    std::memset(&p, 0, sizeof(p));
+    p.type = GS_SPRITE;
+    p.flags = GS_PRIM_TME | GS_PRIM_FST;
+    p.v[1].x = 16 << 4;
+    p.v[1].y = 16 << 4;
+    p.v[1].uv = (16u << 4) | (16u << 4) << 16;
+    p.v[1].rgba = 0x80808080u;
+    p.ctx.frame = 10ull << 16; // FBP 0, FBW 10, CT32
+    p.ctx.scissor = 639ull << 16 | 447ull << 48;
+    p.ctx.tex0 = 4000ull | 1ull << 14 | 2ull << 20 | 4ull << 26 | 4ull << 30; // CT16 16 x 16 over the CT32 surface
+    auto decodes = [](const Scene &scene) {
+        return std::count_if(scene.steps.begin(), scene.steps.end(),
+                             [](const Step &st) { return st.kind == Step::Kind::texture_decode; });
+    };
+    uint64_t privileged[30] = {};
+    Scene scene;
+    Scanout scan;
+
+    builder.draw(p);
+    p.v[0].x = 32 << 4; // (another place: not the same draw)
+    p.v[1].x = 48 << 4;
+    builder.draw(p);
+    builder.vblank(privileged, scene, scan);
+    CHECK(decodes(scene) == 1);
+
+    builder.draw(fill);
+    builder.draw(p);
+    builder.draw(fill); // the surface writes the blocks again: decoded again
+    builder.draw(p);
+    builder.vblank(privileged, scene, scan);
+    CHECK(decodes(scene) == 2);
+}
+
+
 // ---- Pictures between (scn_between) ----------------------------------------------------------------
 // 4x4 matrices as the scene keeps them: column after column, m[column * 4 + row]
 struct M4 {
@@ -609,6 +658,7 @@ int main() {
     test_blocks();
     test_blend();
     test_builder();
+    test_gpu_texture_reused();
     test_between();
     test_budget();
     test_pull();
