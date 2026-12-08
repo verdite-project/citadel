@@ -82,5 +82,12 @@ What the trace of vblank 6001 shows (one game frame of the first area):
   byte for byte. Tool: STA_SCENE_STEP_TIMES=V, each step of vblank V timed on the GPU, the dearest listed. At 3x it
   showed one draw, a glow (four offset copies of a 256x256 buffer over the frame, 4 screens of pixels), 0.40 ms of
   the frame's 1.73, shading at 25 Gpixel/s against the clear's 130: the GS's bilinear done as four fetches.
+- 10:55 The GS's bilinear by the GPU's filter (new item, from the step times): the point moved to its 4 bits of
+  fraction, one sample, the sum truncated; exact where the GPU's filter keeps 1/256 of a level, so checked on the GPU at
+  the start (scn_filter_check.comp; RADV exact, llvmpipe rounds: it keeps the four fetches). Found on the way: the
+  sampler's own wrap of a far-off coordinate (a sliver of a triangle, area 40's swing) differs from the integer wrap;
+  the texel is now found as the four fetches find it, and the check covers far-off points. The glow draw 0.40 -> 0.10
+  ms at 3x. The walk: GPU at 1x 0.88 -> 0.81, at 3x 2.38 -> 1.87 ms a picture (the base 3.19). Pictures byte for byte
+  the base's: the walk at 30, 60 and 3x, llvmpipe, area 40's swing; motion_compare's 31 cases the same numbers.
 
 ## Next (not started)

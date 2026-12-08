@@ -66,6 +66,7 @@ extern "C" {
 #include "scn_mesh_vert_spv.h"
 #include "scn_fill_frag_spv.h"
 #include "scn_fill_vert_spv.h"
+#include "scn_filter_check_comp_spv.h"
 #include "scn_scan_comp_spv.h"
 #include "scn_spill_comp_spv.h"
 #include "upload_spv.h"
@@ -267,6 +268,7 @@ struct VkState {
     uint32_t shown = no_surface, shown_before = no_surface; // the buffer the PCRTC reads out, and the one before it
     StandIns stand_ins;
     uint64_t pictures_between = 0;
+    bool filter_unit = false; // the GS's bilinear by the GPU's filter (found exact at the start: check_filter)
     // STA_SCENE_STEP_TIMES=V (developers): vblank V's steps timed on the GPU (record_steps, print_step_times)
     struct StepTimes {
         VkQueryPool pool = VK_NULL_HANDLE;
@@ -1436,7 +1438,11 @@ struct Recorder {
         }
         VkRect2D sc{{x0, y0}, {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0)}};
         vt().vkCmdSetScissor(cmd(), 0, 1, &sc);
-        vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(DrawConstants), &d.constants);
+        DrawConstants constants = d.constants;
+        if (g->filter_unit) {
+            constants.flags |= DRAW_FILTER_UNIT;
+        }
+        vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(DrawConstants), &constants);
         vt().vkCmdDraw(cmd(), d.vertex_count, 1, d.first_vertex, 0);
     }
 
@@ -2138,6 +2144,7 @@ void back_load_clut(void *, uint64_t tex0, uint64_t texclut) {
 }
 
 void scene_close();
+bool check_filter();
 
 // A slot's command buffer, fence, descriptor sets, arena and timestamps (none when the queue has no timestamps)
 bool create_slot(Slot &slot) {
@@ -2374,6 +2381,7 @@ int scene_open(PortGsPacing pacing, uint32_t scale) {
     vt().vkCmdFillBuffer(cmd(), g->vram.buffer, 0, VK_WHOLE_SIZE, 0);
     barrier();
     submit();
+    g->filter_unit = check_filter();
     if (g->swapchain) {
         g->shared.instance = g->instance;
         g->shared.physical_device = g->physical;
@@ -2384,6 +2392,65 @@ int scene_open(PortGsPacing pacing, uint32_t scale) {
     }
     start_thread();
     return 1;
+}
+
+// Whether the GPU's filter gives the GS's bilinear exactly (scn_filter.glsl, scn_filter_check.comp): both ways over an
+// image of random texels at a million points, clamped and repeated, on the GPU, waited for. STA_SCENE_FILTER=fetch4 or
+// unit (developers'): the one chosen without the check. One thread: the caller's, at the start.
+bool check_filter() {
+    if (const char *e = std::getenv("STA_SCENE_FILTER"); e != nullptr) {
+        return std::strcmp(e, "unit") == 0;
+    }
+    constexpr uint32_t width = 40, height = 24; // (not powers of two: the wrap's arithmetic is checked too)
+    Image image;
+    Buffer texels, count;
+    VkPipeline pipeline = compute_pipeline(scn_filter_check_comp_spv, sizeof(scn_filter_check_comp_spv));
+    bool exact = false;
+    int index = g->current;
+    if (pipeline != VK_NULL_HANDLE &&
+        create_image(image, width, height, colour_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) &&
+        create_buffer(texels, VkDeviceSize{width} * height * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Host::writes) &&
+        create_buffer(count, 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, Host::reads) &&
+        begin()) {
+        auto *bytes = static_cast<uint8_t *>(texels.mapped);
+        for (uint32_t i = 0; i < width * height * 4; i++) {
+            bytes[i] = static_cast<uint8_t>((i * 2654435761u) >> 24); // (texels all over the range, the same each run)
+        }
+        to_general(image, false);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {width, height, 1};
+        vt().vkCmdCopyBufferToImage(cmd(), texels.buffer, image.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+        vt().vkCmdFillBuffer(cmd(), count.buffer, 0, 4, 0);
+        barrier();
+        vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        for (uint32_t clamped = 0; clamped < 2; clamped++) {
+            SetWrites w;
+            w.buffer(0, count.buffer, 0, 4);
+            w.sampled(6, image.view, g->samplers[clamped != 0 ? 7 : 4]); // (linear: clamped both ways, or repeated)
+            bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(w));
+            vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(clamped), &clamped);
+            vt().vkCmdDispatch(cmd(), 128, 128, 1);
+        }
+        barrier();
+        submit();
+        Slot &slot = g->slots[index];
+        if (check(vt().vkWaitForFences(g->device, 1, &slot.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences")) {
+            uint32_t differ = *static_cast<const uint32_t *>(count.mapped);
+            exact = differ == 0;
+            std::fprintf(stderr, "[port] scene renderer: the GS's bilinear %s\n",
+                         exact ? "by the GPU's filter (exact here)"
+                               : "by four fetches (the GPU's filter is not exact here)");
+        }
+    }
+    vt().vkDeviceWaitIdle(g->device);
+    destroy_image(image);
+    destroy_buffer(texels);
+    destroy_buffer(count);
+    if (pipeline != VK_NULL_HANDLE) {
+        vt().vkDestroyPipeline(g->device, pipeline, nullptr);
+    }
+    return exact;
 }
 
 void scene_close() {

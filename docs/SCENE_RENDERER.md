@@ -99,7 +99,10 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     were 25 to 99% of pixels off paraLLEl-GS (whole areas drawn where the PS2 shows only the fog colour); after, every
     area's median at most 0.05%, every case's worst picture at most 0.69%.
 - **The GS's arithmetic** (2026-12-08): textures filtered bilinear as the GS does (four texels weighed by 4 bits of
-  fraction, truncated: `gs_bilinear`, Holyland's read_level) where the GPU's sampler weighs finer and rounds; the
+  fraction, truncated: scn_filter.glsl, Holyland's read_level) where the GPU's sampler weighs finer and rounds. Where
+  the GPU's filter keeps enough of its sum (checked at the start, scn_filter_check.comp: a million points, clamped and
+  repeated, far off the image too; RADV yes, llvmpipe no) it is done by the GPU's filter, the point moved to its 4
+  bits of fraction and the sum truncated, one sample for four fetches (`STA_SCENE_FILTER=fetch4|unit` chooses); the
   blend's sum truncated as the GS's (the blend unit rounds: the shader moves the source part by just under half a
   level, `DRAW_BLEND_DOWN`/`UP`; each blended pass was up to a level bright, area 70 2 to 8 levels over the whole
   picture); the fog FOGCOL + ((C - FOGCOL) * F + 128) >> 8 with F rounded (paraLLEl-GS's and Holyland's). Mean

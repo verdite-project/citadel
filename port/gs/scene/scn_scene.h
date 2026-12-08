@@ -72,6 +72,7 @@ enum : uint32_t {
     DRAW_CLAMP_V = 1u << 15,
     DRAW_BLEND_DOWN = 1u << 16, // the blend unit adds the source (add, subtract): it lowered to truncate, not round
     DRAW_BLEND_UP = 1u << 17,   // ... subtracts it (reverse subtract): it raised
+    DRAW_FILTER_UNIT = 1u << 18, // (the drawer's) linear by the GPU's filter, where it was found exact (scn_filter.glsl)
 };
 
 // The push constants of a draw (scn_draw.vert, scn_draw.frag): 64 bytes

@@ -7,6 +7,8 @@
 
 layout(set = 0, binding = 6) uniform sampler2D tex;
 
+#include "scn_filter.glsl"
+
 layout(location = 0) noperspective in vec4 v_rgba;
 layout(location = 1) noperspective in vec3 v_stq;
 layout(location = 2) noperspective in float v_fog;
@@ -31,26 +33,6 @@ bool compare(uint test, uint a, uint ref) {
     }
 }
 
-// A texel of the image (in its own texels: a surface's are its scaled pixels), its edge kept to or wrapped as the
-// draw's sampler would
-uvec4 image_texel(ivec2 i, ivec2 size) {
-    i.x = (pc.flags & DRAW_CLAMP_U) != 0u ? clamp(i.x, 0, size.x - 1) : ((i.x % size.x) + size.x) % size.x;
-    i.y = (pc.flags & DRAW_CLAMP_V) != 0u ? clamp(i.y, 0, size.y - 1) : ((i.y % size.y) + size.y) % size.y;
-    return uvec4(round(texelFetch(tex, i, 0) * 255.0));
-}
-
-// The GS's bilinear (Holyland's read_level): the four texels around the point, weighted by its 4 bits of fraction,
-// the sum truncated. The GPU's own filter weighs by more bits and rounds, a level or so brighter here and there.
-uvec4 gs_bilinear(vec2 uv) {
-    ivec2 size = textureSize(tex, 0);
-    vec2 p = uv * pc.image_inv * vec2(size) - 0.5; // (in the image's texels)
-    ivec2 i = ivec2(floor(p));
-    vec2 f = floor(fract(p) * 16.0) / 16.0;
-    vec4 a = vec4(image_texel(i, size)), b = vec4(image_texel(i + ivec2(1, 0), size));
-    vec4 c = vec4(image_texel(i + ivec2(0, 1), size)), d = vec4(image_texel(i + ivec2(1, 1), size));
-    return uvec4(floor(mix(mix(a, b, f.x), mix(c, d, f.x), f.y)));
-}
-
 uvec4 sample_texture() {
     vec2 uv;
     if ((pc.flags & DRAW_UV) != 0u) {
@@ -64,7 +46,15 @@ uvec4 sample_texture() {
     if ((pc.flags & DRAW_REPEAT_V) != 0u) {
         uv.y = mod(uv.y, pc.tex_size.y);
     }
-    uvec4 t = (pc.flags & DRAW_LINEAR) != 0u ? gs_bilinear(uv) : uvec4(texture(tex, uv * pc.image_inv) * 255.0 + 0.5);
+    uvec4 t;
+    if ((pc.flags & DRAW_LINEAR) != 0u) {
+        vec2 p = uv * pc.image_inv * vec2(textureSize(tex, 0)) - 0.5; // (in the image's texels)
+        bool clamp_u = (pc.flags & DRAW_CLAMP_U) != 0u, clamp_v = (pc.flags & DRAW_CLAMP_V) != 0u;
+        t = (pc.flags & DRAW_FILTER_UNIT) != 0u ? gs_bilinear_unit(tex, p, clamp_u, clamp_v)
+                                                : gs_bilinear_fetch4(tex, p, clamp_u, clamp_v);
+    } else {
+        t = uvec4(texture(tex, uv * pc.image_inv) * 255.0 + 0.5);
+    }
     uint ta0 = bits(pc.texa, 0u, 8u), ta1 = bits(pc.texa, 8u, 8u);
     bool aem = bits(pc.texa, 16u, 1u) != 0u;
     if ((pc.flags & DRAW_TEX_ALPHA24) != 0u) {

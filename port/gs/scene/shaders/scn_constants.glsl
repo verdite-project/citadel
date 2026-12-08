@@ -17,4 +17,4 @@ const uint DRAW_TEXTURE = 1u << 0, DRAW_UV = 1u << 1, DRAW_FOG = 1u << 2, DRAW_T
            DRAW_16BIT = 1u << 5, DRAW_DITHER = 1u << 6, DRAW_ALPHA_PASS = 1u << 7, DRAW_ALPHA_FAIL = 1u << 8,
            DRAW_REPEAT_U = 1u << 9, DRAW_REPEAT_V = 1u << 10, DRAW_TEX_ALPHA24 = 1u << 11,
            DRAW_TEX_ALPHA16 = 1u << 12, DRAW_LINEAR = 1u << 13, DRAW_CLAMP_U = 1u << 14, DRAW_CLAMP_V = 1u << 15,
-           DRAW_BLEND_DOWN = 1u << 16, DRAW_BLEND_UP = 1u << 17;
+           DRAW_BLEND_DOWN = 1u << 16, DRAW_BLEND_UP = 1u << 17, DRAW_FILTER_UNIT = 1u << 18;
