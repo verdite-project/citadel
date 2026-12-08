@@ -10,7 +10,8 @@ paraLLEl-GS's and the scene's with the pixels off by more than 8 marked red, sid
 At --scale 2 or 3 the scene renderer's picture is averaged down to the GS's size before it is compared.
 
 Cases: `walk` (the title, the menus and the prologue, then into the first area, the turn), and `area_N` for each map
-file a new game can begin in (tools/sta_runs.py AREAS): the area's start, a turn left, a walk forward, an attack.
+file a new game can begin in (tools/sta_runs.py AREAS): the area's start, a turn left, a walk forward, an attack;
+and `menu_N`, the pause menu over areas 10 and 61: opened, into its screens and back.
 Only field 1's pictures (odd vblanks) are compared: on field 0 paraLLEl-GS mixes the field before into the odd lines while the view
 moves (docs/OVERNIGHT.md), which shows as a difference of its own. Only each case's worst pictures are kept.
 
@@ -41,6 +42,13 @@ def cases():
         presses = sta_runs.NEW_GAME + ["%d:lleft:90" % (start + 20), "%d:lup:150" % (start + 130),
                                        "%d:lright:60" % (start + 300), "%d:r1" % (start + 380)]
         out["area_%d" % area] = (area, presses, start, start + 520)
+    # the pause menu over a live area: opened, into its screens and back, down its list (the 2D over the 3D)
+    for area in (10, 61):
+        presses = sta_runs.NEW_GAME + ["%d:start" % (start + 100), "%d:circle" % (start + 200),
+                                       "%d:down" % (start + 300), "%d:down" % (start + 350), "%d:circle" % (start + 400),
+                                       "%d:cross" % (start + 500), "%d:cross" % (start + 550), "%d:down" % (start + 600),
+                                       "%d:circle" % (start + 650), "%d:cross" % (start + 750), "%d:start" % (start + 850)]
+        out["menu_%d" % area] = (area, presses, start, start + 900)
     return out
 
 
