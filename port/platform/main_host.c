@@ -212,9 +212,9 @@ int main(int argc, char **argv) {
     port_int_divide_init();
     port_disc_open(port_options.disc);
     port_sound_driver_init();
-    port_gs_init();
+    const PortGsDevice *gpu = port_gs_init();
     if (!port_options.headless && port_options.renderer != PORT_RENDERER_NONE) {
-        if (port_window_open()) {
+        if (port_window_open(gpu)) {
             port_audio_out_open(); /* sound with the window only: a headless run is silent */
         } else {
             port_log("no window: running headless");

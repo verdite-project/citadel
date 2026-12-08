@@ -47,7 +47,7 @@ SDL_Window *window;
 SDL_Renderer *renderer;
 bool ready;
 bool is_open;
-Session session = {false, true, 0, false, {0, 0, nullptr}, {}, 0, 0};
+Session session = {false, true, 0, false, {0, 0, nullptr, 0, {}}, {}, 0, 0};
 int tab_now;               // the tab shown
 int tab_request = -1;      // a tab to select at the next frame (L1 / R1, Ctrl+Tab)
 bool focus_request;        // the window takes the keyboard and controller focus at the next frame

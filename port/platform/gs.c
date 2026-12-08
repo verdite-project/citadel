@@ -1,6 +1,7 @@
 /* The GS: the GIF packets VIF1, VU1 and DMA channel 2 send it go to the renderer (--renderer), and at each
    vblank the renderer scans out a picture from the privileged registers (0x12000000, which the game and
-   SetGsCrt write in the register pages). The window shows those pictures (port/platform/window_sdl.c);
+   SetGsCrt write in the register pages). The window shows those pictures (port/platform/window_sdl.c): from the GPU
+   when it draws on the renderer's device (the scene renderer's), else as pixels read back;
    --dump-frames writes them as PNG files, and the flash recorder (F8, port/include/port/flash_recorder.h) keeps the
    last seconds of them. Each picture shown marks a frame for the frame profiler (port_zone_picture). With
    --compare-renderers the native renderer and paraLLEl-GS both get
@@ -60,6 +61,7 @@ static int recording_now(void) {
 }
 
 static void close_renderers(void) {
+    port_window_close(); /* (it may draw on the renderer's device) */
     if (renderer != NULL) {
         renderer->close();
         renderer = NULL;
@@ -82,7 +84,7 @@ static uint32_t *alloc_picture(void) {
     return p;
 }
 
-void port_gs_init(void) {
+const PortGsDevice *port_gs_init(void) {
     if (port_options.compare_renderers) {
         renderer = port_options.renderer == PORT_RENDERER_SCENE ? &port_gs_scene : &port_gs_native;
         reference = &port_gs_parallel;
@@ -93,7 +95,7 @@ void port_gs_init(void) {
     } else if (port_options.renderer == PORT_RENDERER_GS) {
         renderer = &port_gs_parallel;
     } else {
-        return;
+        return NULL;
     }
     /* compared pictures must be the same vblank's */
     if (!renderer->open(reference != NULL ? PORT_GS_PICTURE_SAME_VBLANK : PORT_GS_PICTURE_LATER)) {
@@ -113,6 +115,7 @@ void port_gs_init(void) {
     if (reference != NULL) {
         reference_pixels = alloc_picture();
     }
+    return renderer->device != NULL ? renderer->device() : NULL;
 }
 
 void port_gs_gif(int path, const void *data, size_t bytes) {
@@ -200,10 +203,26 @@ static void present(const PortGsFrame *frame) {
     }
 }
 
+/* What this vblank asks of the picture (PORT_GS_*) */
+static unsigned wanted(int dumping, int showing, int keeping) {
+    unsigned want = 0;
+
+    if (dumping) {
+        want |= PORT_GS_PIXELS;
+    }
+    if (showing) {
+        want |= port_window_takes_images() ? PORT_GS_IMAGE : PORT_GS_PIXELS;
+    }
+    if (keeping) {
+        want |= PORT_GS_SMALL;
+    }
+    return want;
+}
+
 void port_gs_vblank(void) {
     const uint64_t *privileged = EE_HW(const uint64_t *, GS_PRIVILEGED);
     int field = (*EE_HW(volatile uint64_t *, GS_CSR) & CSR_FIELD) != 0;
-    PortGsFrame frame = {0, 0, frame_pixels};
+    PortGsFrame frame = {0, 0, frame_pixels, 0, {0, 0, 0, 0, 0}};
     int dumping, showing, keeping, got;
 
     if (recording_now()) {
@@ -219,24 +238,28 @@ void port_gs_vblank(void) {
               vblanks % port_options.dump_every == 0;
     showing = port_window_is_open();
     keeping = port_flash_wants_pictures();
-    got = renderer_vsync(privileged, field, dumping || showing || keeping ? &frame : NULL);
-    if (got && keeping) {
+    frame.want = wanted(dumping, showing, keeping);
+    got = renderer_vsync(privileged, field, frame.want != 0 ? &frame : NULL);
+    if ((got & (PORT_GS_PIXELS | PORT_GS_SMALL)) && keeping) {
         port_flash_keep(&frame, port_vblank_count());
     }
     if (reference != NULL) {
-        PortGsFrame other = {0, 0, reference_pixels};
+        PortGsFrame other = {0, 0, reference_pixels, dumping ? PORT_GS_PIXELS : 0u, {0, 0, 0, 0, 0}};
 
-        if (reference->vsync(privileged, field, dumping ? &other : NULL) && got && dumping) {
+        if (reference->vsync(privileged, field, dumping ? &other : NULL) && (got & PORT_GS_PIXELS) && dumping) {
             dump(&frame, port_options.renderer == PORT_RENDERER_SCENE ? "_scene" : "_native");
             dump(&other, "_gs");
             compare(&frame, &other, field);
         }
-    } else if (got && dumping) {
+    } else if ((got & PORT_GS_PIXELS) && dumping) {
         dump(&frame, "");
     }
     if (showing) {
-        if (!got) {
-            frame.width = frame.height = 0; /* (events are still handled) */
+        if (!(got & PORT_GS_PIXELS)) {
+            frame.width = frame.height = 0; /* (small pixels are not shown; events are still handled) */
+        }
+        if (!(got & PORT_GS_IMAGE)) {
+            frame.image.handle = 0;
         }
         present(&frame);
     }

@@ -339,11 +339,14 @@ void kernel_tab(Session &) {
 // ---- Picture: the renderer and the window ----------------------------------------------------------------------------
 const char *renderer_name() {
     if (port_options.compare_renderers) {
-        return "Native, compared with paraLLEl-GS";
+        return port_options.renderer == PORT_RENDERER_SCENE ? "Scene, compared with paraLLEl-GS"
+                                                            : "Native, compared with paraLLEl-GS";
     }
     switch (port_options.renderer) {
     case PORT_RENDERER_NATIVE:
         return "Native (Vulkan 1.1 compute)";
+    case PORT_RENDERER_SCENE:
+        return "Scene (Vulkan 1.3 rasteriser)";
     case PORT_RENDERER_GS:
         return "paraLLEl-GS (the reference)";
     default:
@@ -351,15 +354,16 @@ const char *renderer_name() {
     }
 }
 
-void write_screenshot(const Session &s) {
-    if (s.picture.width == 0 || s.picture.height == 0 || s.picture.rgba == nullptr) {
+void write_screenshot() {
+    const PortGsFrame *picture = port_window_picture(); // (read back from the GPU when it was shown from there)
+    if (picture == nullptr) {
         report(false, "No picture yet");
         return;
     }
     char path[64];
     std::snprintf(path, sizeof path, "citadel_%06" PRIu64 ".png", port_vblank_count());
-    if (port_png_write(path, s.picture.rgba, s.picture.width, s.picture.height)) {
-        report(true, "Wrote %s (%ux%u)", path, s.picture.width, s.picture.height);
+    if (port_png_write(path, picture->rgba, picture->width, picture->height)) {
+        report(true, "Wrote %s (%ux%u)", path, picture->width, picture->height);
     } else {
         report(false, "Could not write %s", path);
     }
@@ -369,7 +373,7 @@ void picture_tab(Session &s) {
     heading("Renderer");
     row_label("Renderer");
     ImGui::TextUnformatted(renderer_name());
-    help("--renderer native|gs; --compare-renderers draws with both. Chosen at the start.");
+    help("--renderer native|scene|gs; --compare-renderers draws with both. Chosen at the start.");
     row_label("Picture");
     if (s.picture.width != 0) {
         ImGui::Text("%u x %u", s.picture.width, s.picture.height);
@@ -395,7 +399,7 @@ void picture_tab(Session &s) {
     row_label("Screenshot");
     if (button("Save PNG", "Writes the last picture, as the GS scanned it out (no menu), to citadel_VBLANK.png in "
                            "the working folder.")) {
-        write_screenshot(s);
+        write_screenshot();
     }
 }
 

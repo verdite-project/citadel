@@ -1,7 +1,8 @@
 /* F8, the flash recorder (docs/FLASH_RECORDER.md): for a picture that was wrong for a moment, which a screenshot
    misses. Ported from Holyland's (port/debug/debug.c, port_debug_flash_record).
 
-   Every picture the renderer reads back at a vblank is copied into a ring of the last few seconds
+   Every picture the renderer reads back at a vblank (the scene renderer's at the GS's own size, whatever its scale)
+   is copied into a ring of the last few seconds
    (port/include/port/flash_ring.h). F8 hands the ring to a thread of its own ("sta-flash"), which writes it into a
    folder in the captures folder (port/include/port/captures.h), flash_<vblank>_<time>/:
 

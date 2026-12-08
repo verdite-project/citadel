@@ -7,6 +7,11 @@
 // Pacing as the native renderer's: work recorded at each vblank into one of three slots, the picture of two vblanks
 // before given at each (PORT_GS_PICTURE_LATER) or the vblank's own (PORT_GS_PICTURE_SAME_VBLANK).
 //
+// Each slot's picture is an image of its own, which the window draws from where it is (PORT_GS_IMAGE: the device is
+// shared, port/include/port/gs_backend.h). Pixels are read back to the CPU only when asked: recorded with the
+// vblank's work when its vsync asks for them (so a caller that asks every vblank never waits), else read late, with
+// a wait. PORT_GS_SMALL reads the picture back at the GS's own size.
+//
 // One instance, on the game's thread.
 #include <algorithm>
 #include <cstdio>
@@ -45,6 +50,7 @@ constexpr VkDeviceSize arena_align = 256;
 constexpr uint32_t sets_per_slot = 4096;
 constexpr VkFormat colour_format = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr uint32_t mask_words = block_count / 32;
+constexpr uint32_t picture_side = 2048; // each slot's picture image, square: a picture is less on both sides
 
 struct VkState; // (below)
 VkState *g = nullptr;
@@ -79,15 +85,22 @@ struct SurfaceImages {
     Image copy; // (the feedback copy, made at its first use)
 };
 
+// What of a slot's picture is in its readback buffer
+enum class Readback { none, small, full };
+
 struct Slot {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     VkDescriptorPool sets = VK_NULL_HANDLE;
     Buffer arena;   // vertices, texels, block bytes, masks: written by the CPU, read by the GPU
-    Buffer picture; // the picture read out
+    Image picture;  // the picture (picture_side square): shader-read-only between vblanks, for the window
+    Image small;    // the picture at the GS's own size, on its way to the CPU (scale > 1 only)
+    Buffer pixels;  // the picture read back
     bool in_flight = false, has_picture = false;
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0; // the picture's
+    Readback readback = Readback::none;
+    uint32_t read_width = 0, read_height = 0; // the pixels'
     std::vector<Image> garbage; // let go of in its scene: destroyed when it is taken back
 };
 
@@ -113,12 +126,6 @@ struct PipelineKeyEq {
     }
 };
 
-struct Picture {
-    std::vector<uint32_t> rgba;
-    uint32_t width = 0, height = 0;
-    bool fresh = false;
-};
-
 struct VkState {
     VolkDeviceTable vt{};
     VkInstance instance = VK_NULL_HANDLE;
@@ -127,11 +134,18 @@ struct VkState {
     VkQueue queue = VK_NULL_HANDLE;
     uint32_t family = 0;
     VkPhysicalDeviceMemoryProperties memory_props{};
+    bool surface_extensions = false, swapchain = false; // the instance's surface extensions, the device's VK_KHR_swapchain
+    PortGsDevice shared{};
     PortGsPacing pacing = PORT_GS_PICTURE_LATER;
     uint32_t scale = 1;
 
     Slot slots[slot_count];
     int current = 0;
+    int given = -1; // the slot whose picture the next vsync gives (its work done); -1: none new
+    // a picture read back late (its slot's pixels not recorded with its work)
+    VkCommandPool late_pool = VK_NULL_HANDLE;
+    VkCommandBuffer late_cmd = VK_NULL_HANDLE;
+    VkFence late_fence = VK_NULL_HANDLE;
 
     Buffer vram, tables;
     VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
@@ -151,7 +165,6 @@ struct VkState {
     std::unique_ptr<Builder> builder;
     Scene scene;
     Scanout scanout;
-    Picture picture;
     GsGpuTime *gpu_time = nullptr;
     uint64_t vblanks = 0;
 };
@@ -161,6 +174,35 @@ const VolkDeviceTable &vt() {
 }
 
 // ---- Device ---------------------------------------------------------------------------------------
+// The surface extensions the loader offers (for the window, which draws on this device): whichever the window system
+// is, SDL finds its own among them
+std::vector<const char *> offered_surface_extensions() {
+    static const char *const wanted[] = {"VK_KHR_surface",         "VK_KHR_xlib_surface",  "VK_KHR_xcb_surface",
+                                         "VK_KHR_wayland_surface", "VK_KHR_win32_surface", "VK_EXT_metal_surface"};
+    std::vector<const char *> found;
+    uint32_t count = 0;
+
+    if (vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr) != VK_SUCCESS) {
+        return found;
+    }
+    std::vector<VkExtensionProperties> offered(count);
+    if (vkEnumerateInstanceExtensionProperties(nullptr, &count, offered.data()) != VK_SUCCESS) {
+        return found;
+    }
+    for (const char *name : wanted) {
+        for (uint32_t i = 0; i < count; i++) {
+            if (std::strcmp(offered[i].extensionName, name) == 0) {
+                found.push_back(name);
+                break;
+            }
+        }
+    }
+    if (found.empty() || std::strcmp(found[0], "VK_KHR_surface") != 0) {
+        found.clear(); // (a platform's surface without VK_KHR_surface is no use)
+    }
+    return found;
+}
+
 bool create_instance() {
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -168,6 +210,7 @@ bool create_instance() {
     if (!check(volkInitialize(), "loading Vulkan")) {
         return false;
     }
+    std::vector<const char *> extensions = offered_surface_extensions();
     if (volkGetInstanceVersion() < VK_API_VERSION_1_3) {
         std::fprintf(stderr, "[port] scene renderer: Vulkan 1.3 is needed\n");
         return false;
@@ -175,9 +218,12 @@ bool create_instance() {
     app.pApplicationName = "citadel";
     app.apiVersion = VK_API_VERSION_1_3;
     info.pApplicationInfo = &app;
+    info.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+    info.ppEnabledExtensionNames = extensions.data();
     if (!check(vkCreateInstance(&info, nullptr, &g->instance), "vkCreateInstance")) {
         return false;
     }
+    g->surface_extensions = !extensions.empty();
     volkLoadInstanceOnly(g->instance);
     return true;
 }
@@ -234,6 +280,24 @@ bool pick_device() {
     return true;
 }
 
+bool device_offers(const char *name) {
+    uint32_t count = 0;
+
+    if (vkEnumerateDeviceExtensionProperties(g->physical, nullptr, &count, nullptr) != VK_SUCCESS) {
+        return false;
+    }
+    std::vector<VkExtensionProperties> offered(count);
+    if (vkEnumerateDeviceExtensionProperties(g->physical, nullptr, &count, offered.data()) != VK_SUCCESS) {
+        return false;
+    }
+    for (const VkExtensionProperties &e : offered) {
+        if (std::strcmp(e.extensionName, name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool create_device() {
     float priority = 1.0f;
     VkDeviceQueueCreateInfo queue{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -242,6 +306,7 @@ bool create_device() {
     VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     VkPhysicalDeviceProperties props;
     const char *calibrated = gs_gpu_time_extension(g->physical);
+    std::vector<const char *> extensions;
 
     queue.queueFamilyIndex = g->family;
     queue.queueCount = 1;
@@ -255,8 +320,15 @@ bool create_device() {
     info.pNext = &f2;
     info.queueCreateInfoCount = 1;
     info.pQueueCreateInfos = &queue;
-    info.enabledExtensionCount = calibrated != nullptr ? 1 : 0;
-    info.ppEnabledExtensionNames = &calibrated;
+    if (calibrated != nullptr) {
+        extensions.push_back(calibrated);
+    }
+    g->swapchain = g->surface_extensions && device_offers(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    if (g->swapchain) {
+        extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    }
+    info.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+    info.ppEnabledExtensionNames = extensions.data();
     if (!check(vkCreateDevice(g->physical, &info, nullptr, &g->device), "vkCreateDevice")) {
         return false;
     }
@@ -353,19 +425,21 @@ bool create_image(Image &im, uint32_t width, uint32_t height, VkFormat format, V
         !check(vt().vkBindImageMemory(g->device, im.image, im.memory, 0), "vkBindImageMemory")) {
         return false;
     }
+    im.width = width;
+    im.height = height;
+    im.format = format;
+    im.depth = depth;
+    const VkImageUsageFlags viewed = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+                                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    if ((usage & viewed) == 0) {
+        return true; // (copied to and from only: no view)
+    }
     view.image = im.image;
     view.viewType = VK_IMAGE_VIEW_TYPE_2D;
     view.format = format;
     view.subresourceRange = {static_cast<VkImageAspectFlags>(depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT),
                              0, 1, 0, 1};
-    if (!check(vt().vkCreateImageView(g->device, &view, nullptr, &im.view), "vkCreateImageView")) {
-        return false;
-    }
-    im.width = width;
-    im.height = height;
-    im.format = format;
-    im.depth = depth;
-    return true;
+    return check(vt().vkCreateImageView(g->device, &view, nullptr, &im.view), "vkCreateImageView");
 }
 
 void destroy_image(Image &im) {
@@ -393,6 +467,41 @@ void barrier() {
     b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     vt().vkCmdPipelineBarrier(cmd(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &b,
                               0, nullptr, 0, nullptr);
+}
+
+// One colour image's layout changed, the work before (src) done before the work after (dst)
+void image_barrier(VkCommandBuffer c, VkImage image, VkImageLayout from, VkImageLayout to, VkPipelineStageFlags src,
+                   VkAccessFlags src_access, VkPipelineStageFlags dst, VkAccessFlags dst_access) {
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+
+    b.srcAccessMask = src_access;
+    b.dstAccessMask = dst_access;
+    b.oldLayout = from;
+    b.newLayout = to;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = image;
+    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vt().vkCmdPipelineBarrier(c, src, dst, 0, 0, nullptr, 0, nullptr, 1, &b);
+}
+
+// A buffer's transfer writes seen by the CPU once the fence is waited for
+void to_host(VkCommandBuffer c) {
+    VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+
+    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    vt().vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b, 0, nullptr, 0,
+                              nullptr);
+}
+
+// width x height of image (general layout, or transfer source) into a buffer, packed
+void copy_to_buffer(VkCommandBuffer c, const Image &image, VkImageLayout layout, uint32_t width, uint32_t height,
+                    VkBuffer buffer) {
+    VkBufferImageCopy region{};
+
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {width, height, 1};
+    vt().vkCmdCopyImageToBuffer(c, image.image, layout, buffer, 1, &region);
 }
 
 // A new image to the general layout (cleared: a surface starts as zeros, as the GS's memory is taken to)
@@ -690,6 +799,12 @@ bool begin() {
     Slot &slot = g->slots[g->current];
     VkCommandBufferBeginInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
 
+    if (g->given == g->current) {
+        g->given = -1; // (not taken: its picture is about to be drawn over)
+    }
+    slot.has_picture = false;
+    slot.readback = Readback::none;
+
     info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (!check(vt().vkResetCommandPool(g->device, slot.pool, 0), "vkResetCommandPool") ||
         !check(vt().vkResetDescriptorPool(g->device, slot.sets, 0), "vkResetDescriptorPool") ||
@@ -700,7 +815,7 @@ bool begin() {
     return true;
 }
 
-// The slot's work done: its picture kept, what it let go of destroyed
+// The slot's work done: its picture the one to give, what it let go of destroyed
 void retire(Slot &slot, int index) {
     if (!slot.in_flight) {
         return;
@@ -713,13 +828,7 @@ void retire(Slot &slot, int index) {
     }
     slot.garbage.clear();
     if (slot.has_picture) {
-        size_t pixels = static_cast<size_t>(slot.width) * slot.height;
-        g->picture.rgba.assign(static_cast<const uint32_t *>(slot.picture.mapped),
-                               static_cast<const uint32_t *>(slot.picture.mapped) + pixels);
-        g->picture.width = slot.width;
-        g->picture.height = slot.height;
-        g->picture.fresh = true;
-        slot.has_picture = false;
+        g->given = index;
     }
 }
 
@@ -1187,7 +1296,110 @@ void make_textures(Recorder &r, const Scene &s) {
     }
 }
 
-void record_scene(const Scene &s, const Scanout &scan) {
+// What a slot reads back with its work, for what its vsync asked
+Readback planned_readback(unsigned want) {
+    if (want & PORT_GS_PIXELS) {
+        return Readback::full;
+    }
+    if (want & PORT_GS_SMALL) {
+        return g->scale > 1 ? Readback::small : Readback::full;
+    }
+    return Readback::none;
+}
+
+// The slot's pixels read back after its picture is drawn (the picture in the general layout, written by the scanout)
+void record_readback(Slot &slot) {
+    if (slot.readback == Readback::none) {
+        return;
+    }
+    image_barrier(cmd(), slot.picture.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                  VK_ACCESS_TRANSFER_READ_BIT);
+    if (slot.readback == Readback::full) {
+        slot.read_width = slot.width;
+        slot.read_height = slot.height;
+        copy_to_buffer(cmd(), slot.picture, VK_IMAGE_LAYOUT_GENERAL, slot.width, slot.height, slot.pixels.buffer);
+    } else {
+        VkImageBlit blit{};
+        slot.read_width = slot.width / g->scale;
+        slot.read_height = slot.height / g->scale;
+        blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        blit.srcOffsets[1] = {static_cast<int32_t>(slot.width), static_cast<int32_t>(slot.height), 1};
+        blit.dstOffsets[1] = {static_cast<int32_t>(slot.read_width), static_cast<int32_t>(slot.read_height), 1};
+        vt().vkCmdBlitImage(cmd(), slot.picture.image, VK_IMAGE_LAYOUT_GENERAL, slot.small.image,
+                            VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_LINEAR);
+        image_barrier(cmd(), slot.small.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                      VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                      VK_ACCESS_TRANSFER_READ_BIT);
+        copy_to_buffer(cmd(), slot.small, VK_IMAGE_LAYOUT_GENERAL, slot.read_width, slot.read_height,
+                       slot.pixels.buffer);
+    }
+    to_host(cmd());
+}
+
+// The picture as the PCRTC reads it out, into the slot's picture image (and its pixels, when asked for)
+void record_picture(Recorder &r, Slot &slot, const Scanout &scan, unsigned want) {
+    static bool said_too_big = false;
+    uint32_t w = scan.width * g->scale, h = scan.height * g->scale;
+
+    if (w == 0 || h == 0) {
+        return;
+    }
+    if (w >= picture_side || h >= picture_side) {
+        if (!said_too_big) {
+            std::fprintf(stderr, "[port] scene renderer: a %ux%u picture is more than it shows (%u): none shown\n", w,
+                         h, picture_side - 1);
+            said_too_big = true;
+        }
+        return;
+    }
+    struct {
+        uint32_t width, height, pmode, bgcolor, scale, pad[3];
+        uint32_t c[2][8];
+    } c{};
+    SetWrites wr;
+    c.width = w;
+    c.height = h;
+    c.pmode = scan.pmode;
+    c.bgcolor = scan.bgcolor;
+    c.scale = g->scale;
+    for (int i = 0; i < 2; i++) {
+        const Scanout::Circuit &sc = scan.c[i];
+        VkImageView view = g->dummy.view;
+        auto it = g->surfaces.find(sc.surface);
+        if (sc.enabled && it != g->surfaces.end()) {
+            view = it->second.image.view;
+            c.c[i][0] = 1;
+        }
+        c.c[i][1] = sc.dbx;
+        c.c[i][2] = sc.dby;
+        c.c[i][3] = sc.out_x;
+        c.c[i][4] = sc.out_y;
+        c.c[i][5] = sc.y_shift ? 1 : 0;
+        c.c[i][6] = sc.ct24 ? 1 : sc.ct16 ? 2 : 0;
+        wr.sampled(6 + i, view, g->samplers[3]);
+    }
+    wr.storage(slot.picture.view);
+    r.kind(GPU_WORK_SCANOUT);
+    // (its last picture's readers, the window's draws and a late readback, done first; what it held is not kept)
+    image_barrier(cmd(), slot.picture.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+    vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g->scan);
+    bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(wr));
+    vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(c), &c);
+    vt().vkCmdDispatch(cmd(), (w + 1 + 7) / 8, (h + 1 + 7) / 8, 1); // (the edge repeated: a column and a row more)
+    slot.has_picture = true;
+    slot.width = w;
+    slot.height = h;
+    slot.readback = planned_readback(want);
+    record_readback(slot);
+    image_barrier(cmd(), slot.picture.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+}
+
+void record_scene(const Scene &s, const Scanout &scan, unsigned want) {
     Slot &slot = g->slots[g->current];
     Recorder r;
 
@@ -1225,52 +1437,7 @@ void record_scene(const Scene &s, const Scanout &scan) {
     }
     r.end_pass();
 
-    // the picture
-    if (scan.width != 0 && scan.height != 0) {
-        uint32_t w = scan.width * g->scale, h = scan.height * g->scale;
-        if (static_cast<size_t>(w) * h <= PORT_GS_FRAME_PIXELS) {
-            struct {
-                uint32_t width, height, pmode, bgcolor, scale, pad[3];
-                uint32_t c[2][8];
-            } c{};
-            SetWrites wr;
-            c.width = w;
-            c.height = h;
-            c.pmode = scan.pmode;
-            c.bgcolor = scan.bgcolor;
-            c.scale = g->scale;
-            for (int i = 0; i < 2; i++) {
-                const Scanout::Circuit &sc = scan.c[i];
-                VkImageView view = g->dummy.view;
-                auto it = g->surfaces.find(sc.surface);
-                if (sc.enabled && it != g->surfaces.end()) {
-                    view = it->second.image.view;
-                    c.c[i][0] = 1;
-                }
-                c.c[i][1] = sc.dbx;
-                c.c[i][2] = sc.dby;
-                c.c[i][3] = sc.out_x;
-                c.c[i][4] = sc.out_y;
-                c.c[i][5] = sc.y_shift ? 1 : 0;
-                c.c[i][6] = sc.ct24 ? 1 : sc.ct16 ? 2 : 0;
-                wr.sampled(6 + i, view, g->samplers[3]);
-            }
-            wr.buffer(5, slot.picture.buffer, 0, VK_WHOLE_SIZE);
-            r.kind(GPU_WORK_SCANOUT);
-            vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g->scan);
-            bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(wr));
-            vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(c), &c);
-            vt().vkCmdDispatch(cmd(), (w + 7) / 8, (h + 7) / 8, 1);
-            VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            b.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-            b.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-            vt().vkCmdPipelineBarrier(cmd(), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b,
-                                      0, nullptr, 0, nullptr);
-            slot.has_picture = true;
-            slot.width = w;
-            slot.height = h;
-        }
-    }
+    record_picture(r, slot, scan, want);
 
     // what the scene let go of, destroyed once this slot's work is done
     for (uint32_t id : s.textures_dropped) {
@@ -1360,6 +1527,115 @@ uint32_t scale_from_environment() {
     return static_cast<uint32_t>(std::clamp(v, 1L, 3L));
 }
 
+// A slot's picture image, the smaller one for readback at the GS's size, and the buffer read back into
+bool create_picture(Slot &slot) {
+    const VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    const uint32_t small_side = (picture_side + g->scale - 1) / g->scale;
+
+    return create_image(slot.picture, picture_side, picture_side, colour_format, usage) &&
+           (g->scale == 1 || create_image(slot.small, small_side, small_side, colour_format,
+                                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) &&
+           create_buffer(slot.pixels, static_cast<VkDeviceSize>(PORT_GS_FRAME_PIXELS) * 4,
+                         VK_BUFFER_USAGE_TRANSFER_DST_BIT, Host::reads);
+}
+
+// (at open) the picture black, in the layout it has between vblanks; the smaller one general
+void clear_picture(Slot &slot) {
+    VkClearColorValue black{};
+    VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+    image_barrier(cmd(), slot.picture.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    black.float32[3] = 1.0f;
+    vt().vkCmdClearColorImage(cmd(), slot.picture.image, VK_IMAGE_LAYOUT_GENERAL, &black, 1, &range);
+    image_barrier(cmd(), slot.picture.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                  VK_ACCESS_SHADER_READ_BIT);
+    if (slot.small.image != VK_NULL_HANDLE) {
+        to_general(slot.small, false);
+    }
+}
+
+bool create_late() {
+    VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+
+    pool.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+    pool.queueFamilyIndex = g->family;
+    if (!check(vt().vkCreateCommandPool(g->device, &pool, nullptr, &g->late_pool), "vkCreateCommandPool") ||
+        !check(vt().vkCreateFence(g->device, &fence, nullptr, &g->late_fence), "vkCreateFence")) {
+        return false;
+    }
+    alloc.commandPool = g->late_pool;
+    alloc.commandBufferCount = 1;
+    alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    return check(vt().vkAllocateCommandBuffers(g->device, &alloc, &g->late_cmd), "vkAllocateCommandBuffers");
+}
+
+// A slot's whole picture read back now, its work done but its pixels not read with it: waits for the GPU (all the
+// work submitted so far)
+bool read_late(Slot &slot) {
+    VkCommandBufferBeginInfo begin_info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VkSubmitInfo submit_info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    VkCommandBuffer c = g->late_cmd;
+
+    begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (!check(vt().vkResetCommandPool(g->device, g->late_pool, 0), "vkResetCommandPool") ||
+        !check(vt().vkBeginCommandBuffer(c, &begin_info), "vkBeginCommandBuffer")) {
+        return false;
+    }
+    image_barrier(c, slot.picture.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    copy_to_buffer(c, slot.picture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, slot.width, slot.height, slot.pixels.buffer);
+    image_barrier(c, slot.picture.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    to_host(c);
+    if (!check(vt().vkEndCommandBuffer(c), "vkEndCommandBuffer") ||
+        !check(vt().vkResetFences(g->device, 1, &g->late_fence), "vkResetFences")) {
+        return false;
+    }
+    submit_info.commandBufferCount = 1;
+    submit_info.pCommandBuffers = &c;
+    if (!check(vt().vkQueueSubmit(g->queue, 1, &submit_info, g->late_fence), "vkQueueSubmit") ||
+        !check(vt().vkWaitForFences(g->device, 1, &g->late_fence, VK_TRUE, UINT64_MAX), "vkWaitForFences")) {
+        return false;
+    }
+    slot.readback = Readback::full;
+    slot.read_width = slot.width;
+    slot.read_height = slot.height;
+    return true;
+}
+
+// The given slot's picture as frame->want asks: the PORT_GS_* bits given
+int give(Slot &slot, PortGsFrame *frame) {
+    int gave = 0;
+
+    if ((frame->want & PORT_GS_IMAGE) && g->swapchain) {
+        frame->image.handle = reinterpret_cast<uint64_t>(slot.picture.image);
+        frame->image.width = slot.width;
+        frame->image.height = slot.height;
+        frame->image.image_width = frame->image.image_height = picture_side;
+        gave |= PORT_GS_IMAGE;
+    }
+    // (a renderer that cannot leave the picture on the GPU gives pixels instead)
+    bool pixels = (frame->want & (PORT_GS_PIXELS | PORT_GS_SMALL)) || gave == 0;
+    if (!pixels) {
+        return gave;
+    }
+    bool need_full = (frame->want & PORT_GS_PIXELS) || gave == 0;
+    if ((slot.readback == Readback::none || (need_full && slot.readback != Readback::full)) && !read_late(slot)) {
+        return gave;
+    }
+    frame->width = slot.read_width;
+    frame->height = slot.read_height;
+    std::memcpy(frame->rgba, slot.pixels.mapped, static_cast<size_t>(frame->width) * frame->height * 4);
+    return gave | (slot.readback == Readback::full ? PORT_GS_PIXELS : PORT_GS_SMALL);
+}
+
 int scene_open(PortGsPacing pacing) {
     static const GsBackEnd back = {nullptr, back_draw, back_upload, back_copy, back_load_clut};
 
@@ -1414,12 +1690,14 @@ int scene_open(PortGsPacing pacing) {
         }
         alloc.commandPool = slot.pool;
         if (!check(vt().vkAllocateCommandBuffers(g->device, &alloc, &slot.cmd), "vkAllocateCommandBuffers") ||
-            !create_buffer(slot.picture, static_cast<VkDeviceSize>(PORT_GS_FRAME_PIXELS) * 4,
-                           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Host::reads) ||
-            !ensure_arena(slot, 4u << 20)) {
+            !create_picture(slot) || !ensure_arena(slot, 4u << 20)) {
             scene_close();
             return 0;
         }
+    }
+    if (!create_late()) {
+        scene_close();
+        return 0;
     }
     g->front = gs_front_create(&back);
     g->builder = std::make_unique<Builder>(g->scale);
@@ -1434,9 +1712,18 @@ int scene_open(PortGsPacing pacing) {
         return 0;
     }
     to_general(g->dummy, true);
+    for (Slot &slot : g->slots) {
+        clear_picture(slot);
+    }
     vt().vkCmdFillBuffer(cmd(), g->vram.buffer, 0, VK_WHOLE_SIZE, 0);
     barrier();
     submit();
+    if (g->swapchain) {
+        g->shared.instance = g->instance;
+        g->shared.physical_device = g->physical;
+        g->shared.device = g->device;
+        g->shared.queue_family = g->family;
+    }
     return 1;
 }
 
@@ -1460,7 +1747,9 @@ void scene_close() {
                 destroy_image(im);
             }
             destroy_buffer(slot.arena);
-            destroy_buffer(slot.picture);
+            destroy_image(slot.picture);
+            destroy_image(slot.small);
+            destroy_buffer(slot.pixels);
             if (slot.sets != VK_NULL_HANDLE) {
                 vt().vkDestroyDescriptorPool(g->device, slot.sets, nullptr);
             }
@@ -1470,6 +1759,12 @@ void scene_close() {
             if (slot.pool != VK_NULL_HANDLE) {
                 vt().vkDestroyCommandPool(g->device, slot.pool, nullptr);
             }
+        }
+        if (g->late_fence != VK_NULL_HANDLE) {
+            vt().vkDestroyFence(g->device, g->late_fence, nullptr);
+        }
+        if (g->late_pool != VK_NULL_HANDLE) {
+            vt().vkDestroyCommandPool(g->device, g->late_pool, nullptr);
         }
         for (auto &[key, p] : g->draw_pipelines) {
             vt().vkDestroyPipeline(g->device, p, nullptr);
@@ -1521,9 +1816,9 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
     g->vblanks++;
     Slot &slot = g->slots[g->current];
     if (ensure_arena(slot, arena_bytes(g->scene)) && begin()) {
-        record_scene(g->scene, g->scanout);
+        record_scene(g->scene, g->scanout, frame != nullptr ? frame->want : 0u);
         if (g->pacing == PORT_GS_PICTURE_SAME_VBLANK) {
-            g->picture.fresh = false;
+            g->given = -1; // (only this vblank's)
             submit();
             for (int i = 0; i < slot_count; i++) {
                 retire(g->slots[i], i);
@@ -1532,18 +1827,20 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
             submit();
         }
     }
-    if (frame == nullptr || !g->picture.fresh) {
+    if (frame == nullptr || g->given < 0) {
         return 0;
     }
-    frame->width = g->picture.width;
-    frame->height = g->picture.height;
-    std::memcpy(frame->rgba, g->picture.rgba.data(), static_cast<size_t>(frame->width) * frame->height * 4);
-    g->picture.fresh = false;
-    return 1;
+    int gave = give(g->slots[g->given], frame);
+    g->given = -1;
+    return gave;
+}
+
+const PortGsDevice *scene_device() {
+    return g != nullptr && g->swapchain ? &g->shared : nullptr;
 }
 
 } // namespace
 } // namespace scn
 
-extern "C" const PortGsRenderer port_gs_scene = {"scene", scn::scene_open, scn::scene_close, scn::scene_gif,
-                                                 scn::scene_vsync};
+extern "C" const PortGsRenderer port_gs_scene = {"scene",          scn::scene_open,  scn::scene_close,
+                                                 scn::scene_gif,   scn::scene_vsync, scn::scene_device};

@@ -197,8 +197,10 @@ PortPlayerView port_dev_player_view(void);
 /* Asks for the game's menu ID now, as --event does at its vblank: 1 when the game took the request */
 int port_dev_event_request(int id);
 
-/* Starts the renderer --renderer names (after the disc and before the game). */
-void port_gs_init(void);
+/* Starts the renderer --renderer names (after the disc and before the game). Returns its Vulkan device for the
+   window (port/include/port/gs_backend.h), or NULL when it has none to share. */
+struct PortGsDevice;
+const struct PortGsDevice *port_gs_init(void);
 void port_gs_vblank(void);   /* port/platform/gs.c: the field turns over, the picture is shown */
 void port_pad_poll(long long vblank); /* port/sdk/libpad.c: read the controller */
 

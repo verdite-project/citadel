@@ -2,7 +2,8 @@
 
 `--renderer scene` (port/gs/scene/). Holyland's direction for Citadel: draw the game's frames the way a PC game
 draws, on the GPU's own rasteriser, depth test and blending, instead of emulating the GS pixel by pixel. Slice 1
-(2026-12-07) is here: the GS's stream drawn as a scene of passes and draws, matching paraLLEl-GS, at 1x, 2x or 3x.
+(2026-12-07): the GS's stream drawn as a scene of passes and draws, matching paraLLEl-GS, at 1x, 2x or 3x. Slice 2
+(2026-12-07): the window shows the picture from the GPU, so 2x and 3x cost no more than 1x.
 The native renderer stays the default until the scene renderer has been played more widely.
 
 ## Why
@@ -22,6 +23,7 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
 | who holds each block | scn_blocks.cpp | per 256-byte block: a version, and which holders (the CPU's copy, the GPU's copy, each surface) are in sync |
 | blending | scn_blend.cpp | the GS's (A-B)*C+D as the GPU's blend: the source's part in the shader, the destination's by dual-source blending |
 | drawer | scn_vulkan.cpp, shaders/ | Vulkan 1.3 dynamic rendering: records the scene at the vblank, three slots in flight as the native renderer |
+| window | port/platform/window_sdl.c | SDL's Vulkan renderer on the drawer's device: the picture's image drawn as a texture, the overlays and the menu over it |
 
 - **Surfaces.** Each frame or depth buffer drawn into (FRAME's or ZBUF's base, width and format) is an image of its
   own: RGBA8 for colour, D16 for the 16-bit Z buffers, D32F for 24/32-bit Z. Depth is the GPU's: Z as a fraction of
@@ -40,11 +42,41 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
 - **The alpha test's fail modes** are two draws over the same vertices: where it passes, and where it fails with
   AFAIL's writes.
 
+- **The picture stays on the GPU.** Each slot's scanout writes an image of its own (2048 square, the picture at its
+  top left, its last column and row repeated once for the window's filter). The drawer's instance has the surface
+  extensions and its device VK_KHR_swapchain, and hands them out (`PortGsRenderer::device`,
+  port/include/port/gs_backend.h); the window opens SDL's Vulkan renderer on that device and queue and wraps each
+  slot's image as a texture (`SDL_PROP_TEXTURE_CREATE_VULKAN_TEXTURE_NUMBER`). The image is shader-read-only between
+  vblanks; the slot's next scanout waits, by its barrier on the same queue, for the window's draws of it. If the
+  window cannot open on the device (no presenting from that queue, no Vulkan renderer in SDL) it says why and takes
+  pixels as before.
+- **Pixels only when asked** (`PORT_GS_PIXELS`, `PORT_GS_SMALL`): read back with the slot's work when its vsync asks
+  for them, so the flash recorder, which asks every vblank, never waits; asked now and then (`--dump-frames`) the
+  picture is read late, with a wait. The flash recorder takes them at the GS's own size (a blit down), 1.1 MB a
+  picture at any scale. The developer menu's Save PNG has the window read its picture back
+  (`port_window_picture`).
+
 Not done (counted in `BuildStats`, said when met): DATE, PABE, region clamp/repeat wrap modes, FBMSK masks other than
 whole bytes, C = Ad blends, lines and points by the GS's rules (drawn as thin quads), mipmapping, COLCLAMP off. The
 first area uses none of them.
 
 ## Measured (2026-12-07, RX 9070 XT, the scripted walk into the first area, vblanks 5500 to 10000)
+
+Slice 2, in the window (the flash recorder on, as it is by default):
+
+| | slice 1, 1x | slice 2, 1x | slice 1, 3x | slice 2, 3x |
+|---|---|---|---|---|
+| median picture (game thread) | 4.12 ms | 2.25 ms | 6.30 ms | 2.30 ms |
+| mean picture (game thread) | 3.91 ms | 3.29 ms | 6.62 ms | 3.27 ms |
+| window: the picture shown | 0.63 ms | 0.08 ms | 0.85 ms | 0.08 ms |
+| the renderer's vsync | 0.63 ms | 0.62 ms | 2.16 ms | 0.61 ms |
+| GPU a picture | 0.65 ms | 0.65 ms | 2.47 ms | 1.19 ms |
+| ... the scanout (with what is read back) | 0.16 ms | 0.17 ms | 1.43 ms | 0.20 ms |
+
+Pictures against paraLLEl-GS are as before (0.0 to 0.3% off by more than 8 over the walk); the window's picture read
+back is the dumped one, byte for byte.
+
+Slice 1, headless:
 
 | | native | scene 1x | scene 3x |
 |---|---|---|---|
@@ -58,8 +90,8 @@ The game thread is a little slower than with the native renderer: the builder's 
 the ownership books, textures, uploads into the CPU's copy) against the native renderer handing everything to the
 GPU. Streaming a new area's textures shows as spikes of 15 to 30 ms (decoding new textures on the CPU).
 
-At 3x the drawing is cheap; the cost is reading the picture back to the CPU for the SDL window (10 MB a picture). A
-copy through device-local memory was tried and was slower. The fix is presenting from the GPU (next steps).
+At 3x the drawing is cheap; the cost was reading the picture back to the CPU for the SDL window (10 MB a picture),
+which slice 2 took away.
 
 ## Using it
 
@@ -85,7 +117,7 @@ decoding, block lists, the books, every blend against the GS's formula, the buil
 
 ## Next
 
-1. **Present from the GPU** (a Vulkan swapchain in the window instead of the CPU picture): makes 2x/3x free.
+1. ~~Present from the GPU~~ (slice 2).
 2. **Native draws**, as Holyland's game/native_draw: the mesh programs (port/platform/vu1_mesh.c, MSCAL 0x096 and
    0x372) hand their meshes to the scene instead of GIF packets; the vertex transform on the GPU.
 3. **Pictures between game frames** from the scene (the game draws at 30): needs 2.

@@ -5,12 +5,24 @@
 #include "port/platform.h"
 #include "port/window.h"
 
-int port_window_open(void) {
+int port_window_open(const PortGsDevice *gpu) {
+    (void)gpu;
     return 0;
+}
+
+void port_window_close(void) {
 }
 
 int port_window_is_open(void) {
     return 0;
+}
+
+int port_window_takes_images(void) {
+    return 0;
+}
+
+const PortGsFrame *port_window_picture(void) {
+    return NULL;
 }
 
 void port_window_present(const PortGsFrame *frame) {
