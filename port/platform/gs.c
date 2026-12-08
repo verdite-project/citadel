@@ -291,14 +291,17 @@ void port_gs_mesh_piece(const void *data, size_t bytes) {
     }
 }
 
-/* A piece of the clipper's that the renderer taking meshes draws too: the mesh's triangle it stands in for is not
-   drawn (vu1_mesh.c, mesh_kick: a triangle reaching behind the camera, where the GPU's clipping is not the VU's) */
+/* (port/include/port/platform.h) */
 void port_gs_mesh_drawn_piece(const void *data, size_t bytes) {
     if (bytes == 0) {
         return;
     }
     port_gs_mesh_piece(data, bytes);
-    renderer->gif(1, data, bytes);
+    if (renderer->frame_piece != NULL) {
+        renderer->frame_piece(data, bytes);
+    } else {
+        renderer->gif(1, data, bytes);
+    }
 }
 
 static void dump(const PortGsFrame *frame, const char *suffix) {

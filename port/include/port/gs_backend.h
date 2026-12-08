@@ -59,6 +59,8 @@ enum {
     PORT_GS_MESH_DRAWN = 1,   /* the triangle this vertex ends is drawn (the batch's ADC clear) */
     PORT_GS_MESH_CLIPPED = 2, /* ... and it crosses the clip volume: VU1 leaves it to its clipper, and the strip's
                                  XYZF2 for it is no place to go by */
+    PORT_GS_MESH_BETWEEN_ONLY = 4, /* ... drawn in pictures between only: a game frame draws the clipper's pieces of
+                                      it (PortGsRenderer::frame_piece), which do not move */
 };
 
 typedef struct {
@@ -131,6 +133,10 @@ typedef struct {
        vblanks on), the ones before it passed (not shown); 0 when none has. *next_s: when the next one handed out is
        shown (0: none handed out yet). */
     int (*take_picture)(double now_s, PortGsImage *image, double *next_s);
+    /* A piece of VU1's clipper, a GIF packet on PATH1, drawn in the game's own frames only: it stands in for a mesh
+       triangle marked PORT_GS_MESH_BETWEEN_ONLY, which the pictures between draw whole and moved. NULL when the
+       renderer takes no meshes. */
+    void (*frame_piece)(const void *data, size_t bytes);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

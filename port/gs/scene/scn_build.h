@@ -64,6 +64,10 @@ public:
     // the serial the strip's first vertex gets (gs_front_vertex_serial). The mesh is the caller's until end_mesh.
     void begin_mesh(const PortGsMesh &mesh, uint32_t first_serial);
     void end_mesh();
+    // A piece of VU1's clipper the front end is about to be given, until end_frame_piece: drawn in the game's own
+    // frame only (PortGsRenderer::frame_piece)
+    void begin_frame_piece();
+    void end_frame_piece();
 
     // A vblank: the picture's buffers made ready (privileged: PMODE..BGCOLOR, a register every 16 bytes), the scene
     // handed over in `out` (which is cleared first) and a new one begun

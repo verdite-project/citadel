@@ -44,7 +44,7 @@ docs/SCENE_RENDERER.md and the memory note.
 - [ ] B1. The shadow artifacts (A3's worst frames): root cause, fix, the tour shows them gone.
 - [ ] B2. The fast animations (A4): root cause, fix, the speed check shows the PS2's rate.
 - [ ] B3. Whatever else A3 ranks worst, in order. (Done so far: the fog's ADC, twice; the clipper's |w|.)
-- [ ] B4. The clipper's pieces moved in pictures between: a batch whose clipped triangles reach behind the camera
+- [x] B4. The clipper's pieces moved in pictures between: a batch whose clipped triangles reach behind the camera
       draws VU1's pieces (exact) but they stand still at 60+; each piece corner is a mix of its triangle's corners,
       so it can be put back in object space (the clip matrix's inverse) and drawn as a mesh that moves.
 
@@ -67,6 +67,11 @@ docs/SCENE_RENDERER.md and the memory note.
 - Slice 5 (15f4d2c); a vblank with nothing new shown again (e8fba28); CI's Windows link fixed (9ace6e7).
 
 ## For the owner
+- **Area 40's fog colour from a NaN (the game's code, not the renderer).** Under UBSan, area 40 (its start, the
+  turn, the attack): decomp light.c:39, Fog_SetReg, converts the fog colour's floats to integers and they are NaN.
+  The PC gives 0 (a black fog colour); the PS2's FPU has no NaN (exponent 255 is a number there), so the console
+  would give some other colour. paraLLEl-GS gets the same register from the same code, so the comparisons cannot
+  see it. A question of the EE's float rules in the decomp (like VU1's fog tonight), not looked into.
 - **Fast animations (B2): need an example.** Measured: in play the game runs at exactly 30 game frames a second (the
   walk, vblanks 5500 to 8000: every second vblank sends nothing new), as the PS2 does when it keeps up; the game
   flips only on an odd field (Gfx_FlipBuffers: sceGsSyncV until field 1) and its animations step a fixed amount a
@@ -125,3 +130,8 @@ docs/SCENE_RENDERER.md and the memory note.
   with its test); motion_compare -- --scale 3 over the 28 areas and the walk: medians 0.6 to 4.7% (most 0.6), the
   worst 14% (area 10); looked at: texture detail and edges sampled finer at 3x, nothing missing or misplaced. A check
   for gross errors at 3x, not of exactness (map_tour.py's role; Citadel has no map tour beyond the area starts).
+- B4 done another way: every batch with a clipped triangle now draws, in the game's frame, VU1's own clipper
+  pieces (exact), and in the pictures between the triangles whole as the mesh, moved (Draw::shown: frame_only,
+  between_only; PortGsRenderer::frame_piece; PORT_GS_MESH_BETWEEN_ONLY). The behind-the-camera test is gone.
+  motion_compare: every median at most 0.05%, every worst picture at most 0.69% (area 40's swing 4.66 -> 0.69, 91
+  2.32 -> 0.08, the walk 1.78 -> 0.51, 43 1.56 -> 0.14). Pictures between at 60 in area 70's turn looked at.

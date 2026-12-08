@@ -157,6 +157,7 @@ struct Builder::State {
     // the mesh batch whose strip the front end is being given (begin_mesh), and where its matrices went
     const PortGsMesh *mesh = nullptr;
     uint32_t mesh_first_serial = 0;
+    bool frame_piece = false; // (begin_frame_piece to end_frame_piece)
     uint32_t mesh_matrices = no_matrices; // its four in scene.mesh_matrices; none until its first triangle
     // the last texture looked up, and the books as they were then (it stands while nothing has changed)
     struct LastSample {
@@ -804,6 +805,14 @@ void Builder::begin_mesh(const PortGsMesh &mesh, uint32_t first_serial) {
     s_->mesh_matrices = no_matrices;
 }
 
+void Builder::begin_frame_piece() {
+    s_->frame_piece = true;
+}
+
+void Builder::end_frame_piece() {
+    s_->frame_piece = false;
+}
+
 void Builder::end_mesh() {
     s_->mesh = nullptr;
 }
@@ -943,6 +952,9 @@ void Builder::draw(const GsPrim &prim) {
     }
     d.pipeline.colour_mask = writes_colour ? mask : 0;
     d.pipeline.mesh = from_mesh;
+    d.shown = s.frame_piece                                                       ? Shown::frame_only
+              : from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_BETWEEN_ONLY) ? Shown::between_only
+                                                                            : Shown::always;
     if ((p.flags & GS_PRIM_ABE) != 0) {
         d.pipeline.blend = choose_blend(p.ctx.alpha);
         if (!d.pipeline.blend.exact) {
@@ -1062,7 +1074,7 @@ void Builder::draw(const GsPrim &prim) {
         for (int i = 0; i < pass_count && same; i++) {
             const Draw &b = s.scene.draws[s.batch_first + static_cast<size_t>(i)];
             const Draw &n = passes[i];
-            same = b.colour == n.colour && b.depth == n.depth && b.pipeline == n.pipeline &&
+            same = b.colour == n.colour && b.depth == n.depth && b.shown == n.shown && b.pipeline == n.pipeline &&
                    b.constants == n.constants && b.source == n.source && b.texture == n.texture &&
                    b.filter == n.filter && b.clamp_u == n.clamp_u && b.clamp_v == n.clamp_v &&
                    std::equal(std::begin(b.scissor), std::end(b.scissor), std::begin(n.scissor));

@@ -1791,6 +1791,12 @@ bool record_between_picture(Recorder &r, Slot &slot, const Scanout &scan) {
     return true;
 }
 
+// Whether the draw is in the picture recorded: a picture between is the one recorded into stand-ins
+bool shown_here(const Draw &d, const Recorder &r) {
+    bool between = r.stand_ins != nullptr;
+    return d.shown == Shown::always || (d.shown == Shown::between_only) == between;
+}
+
 // The scene's steps (put_scene first)
 void record_steps(Recorder &r, const Scene &s) {
     // STA_SCENE_STEPS=N (developers): each scene's first N steps only, to see what a step does to the picture
@@ -1800,7 +1806,9 @@ void record_steps(Recorder &r, const Scene &s) {
     for (size_t i = 0; i < step_count; i++) {
         const Step &step = s.steps[i];
         if (step.kind == Step::Kind::draw) {
-            r.draw(s, i);
+            if (shown_here(s.draws[step.index], r)) {
+                r.draw(s, i);
+            }
             continue;
         }
         r.end_pass();
@@ -2447,6 +2455,7 @@ uint32_t float_mode_now() {
 // What the game's thread sends
 struct GifPacket {
     int path = 0;
+    bool frame_piece = false; // (PortGsRenderer::frame_piece's: in the game's own frame only)
     uint32_t float_mode = 0;
     std::vector<uint8_t> bytes;
 };
@@ -3122,7 +3131,13 @@ void process(Message &m) {
         ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
         uint32_t mode = port_host_float_begin();
         port_host_float_end(gif->float_mode);
+        if (gif->frame_piece) {
+            g->builder->begin_frame_piece();
+        }
         gs_front_gif(g->front, gif->path, gif->bytes.data(), gif->bytes.size());
+        if (gif->frame_piece) {
+            g->builder->end_frame_piece();
+        }
         port_host_float_end(mode);
     } else if (MeshPacket *mesh = std::get_if<MeshPacket>(&m)) {
         ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
@@ -3199,6 +3214,15 @@ void stop_thread() {
 void scene_gif(int path, const void *data, size_t bytes) {
     GifPacket p;
     p.path = path;
+    p.float_mode = float_mode_now();
+    p.bytes.assign(static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + bytes);
+    post(std::move(p), false);
+}
+
+void scene_frame_piece(const void *data, size_t bytes) {
+    GifPacket p;
+    p.path = 1;
+    p.frame_piece = true;
     p.float_mode = float_mode_now();
     p.bytes.assign(static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + bytes);
     post(std::move(p), false);
@@ -3288,4 +3312,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_mesh,
                                                  scn::scene_set_frame_rate,
                                                  scn::scene_between,
-                                                 scn::scene_take_picture};
+                                                 scn::scene_take_picture,
+                                                 scn::scene_frame_piece};

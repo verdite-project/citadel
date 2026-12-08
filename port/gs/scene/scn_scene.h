@@ -118,8 +118,13 @@ enum class TextureSource : uint8_t {
 
 enum class Filter : uint8_t { nearest, linear };
 
+// Which pictures a draw is in: VU1's clipper pieces in the game's frame only, the mesh triangles they stand for in the
+// pictures between only (PORT_GS_MESH_BETWEEN_ONLY)
+enum class Shown : uint8_t { always, frame_only, between_only };
+
 struct Draw {
     uint32_t colour = no_surface, depth = no_surface;
+    Shown shown = Shown::always;
     PipelineKey pipeline;
     DrawConstants constants{};
     TextureSource source = TextureSource::none;

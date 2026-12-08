@@ -56,7 +56,7 @@ void port_gs_mesh_piece(const void *data, size_t bytes) {
     pieces += bytes != 0;
 }
 
-/* (a piece drawn in the place of its batch's clipped triangles, which reach behind the camera) */
+/* (a piece drawn in the game's frame in the place of the clipped triangle it cuts) */
 void port_gs_mesh_drawn_piece(const void *data, size_t bytes) {
     (void)data;
     pieces += bytes != 0;
@@ -272,6 +272,8 @@ static void check_mesh(const PortGsMesh *mesh) {
         /* left to the clipper: the strip does not draw it (XYZF2's ADC, which the batch's ADC also sets) */
         CHECK(!(v->flags & PORT_GS_MESH_CLIPPED) || (xyzf_w & 0x8000u) != 0);
         CHECK(!(v->flags & PORT_GS_MESH_CLIPPED) || mesh->clip_test);
+        /* (drawn in pictures between only: a clipped triangle whose pieces the game's frame draws) */
+        CHECK(!(v->flags & PORT_GS_MESH_BETWEEN_ONLY) || (v->flags & PORT_GS_MESH_CLIPPED));
         if (v->flags & PORT_GS_MESH_CLIPPED) {
             clipped_vertices++;
             continue; /* (its XYZF2 is no place) */
@@ -351,7 +353,7 @@ int main(void) {
         port_vu1_start(pc, top, 0);
     }
     printf("vu1_mesh: --native-draw: %llu meshes (%llu vertices placed and checked), %llu clipper pieces (%llu drawn "
-           "in the place of triangles reaching behind the camera), %llu PATH1 packets\n",
+           "in the game's frame), %llu PATH1 packets\n",
            meshes, mesh_vertices_checked, pieces, drawn_pieces, path1_packets);
     CHECK(meshes > RUNS / 2);
     CHECK(mesh_vertices_checked > meshes * 5);

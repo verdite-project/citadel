@@ -216,14 +216,16 @@ void port_gs_shutdown(void);
 void port_gs_vblank(void);   /* port/platform/gs.c: the field turns over, the picture is shown */
 /* VU1's mesh batches (port/platform/vu1_mesh.c, port/include/port/gs_backend.h's PortGsMesh): 1 when the renderer
    takes them as meshes (--native-draw on, a renderer with PortGsRenderer::mesh). Then a batch's strip goes through
-   port_gs_mesh, and the clipper's pieces of it through port_gs_mesh_piece: the renderer that takes meshes draws the
-   mesh and not the pieces, the others (--compare-renderers' reference, --record-gs) get the strip and the pieces. */
+   port_gs_mesh, and the clipper's pieces of it through port_gs_mesh_drawn_piece: the renderer that takes meshes draws
+   the mesh, and the pieces in the game's frame in place of the triangles they cut; the others (--compare-renderers'
+   reference, --record-gs) get the strip and the pieces (port_gs_mesh_piece). */
 struct PortGsMesh;
 int port_gs_takes_meshes(void);
 void port_gs_mesh(const struct PortGsMesh *mesh);
 void port_gs_mesh_piece(const void *data, size_t bytes);
-/* A piece the renderer that takes meshes draws as well: one of a batch whose clipped triangles reach behind the camera
-   (w <= 0), where the VU's clipping (by |w|) is not the GPU's; the batch's mesh leaves those triangles out */
+/* A piece of the clipper's with native draws: to the reference and recordings (port_gs_mesh_piece), and to the
+   renderer that takes meshes for the game's own frame (PortGsRenderer::frame_piece; its pictures between draw the
+   mesh's triangle whole instead, PORT_GS_MESH_BETWEEN_ONLY) */
 void port_gs_mesh_drawn_piece(const void *data, size_t bytes);
 /* Pictures between the game's frames (PortGsRenderer::set_frame_rate): 1 when the renderer makes them (the scene
    renderer, not compared with paraLLEl-GS); they need its meshes too (--native-draw on). port_gs_set_frame_rate
