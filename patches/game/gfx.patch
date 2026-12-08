@@ -35,6 +35,22 @@ index 209acb568c226d90e6fd0bc1e826c9d365fc41f0..8767a35da138a78e50dc393132bed831
              tag.w[3] = vu_addr | 0x6C020000;
              dst->q = tag.q;
              i++;
+diff --git a/src/game/gfx/glow_fx.c b/src/game/gfx/glow_fx.c
+index 73ba1518c50ddc546b5b3f5eb484e66f4d3c4657..5fb6b2b4580cf59d812d2294d17e3f5562cf5db3 100644
+--- a/src/game/gfx/glow_fx.c
++++ b/src/game/gfx/glow_fx.c
+@@ -172,7 +172,11 @@ static inline void GlowFx_ResetSlot(s32 slot) {
+     }
+ 
+     if (ok) {
++#if PLATFORM_PS2
+         entry = (GlowFxSlot *)((u8 *)glow_fx_slots + (slot << 6));
++#else
++        entry = &glow_fx_slots[slot]; /* PC: by index, not the PS2's 64-byte stride */
++#endif
+         sceVu0CopyVector(&entry->pos, &vec_origin);
+         sceVu0CopyVector(&entry->color, &vec_zero);
+         glow_fx_slots[slot].radius = 0.0f;
 diff --git a/src/game/gfx/gs_packet.c b/src/game/gfx/gs_packet.c
 index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..5c9b51995b34b700065b3da11e277c6fb36df6d2 100644
 --- a/src/game/gfx/gs_packet.c

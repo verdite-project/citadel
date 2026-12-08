@@ -178,7 +178,7 @@ index 91d5f5a5f1f89c413952f62d4692587f55b2a402..43b1f50fe9ce5407741c35be26a75540
  }
  
 diff --git a/src/game/sound/sound.c b/src/game/sound/sound.c
-index 8f0d8c115f55d7eedb5075ef8250ae74350c4a69..914b7a6b73bd27aa56dae30732cc257ce5d05e2a 100644
+index 8f0d8c115f55d7eedb5075ef8250ae74350c4a69..8bb9a089a2def392e4ba9f8489c4142d91c2bea1 100644
 --- a/src/game/sound/sound.c
 +++ b/src/game/sound/sound.c
 @@ -639,7 +639,7 @@ s32 Snd_RequestHandBank(void) {
@@ -190,6 +190,18 @@ index 8f0d8c115f55d7eedb5075ef8250ae74350c4a69..914b7a6b73bd27aa56dae30732cc257c
                          } else {
                              snd_bank_loads[3].offset = 0;
                          }
+@@ -798,7 +798,11 @@ s32 Snd_Init(void) {
+     snd_state.effect = 0;
+     snd_state.port_volume_pending = 0;
+     snd_state.effect_pending = 0;
++#if PLATFORM_PS2
+     bzero(snd_channels, 0x2000);
++#else
++    bzero(snd_channels, sizeof(snd_channels)); /* PC: SndCh grew, 0x2000 left the last 7 channels */
++#endif
+     ch = snd_channels;
+     for (i = 0; i < 64; i++) {
+         ch->sound_id = -1;
 diff --git a/src/game/sound/sound_driver.c b/src/game/sound/sound_driver.c
 index a3528c11034655b824cbc4237ac05e5439d6d3f7..8f9b82a52474b727a0e017de50c3b1fbec14940d 100644
 --- a/src/game/sound/sound_driver.c

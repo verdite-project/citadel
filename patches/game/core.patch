@@ -127,6 +127,22 @@ index 972d20f7be135b09296aedab6ccf7d139f4183bf..8406ce760bcdab6ae5fcadda17676064
  }
  
  void Dma_ClearBuffer(void) {
+diff --git a/src/game/core/game_main.c b/src/game/core/game_main.c
+index c6a37a2c65f560b0544fd88c95e51b9449ea672d..df0274dd5d1622eb501c8d88de41b328af5b7b4f 100644
+--- a/src/game/core/game_main.c
++++ b/src/game/core/game_main.c
+@@ -992,7 +992,11 @@ static void Game_Boot(void) {
+     Dma_ClearBuffer();
+     Mem_Init();
+     Game_InitSaveIcon();
++#if PLATFORM_PS2
+     memset(&game_settings, 0, 0x48);
++#else
++    memset(&game_settings, 0, sizeof(game_settings)); /* PC: the struct grew past 0x48 */
++#endif
+     game_settings.screen_ratio = 0;
+     game_settings.fov = 75.0f;
+     game_settings.camera_mode = CAMERA_MODE_UPDATE;
 diff --git a/src/game/core/image_loader.c b/src/game/core/image_loader.c
 index 39dac6f3ba3316ac81386d4948513522947380a9..ffa1178793195ce6f613dc98e03b691bc5ba26e2 100644
 --- a/src/game/core/image_loader.c

@@ -33,10 +33,10 @@ index 8a7cd801b99c08a78ac0b90a1b1d0cee78acd8e2..3ac4b96c7fac5cb007f4d3289cfb3aa3
  
      if (o->sfx) {
 diff --git a/src/game/item/item_object_spawn.c b/src/game/item/item_object_spawn.c
-index ff01b6625fb205bfee34f7081086d913ce186deb..9fe93b4a69d7833b29b44979c7cf7a4ad27a7ee7 100644
+index ff01b6625fb205bfee34f7081086d913ce186deb..180fb8243f355e70198a3d510503012f99b3b0a8 100644
 --- a/src/game/item/item_object_spawn.c
 +++ b/src/game/item/item_object_spawn.c
-@@ -548,10 +548,22 @@ void ItemObj_SetPools(MemPool *pool, MdlPool *models) {
+@@ -548,10 +548,26 @@ void ItemObj_SetPools(MemPool *pool, MdlPool *models) {
      ItemObj_ClearTables();
  }
  
@@ -50,7 +50,11 @@ index ff01b6625fb205bfee34f7081086d913ce186deb..9fe93b4a69d7833b29b44979c7cf7a4a
 +
  void ItemObj_Init(void) {
      ItemObj_ClearTables();
++#if PLATFORM_PS2
      memset(&item_mdl_load, 0, 0x1C);
++#else
++    memset(&item_mdl_load, 0, sizeof(item_mdl_load)); /* PC: 0x1C on the PS2 cut buf in half */
++#endif
 +#if PLATFORM_PS2
      Res_RegisterPoller((void (*)(s32))ItemMdl_Update);
 +#else

@@ -461,7 +461,7 @@ index 5a77f7cd090cb2306153997b011489b7179530b9..c174c4f08cc9411ba8f5f5b33dea1a26
              char buf[16] = { 0 };
  
 diff --git a/src/game/ui/load_menu_slot.c b/src/game/ui/load_menu_slot.c
-index eeb85793538b2013302206e49563d0b34e474a97..8a427197762496ef58f9047680da2160e56d331e 100644
+index eeb85793538b2013302206e49563d0b34e474a97..eac832ea0744f69a89186857a03e0f6183d3c334 100644
 --- a/src/game/ui/load_menu_slot.c
 +++ b/src/game/ui/load_menu_slot.c
 @@ -16,7 +16,7 @@ typedef struct {
@@ -473,6 +473,15 @@ index eeb85793538b2013302206e49563d0b34e474a97..8a427197762496ef58f9047680da2160
  static void LoadMenu_LerpSlotRow(f32 *out_x, f32 *out_y, u8 *out_rgba, f32 pos);
  static void LoadMenu_HandleSlotInput(MenuEvent *ev);
  static void LoadMenu_ConfirmLoad(MenuEvent *ev);
+@@ -122,7 +122,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
+                 Ui_DrawList(&elem, &groups[elem.group], LoadMenu_DrawSlotText, slot);
+             }
+ 
+-            off += 0x40;
++            off += sizeof(UiElem);
+             row++;
+         } while (row < list->count);
+     }
 @@ -135,7 +135,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
  
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
@@ -578,7 +587,7 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..a2a005c74d66f8349f988f747c3225dc
              }
          }
 diff --git a/src/game/ui/menu_dialog_box.c b/src/game/ui/menu_dialog_box.c
-index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..efb60532cb21de855380773292c213ccafcfb02e 100644
+index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..64e86c8a137fffc3a88d6a047eda3991c25d30d6 100644
 --- a/src/game/ui/menu_dialog_box.c
 +++ b/src/game/ui/menu_dialog_box.c
 @@ -3,6 +3,12 @@
@@ -594,7 +603,7 @@ index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..efb60532cb21de855380773292c213cc
  
  void MenuDialog_Init(MenuDialog *d, s32 msg, s32 prompt, void (*on_ready)(MenuEvent *),
          void (*on_draw)(MenuEvent *), f32 scale) {
-@@ -50,7 +56,11 @@ void MenuDialog_Draw(MenuEvent *ev) {
+@@ -50,9 +56,13 @@ void MenuDialog_Draw(MenuEvent *ev) {
          off = 0;
          do {
              elem = (UiElem *)((s8 *)list->elems + off);
@@ -604,8 +613,11 @@ index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..efb60532cb21de855380773292c213cc
 +            Ui_DrawList(elem, &groups[elem->group], MenuDialog_DrawSpriteProc, (sptr)dlg);
 +#endif
              i++;
-             off += 0x40;
+-            off += 0x40;
++            off += sizeof(UiElem);
          } while (i < list->count);
+     }
+ 
 @@ -76,7 +86,7 @@ void MenuDialog_Open(MenuDialog *d) {
  Mtx2 menu_dialog_sprite_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
  
@@ -1127,9 +1139,18 @@ index b80ba62d103596a0d875148f92bf028c4e472066..45f89dcda72232c7a485a511b3693d35
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
 diff --git a/src/game/ui/save_menu.c b/src/game/ui/save_menu.c
-index a2bd040248effb5f3cc6e4a3f553e825991590d4..66f47c4c43ea94a1e3980db63b7691f2e3318849 100644
+index a2bd040248effb5f3cc6e4a3f553e825991590d4..39d0f80b4be050e6703d1890eca2bb7790dbc745 100644
 --- a/src/game/ui/save_menu.c
 +++ b/src/game/ui/save_menu.c
+@@ -112,7 +112,7 @@ void SaveMenu_DrawSlotList(MenuEvent *ev) {
+                 }
+             }
+             row++;
+-            off += 0x40;
++            off += sizeof(UiElem);
+         } while (row < list->count);
+     }
+ 
 @@ -134,7 +134,7 @@ static void SaveMenu_ConfirmFormat(MenuEvent *ev);
  
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
@@ -1441,7 +1462,7 @@ index 6ed96782f52b82576b547ec1d3f8cd478854d9a9..b8d4fd0fa042ebcce093668e0a0ed21f
          list.elem_of = 0;
          list.step = 0;
 diff --git a/src/game/ui/ui_anim.c b/src/game/ui/ui_anim.c
-index 516fa5f20c82623c3153c23ac8342a23f7e349ab..576a3a60ed34dd5e403d7adaa87d5c862502d03f 100644
+index 516fa5f20c82623c3153c23ac8342a23f7e349ab..5695b9b6f0a5926e9802f4f2477fdd3b0753b636 100644
 --- a/src/game/ui/ui_anim.c
 +++ b/src/game/ui/ui_anim.c
 @@ -8,7 +8,7 @@
@@ -1453,6 +1474,15 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..576a3a60ed34dd5e403d7adaa87d5c86
  static void Ui_DrawScrollBar(f32 *track, s32 first, s32 last, s32 row);
  static void UiAnim_Step(s32 i);
  static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entry);
+@@ -230,7 +230,7 @@ static void UiAnim_Bind(UiAnimDraw *draw, UiAnimList *list) {
+             UiAnim_Draw(draw);
+ next:
+             i++;
+-            off += 4;
++            off += sizeof(*list->keys);
+         } while (i < list->count);
+     }
+ }
 @@ -265,6 +265,14 @@ void UiAnim_Set(s32 i, UiAnimDraw *draw, UiAnimList *list) {
      }
  }
