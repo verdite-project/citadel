@@ -81,6 +81,7 @@ static void usage(void) {
           "                     between, as many as fit; 30 shows each frame twice, as the PS2\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --trace-player N   (developers) log the player's position every N vblanks\n"
+          "  --start-area N     (developers) a new game begins in map file N, at its start (10, the first area)\n"
           "  --record-gs FILE   (developers) record what the GS is given (from vblank V with --record-from V), for\n"
           "                     gs_replay and gs_census\n"
           "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n"
@@ -102,6 +103,7 @@ int port_whole_frame(void) {
 }
 
 static float flash_asked = -1.0f; /* --flash-recorder's seconds (-1: not given) */
+static int start_area = -1;       /* --start-area (-1: not given) */
 
 /* --clock YYYY-MM-DDTHH:MM:SS (Holyland's parse_clock): exactly that shape, digits where they go */
 static int parse_clock(const char *text) {
@@ -210,6 +212,14 @@ static void parse_options(int argc, char **argv) {
                 fprintf(stderr, "--clock wants YYYY-MM-DDTHH:MM:SS (2000 to 2099), not %s\n", argv[i]);
                 exit(2);
             }
+        } else if (strcmp(arg, "--start-area") == 0 && i + 1 < argc) {
+            char *end;
+            long id = strtol(argv[++i], &end, 10);
+            if (*end != '\0' || end == argv[i] || id < 0 || id > 99) {
+                fprintf(stderr, "--start-area %s: not a map file's number (0 to 99)\n", argv[i]);
+                exit(2);
+            }
+            start_area = (int)id;
         } else if (strcmp(arg, "--dump-at") == 0 && i + 1 < argc) {
             port_options.dump_at = argv[++i];
             if (!vblank_list_valid(port_options.dump_at)) {
@@ -297,6 +307,9 @@ int main(int argc, char **argv) {
     }
     /* the flash recorder: on with a window unless asked otherwise, off without one unless asked for */
     port_flash_set_seconds(flash_asked >= 0.0f ? flash_asked : port_window_is_open() ? FLASH_SECONDS_DEFAULT : 0.0f);
+    if (start_area >= 0) {
+        port_dev_set_start_area(start_area);
+    }
     port_kernel_init();
     return port_kernel_run(sta_game_main);
 }

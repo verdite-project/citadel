@@ -245,6 +245,8 @@ Developers' tools:
   uploads, CLUT loads).
 - `--clock YYYY-MM-DDTHH:MM:SS`: the PS2's clock fixed at the start (it runs on with the EE's time), so a run is the
   same every time; `--dump-at V,A-B,...`: only those vblanks' pictures dumped.
+- `--start-area N`: a new game begins in map file N at its start (Holyland's `--teleport MAP`, cut to a map's own
+  start). 28 map files are on the disc (`tools/sta_runs.py`, AREAS); a number with no file stops the game.
 - `tools/frame_test.py [--renderer scene|native|gs]` (Holyland's): the scripted walk headless with the fixed clock,
   twice, pictures at set vblanks and a stretch of the turn compared byte for byte, and the last dumped alone. Every
   comparison tool stands on it. `tools/sta_runs.py`: the walk and the run, shared by the tools.

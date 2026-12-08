@@ -191,6 +191,9 @@ void port_gs_gif(int path, const void *data, size_t bytes);
 /* ---- What the kernel calls once a vblank (each defined where its part lives) ----------------- */
 /* --event VBLANK:ID (port/platform/dev_events.c): 1 when understood; the vblank hook asks for the events due */
 int port_dev_event_add(const char *spec);
+/* --start-area N (port/platform/dev_events.c): a new game begins in map file N (the game's start_area_id; 10, the
+   first area, by default) at its start, as Holyland's --teleport MAP does for a map's own start. Before the game. */
+void port_dev_set_start_area(int area_id);
 void port_dev_events_vblank(long long vblank);
 /* The developer menu's view of the game (port/platform/dev_events.c) */
 typedef struct {

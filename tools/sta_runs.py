@@ -18,6 +18,14 @@ WALK = ["600:circle", "1500:start", "1800:circle", "2400:circle", "3000:circle",
         "4300:start", "5400:lup:700", "6200:lleft:240", "6600:lup:1500"]
 
 
+# The map files a new game can begin in (--start-area N, at the file's own start): the ones on the disc, found by
+# trying 0 to 159 (2026-12-08). In 41, 42, 52, 64 and 80 creatures kill the player before vblank 5600.
+AREAS = [10, 11, 12, 13, 22, 33, 40, 41, 42, 43, 50, 51, 52, 53, 60, 61, 62, 63, 64, 70, 71, 80, 81, 82, 83, 90, 91, 92]
+# The presses that start a new game (the walk's, up to its last menu press): the area is loaded by vblank 4800
+NEW_GAME = WALK[:8]
+IN_AREA = 4800
+
+
 def find_exe(name="citadel"):
     for preset in ("linux-clang", "linux-gcc", "windows-clang"):
         for file in (name, name + ".exe"):

@@ -32,7 +32,7 @@ docs/SCENE_RENDERER.md and the memory note.
 ### A. Tooling: see the bugs without the owner
 - [x] A1. The same run every time: a fixed clock (the game's RTC and anything time-seeded) and input scripts beside
       --press if needed; tools/frame_test.py (Holyland's): two runs' pictures at set vblanks byte for byte the same.
-- [ ] A2. Getting anywhere: a teleport (Holyland's --teleport MAP:PLACE) or loading a memory-card save, so a case
+- [x] A2. Getting anywhere: a teleport (Holyland's --teleport MAP:PLACE) or loading a memory-card save, so a case
       can start in any area. Find Citadel's map-change call in the decomp first.
 - [ ] A3. Motion cases (Holyland's motion_compare.py): menus, combat, creatures, shadows, effects, fades, each
       played by the scene renderer and by paraLLEl-GS and compared picture by picture; a report of the worst frames
@@ -70,3 +70,7 @@ docs/SCENE_RENDERER.md and the memory note.
   vblanks, port/platform/vblank_list.c with its test), tools/sta_runs.py (the walk, a run with a fresh card and the
   clock) and tools/frame_test.py. PASS on the scene renderer and on paraLLEl-GS: 10 pictures and vblanks 6600-6620
   the same over two runs, the last alone the same (45 s a renderer). Next: A2, getting anywhere.
+- 03:20 A2 done. `--start-area N` sets the game's start_area_id: a new game begins in map file N at its own start.
+  Tried 0 to 159: 28 map files load (tools/sta_runs.py AREAS), a contact sheet of all looked right; in 41, 42, 52,
+  64 and 80 creatures kill the player by 5600 (pictures at 4800, or an invincible switch later). A number with no
+  file stops in File_GetBufSize (the game's own). Next: A3, motion cases against paraLLEl-GS.
