@@ -90,7 +90,9 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     placed as the GS reads XYZF2 (X and Y in 1/16 pixel, their low 16 bits) with w 1 and not clipped (one wholly
     behind the camera is drawn mirrored on the PS2); one it clips is drawn in the game's frame as VU1's own clipper
     pieces (`PortGsRenderer::frame_piece`, `Draw::shown` frame_only) and in the pictures between whole, moved with
-    its batch and clipped by the GPU (`PORT_GS_MESH_BETWEEN_ONLY`, between_only). Before them 15 of the 28 areas
+    its batch and clipped by the GPU (`PORT_GS_MESH_BETWEEN_ONLY`, between_only); but a batch whose clipped triangle
+    reaches behind the camera draws the pieces in every picture, standing still between frames, as the GPU's cut is
+    wrong there moved or not (tools/between_check.py found area 70's lit passes dark in its pictures between). Before them 15 of the 28 areas
     were 25 to 99% of pixels off paraLLEl-GS (whole areas drawn where the PS2 shows only the fog colour); after, every
     area's median at most 0.05%, every case's worst picture at most 0.69%.
 - **The GS's arithmetic** (2026-12-08): textures filtered bilinear as the GS does (four texels weighed by 4 bits of
@@ -276,6 +278,9 @@ Developers' tools:
   field-1 picture every second vblank compared with paraLLEl-GS, the worst ranked and marked (report.md). At 2x or 3x
   the scene's picture is averaged down first (a check for gross errors: texture detail differs at a scale). 2.5
   minutes at 1x.
+- `tools/between_check.py --out DIR` (Holyland's motion_compare judges its pictures between so): at 60, each picture
+  rated by (d(P, A) + d(P, B)) / d(A, B) against its neighbouring game frames: about 1.6 moved half way, 1.0 repeated,
+  well above for something left standing or garbled.
 - `tools/pace_test.py [--rates 60,120,240] [--area N]` (Holyland's): in a window, the pictures' lateness after their
   times, the pictures between made and left out, the vblanks shown again.
 - `tools/frame_test.py [--renderer scene|native|gs]` (Holyland's): the scripted walk headless with the fixed clock,
