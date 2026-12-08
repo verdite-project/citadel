@@ -243,6 +243,11 @@ Developers' tools:
   renderers without the game: to compare, dump or time them.
 - `gs_census FILE [FIRST LAST]`: what the recorded frames hold (targets, textures read from targets, blends, depth,
   uploads, CLUT loads).
+- `--clock YYYY-MM-DDTHH:MM:SS`: the PS2's clock fixed at the start (it runs on with the EE's time), so a run is the
+  same every time; `--dump-at V,A-B,...`: only those vblanks' pictures dumped.
+- `tools/frame_test.py [--renderer scene|native|gs]` (Holyland's): the scripted walk headless with the fixed clock,
+  twice, pictures at set vblanks and a stretch of the turn compared byte for byte, and the last dumped alone. Every
+  comparison tool stands on it. `tools/sta_runs.py`: the walk and the run, shared by the tools.
 - `STA_SCENE_TRACE=V`: vblank V's scene on stderr (surfaces, steps, draws, the builder's counts).
   `STA_SCENE_STEPS=N`: each scene's first N steps only.
 

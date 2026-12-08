@@ -233,6 +233,7 @@ add_library(sta_port STATIC
     port/platform/vu1.c
     port/platform/vu1_mesh.c
     port/platform/png.c
+    port/platform/vblank_list.c
     port/platform/input.c
     port/platform/dev_events.c
     port/platform/log_ring.c
@@ -494,6 +495,9 @@ add_test(NAME mc_path COMMAND mc_path_test)
 add_executable(png_test tests/png_test.c port/platform/png.c)
 target_include_directories(png_test PRIVATE port/include)
 add_test(NAME png COMMAND png_test ${CMAKE_CURRENT_BINARY_DIR}/png_test.png)
+add_executable(vblank_list_test tests/vblank_list_test.c port/platform/vblank_list.c)
+target_include_directories(vblank_list_test PRIVATE port/include)
+add_test(NAME vblank_list COMMAND vblank_list_test)
 add_executable(vu1_mesh_test tests/vu1_mesh_test.c port/platform/vu1.c port/platform/vu1_mesh.c port/platform/vif1.c)
 target_include_directories(vu1_mesh_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(vu1_mesh_test PRIVATE m)

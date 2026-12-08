@@ -32,6 +32,9 @@ typedef struct {
     int scale;               /* --scale 1|2|3: the scene renderer's pictures against the GS's size */
     const char *record_gs;   /* --record-gs FILE: what the GS is given, recorded (port/include/port/gs_stream.h) */
     long long record_from;   /* --record-from V: from vblank V (0) */
+    int clock_fixed;         /* --clock: the drive's clock starts at clock_fields and runs with the EE's time */
+    int clock_fields[6];     /* year, month (1-12), day, hour, minute, second */
+    const char *dump_at;     /* --dump-at V,V,...: only these vblanks' pictures dumped (with --dump-frames) */
 } PortOptions;
 enum {
     PORT_VU1_C,      /* the mesh programs in C (port/platform/vu1_mesh.c), the rest interpreted */

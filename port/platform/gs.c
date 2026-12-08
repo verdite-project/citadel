@@ -28,6 +28,7 @@
 #include "port/host.h"
 #include "port/platform.h"
 #include "port/png.h"
+#include "port/vblank_list.h"
 #include "port/window.h"
 #include "port/zones.h"
 
@@ -396,8 +397,10 @@ void port_gs_vblank(void) {
     if (renderer == NULL) {
         return;
     }
-    dumping = port_options.dump_frames != NULL && port_options.dump_every > 0 && vblanks >= port_options.dump_from &&
-              vblanks % port_options.dump_every == 0;
+    dumping = port_options.dump_frames != NULL &&
+              (port_options.dump_at != NULL ? vblank_list_has(port_options.dump_at, vblanks)
+                                            : port_options.dump_every > 0 && vblanks >= port_options.dump_from &&
+                                                  vblanks % port_options.dump_every == 0);
     showing = port_window_is_open();
     keeping = port_flash_wants_pictures();
     frame.want = wanted(dumping, showing, keeping);
