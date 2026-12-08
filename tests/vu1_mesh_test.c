@@ -252,8 +252,12 @@ static void check_mesh(const PortGsMesh *mesh) {
         memcpy(&input_w, data + (size_t)(mesh_top + 2 + 4 * i) * 16 + 12, 4);
         /* drawn as the GS draws the strip: not the batch's ADC, and not the strip's unless the clipper's (the fog
            carried into XYZF2's ADC also leaves the triangle out) */
-        CHECK(((v->flags & PORT_GS_MESH_DRAWN) != 0) ==
-              ((input_w & 0x8000u) == 0 && ((xyzf_w & 0x8000u) == 0 || (v->flags & PORT_GS_MESH_CLIPPED) != 0)));
+        if (v->flags & PORT_GS_MESH_CLIPPED) {
+            /* (the strip's ADC is the clipper's then: whether the fog carried too is the transform's to say) */
+            CHECK(!(v->flags & PORT_GS_MESH_DRAWN) || (input_w & 0x8000u) == 0);
+        } else {
+            CHECK(((v->flags & PORT_GS_MESH_DRAWN) != 0) == ((input_w & 0x8000u) == 0 && (xyzf_w & 0x8000u) == 0));
+        }
         if ((input_w & 0x8000u) == 0 && (xyzf_w & 0x8000u) != 0 && !(v->flags & PORT_GS_MESH_CLIPPED)) {
             fog_hidden++;
         }

@@ -89,6 +89,7 @@ typedef struct {
     int native;    /* the strip goes to the renderer as a mesh (vu1_mesh_kick), the clipper's pieces aside */
     int clip_test; /* MSCAL 0x096 (with the clip test), not 0x372 */
     uint32_t clip_marked; /* the vertices whose triangle the transform left to the clipper (bit a vertex) */
+    uint32_t fog_carried; /* the vertices whose fog carried into XYZF2's ADC (bit a vertex): not drawn */
 } Vu;
 
 /* ---- Instructions ------------------------------------------------------------------------------ */
@@ -386,6 +387,9 @@ static void transform_clipped(Vu *v) {
         lq(v, 26, AT(6, 2));              /* 170: the next ST */
         v->vi[1] = mtir(v, 30, FY);       /* 171 */
         v->vi[1] = (uint16_t)(v->vi[1] + v->vi[1]);
+        if (v->vi[1] & 0x8000u) {         /* (the fog's own ADC, told apart from the clipper's for mesh_kick) */
+            v->fog_carried |= 1u << (((uint32_t)(uint16_t)(v->vi[7] - v->vi[5] - 0x83) / 3 - 1) & 31u);
+        }
         v->vi[2] |= v->vi[1];
         isw(v, AT(7, -1), FW, v->vi[2]);  /* 174 */
         sq(v, M_XYZ, 28, AT(7, -1));
@@ -561,8 +565,12 @@ static void mesh_kick(Vu *v, uint32_t strip_at) {
         /* Drawn as the GS would: neither the batch's ADC nor the strip's. The strip's is set for the triangles left
            to the clipper (drawn here whole, the GPU clipping them) and also by the fog: the program puts its FTOI12
            shifted left by one into XYZF2's w, so a fog of 4 or more (the game's "no fog" constants) carries into
-           bit 15, and the GS draws no triangle there. Area 92's world, for one, is so left out on the PS2. */
-        o->flags = !(position[FW] & 0x8000u) && (!(xyzf[FW] & 0x8000u) || clipped) ? PORT_GS_MESH_DRAWN : 0u;
+           bit 15, and the GS draws no triangle there. Area 92's world, for one, is so left out on the PS2. A
+           triangle left to the clipper is left out too where its own fog carried (fog_carried): the clipper's
+           pieces carry it on (exact where the fog is the same all over, as with those constants). */
+        uint32_t fogged = (v->fog_carried >> i) & 1u;
+        o->flags = !(position[FW] & 0x8000u) && (!(xyzf[FW] & 0x8000u) || (clipped && !fogged)) ? PORT_GS_MESH_DRAWN
+                                                                                                    : 0u;
         o->flags |= clipped ? PORT_GS_MESH_CLIPPED : 0u;
     }
     mesh.strip = strip;
