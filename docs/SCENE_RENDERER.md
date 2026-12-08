@@ -44,8 +44,7 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
   the depth buffer read as a texture, a buffer used as a Z buffer then as colour) is handled by the books in
   scn_blocks: a surface that draws over blocks it is not in sync with first gets their content, through the GPU's
   copy of GS memory (a buffer in the GS's layout, the native renderer's): from the CPU's copy (`blocks_to_gpu`) or
-  from another surface (`spill`), then `fill`ed into it; not where a sprite is about to write every pixel of a page
-  (no blend, nothing masked, every test's outcome writing), nor for a depth buffer neither tested nor written. A texture that is a surface's buffer is sampled from the
+  from another surface (`spill`), then `fill`ed into it; not for a depth buffer neither tested nor written. A texture that is a surface's buffer is sampled from the
   surface's image; one drawn into in another format is decoded on the GPU from its copy (`texture_decode`),
   only the texels the draw reads (and two more each side; all of it where a repeat or region wraps), once a vblank
   while its blocks and the GPU's copy of them stand (the first area drew a 16x16 one 140 times a frame,

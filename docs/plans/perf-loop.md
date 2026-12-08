@@ -54,7 +54,7 @@ What the trace of vblank 6001 shows (one game frame of the first area):
 ### N. The GS's way done the PC's way
 - [ ] N1. (first step done: each only over the pages its blocks are in) Spills and fills (a surface's content moved to another through the GS-layout buffer): image to image
       where the two have the same layout (a copy or a draw), the buffer only where the formats differ.
-- [x] N2. A draw that covers whole pages of a surface needs no fill of them first (SCENE_RENDERER.md's Next 4).
+- [ ] N2. (half kept: the depth part) A draw that covers whole pages of a surface needs no fill of them first (SCENE_RENDERER.md's Next 4).
 - [ ] N3. (uploads compared byte for byte, the front end's image in one call, the late readback: done) The renderer thread's packets (1.81 ms): where it goes (the front end, the upload copy into the CPU's GS
       memory, the hashing), and the biggest piece cut.
 - [ ] N4. The texture decodes on the CPU for big new textures: on the GPU (SCENE_RENDERER.md's Next 4).
@@ -137,11 +137,20 @@ What the trace of vblank 6001 shows (one game frame of the first area):
   F8's 120 pictures byte for byte those of STA_SCENE_STANDIN_WHOLE=1 (whole every time). Sync validation could not
   exercise it: under validation no picture between is made in time.
 
+- 11:45 N2's page half taken out again: the final check on llvmpipe found vblank 6001 (a picture between) 822 pixels
+  off the base in its top rows (bisected to 76e6fd5). llvmpipe does not draw every pixel of a sprite that the GS's rule
+  covers, so a page left unfilled kept stale pixels there; RADV covers them all. Pictures that hang on the GPU's
+  rasteriser are not exact, so pages a sprite overwrites are filled again as before. Kept: a depth buffer neither
+  tested (ALWAYS) nor written is not brought in sync. After it: llvmpipe 6 of 6 the base's, the walk at 30 and 60
+  byte for byte, motion_compare's 31 cases the same. GPU at 1x 0.72 -> 0.78 ms a picture (the walk, headless).
+
 ## Next (not started)
 
 - The glow (first area, 4 offset copies of a 256x256 buffer added over the frame, 4 screens of pixels: still the
   dearest draw, ~0.25 ms at 3x): one pass sampling the four. Exact only if the shader's coverage and texture
   coordinates match the rasteriser's to the last bit; Holyland's like fusion (KF4_SCN_FUSE_280) stayed off.
+- N2's pages, exactly: skip a fill only where the drawer's sprite is known to cover the pages on this GPU (a start-up
+  check, as for the filter), or draw such sprites so their coverage is the GS's on any rasteriser.
 - Spill-then-fill between surfaces of the same format as image copies page by page (the layout within a page does not
   depend on the buffer's width): fewer passes, and at 2x and 3x the detail kept (a spill takes the top-left pixel).
 - The frame's end: full-screen triangles scissored one row past the picture (to 448) make the frame surface 480 rows,

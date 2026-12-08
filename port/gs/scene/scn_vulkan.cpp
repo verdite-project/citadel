@@ -2186,11 +2186,10 @@ void trace(const Scene &s, const Scanout &scan) {
     }
     const BuildStats &b = g->builder->stats();
     std::fprintf(stderr,
-                 "totals: prims %llu (meshes' %llu, %llu of them clipped) draws %llu fills %llu (blocks overwritten, not filled %llu) spills %llu to_gpu %llu gpu_uploads %llu textures cpu %llu "
+                 "totals: prims %llu (meshes' %llu, %llu of them clipped) draws %llu fills %llu spills %llu to_gpu %llu gpu_uploads %llu textures cpu %llu "
                  "gpu %llu reused %llu feedback %llu uploads skipped %llu done %llu (%llu KB)\n",
                  (unsigned long long)b.prims, (unsigned long long)b.mesh_prims,
                  (unsigned long long)b.mesh_prims_clipped, (unsigned long long)b.draws, (unsigned long long)b.fills,
-                 (unsigned long long)b.fills_skipped,
                  (unsigned long long)b.spills, (unsigned long long)b.blocks_to_gpu, (unsigned long long)b.gpu_uploads,
                  (unsigned long long)b.textures_cpu, (unsigned long long)b.textures_gpu,
                  (unsigned long long)b.textures_reused, (unsigned long long)b.feedback_copies,

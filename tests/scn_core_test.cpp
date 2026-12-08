@@ -392,56 +392,6 @@ static void test_gpu_texture_reused() {
 }
 
 
-// A sprite that writes every pixel of whole pages: those pages not filled with their old content first (the CPU's copy
-// holds them: a fill would bring them in); a blended one, or one short of a page, needs them
-static void test_overwrite_no_fill() {
-    auto steps_of = [](Step::Kind kind, const Scene &scene) {
-        return std::count_if(scene.steps.begin(), scene.steps.end(), [&](const Step &st) { return st.kind == kind; });
-    };
-    uint64_t privileged[30] = {};
-    Scene scene;
-    Scanout scan;
-    GsPrim p;
-    std::memset(&p, 0, sizeof(p));
-    p.type = GS_SPRITE;
-    p.v[1].x = 64 << 4; // one 64 x 32 CT32 page, all of it
-    p.v[1].y = 32 << 4;
-    p.v[1].rgba = 0x80808080u;
-    p.ctx.frame = 1ull << 16; // FBP 0, FBW 1, CT32
-    p.ctx.scissor = 63ull << 16 | 31ull << 48;
-    std::vector<uint8_t> texels(size_t{64} * 32 * 4, 0x11);
-    GsUpload u{bitbltbuf(0, 1, GS_PSMCT32), trxpos(0, 0), trxreg(64, 32), 0, texels.data(), texels.size()};
-
-    // (the surface made and in sync first, then the CPU's copy written under it again)
-    Builder builder(1);
-    builder.draw(p);
-    builder.vblank(privileged, scene, scan);
-    builder.upload(u);
-    builder.draw(p);
-    builder.vblank(privileged, scene, scan);
-    CHECK(steps_of(Step::Kind::fill, scene) == 0 && builder.stats().fills_skipped == 64); // (both draws)
-
-    Builder blended(1);
-    GsPrim b = p;
-    b.flags |= GS_PRIM_ABE;
-    blended.draw(b);
-    blended.vblank(privileged, scene, scan);
-    blended.upload(u);
-    blended.draw(b);
-    blended.vblank(privileged, scene, scan);
-    CHECK(steps_of(Step::Kind::fill, scene) == 1);
-
-    Builder short_of(1);
-    GsPrim s = p;
-    s.v[1].x = 63 << 4; // a column short of the page
-    short_of.draw(s);
-    short_of.vblank(privileged, scene, scan);
-    short_of.upload(u);
-    short_of.draw(s);
-    short_of.vblank(privileged, scene, scan);
-    CHECK(steps_of(Step::Kind::fill, scene) == 1);
-}
-
 
 // ---- Pictures between (scn_between) ----------------------------------------------------------------
 // 4x4 matrices as the scene keeps them: column after column, m[column * 4 + row]
@@ -763,7 +713,6 @@ int main() {
     test_blend();
     test_builder();
     test_gpu_texture_reused();
-    test_overwrite_no_fill();
     test_between();
     test_budget();
     test_pull();

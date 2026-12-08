@@ -39,7 +39,7 @@ struct Scanout {
 
 // Counts of what was drawn approximately, and of the work done: for the log and the census
 struct BuildStats {
-    uint64_t prims = 0, mesh_prims = 0, mesh_prims_clipped = 0, draws = 0, fills = 0, fills_skipped = 0, spills = 0, blocks_to_gpu = 0, gpu_uploads = 0, local_copies = 0,
+    uint64_t prims = 0, mesh_prims = 0, mesh_prims_clipped = 0, draws = 0, fills = 0, spills = 0, blocks_to_gpu = 0, gpu_uploads = 0, local_copies = 0,
              textures_cpu = 0, textures_gpu = 0, textures_reused = 0, feedback_copies = 0, surfaces_made = 0,
              uploads_skipped = 0, uploads_done = 0, upload_bytes = 0;
     uint64_t inexact_blend = 0, date = 0, fbmsk = 0, region_wrap = 0, lines_points = 0, clut_stale = 0;
