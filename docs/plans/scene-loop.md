@@ -49,9 +49,11 @@ docs/SCENE_RENDERER.md and the memory note.
       so it can be put back in object space (the clip matrix's inverse) and drawn as a mesh that moves.
 
 ### C. Holyland's later scene renderer work, where Citadel needs it
-- [ ] C1. Every pipeline made before play (no first-use hitches).
-- [ ] C2. Kept textures held to a byte cap (Holyland's 256 MiB); the GPU's memory full does not draw black.
-- [ ] C3. Fog rounded as the GS rounds it.
+- [x] C1. Every pipeline made before play (no first-use hitches).
+- [x] C2. Kept textures held to a byte cap (Holyland's 256 MiB); the GPU's memory full does not draw black.
+- [ ] C3. Fog rounded as the GS rounds it. Tried twice (paraLLEl-GS's formula): the mean difference falls in area
+      10 but area 70 gets worse (1.9% off by more than 8): another rounding still leans bright there; find it first.
+- [x] C6. The GS's own bilinear (Holyland's read_level: 4 bits of fraction, truncated) in place of the GPU's.
 - [ ] C4. Holyland's black-screen fixes that apply (lost surfaces, stuck submits).
 - [ ] C5. Anisotropic filtering (a setting, off by default).
 
@@ -96,3 +98,6 @@ docs/SCENE_RENDERER.md and the memory note.
   every area's median is at most 1.43% off (most 0.02%), the worst picture 5%.
 - 03:50 A4 done: the game runs at exactly 30 game frames a second in play, animations step a fixed amount a frame;
   nothing in Citadel speeds it up (notes for the owner above; B2 waits for an example).
+- 04:20 C1, C2 measured, not needed: 21 draw pipelines on the walk, 21 ms in all cold; at most 263 textures, 34 MB
+  (the builder keeps them by place in GS memory). C6: the GS's bilinear in the shader: every area's median 0.00 to
+  0.58% off (most 0.00), the worst picture 4.9%; draws 0.18 to 0.24 ms a picture on the GPU at 1x. C3 waits.

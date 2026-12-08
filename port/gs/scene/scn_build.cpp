@@ -982,6 +982,9 @@ void Builder::draw(const GsPrim &prim) {
             flags |= d.clamp_v ? 0 : DRAW_REPEAT_V;
             d.clamp_u = d.clamp_v = true;
         }
+        flags |= linear ? DRAW_LINEAR : 0;
+        flags |= d.clamp_u ? DRAW_CLAMP_U : 0;
+        flags |= d.clamp_v ? DRAW_CLAMP_V : 0;
     }
     if (p.flags & GS_PRIM_FGE) {
         flags |= DRAW_FOG;
