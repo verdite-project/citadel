@@ -55,7 +55,7 @@ What the trace of vblank 6001 shows (one game frame of the first area):
 - [ ] N1. (first step done: each only over the pages its blocks are in) Spills and fills (a surface's content moved to another through the GS-layout buffer): image to image
       where the two have the same layout (a copy or a draw), the buffer only where the formats differ.
 - [ ] N2. A draw that covers whole pages of a surface needs no fill of them first (SCENE_RENDERER.md's Next 4).
-- [ ] N3. The renderer thread's packets (1.81 ms): where it goes (the front end, the upload copy into the CPU's GS
+- [ ] N3. (uploads compared byte for byte: done) The renderer thread's packets (1.81 ms): where it goes (the front end, the upload copy into the CPU's GS
       memory, the hashing), and the biggest piece cut.
 - [ ] N4. The texture decodes on the CPU for big new textures: on the GPU (SCENE_RENDERER.md's Next 4).
 
@@ -91,5 +91,13 @@ What the trace of vblank 6001 shows (one game frame of the first area):
   the texel is now found as the four fetches find it, and the check covers far-off points. The glow draw 0.40 -> 0.10
   ms at 3x. The walk: GPU at 1x 0.88 -> 0.81, at 3x 2.38 -> 1.87 ms a picture (the base 3.19). Pictures byte for byte
   the base's: the walk at 30, 60 and 3x, llvmpipe, area 40's swing; motion_compare's 31 cases the same numbers.
+
+- Uploads compared byte for byte, not hashed (N3, part): an upload of the same bytes to the same place is skipped;
+  it was found by hashing every upload (mix64, 7% of the renderer thread); now the last bytes sent to each place are
+  kept (swapped in, no copy; 64 MB at most) and compared. Packets taken in 1.80 -> 1.69 ms a picture. Pictures byte
+  for byte. Tried and left out: the texture lookup kept for the last 8 textures, not the last one (98.7% of lookups
+  hit the last already; the misses are the dear ones, after the books change).
+  The renderer thread's CPU (sampled, the walk): GIF packets to primitives and draws 41% (claim 13.5%, the texture
+  lookup's misses 11%), uploads 26%, meshes 19%, recording 13%.
 
 ## Next (not started)

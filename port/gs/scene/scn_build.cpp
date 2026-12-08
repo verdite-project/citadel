@@ -122,14 +122,15 @@ struct UploadKey {
 struct UploadKeyHash {
     size_t operator()(const UploadKey &k) const { return mix64(k.bitbltbuf ^ mix64(k.trxpos ^ mix64(k.trxreg))); }
 };
-// An upload done: its bytes' hash, the blocks it wrote and their newest version after it
+// An upload done: its bytes, the blocks it wrote and their newest version after it
 struct UploadSeen {
-    uint64_t content = 0;
+    std::vector<uint8_t> data;
     std::vector<uint32_t> blocks;
     uint32_t newest = 0;
 };
 
 constexpr uint64_t texture_keep_vblanks = 600;
+constexpr size_t uploads_seen_most = 64u << 20;
 constexpr uint32_t surfaces_most = 64;
 constexpr size_t written_most = 32;
 
@@ -156,6 +157,7 @@ struct Builder::State {
     // the transfer being received, and those done (to skip one that changes nothing)
     std::vector<uint8_t> upload_data;
     std::unordered_map<UploadKey, UploadSeen, UploadKeyHash> uploads_seen;
+    size_t uploads_seen_bytes = 0; // (their bytes kept: let go of all past uploads_seen_most)
     uint64_t upload_regs[3] = {};
     bool uploading = false;
     // the batch being added to: its draws (one, or two for the alpha test's two passes) end the scene's
@@ -1164,10 +1166,10 @@ void Builder::upload(const GsUpload &u) {
     }
     s.uploading = false;
     // the same bytes to the same place, nothing written there since: the CPU's copy has them already
+    // (compared byte for byte: a memcmp is many times faster than hashing them, and most uploads are the same again)
     UploadKey key{s.upload_regs[0], s.upload_regs[1], s.upload_regs[2]};
-    uint64_t content = hash_bytes(s.upload_data, 0x5EED);
     auto seen = s.uploads_seen.find(key);
-    if (seen != s.uploads_seen.end() && seen->second.content == content &&
+    if (seen != s.uploads_seen.end() && seen->second.data == s.upload_data &&
         s.books.newest(seen->second.blocks) == seen->second.newest &&
         s.books.in_sync(cpu_holder, seen->second.blocks)) {
         s.stats.uploads_skipped++;
@@ -1190,16 +1192,21 @@ void Builder::upload(const GsUpload &u) {
     }
     if (gpu_part.empty()) {
         UploadSeen &u2 = s.uploads_seen[key];
-        u2.content = content;
+        s.uploads_seen_bytes += s.upload_data.size() - u2.data.size();
+        std::swap(u2.data, s.upload_data); // (kept without a copy; the next upload clears what comes back)
         u2.blocks = whole;
         u2.blocks.insert(u2.blocks.end(), part.begin(), part.end());
         u2.newest = s.books.newest(u2.blocks);
-        if (s.uploads_seen.size() > 4096) {
+        if (s.uploads_seen.size() > 4096 || s.uploads_seen_bytes > uploads_seen_most) {
             s.uploads_seen.clear(); // (not met: the game uploads to a few hundred places)
+            s.uploads_seen_bytes = 0;
         }
         return;
     }
-    s.uploads_seen.erase(key);
+    if (auto gone = s.uploads_seen.find(key); gone != s.uploads_seen.end()) {
+        s.uploads_seen_bytes -= gone->second.data.size();
+        s.uploads_seen.erase(gone);
+    }
     // blocks written in part whose newest content the CPU's copy does not have: the transfer is written into the
     // GPU's copy too, made in sync with them first
     s.gpu_in_sync(gpu_part);
