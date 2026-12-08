@@ -175,6 +175,11 @@ struct StandIns {
     std::unordered_map<uint32_t, SurfaceImages> surfaces; // by the surface they stand in for
     std::unordered_map<uint32_t, Image> textures;         // by the texture
     Buffer vram;
+    // vram holds the kept frame's GPU copy of GS memory (frame_serial's; 0: none) but for what the last picture
+    // between's steps wrote (vram_written; all of it where they wrote what cannot be told)
+    uint64_t vram_of = 0;
+    std::vector<VkBufferCopy> vram_written;
+    bool vram_written_all = true;
     std::vector<Image> spare; // the last picture between's images, not yet taken by this one
     std::vector<Image> taken; // this one's
 };
@@ -262,6 +267,7 @@ struct VkState {
     int frame_rate = 30; // (as set_frame_rate last asked, at the vblank)
     Scene frame;                 // the last game frame's scene (one with mesh draws), kept to be drawn again
     uint64_t frame_vblank = 0;   // the vblank it came at; 0: none kept
+    uint64_t frame_serial = 0;   // a number of its own for each frame kept
     uint64_t frame_interval = 0; // vblanks from the frame before's to it; 0: no frame before
     FrameMeshes before;          // the frame before's batches
     Drops frame_drops;           // what the frame (and the vblanks after it) let go of: dropped with it
@@ -1218,6 +1224,33 @@ void copy_whole(const Image &from, const Image &to) {
     vt().vkCmdCopyImage(cmd(), from.image, VK_IMAGE_LAYOUT_GENERAL, to.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
 }
 
+// The parts of the GPU's copy of GS memory the scene's steps write (spills, the CPU's blocks copied in), as copy
+// regions of whole runs of blocks; all: they write what cannot be told so (transfers into it, copies within it)
+std::vector<VkBufferCopy> vram_writes(const Scene &scene, bool &all) {
+    std::vector<uint32_t> blocks;
+    all = false;
+    for (const Step &step : scene.steps) {
+        if (step.kind == Step::Kind::spill || step.kind == Step::Kind::blocks_to_gpu) {
+            const std::vector<uint32_t> &list = scene.block_lists[step.index];
+            blocks.insert(blocks.end(), list.begin(), list.end());
+        } else if (step.kind == Step::Kind::gpu_upload || step.kind == Step::Kind::local_copy) {
+            all = true;
+        }
+    }
+    std::sort(blocks.begin(), blocks.end());
+    blocks.erase(std::unique(blocks.begin(), blocks.end()), blocks.end());
+    std::vector<VkBufferCopy> regions;
+    for (uint32_t b : blocks) {
+        VkDeviceSize at = VkDeviceSize{b % (GS_VRAM_BYTES / GS_BLOCK_BYTES)} * GS_BLOCK_BYTES;
+        if (!regions.empty() && regions.back().srcOffset + regions.back().size == at) {
+            regions.back().size += GS_BLOCK_BYTES;
+        } else {
+            regions.push_back(VkBufferCopy{at, at, GS_BLOCK_BYTES});
+        }
+    }
+    return regions;
+}
+
 // A stand-in for each surface the frame's steps write (draws' targets, fills), as the frame left it, and for the GPU's
 // copy of GS memory; false when one could not be made
 bool make_stand_ins(StandIns &s, const Scene &frame) {
@@ -1230,14 +1263,29 @@ bool make_stand_ins(StandIns &s, const Scene &frame) {
             written.push_back(step.surface);
         }
     }
-    if (s.vram.buffer == VK_NULL_HANDLE &&
-        !create_buffer(s.vram, GS_VRAM_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                       Host::none)) {
-        destroy_buffer(s.vram);
-        return false;
+    if (s.vram.buffer == VK_NULL_HANDLE) {
+        s.vram_of = 0; // (a new buffer holds nothing yet)
+        if (!create_buffer(s.vram, GS_VRAM_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                           Host::none)) {
+            destroy_buffer(s.vram);
+            return false;
+        }
     }
-    VkBufferCopy whole{0, 0, GS_VRAM_BYTES};
-    vt().vkCmdCopyBuffer(cmd(), g->vram.buffer, s.vram.buffer, 1, &whole);
+    // the GPU's copy of GS memory as the frame left it: whole for the frame's first picture between, after it only
+    // what the one before wrote (4 MB a picture between, most of it not written)
+    // (STA_SCENE_STANDIN_WHOLE=1, developers': whole every time, to compare)
+    static const bool whole_always = std::getenv("STA_SCENE_STANDIN_WHOLE") != nullptr;
+    if (s.vram_of == g->frame_serial && !s.vram_written_all && !whole_always) {
+        if (!s.vram_written.empty()) {
+            vt().vkCmdCopyBuffer(cmd(), g->vram.buffer, s.vram.buffer, static_cast<uint32_t>(s.vram_written.size()),
+                                 s.vram_written.data());
+        }
+    } else {
+        VkBufferCopy whole{0, 0, GS_VRAM_BYTES};
+        vt().vkCmdCopyBuffer(cmd(), g->vram.buffer, s.vram.buffer, 1, &whole);
+    }
+    s.vram_of = g->frame_serial;
+    s.vram_written = vram_writes(frame, s.vram_written_all);
     for (uint32_t id : written) {
         auto live = g->surfaces.find(id);
         if (live == g->surfaces.end() || s.surfaces.count(id) != 0) {
@@ -2663,6 +2711,7 @@ void keep_frame(uint64_t vblank) {
     g->frame_drops.add(g->scene);
     std::swap(g->scene, g->frame);
     g->frame_vblank = vblank;
+    g->frame_serial++;
 }
 
 // The time of a picture between, `phase` of a vblank after vblank's own, from the frame shown (0) to the kept frame

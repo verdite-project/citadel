@@ -132,7 +132,8 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     the PS2. Batches not in the frame before (come into view) are drawn where the frame has them.
   - **Stand-ins.** The frame's steps are recorded again, and everything they write goes into a stand-in: each surface
     drawn or filled (copied from the surface as the frame left it), its feedback copy, the textures decoded on the GPU,
-    the GPU's copy of GS memory (4 MB, copied). The frame's own surfaces, textures and memory are never drawn into, so
+    the GPU's copy of GS memory (4 MB, copied for a kept frame's first picture between, after
+    that only where the one before wrote; `STA_SCENE_STANDIN_WHOLE=1` copies it whole every time). The frame's own surfaces, textures and memory are never drawn into, so
     the next frame finds them as without pictures between (Holyland: no exact restore). The stand-ins' images are
     pooled by size and format. The picture is read out of the frame's buffer's stand-in (the buffer shown before the
     one shown now) where the PCRTC reads the buffer shown.

@@ -130,4 +130,11 @@ What the trace of vblank 6001 shows (one game frame of the first area):
   the GPU's copy after spilling four surfaces into it. The walk: spills 9,805 -> 7,930, fills 8,765 -> 7,129; GPU at
   1x 0.74 -> 0.72, at 3x 1.73 -> 1.71 ms a picture. Pictures byte for byte; motion_compare's 31 cases the same.
 
+- Pictures between: the stand-in of the GPU's copy of GS memory (4 MB) copied whole for a kept frame's first picture
+  between only; after it only the blocks the one before wrote (its spills and blocks copied in; whole again where it
+  wrote by a transfer or a copy). On the RX 9070 XT the 4 MB copy is about 12 us, so nothing to see here; on a GPU
+  with a tenth of its bandwidth it is a tenth of a millisecond a picture between. Checked: at 240 and 3x in a window,
+  F8's 120 pictures byte for byte those of STA_SCENE_STANDIN_WHOLE=1 (whole every time). Sync validation could not
+  exercise it: under validation no picture between is made in time.
+
 ## Next (not started)
