@@ -1935,7 +1935,7 @@ void record_steps(Recorder &r, const Scene &s) {
     size_t step_count = steps_env != nullptr ? std::min<size_t>(s.steps.size(), std::strtoull(steps_env, nullptr, 10))
                                              : s.steps.size();
     auto &times = g->step_times;
-    bool timed = times.armed && r.stand_ins == nullptr && times.pool != VK_NULL_HANDLE;
+    bool timed = times.armed && times.pool != VK_NULL_HANDLE;
     times.written = 0;
     if (timed) {
         step_count = std::min<size_t>(step_count, step_times_most - 1);
@@ -1974,7 +1974,7 @@ void record_steps(Recorder &r, const Scene &s) {
 
 // (STA_SCENE_STEP_TIMES) The timed scene's steps by GPU time, the dearest first, and the time by kind of step; once
 // its slot's work is done
-void print_step_times(const Scene &s, Slot &slot) {
+void print_step_times(const Scene &s, Slot &slot, bool between) {
     auto &times = g->step_times;
     if (times.written < 2) {
         return;
@@ -1998,8 +1998,17 @@ void print_step_times(const Scene &s, Slot &slot) {
         all += us;
     }
     std::sort(by_cost.begin(), by_cost.end(), std::greater<>());
-    std::fprintf(stderr, "step times: vblank %llu, %zu steps, %.1f us in all;", static_cast<unsigned long long>(g->vblanks),
-                 by_cost.size(), all);
+    // before the steps: the slot's work from its start (a picture between's stand-ins copied, textures uploaded)
+    uint64_t begun = 0;
+    double before = -1;
+    if (slot.stamps != VK_NULL_HANDLE &&
+        vt().vkGetQueryPoolResults(g->device, slot.stamps, stamp_begun, 1, sizeof(begun), &begun, sizeof(begun),
+                                   VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+        before = static_cast<double>((t[0] - begun) & mask) * g->timestamp_ns * 1e-3;
+    }
+    std::fprintf(stderr, "step times: vblank %llu (%s), %zu steps, %.1f us in all, %.1f before them;",
+                 static_cast<unsigned long long>(g->vblanks), between ? "a picture between" : "its own",
+                 by_cost.size(), all, before);
     for (size_t k = 0; k < std::size(kinds); k++) {
         if (by_kind[k] > 0) {
             std::fprintf(stderr, " %s %.1f", kinds[k], by_kind[k]);
@@ -3163,8 +3172,8 @@ void make_own(const VblankPicture &v, const std::vector<MeshMatrices> &moved, ui
     } else {
         submit();
     }
-    if (!between && g->step_times.armed) {
-        print_step_times(g->scene, slot);
+    if (g->step_times.armed) {
+        print_step_times(between ? g->frame : g->scene, slot, between);
     }
     if (checked && g->last_own_slot >= 0) {
         g->repeats.checked++;
