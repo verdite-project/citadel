@@ -28,7 +28,9 @@ struct SurfaceDesc {
 // A primitive's corners as the shaders read them (scn_draw.vert): GS window coordinates (XYOFFSET taken off) in
 // pixels, Z as the GS's integer, the colour (R in the low byte), S T Q (or U V 1 in texels), fog (0 to 255).
 // A mesh's (PipelineKey::mesh, scn_mesh.vert): x y z in object space, S T Q before the divide by w, and in fog's
-// bits the index of its MeshMatrices in Scene::mesh_matrices.
+// bits the index of its MeshMatrices in Scene::mesh_matrices, bit 31 set where VU1 left its triangle to the
+// clipper (mesh_clipped_bit).
+inline constexpr uint32_t mesh_clipped_bit = 1u << 31;
 struct Vertex {
     float x, y, z;
     uint32_t rgba;

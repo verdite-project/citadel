@@ -33,19 +33,34 @@ out gl_PerVertex {
 };
 
 void main() {
-    MeshMatrices m = matrices[floatBitsToUint(in_stqm.w)];
+    uint index_bits = floatBitsToUint(in_stqm.w);
+    MeshMatrices m = matrices[index_bits & 0x7FFFFFFFu];
+    // (scn_scene.h's mesh_clipped_bit: VU1 left this triangle to its clipper, the GPU clips it. The rest are inside the
+    // clip volume as the VU tests it, by |w|: a triangle wholly behind the camera passes and the GS draws it mirrored,
+    // so they are placed as the GS reads XYZF2 and not clipped.)
+    bool gpu_clips = m.clip_test != 0u && (index_bits & 0x80000000u) != 0u;
     vec4 object = vec4(in_pos, 1.0);
     vec4 screen = m.screen * object;
     vec4 clip = m.clip * object;
     float q = 1.0 / screen.w;
 
-    vec2 window = screen.xy * q - m.offset;
     float z = floor(screen.z * q);
-    vec2 at = (window * pc.scale + 0.5) / (pc.target_size * pc.scale);
-    // (times w: the GPU's clipping and its divide give back the same place)
-    gl_Position = vec4(at * 2.0 - 1.0, z * pc.depth_scale, 1.0) * screen.w;
+    if (gpu_clips) {
+        vec2 window = screen.xy * q - m.offset;
+        vec2 at = (window * pc.scale + 0.5) / (pc.target_size * pc.scale);
+        // (times w: the GPU's clipping and its divide give back the same place)
+        gl_Position = vec4(at * 2.0 - 1.0, z * pc.depth_scale, 1.0) * screen.w;
+    } else {
+        // Not clipped by the VU (0x372 clips nothing; 0x096 passed it by |w|): a vertex behind the camera (w <= 0) is
+        // placed all the same, and the GS draws the triangle where XYZF2 puts it: X and Y in 1/16 pixel (FTOI4,
+        // saturating), their low 16 bits. So here: by that place, with w 1, nothing clipped.
+        vec2 sixteenths = clamp(screen.xy * q * 16.0, -2147483648.0, 2147483520.0);
+        vec2 gs_xy = vec2(uvec2(ivec2(sixteenths)) & 0xFFFFu) / 16.0;
+        vec2 at = ((gs_xy - m.offset) * pc.scale + 0.5) / (pc.target_size * pc.scale);
+        gl_Position = vec4(at * 2.0 - 1.0, z * pc.depth_scale, 1.0);
+    }
 
-    if (m.clip_test != 0u) {
+    if (gpu_clips) {
         gl_ClipDistance[0] = clip.w - clip.x;
         gl_ClipDistance[1] = clip.w + clip.x;
         gl_ClipDistance[2] = clip.w - clip.y;

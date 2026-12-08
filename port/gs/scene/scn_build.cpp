@@ -778,12 +778,14 @@ GsPrim whole_scissor(const GsPrim &p) {
 }
 
 // A mesh triangle's corners for scn_mesh.vert: object space, S T Q before the divide, its matrices' index in fog
+// (bit 31: VU1 left the triangle to its clipper, and the GPU clips it; mesh_clipped_bit)
 void mesh_corners(const GsPrim &p, const PortGsMeshVertex *const v[3], uint32_t matrices, std::vector<Vertex> &out) {
     bool gouraud = (p.flags & GS_PRIM_IIP) != 0;
+    uint32_t clipped = (v[2]->flags & PORT_GS_MESH_CLIPPED) ? mesh_clipped_bit : 0u;
 
     for (int i = 0; i < 3; i++) {
         Vertex o;
-        uint32_t index = matrices + v[i]->matrix;
+        uint32_t index = (matrices + v[i]->matrix) | clipped;
         o.x = v[i]->x;
         o.y = v[i]->y;
         o.z = v[i]->z;

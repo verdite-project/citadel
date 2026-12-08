@@ -58,8 +58,11 @@ def play(args, name, case):
     for m in COMPARE.finditer(out):
         found.append({"case": name, "vblank": int(m.group(1)), "field": int(m.group(2)),
                       "off": float(m.group(5)), "mean": float(m.group(6))})
-    keep_worst(folder, found, args.top)
+    keep_worst(folder, found, KEPT_A_CASE)
     return name, found
+
+
+KEPT_A_CASE = 3  # (the worst pictures kept a case: a pair is 3 MB, and the scratch space is small)
 
 
 def keep_worst(folder, found, top):
@@ -136,7 +139,12 @@ def main():
     os.makedirs(marks, exist_ok=True)
     for r in ranked[:args.top]:
         path = os.path.join(marks, "%s_%06d.png" % (r["case"], r["vblank"]))
-        where = marked(os.path.join(args.out, r["case"]), r["vblank"], path)
+        case_dir = os.path.join(args.out, r["case"])
+        if not os.path.exists(os.path.join(case_dir, "frame_%06d_scene.png" % r["vblank"])):
+            lines.append("- %s vblank %d: %.2f%% off, mean %.2f (not kept)" % (r["case"], r["vblank"], r["off"],
+                                                                             r["mean"]))
+            continue
+        where = marked(case_dir, r["vblank"], path)
         lines.append("- %s vblank %d: %.2f%% off, mean %.2f; off pixels at %s: worst/%s" % (
             r["case"], r["vblank"], r["off"], r["mean"], where, os.path.basename(path)))
     with open(os.path.join(args.out, "report.md"), "w") as f:

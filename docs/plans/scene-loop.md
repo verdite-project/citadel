@@ -104,3 +104,9 @@ docs/SCENE_RENDERER.md and the memory note.
   levels everywhere); fixed in the shader, then the GS's fog rounding (C3) on it. motion_compare: every median at most
   0.16%, the worst picture under 2.4% but area 40's attack (4.7%); mean difference area 10 0.63 to 0.18, 70 2.41 to
   1.64, 83 1.51 to 0.76.
+- 04:40 Native draws place every triangle VU1 did not leave to its clipper as the GS reads XYZF2 (16-bit X and Y,
+  w 1, nothing clipped: the VU passes a triangle by |w|, so one wholly behind the camera is drawn mirrored on the
+  PS2). Every median now at most 0.05%. Left: four single moments (area 40's swing 4.66%, 91 2.32, walk 1.78, 43
+  1.56) where VU1's clipper cuts a triangle in front of the camera differently from the GPU. Drawing every clipped
+  batch from VU1's pieces brings them to 1.04, 0.08, 0.51, 0.14, but the pieces stand still in pictures between:
+  not done until B4 moves them. Scratch space: motion_compare keeps 3 pictures a case (the quota ran out once).
