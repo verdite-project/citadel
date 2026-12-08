@@ -88,6 +88,15 @@ struct VkState; // (below)
 VkState *g = nullptr;
 
 bool check(VkResult result, const char *what) {
+    if (result == VK_ERROR_DEVICE_LOST) {
+        // (Holyland's "a lost GPU ends the game": every call fails from here on, and the game would go on behind a
+        // black window. _Exit: the exit handlers close the renderer, which waits for this thread.)
+        std::fprintf(stderr, "[port] scene renderer: the GPU was lost (%s: the driver reset or the device went away); "
+                             "Citadel stops\n",
+                     what);
+        std::fflush(stderr);
+        std::_Exit(3);
+    }
     if (result != VK_SUCCESS) {
         std::fprintf(stderr, "[port] scene renderer: %s failed (VkResult %d)\n", what, static_cast<int>(result));
         return false;
@@ -228,6 +237,7 @@ struct VkState {
     Image dummy; // a 1x1 texture for draws that sample none
 
     std::unordered_map<uint32_t, SurfaceImages> surfaces;
+    std::unordered_map<uint32_t, SurfaceDesc> surfaces_missing; // could not be made (GPU memory full): tried again
     std::unordered_map<uint32_t, Image> textures;
 
     GsFront *front = nullptr;
@@ -1605,13 +1615,31 @@ void make_surface(uint32_t id, const SurfaceDesc &desc) {
     si.desc = desc;
     if (!create_image(si.image, desc.width * g->scale, desc.height * g->scale, format, usage)) {
         destroy_image(si.image);
+        // (its draws are left out until it is made: tried again at each scene, so a full GPU memory does not draw
+        // black for good, as Holyland's 6f6a84d0)
+        g->surfaces_missing[id] = desc;
         return;
     }
     to_general(si.image, true);
     g->surfaces[id] = si;
+    g->surfaces_missing.erase(id);
+}
+
+// The surfaces that could not be made, tried again (the scene's own first): 1 when any was made
+bool make_missing_surfaces() {
+    if (g->surfaces_missing.empty()) {
+        return false;
+    }
+    std::vector<std::pair<uint32_t, SurfaceDesc>> wanted(g->surfaces_missing.begin(), g->surfaces_missing.end());
+    size_t before = g->surfaces.size();
+    for (const auto &[id, desc] : wanted) {
+        make_surface(id, desc);
+    }
+    return g->surfaces.size() != before;
 }
 
 void drop_surface(uint32_t id) {
+    g->surfaces_missing.erase(id);
     auto it = g->surfaces.find(id);
     if (it == g->surfaces.end()) {
         return;
@@ -1841,10 +1869,11 @@ void record_scene(const Scene &s, const Scanout &scan, unsigned want) {
 
     r.arena.buffer = &slot.arena;
     r.arena.used = slot.arena_used;
+    bool made_again = make_missing_surfaces();
     for (const auto &[id, desc] : s.surfaces_made) {
         make_surface(id, desc);
     }
-    if (!s.surfaces_made.empty()) {
+    if (!s.surfaces_made.empty() || made_again) {
         barrier();
     }
     put_scene(r, s, s.mesh_matrices);

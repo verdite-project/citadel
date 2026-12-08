@@ -53,7 +53,7 @@ docs/SCENE_RENDERER.md and the memory note.
 - [x] C2. Kept textures held to a byte cap (Holyland's 256 MiB); the GPU's memory full does not draw black.
 - [x] C3. Fog rounded as the GS rounds it, once the blend truncated as the GS's (the bias that hid it).
 - [x] C6. The GS's own bilinear (Holyland's read_level: 4 bits of fraction, truncated) in place of the GPU's.
-- [ ] C4. Holyland's black-screen fixes that apply (lost surfaces, stuck submits).
+- [x] C4. Holyland's black-screen fixes that apply (lost surfaces, stuck submits).
 - [ ] C5. Anisotropic filtering (a setting, off by default).
 
 ### D. Slice 6 for players
@@ -106,3 +106,7 @@ docs/SCENE_RENDERER.md and the memory note.
 - 04:51 17e2784: docs/SCENE_RENDERER.md brought up to date (ae7c392's message named it, its edit had not applied).
 - The walk at 60 in a window at the end: GPU 1.24 ms a picture, sta-scene 2.45 ms, the game's thread 1.70 ms; the
   pictures 16.68 ms apart (16.81 at most).
+- C4: a lost GPU ends the game with a message (it went on behind a black window); a surface that cannot be made
+  (GPU memory full) is made again at the next scene instead of drawing black for good (tested by failing the first 6:
+  the walk's picture at 5601 byte for byte the normal one; what was drawn while one was missing stays lost until drawn
+  again).
