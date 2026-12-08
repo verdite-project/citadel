@@ -91,6 +91,7 @@ typedef struct {
     int clip_test; /* MSCAL 0x096 (with the clip test), not 0x372 */
     uint32_t clip_marked; /* the vertices whose triangle the transform left to the clipper (bit a vertex) */
     uint32_t fog_carried; /* the vertices whose fog carried into XYZF2's ADC (bit a vertex): not drawn */
+    int pieces_everywhere; /* the batch's clipper pieces drawn in every picture, not its clipped triangles (mesh_kick) */
 } Vu;
 
 /* ---- Instructions ------------------------------------------------------------------------------ */
@@ -526,14 +527,34 @@ static void point_lights(Vu *v) {
 /* ---- 0x207: the colours (ambient + lights, by the vertex colour, to 255), the strip kicked ------ */
 /* ---- --native-draw: the batch as a mesh ---------------------------------------------------- */
 
-/* A piece of the clipper's: down PATH1, or with native draws to the renderer for the game's frame (and to the
-   reference and recordings) */
+/* A piece of the clipper's: down PATH1, or with native draws to the renderer (and to the reference and recordings),
+   for the game's frame alone or for every picture (mesh_kick) */
 static void piece_kick(Vu *v, uint32_t address) {
-    if (v->native) {
+    if (!v->native) {
+        vu1_xgkick(address);
+    } else if (v->pieces_everywhere) {
         vu1_drawn_piece_kick(address);
     } else {
-        vu1_xgkick(address);
+        vu1_frame_piece_kick(address);
     }
+}
+
+/* Whether a clipped triangle of the batch reaches behind the camera (a corner's clip w <= 0): there the GPU's
+   clipping (by w) is not the VU's (by |w|), whole or moved */
+static int clips_behind(const PortGsMesh *mesh) {
+    for (uint32_t i = 2; i < mesh->count; i++) {
+        if (!(mesh->vertices[i].flags & PORT_GS_MESH_CLIPPED)) {
+            continue;
+        }
+        for (uint32_t c = i - 2; c <= i; c++) {
+            const PortGsMeshVertex *p = &mesh->vertices[c];
+            const float *m = mesh->clip[p->matrix];
+            if (m[3] * p->x + m[7] * p->y + m[11] * p->z + m[15] <= 0.0f) {
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 
@@ -597,10 +618,18 @@ static void mesh_kick(Vu *v, uint32_t strip_at) {
     memcpy(mesh.fog, qword(v, 190), 16);
     mesh.clip_test = v->clip_test;
     /* The batch's triangles left to the clipper: in the game's frame VU1's own pieces of them, exact (the VU clips by
-       |w| and its own way, the GPU by w: area 70's lit passes were 55% of the picture off, area 40's swing 4.7%); in
-       the pictures between the triangles whole, as the mesh, moved with it and clipped by the GPU. */
+       |w| and its own way, the GPU by w: area 70's lit passes were 55% of the picture off, area 40's swing 4.7%). In
+       the pictures between the triangles whole, as the mesh, moved with it and clipped by the GPU, unless one reaches
+       behind the camera: there the GPU's cut is not the VU's in any picture (between_check: area 70's lit passes dark
+       and tinted, area 63 black in the pictures between), and the pieces are drawn in every picture, standing. */
+    v->pieces_everywhere = clips_behind(&mesh);
     for (uint32_t i = 0; i < mesh.count; i++) {
-        if (vertices[i].flags & PORT_GS_MESH_CLIPPED) {
+        if (!(vertices[i].flags & PORT_GS_MESH_CLIPPED)) {
+            continue;
+        }
+        if (v->pieces_everywhere) {
+            vertices[i].flags &= ~(uint32_t)PORT_GS_MESH_DRAWN;
+        } else {
             vertices[i].flags |= PORT_GS_MESH_BETWEEN_ONLY;
         }
     }

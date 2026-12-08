@@ -67,6 +67,11 @@ docs/SCENE_RENDERER.md and the memory note.
 - Slice 5 (15f4d2c); a vblank with nothing new shown again (e8fba28); CI's Windows link fixed (9ace6e7).
 
 ## For the owner
+- **Area 63 flickers its 3D at 15 Hz, in the game, not the renderer.** With a new game begun in area 63
+  (--start-area 63), from vblank 4852 on every second game frame draws no world: Frame_RenderGame skips it while
+  Hud_IsWorldActive() is false, and hud_draw.c sets hud_world_active only when the menu event is MENU_EV_IDLE, which
+  here it is every other frame. paraLLEl-GS shows it too. It may come from starting a game in an area that way (a
+  developer's start) rather than from play; worth a look if it is ever seen in play.
 - **Area 40's fog colour from a NaN: looked into, harmless.** UBSan flags decomp light.c:39 (Fog_SetReg) in area 40:
   an enemy's fog colour is 0xFFFFFFFF (the PS2's largest negative number, the PC's NaN), drawn with fog constants so
   large there is no fog. Both give 0 a channel, and with no fog the colour is not used. Left as it is.
@@ -110,3 +115,8 @@ docs/SCENE_RENDERER.md and the memory note.
   (GPU memory full) is made again at the next scene instead of drawing black for good (tested by failing the first 6:
   the walk's picture at 5601 byte for byte the normal one; what was drawn while one was missing stays lost until drawn
   again).
+- 05:05 tools/between_check.py (pictures between against their game frames: (d(P,A) + d(P,B)) / d(A,B), about 1.6
+  for a picture moved half way over textures, 1.0 for one repeated). It found area 70's lit passes dark and tinted
+  again in the pictures between: a clipped triangle reaching behind the camera is cut wrongly by the GPU whole or
+  moved. Such a batch now draws VU1's pieces in every picture (standing), the others as before (pieces in frames,
+  triangles moved between): area 70's worst 2.84 -> 1.76, median 1.85 -> 1.09. Area 63's 8.4 is the game's (above).

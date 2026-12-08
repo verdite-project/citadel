@@ -57,6 +57,12 @@ void port_gs_mesh_piece(const void *data, size_t bytes) {
 }
 
 /* (a piece drawn in the game's frame in the place of the clipped triangle it cuts) */
+void port_gs_mesh_frame_piece(const void *data, size_t bytes) {
+    (void)data;
+    pieces += bytes != 0;
+}
+
+/* (a piece drawn in every picture: its batch's clipped triangles reach behind the camera) */
 void port_gs_mesh_drawn_piece(const void *data, size_t bytes) {
     (void)data;
     pieces += bytes != 0;
@@ -353,7 +359,7 @@ int main(void) {
         port_vu1_start(pc, top, 0);
     }
     printf("vu1_mesh: --native-draw: %llu meshes (%llu vertices placed and checked), %llu clipper pieces (%llu drawn "
-           "in the game's frame), %llu PATH1 packets\n",
+           "in every picture), %llu PATH1 packets\n",
            meshes, mesh_vertices_checked, pieces, drawn_pieces, path1_packets);
     CHECK(meshes > RUNS / 2);
     CHECK(mesh_vertices_checked > meshes * 5);

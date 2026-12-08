@@ -297,6 +297,15 @@ void port_gs_mesh_drawn_piece(const void *data, size_t bytes) {
         return;
     }
     port_gs_mesh_piece(data, bytes);
+    renderer->gif(1, data, bytes);
+}
+
+/* (port/include/port/platform.h) */
+void port_gs_mesh_frame_piece(const void *data, size_t bytes) {
+    if (bytes == 0) {
+        return;
+    }
+    port_gs_mesh_piece(data, bytes);
     if (renderer->frame_piece != NULL) {
         renderer->frame_piece(data, bytes);
     } else {

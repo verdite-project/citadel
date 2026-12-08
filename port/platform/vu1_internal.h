@@ -341,5 +341,7 @@ void vu1_xgkick(uint32_t address);
 struct PortGsMesh;
 void vu1_mesh_kick(const struct PortGsMesh *mesh);
 void vu1_drawn_piece_kick(uint32_t address);
+/* ... one drawn in the game's frame only (port_gs_mesh_frame_piece) */
+void vu1_frame_piece_kick(uint32_t address);
 
 #endif
