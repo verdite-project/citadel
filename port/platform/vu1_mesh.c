@@ -535,7 +535,7 @@ static void matrix(Vu *v, uint32_t address, float out[16]) {
    input's qwords (from TOP + 2, four a vertex) hold the position and the texture coordinates as floats by now
    (w: the matrix index, bit 15 "no drawing kick"); the strip (three a vertex from strip_at + 1) the lit colour.
    (XYZF2's 0x4000 marks a triangle left to the clipper, but the fog shifted into w can set it too: the
-   transform's marks are kept in clip_marked.) */
+   transform's marks are kept in clip_marked. The fog can set its ADC too: such a triangle is not drawn.) */
 static void mesh_kick(Vu *v, uint32_t strip_at) {
     static PortGsMeshVertex vertices[N_MAX];
     static uint8_t strip[32768];
@@ -556,8 +556,14 @@ static void mesh_kick(Vu *v, uint32_t strip_at) {
         o->t = word_float(st, FY);
         o->q = word_float(st, FZ);
         o->rgba = (rgbaq[0] & 0xFFu) | (rgbaq[1] & 0xFFu) << 8 | (rgbaq[2] & 0xFFu) << 16 | (rgbaq[3] & 0xFFu) << 24;
-        o->flags = (position[FW] & 0x8000u) ? 0u : PORT_GS_MESH_DRAWN;
-        o->flags |= (v->clip_marked >> i) & 1u ? PORT_GS_MESH_CLIPPED : 0u;
+        const uint32_t *xyzf = qword(v, strip_at + 3 + 3 * i);
+        uint32_t clipped = (v->clip_marked >> i) & 1u;
+        /* Drawn as the GS would: neither the batch's ADC nor the strip's. The strip's is set for the triangles left
+           to the clipper (drawn here whole, the GPU clipping them) and also by the fog: the program puts its FTOI12
+           shifted left by one into XYZF2's w, so a fog of 4 or more (the game's "no fog" constants) carries into
+           bit 15, and the GS draws no triangle there. Area 92's world, for one, is so left out on the PS2. */
+        o->flags = !(position[FW] & 0x8000u) && (!(xyzf[FW] & 0x8000u) || clipped) ? PORT_GS_MESH_DRAWN : 0u;
+        o->flags |= clipped ? PORT_GS_MESH_CLIPPED : 0u;
     }
     mesh.strip = strip;
     mesh.strip_bytes = port_gif_path1_read(strip_at, strip);

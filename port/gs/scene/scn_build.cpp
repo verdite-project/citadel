@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <unordered_map>
 
 #include "scn_between.h"
@@ -805,13 +806,24 @@ void Builder::end_mesh() {
     s_->mesh = nullptr;
 }
 
+float vu_float(float value) {
+    uint32_t bits;
+    std::memcpy(&bits, &value, 4);
+    if ((bits & 0x7F800000u) != 0x7F800000u) {
+        return value;
+    }
+    return (bits & 0x80000000u) ? -std::numeric_limits<float>::max() : std::numeric_limits<float>::max();
+}
+
 // The mesh's matrices for its triangles (XYOFFSET from the first one's context), the last mesh's when the same
 uint32_t place_matrices(Scene &scene, const PortGsMesh &mesh, const GsPrim &p) {
     MeshMatrices m[4];
     for (int k = 0; k < 4; k++) {
         std::memcpy(m[k].screen, mesh.screen[k], sizeof(m[k].screen));
         std::memcpy(m[k].clip, mesh.clip[k], sizeof(m[k].clip));
-        std::memcpy(m[k].fog, mesh.fog, sizeof(m[k].fog));
+        for (int f = 0; f < 4; f++) {
+            m[k].fog[f] = vu_float(mesh.fog[f]); // (the shader works on them as the VU does: no NaN, no Inf)
+        }
         m[k].offset[0] = static_cast<float>(p.xyoffset[0]) / 16.0f;
         m[k].offset[1] = static_cast<float>(p.xyoffset[1]) / 16.0f;
         m[k].clip_test = mesh.clip_test ? 1u : 0u;

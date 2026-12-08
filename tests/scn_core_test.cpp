@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -583,6 +584,24 @@ static void test_repeat() {
     CHECK(shows_again(last, dropped_other, scan));
 }
 
+// VU floats (scn_build.h's vu_float): exponent 255 is a number on the VU, the host's largest in its place
+static void test_vu_float() {
+    auto from_bits = [](uint32_t bits) {
+        float f;
+        std::memcpy(&f, &bits, 4);
+        return f;
+    };
+    CHECK(vu_float(1.5f) == 1.5f);
+    CHECK(vu_float(-3.0e37f) == -3.0e37f);
+    CHECK(vu_float(from_bits(0x7FFFFFFFu)) == std::numeric_limits<float>::max());
+    CHECK(vu_float(from_bits(0xFFFFFFFFu)) == -std::numeric_limits<float>::max());
+    CHECK(vu_float(from_bits(0x7F800000u)) == std::numeric_limits<float>::max());
+    // the game's "no fog" (area 92): start -7.7e37, scale 0x7FFFFFFF, least and most 3.8e37: fog the most, F 255
+    float most = 3.82817e37f, start = -7.65635e37f, scale = vu_float(from_bits(0x7FFFFFFFu));
+    float fog = std::min(std::max((start - 977.0f) * scale, most), most);
+    CHECK(!std::isnan(fog) && fog == most);
+}
+
 int main() {
     test_upload();
     test_decode();
@@ -594,6 +613,7 @@ int main() {
     test_budget();
     test_pull();
     test_repeat();
+    test_vu_float();
     if (failures != 0) {
         std::fprintf(stderr, "scn_core_test: %d failed\n", failures);
         return 1;

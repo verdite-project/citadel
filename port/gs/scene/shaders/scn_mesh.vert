@@ -58,10 +58,14 @@ void main() {
         }
     }
 
+    // (the constants as the VU's, no NaN or Inf: scn_build.cpp's vu_float. A product past the largest float is the
+    // host's Inf where the VU's clamps; max and min then give the same, and FTOI12 saturates as the VU's does.)
     float fog_w = m.clip_test != 0u ? clip.w : screen.w;
     float fog = min(max((m.fog.y - fog_w) * m.fog.z, m.fog.w), m.fog.x);
-    uint fixed_fog = uint(int(fog * 4096.0)) & 0xFFFFu; // (VU1's FTOI12, its low 16 bits)
-    v_fog = float((fixed_fog >> 3) & 0xFFu);
+    float fixed_f = fog * 4096.0;
+    uint fixed_fog = fixed_f >= 2147483648.0 ? 0xFFFFu : fixed_f <= -2147483648.0 ? 0u
+                                                                                  : uint(int(fixed_f)) & 0xFFFFu;
+    v_fog = float((fixed_fog >> 3) & 0xFFu); // (VU1's FTOI12, its low 16 bits; the GS's F their bits 3 to 10)
 
     v_rgba = vec4(in_rgba);
     v_stq = in_stqm.xyz * q;

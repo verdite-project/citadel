@@ -15,6 +15,12 @@
 
 namespace scn {
 
+// A VU float as the host's. The VU has no Inf or NaN: exponent 255 is a number like any other, up to
+// (2 - 2^-23) * 2^128, and its results clamp to the largest there is. The host's nearest is FLT_MAX, sign kept. The
+// game uses such numbers for "no fog" (VU1's fog constants 0x7FFFFFFF and the like, in most areas but the first):
+// read as the host's NaN they put every vertex in the fog.
+float vu_float(float value);
+
 // The PCRTC's read-out at a vblank, resolved to surfaces (the drawer reads the picture out of them)
 struct Scanout {
     struct Circuit {

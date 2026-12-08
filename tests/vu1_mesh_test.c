@@ -31,7 +31,7 @@ void *ee_hw_ptr(uint32_t ee_address) {
 }
 
 static int takes_meshes; /* the second part: port_gs_takes_meshes */
-static unsigned long long meshes, pieces, path1_packets, mesh_vertices_checked, clipped_vertices;
+static unsigned long long meshes, pieces, path1_packets, mesh_vertices_checked, clipped_vertices, fog_hidden;
 static uint32_t mesh_top; /* the batch's TOP, for check_mesh */
 static void check_mesh(const PortGsMesh *mesh);
 
@@ -250,7 +250,13 @@ static void check_mesh(const PortGsMesh *mesh) {
         CHECK(v->rgba == rgba);
         uint32_t input_w;
         memcpy(&input_w, data + (size_t)(mesh_top + 2 + 4 * i) * 16 + 12, 4);
-        CHECK(((v->flags & PORT_GS_MESH_DRAWN) != 0) == ((input_w & 0x8000u) == 0)); /* (the batch's ADC) */
+        /* drawn as the GS draws the strip: not the batch's ADC, and not the strip's unless the clipper's (the fog
+           carried into XYZF2's ADC also leaves the triangle out) */
+        CHECK(((v->flags & PORT_GS_MESH_DRAWN) != 0) ==
+              ((input_w & 0x8000u) == 0 && ((xyzf_w & 0x8000u) == 0 || (v->flags & PORT_GS_MESH_CLIPPED) != 0)));
+        if ((input_w & 0x8000u) == 0 && (xyzf_w & 0x8000u) != 0 && !(v->flags & PORT_GS_MESH_CLIPPED)) {
+            fog_hidden++;
+        }
         /* left to the clipper: the strip does not draw it (XYZF2's ADC, which the batch's ADC also sets) */
         CHECK(!(v->flags & PORT_GS_MESH_CLIPPED) || (xyzf_w & 0x8000u) != 0);
         CHECK(!(v->flags & PORT_GS_MESH_CLIPPED) || mesh->clip_test);
@@ -339,6 +345,7 @@ int main(void) {
     CHECK(mesh_vertices_checked > meshes * 5);
     CHECK(pieces > 0);
     CHECK(clipped_vertices > 0);
+    CHECK(fog_hidden > 0); /* (the fog constants go up to 255: some vertices carry it into ADC) */
     CHECK(path1_packets == 0);
     return failures ? 1 : 0;
 }
