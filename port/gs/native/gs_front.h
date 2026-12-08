@@ -35,7 +35,7 @@ typedef struct {
     float s, t, q;
     uint32_t uv;   /* U in the low 16 bits, V in the high, each 14.4 */
     uint32_t fog;  /* 0 to 255 */
-    uint32_t pad;
+    uint32_t serial; /* the vertex's number among all the front end has been given (gs_front_vertex_serial) */
 } GsVertex;
 
 /* A context's drawing registers, as written (64 bits each) */
@@ -49,7 +49,7 @@ typedef struct {
     GsVertex v[3];   /* 0 and 1 for a line or a sprite, 0 for a point */
     uint32_t type;   /* GS_POINT, GS_LINE, GS_TRIANGLE or GS_SPRITE */
     uint32_t flags;  /* GS_PRIM_* */
-    uint32_t pad[2];
+    int32_t xyoffset[2]; /* the context's XYOFFSET (12.4), taken off the vertices' x and y */
     GsContextRegs ctx;
     uint64_t texa, fogcol, dimx, dthe, colclamp, pabe;
 } GsPrim;
@@ -80,6 +80,9 @@ GsFront *gs_front_create(const GsBackEnd *back);
 void gs_front_destroy(GsFront *front);
 /* A GIF packet from PATH1, 2 or 3: whole qwords. A tag's data may continue in the next packet of the same path. */
 void gs_front_gif(GsFront *front, int path, const void *data, size_t bytes);
+/* The serial the next vertex written will have (GsVertex.serial): a back end that knows where a packet's vertices
+   came from finds each primitive's by it. */
+uint32_t gs_front_vertex_serial(const GsFront *front);
 /* A register write as A+D gives it (also what the GIF's other modes become). */
 void gs_front_write(GsFront *front, uint32_t reg, uint64_t value);
 

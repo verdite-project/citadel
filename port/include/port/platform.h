@@ -27,6 +27,7 @@ typedef struct {
     const char *saves;       /* --saves DIR: where the memory card's folder is (saves) */
     int ps2_scanout;         /* --ps2-scanout: the game's pictures for an interlaced TV (port_whole_frame() 0) */
     int vu1;                 /* --vu1: PORT_VU1_* */
+    int native_draw;         /* --native-draw on|off: VU1's mesh batches to a renderer that takes them as meshes */
     const char *record_gs;   /* --record-gs FILE: what the GS is given, recorded (port/include/port/gs_stream.h) */
     long long record_from;   /* --record-from V: from vblank V (0) */
 } PortOptions;
@@ -202,6 +203,14 @@ int port_dev_event_request(int id);
 struct PortGsDevice;
 const struct PortGsDevice *port_gs_init(void);
 void port_gs_vblank(void);   /* port/platform/gs.c: the field turns over, the picture is shown */
+/* VU1's mesh batches (port/platform/vu1_mesh.c, port/include/port/gs_backend.h's PortGsMesh): 1 when the renderer
+   takes them as meshes (--native-draw on, a renderer with PortGsRenderer::mesh). Then a batch's strip goes through
+   port_gs_mesh, and the clipper's pieces of it through port_gs_mesh_piece: the renderer that takes meshes draws the
+   mesh and not the pieces, the others (--compare-renderers' reference, --record-gs) get the strip and the pieces. */
+struct PortGsMesh;
+int port_gs_takes_meshes(void);
+void port_gs_mesh(const struct PortGsMesh *mesh);
+void port_gs_mesh_piece(const void *data, size_t bytes);
 void port_pad_poll(long long vblank); /* port/sdk/libpad.c: read the controller */
 
 /* ---- The disc (port/platform/disc.c) ------------------------------------------------------- */

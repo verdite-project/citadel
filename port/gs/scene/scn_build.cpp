@@ -24,6 +24,8 @@ extern "C" {
 namespace scn {
 namespace {
 
+constexpr uint32_t no_matrices = 0xFFFFFFFFu;
+
 uint32_t field(uint64_t v, int lo, int bits) {
     return static_cast<uint32_t>((v >> lo) & ((1ull << bits) - 1));
 }
@@ -150,6 +152,10 @@ struct Builder::State {
     size_t batch_first = 0, batch_count = 0;
     bool batch_open = false;
     std::vector<uint32_t> scratch_blocks;
+    // the mesh batch whose strip the front end is being given (begin_mesh), and where its matrices went
+    const PortGsMesh *mesh = nullptr;
+    uint32_t mesh_first_serial = 0;
+    uint32_t mesh_matrices = no_matrices; // its four in scene.mesh_matrices; none until its first triangle
     // the last texture looked up, and the books as they were then (it stands while nothing has changed)
     struct LastSample {
         bool valid = false;
@@ -736,8 +742,97 @@ void corners(const GsPrim &p, std::vector<Vertex> &out) {
 
 } // namespace
 
-void Builder::draw(const GsPrim &p) {
+// The mesh vertices a triangle of the mesh's strip was made from (by the front end's serials): 1 when it is one
+bool mesh_triangle(const PortGsMesh *mesh, uint32_t first_serial, const GsPrim &p, const PortGsMeshVertex *out[3]) {
+    if (mesh == nullptr || p.type != GS_TRIANGLE) {
+        return false;
+    }
+    for (int i = 0; i < 3; i++) {
+        uint32_t at = p.v[i].serial - first_serial;
+        if (at >= mesh->count) {
+            return false;
+        }
+        out[i] = &mesh->vertices[at];
+    }
+    return true;
+}
+
+// A triangle VU1 leaves to its clipper: its strip corners are no place, so what it may cover is taken to be the
+// whole scissor rectangle, and what it may sample the whole texture (Q 0)
+GsPrim whole_scissor(const GsPrim &p) {
+    GsPrim w = p;
+    int32_t x0 = static_cast<int32_t>(field(p.ctx.scissor, 0, 11)) * 16;
+    int32_t x1 = (static_cast<int32_t>(field(p.ctx.scissor, 16, 11)) + 1) * 16;
+    int32_t y0 = static_cast<int32_t>(field(p.ctx.scissor, 32, 11)) * 16;
+    int32_t y1 = (static_cast<int32_t>(field(p.ctx.scissor, 48, 11)) + 1) * 16;
+    const int32_t xs[3] = {x0, x1, x0}, ys[3] = {y0, y0, y1};
+
+    for (int i = 0; i < 3; i++) {
+        w.v[i].x = xs[i];
+        w.v[i].y = ys[i];
+        w.v[i].q = 0.0f;
+    }
+    return w;
+}
+
+// A mesh triangle's corners for scn_mesh.vert: object space, S T Q before the divide, its matrices' index in fog
+void mesh_corners(const GsPrim &p, const PortGsMeshVertex *const v[3], uint32_t matrices, std::vector<Vertex> &out) {
+    bool gouraud = (p.flags & GS_PRIM_IIP) != 0;
+
+    for (int i = 0; i < 3; i++) {
+        Vertex o;
+        uint32_t index = matrices + v[i]->matrix;
+        o.x = v[i]->x;
+        o.y = v[i]->y;
+        o.z = v[i]->z;
+        o.rgba = gouraud ? v[i]->rgba : v[2]->rgba; // (flat: the last corner's colour)
+        o.s = v[i]->s;
+        o.t = v[i]->t;
+        o.q = v[i]->q;
+        std::memcpy(&o.fog, &index, 4);
+        out.push_back(o);
+    }
+}
+
+void Builder::begin_mesh(const PortGsMesh &mesh, uint32_t first_serial) {
+    s_->mesh = &mesh;
+    s_->mesh_first_serial = first_serial;
+    s_->mesh_matrices = no_matrices;
+}
+
+void Builder::end_mesh() {
+    s_->mesh = nullptr;
+}
+
+// The mesh's matrices for its triangles (XYOFFSET from the first one's context), the last mesh's when the same
+uint32_t place_matrices(Scene &scene, const PortGsMesh &mesh, const GsPrim &p) {
+    MeshMatrices m[4];
+    for (int k = 0; k < 4; k++) {
+        std::memcpy(m[k].screen, mesh.screen[k], sizeof(m[k].screen));
+        std::memcpy(m[k].clip, mesh.clip[k], sizeof(m[k].clip));
+        std::memcpy(m[k].fog, mesh.fog, sizeof(m[k].fog));
+        m[k].offset[0] = static_cast<float>(p.xyoffset[0]) / 16.0f;
+        m[k].offset[1] = static_cast<float>(p.xyoffset[1]) / 16.0f;
+        m[k].clip_test = mesh.clip_test ? 1u : 0u;
+        m[k].pad = 0;
+    }
+    size_t n = scene.mesh_matrices.size();
+    if (n >= 4 && std::equal(m, m + 4, scene.mesh_matrices.end() - 4)) {
+        return static_cast<uint32_t>(n - 4);
+    }
+    scene.mesh_matrices.insert(scene.mesh_matrices.end(), m, m + 4);
+    return static_cast<uint32_t>(n);
+}
+
+void Builder::draw(const GsPrim &prim) {
     State &s = *s_;
+    const PortGsMeshVertex *mesh_v[3] = {};
+    bool from_mesh = mesh_triangle(s.mesh, s.mesh_first_serial, prim, mesh_v);
+    GsPrim clipped;
+    if (from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_CLIPPED)) {
+        clipped = whole_scissor(prim);
+    }
+    const GsPrim &p = from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_CLIPPED) ? clipped : prim;
     Rect box;
     uint64_t frame = p.ctx.frame, zbuf = p.ctx.zbuf, test = p.ctx.test;
     uint32_t fbp = field(frame, 0, 9) * 32, fbw = field(frame, 16, 6), fpsm = field(frame, 24, 6);
@@ -753,6 +848,10 @@ void Builder::draw(const GsPrim &p) {
         return;
     }
     s.stats.prims++;
+    if (from_mesh) {
+        s.stats.mesh_prims++;
+        s.stats.mesh_prims_clipped += (mesh_v[2]->flags & PORT_GS_MESH_CLIPPED) ? 1 : 0;
+    }
     if (zte && ztst == 0) {
         return; // the depth test never passes
     }
@@ -828,6 +927,7 @@ void Builder::draw(const GsPrim &p) {
         mask &= 0x7; // no alpha in a 24-bit buffer
     }
     d.pipeline.colour_mask = writes_colour ? mask : 0;
+    d.pipeline.mesh = from_mesh;
     if ((p.flags & GS_PRIM_ABE) != 0) {
         d.pipeline.blend = choose_blend(p.ctx.alpha);
         if (!d.pipeline.blend.exact) {
@@ -924,7 +1024,14 @@ void Builder::draw(const GsPrim &p) {
 
     // added to the batch when every pass matches its draw there
     size_t first_vertex = s.scene.vertices.size();
-    corners(p, s.scene.vertices);
+    if (from_mesh) {
+        if (s.mesh_matrices == no_matrices) {
+            s.mesh_matrices = place_matrices(s.scene, *s.mesh, p);
+        }
+        mesh_corners(p, mesh_v, s.mesh_matrices, s.scene.vertices);
+    } else {
+        corners(p, s.scene.vertices);
+    }
     uint32_t added = static_cast<uint32_t>(s.scene.vertices.size() - first_vertex);
     if (s.batch_open && s.batch_count == static_cast<size_t>(pass_count)) {
         bool same = true;

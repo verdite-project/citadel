@@ -624,8 +624,10 @@ static void back_draw(void *ctx, const GsPrim *prim) {
     b->z = buffer_blocks(field(zbuf, 0, 9) * GS_PAGE_BLOCKS, fbw, field(zbuf, 24, 4) | 0x30, b->y1 + 1);
     slot = (GsPrim *)slot_mapped(BIND_PRIMS, vk.current) + vk.prims_used++;
     *slot = *prim;
-    slot->pad[0] = x0 | y0 << 16;
-    slot->pad[1] = x1 | y1 << 16;
+    /* (the GPU's copy keeps the batch's box where XYOFFSET was, which the shader does not read: raster.comp's
+       P_BOX_MIN and P_BOX_MAX) */
+    slot->xyoffset[0] = (int32_t)(x0 | y0 << 16);
+    slot->xyoffset[1] = (int32_t)(x1 | y1 << 16);
     b->count++;
 }
 

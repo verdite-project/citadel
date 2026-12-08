@@ -36,6 +36,7 @@ extern "C" {
 #include "scn_decode_comp_spv.h"
 #include "scn_draw_frag_spv.h"
 #include "scn_draw_vert_spv.h"
+#include "scn_mesh_vert_spv.h"
 #include "scn_fill_frag_spv.h"
 #include "scn_fill_vert_spv.h"
 #include "scn_scan_comp_spv.h"
@@ -113,6 +114,7 @@ struct PipelineKeyHash {
         h = h * 31 + static_cast<size_t>(p.blend.op);
         h = h * 31 + (p.depth_test ? 1 : 0) + (p.depth_write ? 2 : 0) + p.depth_compare * 4u;
         h = h * 31 + p.colour_mask;
+        h = h * 31 + (p.mesh ? 1 : 0);
         return h;
     }
 };
@@ -122,7 +124,7 @@ struct PipelineKeyEq {
         const PipelineKey &x = a.first, &y = b.first;
         return a.second == b.second && x.blend.enable == y.blend.enable && x.blend.dest == y.blend.dest &&
                x.blend.op == y.blend.op && x.depth_test == y.depth_test && x.depth_write == y.depth_write &&
-               x.depth_compare == y.depth_compare && x.colour_mask == y.colour_mask;
+               x.depth_compare == y.depth_compare && x.colour_mask == y.colour_mask && x.mesh == y.mesh;
     }
 };
 
@@ -154,7 +156,7 @@ struct VkState {
     VkPipeline fill_colour = VK_NULL_HANDLE, fill_d16 = VK_NULL_HANDLE, fill_d32 = VK_NULL_HANDLE;
     VkPipeline spill = VK_NULL_HANDLE, decode = VK_NULL_HANDLE, scan = VK_NULL_HANDLE, upload = VK_NULL_HANDLE,
                copy = VK_NULL_HANDLE;
-    VkShaderModule draw_vert = VK_NULL_HANDLE, draw_frag = VK_NULL_HANDLE;
+    VkShaderModule draw_vert = VK_NULL_HANDLE, mesh_vert = VK_NULL_HANDLE, draw_frag = VK_NULL_HANDLE;
     std::unordered_map<std::pair<PipelineKey, VkFormat>, VkPipeline, PipelineKeyHash, PipelineKeyEq> draw_pipelines;
     Image dummy; // a 1x1 texture for draws that sample none
 
@@ -251,7 +253,8 @@ bool pick_device() {
         f2.pNext = &f13;
         vkGetPhysicalDeviceFeatures2(devices[i], &f2);
         if (props.apiVersion < VK_API_VERSION_1_3 || !f13.dynamicRendering || !f13.shaderDemoteToHelperInvocation ||
-            !features.dualSrcBlend || !features.depthClamp || !features.fragmentStoresAndAtomics) {
+            !features.dualSrcBlend || !features.depthClamp || !features.fragmentStoresAndAtomics ||
+            !features.shaderClipDistance) {
             continue;
         }
         vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &family_count, families);
@@ -273,7 +276,7 @@ bool pick_device() {
     }
     if (best_score < 0) {
         std::fprintf(stderr, "[port] scene renderer: no Vulkan 1.3 device with dynamic rendering, dual-source "
-                             "blending and depth clamp\n");
+                             "blending, depth clamp and clip distances\n");
         return false;
     }
     vkGetPhysicalDeviceMemoryProperties(g->physical, &g->memory_props);
@@ -316,6 +319,7 @@ bool create_device() {
     f2.features.dualSrcBlend = VK_TRUE;
     f2.features.fragmentStoresAndAtomics = VK_TRUE; // (the fill's shader sees the GS's memory as writable)
     f2.features.depthClamp = VK_TRUE;
+    f2.features.shaderClipDistance = VK_TRUE; // (the meshes' clipping: scn_mesh.vert)
     f2.pNext = &f13;
     info.pNext = &f2;
     info.queueCreateInfoCount = 1;
@@ -682,7 +686,7 @@ VkPipeline draw_pipeline(const PipelineKey &key, VkFormat depth_format) {
     if (it != g->draw_pipelines.end()) {
         return it->second;
     }
-    VkPipeline p = graphics_pipeline(g->draw_vert, g->draw_frag, key, depth_format, true, true);
+    VkPipeline p = graphics_pipeline(key.mesh ? g->mesh_vert : g->draw_vert, g->draw_frag, key, depth_format, true, true);
     g->draw_pipelines.emplace(k, p);
     return p;
 }
@@ -693,6 +697,7 @@ bool create_pipelines() {
     PipelineKey colour_fill, depth_fill;
 
     g->draw_vert = module(scn_draw_vert_spv, sizeof(scn_draw_vert_spv));
+    g->mesh_vert = module(scn_mesh_vert_spv, sizeof(scn_mesh_vert_spv));
     g->draw_frag = module(scn_draw_frag_spv, sizeof(scn_draw_frag_spv));
     colour_fill.colour_mask = 0xF;
     depth_fill.depth_test = true;
@@ -709,7 +714,7 @@ bool create_pipelines() {
     g->upload = compute_pipeline(upload_spv, sizeof(upload_spv));
     g->copy = compute_pipeline(copy_spv, sizeof(copy_spv));
     return g->fill_colour && g->fill_d16 && g->fill_d32 && g->spill && g->decode && g->scan && g->upload && g->copy &&
-           g->draw_vert && g->draw_frag;
+           g->draw_vert && g->mesh_vert && g->draw_frag;
 }
 
 bool create_samplers() {
@@ -871,7 +876,8 @@ VkDeviceSize align_up(VkDeviceSize v) {
 
 // What the scene puts in the arena, at most
 VkDeviceSize arena_bytes(const Scene &s) {
-    VkDeviceSize n = align_up(s.vertices.size() * sizeof(Vertex)) + align_up(s.block_bytes.size());
+    VkDeviceSize n = align_up(s.vertices.size() * sizeof(Vertex)) + align_up(s.block_bytes.size()) +
+                     align_up(s.mesh_matrices.size() * sizeof(MeshMatrices));
     for (const TextureMake &t : s.textures) {
         n += align_up(t.rgba.size() * 4) + align_up(512 * 4);
     }
@@ -900,7 +906,7 @@ bool ensure_arena(Slot &slot, VkDeviceSize bytes) {
 // ---- Recording a scene --------------------------------------------------------------------------
 struct Recorder {
     Arena arena;
-    VkDeviceSize vertices_at = 0, block_bytes_at = 0;
+    VkDeviceSize vertices_at = 0, block_bytes_at = 0, matrices_at = 0, matrices_bytes = 0;
     size_t block_bytes_used = 0;
     bool in_pass = false;
     uint32_t pass_colour = no_surface, pass_depth = no_surface;
@@ -981,6 +987,9 @@ struct Recorder {
         }
         SetWrites w;
         w.sampled(6, view, g->samplers[sampler]);
+        if (matrices_bytes != 0) {
+            w.buffer(0, arena.buffer->buffer, matrices_at, matrices_bytes); // (the meshes': scn_mesh.vert)
+        }
         VkDescriptorSet set = make_set(w);
         draw_sets.emplace(key, set);
         return set;
@@ -1411,6 +1420,8 @@ void record_scene(const Scene &s, const Scanout &scan, unsigned want) {
         barrier();
     }
     r.vertices_at = r.arena.put(s.vertices.data(), s.vertices.size() * sizeof(Vertex));
+    r.matrices_bytes = s.mesh_matrices.size() * sizeof(MeshMatrices);
+    r.matrices_at = r.arena.put(s.mesh_matrices.data(), r.matrices_bytes);
     r.block_bytes_at = r.arena.put(s.block_bytes.data(), s.block_bytes.size());
     make_textures(r, s);
     // STA_SCENE_STEPS=N (developers): each scene's first N steps only, to see what a step does to the picture
@@ -1493,9 +1504,10 @@ void trace(const Scene &s, const Scanout &scan) {
     }
     const BuildStats &b = g->builder->stats();
     std::fprintf(stderr,
-                 "totals: prims %llu draws %llu fills %llu spills %llu to_gpu %llu gpu_uploads %llu textures cpu %llu "
+                 "totals: prims %llu (meshes' %llu, %llu of them clipped) draws %llu fills %llu spills %llu to_gpu %llu gpu_uploads %llu textures cpu %llu "
                  "gpu %llu reused %llu feedback %llu uploads skipped %llu done %llu (%llu KB)\n",
-                 (unsigned long long)b.prims, (unsigned long long)b.draws, (unsigned long long)b.fills,
+                 (unsigned long long)b.prims, (unsigned long long)b.mesh_prims,
+                 (unsigned long long)b.mesh_prims_clipped, (unsigned long long)b.draws, (unsigned long long)b.fills,
                  (unsigned long long)b.spills, (unsigned long long)b.blocks_to_gpu, (unsigned long long)b.gpu_uploads,
                  (unsigned long long)b.textures_cpu, (unsigned long long)b.textures_gpu,
                  (unsigned long long)b.textures_reused, (unsigned long long)b.feedback_copies,
@@ -1774,7 +1786,7 @@ void scene_close() {
                 vt().vkDestroyPipeline(g->device, p, nullptr);
             }
         }
-        for (VkShaderModule m : {g->draw_vert, g->draw_frag}) {
+        for (VkShaderModule m : {g->draw_vert, g->mesh_vert, g->draw_frag}) {
             if (m != VK_NULL_HANDLE) {
                 vt().vkDestroyShaderModule(g->device, m, nullptr);
             }
@@ -1835,6 +1847,29 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
     return gave;
 }
 
+// A mesh batch: its strip to the front end as VU1 kicks it, except that the triangles VU1 leaves to its clipper are
+// drawn too (the GPU clips them), and the builder told whose vertices the strip's are
+void scene_mesh(const PortGsMesh *mesh) {
+    static std::vector<uint8_t> strip;
+
+    if (mesh->strip_bytes != 16 * (1 + 3 * static_cast<size_t>(mesh->count))) {
+        gs_front_gif(g->front, 1, mesh->strip, mesh->strip_bytes); // (not a strip of three registers: as it is)
+        return;
+    }
+    strip.assign(static_cast<const uint8_t *>(mesh->strip), static_cast<const uint8_t *>(mesh->strip) + mesh->strip_bytes);
+    for (uint32_t i = 0; i < mesh->count; i++) {
+        uint8_t *adc_byte = strip.data() + (3 + 3 * static_cast<size_t>(i)) * 16 + 13; // XYZF2's bit 111
+        if (mesh->vertices[i].flags & PORT_GS_MESH_DRAWN) {
+            *adc_byte &= 0x7F;
+        } else {
+            *adc_byte |= 0x80;
+        }
+    }
+    g->builder->begin_mesh(*mesh, gs_front_vertex_serial(g->front));
+    gs_front_gif(g->front, 1, strip.data(), strip.size());
+    g->builder->end_mesh();
+}
+
 const PortGsDevice *scene_device() {
     return g != nullptr && g->swapchain ? &g->shared : nullptr;
 }
@@ -1842,5 +1877,6 @@ const PortGsDevice *scene_device() {
 } // namespace
 } // namespace scn
 
-extern "C" const PortGsRenderer port_gs_scene = {"scene",          scn::scene_open,  scn::scene_close,
-                                                 scn::scene_gif,   scn::scene_vsync, scn::scene_device};
+extern "C" const PortGsRenderer port_gs_scene = {"scene",          scn::scene_open,   scn::scene_close,
+                                                 scn::scene_gif,   scn::scene_vsync,  scn::scene_device,
+                                                 scn::scene_mesh};

@@ -26,13 +26,28 @@ struct SurfaceDesc {
 };
 
 // A primitive's corners as the shaders read them (scn_draw.vert): GS window coordinates (XYOFFSET taken off) in
-// pixels, Z as the GS's integer, the colour (R in the low byte), S T Q (or U V 1 in texels), fog (0 to 255)
+// pixels, Z as the GS's integer, the colour (R in the low byte), S T Q (or U V 1 in texels), fog (0 to 255).
+// A mesh's (PipelineKey::mesh, scn_mesh.vert): x y z in object space, S T Q before the divide by w, and in fog's
+// bits the index of its MeshMatrices in Scene::mesh_matrices.
 struct Vertex {
     float x, y, z;
     uint32_t rgba;
     float s, t, q, fog;
 };
 static_assert(sizeof(Vertex) == 32);
+
+// A mesh batch's matrices for one matrix index (port/include/port/gs_backend.h's PortGsMesh), as scn_mesh.vert reads
+// them (std430)
+struct MeshMatrices {
+    float screen[16]; // object to the GS's screen, column after column
+    float clip[16];   // object to clip space
+    float fog[4];     // VU1's fog constants
+    float offset[2];  // XYOFFSET, pixels
+    uint32_t clip_test; // 1: clipped against clip, fog by its w; 0: neither, fog by the screen's w
+    uint32_t pad;
+    bool operator==(const MeshMatrices &) const = default;
+};
+static_assert(sizeof(MeshMatrices) == 160);
 
 // What the fragment shader does (scn_draw.frag's push constants, after the vertex shader's)
 enum : uint32_t {
@@ -74,6 +89,7 @@ struct PipelineKey {
     bool depth_test = false, depth_write = false;
     uint8_t depth_compare = 0; // ZTST: 0 never, 1 always, 2 greater or equal, 3 greater
     uint8_t colour_mask = 0xF; // R G B A
+    bool mesh = false;         // the vertices are a mesh's, placed by the GPU (scn_mesh.vert)
     bool operator==(const PipelineKey &) const = default;
 };
 
@@ -137,6 +153,7 @@ struct Scene {
     std::vector<Step> steps;
     std::vector<Draw> draws;
     std::vector<Vertex> vertices;
+    std::vector<MeshMatrices> mesh_matrices;
     std::vector<std::vector<uint32_t>> block_lists;
     std::vector<uint8_t> block_bytes; // (blocks_to_gpu's, 256 a block, in the steps' order)
     std::vector<GpuUpload> uploads;
@@ -151,6 +168,7 @@ struct Scene {
         steps.clear();
         draws.clear();
         vertices.clear();
+        mesh_matrices.clear();
         block_lists.clear();
         block_bytes.clear();
         uploads.clear();

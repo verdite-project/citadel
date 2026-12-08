@@ -667,6 +667,29 @@ void vu1_xgkick(uint32_t address) {
 #endif
 }
 
+void vu1_mesh_kick(const struct PortGsMesh *mesh) {
+#if VU_DAZ
+    _mm_setcsr(run_csr);
+#endif
+    port_gs_mesh(mesh);
+#if VU_DAZ
+    _mm_setcsr(run_csr | MXCSR_DAZ);
+#endif
+}
+
+void vu1_piece_kick(uint32_t address) {
+    static uint8_t packet[32768]; /* (port_gif_path1_read's most) */
+    size_t bytes = port_gif_path1_read(address, packet);
+
+#if VU_DAZ
+    _mm_setcsr(run_csr);
+#endif
+    port_gs_mesh_piece(packet, bytes);
+#if VU_DAZ
+    _mm_setcsr(run_csr | MXCSR_DAZ);
+#endif
+}
+
 /* Runs the program at pc to its end, instruction by instruction; returns the pairs run. */
 static uint64_t interpret(uint32_t pc, uint32_t top, uint32_t itop) {
     int branch_pending = 0;

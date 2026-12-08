@@ -4,13 +4,20 @@
    clip plane (so the clipper runs), and now and then a float the PS2 treats differently from IEEE (an
    exponent of 255, a denormal, -0, the largest float) in the matrices and lights. The microprogram is
    the game's, uploaded through VIF1 as Gfx_UploadVu1Program sends it. Every run must be done in C and
-   come out the same to the bit: data memory, the kicked packets, the registers and the flags. */
+   come out the same to the bit: data memory, the kicked packets, the registers and the flags.
+
+   Then with --native-draw (a renderer that takes meshes): each strip comes as a mesh instead, and the
+   mesh must say what the strip says. Its vertices placed by its matrices land where the strip's XYZF2
+   puts them (to VU1's rounding), with the strip's colours and S T Q, drawn as the strip draws them; the
+   clipper's pieces go aside, and nothing else is kicked down PATH1. */
+#include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/gs_backend.h"
 #include "port/host.h"
 #include "port/platform.h"
 #include "port/zones.h"
@@ -23,10 +30,29 @@ void *ee_hw_ptr(uint32_t ee_address) {
     return (ee_address & 0xFFFF0000u) == 0x11000000u ? vu_memory + (ee_address & 0xFFFF) : NULL;
 }
 
+static int takes_meshes; /* the second part: port_gs_takes_meshes */
+static unsigned long long meshes, pieces, path1_packets, mesh_vertices_checked, clipped_vertices;
+static uint32_t mesh_top; /* the batch's TOP, for check_mesh */
+static void check_mesh(const PortGsMesh *mesh);
+
 void port_gs_gif(int path, const void *bytes, size_t size) {
-    (void)path;
     (void)bytes;
     (void)size;
+    path1_packets += path == 1;
+}
+
+int port_gs_takes_meshes(void) {
+    return takes_meshes;
+}
+
+void port_gs_mesh(const PortGsMesh *mesh) {
+    meshes++;
+    check_mesh(mesh);
+}
+
+void port_gs_mesh_piece(const void *data, size_t bytes) {
+    (void)data;
+    pieces += bytes != 0;
 }
 
 ZoneId port_zone_id(const char *name, ZoneKind kind) {
@@ -181,6 +207,79 @@ static void put_batch(uint32_t pc, uint32_t top, int n, int unpack_mode) {
     put_words(top + 130, random_u32() % 2 ? float_bits(1.0f) : 0, 0, 0, 0);
 }
 
+/* ---- --native-draw: a mesh against its strip ------------------------------------------------ */
+static float strip_float(const uint8_t *strip, uint32_t qw, int field) {
+    float f;
+
+    memcpy(&f, strip + (size_t)qw * 16 + (size_t)field * 4, 4);
+    return f;
+}
+
+static uint32_t strip_word(const uint8_t *strip, uint32_t qw, int field) {
+    uint32_t w;
+
+    memcpy(&w, strip + (size_t)qw * 16 + (size_t)field * 4, 4);
+    return w;
+}
+
+/* a 16-bit 12.4 coordinate against VU1's, allowing for its rounding: within 2 sixteenths, modulo 16 bits */
+static int near_fixed(float value, uint32_t field) {
+    int32_t mine = (int32_t)(value * 16.0f), d = (int32_t)(((uint32_t)mine - field) & 0xFFFFu);
+
+    return d <= 2 || d >= 0x10000 - 2;
+}
+
+static int near_float(float a, float b) {
+    return fabsf(a - b) <= 1e-4f * fmaxf(1.0f, fmaxf(fabsf(a), fabsf(b)));
+}
+
+static void check_mesh(const PortGsMesh *mesh) {
+    const uint8_t *strip = mesh->strip;
+
+    CHECK(mesh->strip_bytes == 16 * (1 + 3 * (size_t)mesh->count));
+    CHECK(mesh->count >= 3 && mesh->count <= 31);
+    for (uint32_t i = 0; i < mesh->count && mesh->strip_bytes == 16 * (1 + 3 * (size_t)mesh->count); i++) {
+        const PortGsMeshVertex *v = &mesh->vertices[i];
+        uint32_t xyzf_w = strip_word(strip, 3 + 3 * i, 3), rgba = 0;
+        const float *m = mesh->screen[v->matrix];
+        float p[4];
+
+        for (int c = 0; c < 4; c++) {
+            rgba |= (strip_word(strip, 2 + 3 * i, c) & 0xFFu) << (8 * c);
+        }
+        CHECK(v->rgba == rgba);
+        uint32_t input_w;
+        memcpy(&input_w, data + (size_t)(mesh_top + 2 + 4 * i) * 16 + 12, 4);
+        CHECK(((v->flags & PORT_GS_MESH_DRAWN) != 0) == ((input_w & 0x8000u) == 0)); /* (the batch's ADC) */
+        /* left to the clipper: the strip does not draw it (XYZF2's ADC, which the batch's ADC also sets) */
+        CHECK(!(v->flags & PORT_GS_MESH_CLIPPED) || (xyzf_w & 0x8000u) != 0);
+        CHECK(!(v->flags & PORT_GS_MESH_CLIPPED) || mesh->clip_test);
+        if (v->flags & PORT_GS_MESH_CLIPPED) {
+            clipped_vertices++;
+            continue; /* (its XYZF2 is no place) */
+        }
+        for (int r = 0; r < 4; r++) {
+            p[r] = m[r] * v->x + m[4 + r] * v->y + m[8 + r] * v->z + m[12 + r];
+        }
+        float q = 1.0f / p[3], x = p[0] * q, y = p[1] * q, s = v->s * q, t = v->t * q, qq = v->q * q;
+        if (!isfinite(x) || !isfinite(y) || !isfinite(s) || !isfinite(t) || !isfinite(qq) || fabsf(x) > 2000.0f ||
+            fabsf(y) > 2000.0f || fabsf(p[3]) < 1e-3f || fabsf(p[3]) > 1e30f) {
+            continue; /* (a made-up matrix with a float IEEE and VU1 disagree on, or a vertex near w = 0) */
+        }
+        if (!near_fixed(x, strip_word(strip, 3 + 3 * i, 0) & 0xFFFFu) ||
+            !near_fixed(y, strip_word(strip, 3 + 3 * i, 1) & 0xFFFFu)) {
+            fprintf(stderr, "vertex %u: matrix %u w %g: mine %g %g, VU1's %d %d (/16)\n", i, v->matrix, (double)p[3],
+                    (double)(x * 16), (double)(y * 16), (int)(strip_word(strip, 3 + 3 * i, 0) & 0xFFFF),
+                    (int)(strip_word(strip, 3 + 3 * i, 1) & 0xFFFF));
+            failures++;
+        }
+        CHECK(near_float(s, strip_float(strip, 1 + 3 * i, 0)));
+        CHECK(near_float(t, strip_float(strip, 1 + 3 * i, 1)));
+        CHECK(near_float(qq, strip_float(strip, 1 + 3 * i, 2)));
+        mesh_vertices_checked++;
+    }
+}
+
 /* ---- The program, as Gfx_UploadVu1Program sends it: VIF codes in a DMA chain with TTE ---------- */
 static void upload_program(void) {
     size_t pos = 0, words = sizeof(vu1_program) / sizeof(vu1_program[0]);
@@ -219,5 +318,27 @@ int main(void) {
            (unsigned long long)port_vu1_check_differ);
     CHECK(port_vu1_check_runs == RUNS); /* every run done in C */
     CHECK(port_vu1_check_differ == 0);
+
+    port_options.vu1 = PORT_VU1_C;
+    takes_meshes = 1;
+    path1_packets = 0;
+    for (run = 0; run < RUNS; run++) {
+        uint32_t pc = run % 3 ? ENTRY_NOCLIP : ENTRY_CLIP;
+        uint32_t top = run % 2 ? 0x204 : 0xC0;
+        int unpack_mode = random_int(1, 2), lights = random_int(0, 3), n = random_int(3, 31);
+
+        put_fixed(pc, unpack_mode, lights);
+        put_batch(pc, top, n, unpack_mode);
+        mesh_top = top;
+        port_vu1_start(pc, top, 0);
+    }
+    printf("vu1_mesh: --native-draw: %llu meshes (%llu vertices placed and checked), %llu clipper pieces aside, "
+           "%llu PATH1 packets\n",
+           meshes, mesh_vertices_checked, pieces, path1_packets);
+    CHECK(meshes > RUNS / 2);
+    CHECK(mesh_vertices_checked > meshes * 5);
+    CHECK(pieces > 0);
+    CHECK(clipped_vertices > 0);
+    CHECK(path1_packets == 0);
     return failures ? 1 : 0;
 }

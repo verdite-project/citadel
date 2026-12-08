@@ -335,5 +335,11 @@ int vu1_mesh_run(Vu1State *vu, uint8_t *data, uint32_t pc, uint32_t top);
 
 /* vu1.c: sends the GIF packet at a VU1 address down PATH1, as XGKICK does (outside the run's DAZ). */
 void vu1_xgkick(uint32_t address);
+/* vu1.c, with --native-draw (port_gs_takes_meshes): a mesh batch where its strip would be kicked
+   (port_gs_mesh), and a piece of it from the clipper, the packet at a VU1 address (port_gs_mesh_piece); outside
+   the run's DAZ as XGKICK */
+struct PortGsMesh;
+void vu1_mesh_kick(const struct PortGsMesh *mesh);
+void vu1_piece_kick(uint32_t address);
 
 #endif

@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "gs_front.h"
+#include "port/gs_backend.h"
 #include "scn_scene.h"
 
 namespace scn {
@@ -32,7 +33,7 @@ struct Scanout {
 
 // Counts of what was drawn approximately, and of the work done: for the log and the census
 struct BuildStats {
-    uint64_t prims = 0, draws = 0, fills = 0, spills = 0, blocks_to_gpu = 0, gpu_uploads = 0, local_copies = 0,
+    uint64_t prims = 0, mesh_prims = 0, mesh_prims_clipped = 0, draws = 0, fills = 0, spills = 0, blocks_to_gpu = 0, gpu_uploads = 0, local_copies = 0,
              textures_cpu = 0, textures_gpu = 0, textures_reused = 0, feedback_copies = 0, surfaces_made = 0,
              uploads_skipped = 0, uploads_done = 0, upload_bytes = 0;
     uint64_t inexact_blend = 0, date = 0, fbmsk = 0, region_wrap = 0, lines_points = 0, clut_stale = 0;
@@ -51,6 +52,12 @@ public:
     void upload(const GsUpload &u);
     void copy(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg);
     void load_clut(uint64_t tex0, uint64_t texclut);
+
+    // A mesh batch whose strip the front end is about to be given (port/include/port/gs_backend.h's PortGsMesh):
+    // the triangles it hands over until end_mesh are drawn from the mesh's vertices, placed by the GPU. first_serial:
+    // the serial the strip's first vertex gets (gs_front_vertex_serial). The mesh is the caller's until end_mesh.
+    void begin_mesh(const PortGsMesh &mesh, uint32_t first_serial);
+    void end_mesh();
 
     // A vblank: the picture's buffers made ready (privileged: PMODE..BGCOLOR, a register every 16 bytes), the scene
     // handed over in `out` (which is cleared first) and a new one begun

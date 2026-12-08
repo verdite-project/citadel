@@ -1,0 +1,68 @@
+#version 450
+// VU1's mesh batches drawn from their vertices (--native-draw; port/include/port/gs_backend.h's PortGsMesh): what the
+// mesh programs (port/platform/vu1_mesh.c) do to a vertex before they kick it, done here. The position by the
+// batch's matrices (scn_scene.h's MeshMatrices, the vertex's in its fog's bits) to the GS's screen, divided by w;
+// S T Q times 1 / w; Z as the GS takes it from XYZF2 (whole units); the fog as the program works it out, by the clip
+// space's w (MSCAL 0x096) or the screen's (0x372). Where 0x096 leaves a triangle to its clipper, the GPU clips it
+// against the same planes (|x|, |y|, |z| at most w in clip space). Then as scn_draw.vert: to the surface's image,
+// every attribute interpolated in screen space.
+#extension GL_GOOGLE_include_directive : require
+#include "scn_constants.glsl"
+
+struct MeshMatrices {
+    mat4 screen;
+    mat4 clip;
+    vec4 fog; // x the most, y where it starts, z its scale, w the least
+    vec2 offset;
+    uint clip_test;
+    uint pad;
+};
+layout(std430, set = 0, binding = 0) readonly buffer Matrices { MeshMatrices matrices[]; };
+
+layout(location = 0) in vec3 in_pos;
+layout(location = 1) in uvec4 in_rgba;
+layout(location = 2) in vec4 in_stqm;
+
+layout(location = 0) noperspective out vec4 v_rgba;
+layout(location = 1) noperspective out vec3 v_stq;
+layout(location = 2) noperspective out float v_fog;
+
+out gl_PerVertex {
+    vec4 gl_Position;
+    float gl_ClipDistance[6];
+};
+
+void main() {
+    MeshMatrices m = matrices[floatBitsToUint(in_stqm.w)];
+    vec4 object = vec4(in_pos, 1.0);
+    vec4 screen = m.screen * object;
+    vec4 clip = m.clip * object;
+    float q = 1.0 / screen.w;
+
+    vec2 window = screen.xy * q - m.offset;
+    float z = floor(screen.z * q);
+    vec2 at = (window * pc.scale + 0.5) / (pc.target_size * pc.scale);
+    // (times w: the GPU's clipping and its divide give back the same place)
+    gl_Position = vec4(at * 2.0 - 1.0, z * pc.depth_scale, 1.0) * screen.w;
+
+    if (m.clip_test != 0u) {
+        gl_ClipDistance[0] = clip.w - clip.x;
+        gl_ClipDistance[1] = clip.w + clip.x;
+        gl_ClipDistance[2] = clip.w - clip.y;
+        gl_ClipDistance[3] = clip.w + clip.y;
+        gl_ClipDistance[4] = clip.w - clip.z;
+        gl_ClipDistance[5] = clip.w + clip.z;
+    } else {
+        for (int i = 0; i < 6; i++) {
+            gl_ClipDistance[i] = 1.0;
+        }
+    }
+
+    float fog_w = m.clip_test != 0u ? clip.w : screen.w;
+    float fog = min(max((m.fog.y - fog_w) * m.fog.z, m.fog.w), m.fog.x);
+    uint fixed_fog = uint(int(fog * 4096.0)) & 0xFFFFu; // (VU1's FTOI12, its low 16 bits)
+    v_fog = float((fixed_fog >> 3) & 0xFFu);
+
+    v_rgba = vec4(in_rgba);
+    v_stq = in_stqm.xyz * q;
+}

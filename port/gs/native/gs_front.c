@@ -54,6 +54,7 @@ struct GsFront {
     float s, t, q, packed_q;
     GsVertex queue[3];
     int queued;
+    uint32_t vertex_serial;
 
     /* an image transfer from the EE */
     int uploading;
@@ -73,6 +74,10 @@ GsFront *gs_front_create(const GsBackEnd *back) {
 
 void gs_front_destroy(GsFront *front) {
     free(front);
+}
+
+uint32_t gs_front_vertex_serial(const GsFront *front) {
+    return front->vertex_serial;
 }
 
 static uint32_t field(uint64_t value, int lo, int bits) {
@@ -103,6 +108,8 @@ static void emit(GsFront *front, uint32_t type, int count) {
     prim.type = type;
     prim.flags = ((uint32_t)attr & 0x7F8) | ((uint32_t)front->scanmsk & 3u) << GS_PRIM_SCANMSK_SHIFT;
     prim.ctx = context->regs;
+    prim.xyoffset[0] = (int32_t)field(context->xyoffset, 0, 16);
+    prim.xyoffset[1] = (int32_t)field(context->xyoffset, 32, 16);
     prim.texa = front->texa;
     prim.fogcol = front->fogcol;
     prim.dimx = front->dimx;
@@ -128,6 +135,7 @@ static void kick(GsFront *front, uint64_t xy, uint32_t z, uint32_t fog, int draw
     v->q = front->q;
     v->uv = front->uv;
     v->fog = fog;
+    v->serial = front->vertex_serial++;
 
     switch (type) {
     case GS_POINT:

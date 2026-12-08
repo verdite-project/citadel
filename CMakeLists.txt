@@ -328,7 +328,7 @@ target_link_libraries(sta_native PRIVATE granite-volk granite-volk-headers sta_p
 # uses the native renderer's front end, memory layout, GPU timing and its upload and copy shaders.
 set(scene_shader_dir ${CMAKE_SOURCE_DIR}/port/gs/scene/shaders)
 set(scene_shader_headers)
-foreach(shader scn_draw.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_spill.comp scn_decode.comp scn_scan.comp)
+foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_spill.comp scn_decode.comp scn_scan.comp)
     string(REPLACE "." "_" name ${shader})
     set(header ${CMAKE_BINARY_DIR}/scene_shaders/${name}_spv.h)
     add_custom_command(OUTPUT ${header}
@@ -339,7 +339,7 @@ foreach(shader scn_draw.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_spill
 endforeach()
 add_library(sta_scene_core STATIC port/gs/scene/scn_memory.cpp port/gs/scene/scn_blocks.cpp
     port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c)
-target_include_directories(sta_scene_core PUBLIC port/gs/scene port/gs/native)
+target_include_directories(sta_scene_core PUBLIC port/gs/scene port/gs/native port/include)
 set_target_properties(sta_scene_core PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(sta_scene_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wshadow>)
 add_library(sta_scene STATIC port/gs/scene/scn_vulkan.cpp ${scene_shader_headers})

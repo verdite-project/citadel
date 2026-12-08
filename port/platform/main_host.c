@@ -69,6 +69,8 @@ static void usage(void) {
           "  --ps2-scanout      draw for an interlaced TV, as the PS2 did (the even-line shift as the view turns)\n"
           "  --vu1 c|interp|check  (developers) VU1's mesh programs in C (the default), interpreted, or both,\n"
           "                     compared run by run\n"
+          "  --native-draw on|off  with --renderer scene: VU1's mesh batches drawn from their vertices and matrices\n"
+          "                     by the GPU, not from the strips VU1 makes of them (on)\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --trace-player N   (developers) log the player's position every N vblanks\n"
           "  --record-gs FILE   (developers) record what the GS is given (from vblank V with --record-from V), for\n"
@@ -97,6 +99,7 @@ static void parse_options(int argc, char **argv) {
     int i;
 
     port_options.renderer = PORT_RENDERER_NATIVE;
+    port_options.native_draw = 1;
     port_options.dump_every = 1;
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -133,6 +136,15 @@ static void parse_options(int argc, char **argv) {
                 port_options.vu1 = PORT_VU1_INTERP;
             } else if (strcmp(name, "check") == 0) {
                 port_options.vu1 = PORT_VU1_CHECK;
+            } else {
+                usage();
+                exit(2);
+            }
+        } else if (strcmp(arg, "--native-draw") == 0 && i + 1 < argc) {
+            const char *value = argv[++i];
+
+            if (strcmp(value, "on") == 0 || strcmp(value, "off") == 0) {
+                port_options.native_draw = strcmp(value, "on") == 0;
             } else {
                 usage();
                 exit(2);

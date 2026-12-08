@@ -47,6 +47,39 @@ typedef struct PortGsDevice {
     uint32_t queue_family; /* graphics and compute */
 } PortGsDevice;
 
+/* A mesh batch as VU1's mesh programs draw it (port/platform/vu1_mesh.c, MSCAL 0x096 and 0x372): a triangle strip
+   in object space, its colours lit, with the matrices that place it. A renderer that takes it (--native-draw) does
+   the transform, the divide and the clipping itself, where VU1 kicks the strip; the others are given the strip. */
+enum {
+    PORT_GS_MESH_DRAWN = 1,   /* the triangle this vertex ends is drawn (the batch's ADC clear) */
+    PORT_GS_MESH_CLIPPED = 2, /* ... and it crosses the clip volume: VU1 leaves it to its clipper, and the strip's
+                                 XYZF2 for it is no place to go by */
+};
+
+typedef struct {
+    float x, y, z;   /* object space */
+    uint32_t matrix; /* which of the mesh's matrices place it: 0 to 3 */
+    float s, t, q;   /* the texture coordinates before the divide (the strip's ST is these times 1/w) */
+    uint32_t rgba;   /* lit; R in the low byte */
+    uint32_t flags;  /* PORT_GS_MESH_* */
+} PortGsMeshVertex;
+
+typedef struct PortGsMesh {
+    const void *strip;   /* the strip as VU1 kicks it on PATH1: its GIF tag, then ST, RGBAQ and XYZF2 a vertex */
+    size_t strip_bytes;
+    const PortGsMeshVertex *vertices; /* the strip's, in its order */
+    uint32_t count;
+    /* VU1's matrices, each four columns of four (as its memory holds them): object to the GS's screen (x and y
+       in GS pixels before XYOFFSET is taken off, z the GS's Z, after the divide by w), and object to clip space
+       (inside where |x|, |y| and |z| are at most w) */
+    float screen[4][16];
+    float clip[4][16];
+    /* fog = min(max((fog[1] - w) * fog[2], fog[3]), fog[0]); the GS's F is (int)(fog * 4096) >> 3 */
+    float fog[4];
+    int clip_test; /* 1 (MSCAL 0x096): clipped against clip[], fog by its w; 0 (0x372): not clipped, fog by the
+                      screen's w */
+} PortGsMesh;
+
 /* When a vblank's picture comes out of vsync. */
 typedef enum {
     PORT_GS_PICTURE_SAME_VBLANK, /* vsync waits for the vblank's work: the picture is that vblank's */
@@ -71,6 +104,9 @@ typedef struct {
     /* Its device, for the window; NULL (the member or what it returns) when it has none to share. Valid from open
        to close. */
     const PortGsDevice *(*device)(void);
+    /* A mesh batch, where VU1 kicks its strip: drawn whole, the triangles VU1's clipper would cut among them (its
+       pieces are not given). NULL when the renderer takes only packets. */
+    void (*mesh)(const PortGsMesh *mesh);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

@@ -37,10 +37,17 @@
    0x0B7, 0x17C, 0x231, 0x26C or 0x0EF). The checks read memory the program reads later; with TOP so
    placed nothing the program writes first can change it.
 
+   With --native-draw and a renderer that takes meshes (port_gs_takes_meshes), the strip's kick hands
+   the renderer the batch as a mesh instead (PortGsMesh: the vertices in object space, their colours as
+   lit here, the matrices), and the clipper's kicks go only to the renderers that take packets
+   (vu1_piece_kick). Everything else runs as before, so VU1's memory and registers are the same.
+
    Only the DMA controller's thread calls in here, through vu1.c's run. */
 #include <stdint.h>
 #include <string.h>
 
+#include "port/gs_backend.h"
+#include "port/platform.h"
 #include "vu1_internal.h"
 
 #define ALWAYS_INLINE inline __attribute__((always_inline))
@@ -79,6 +86,9 @@ typedef struct {
     V4 last_value, last_lanes, signs_seen;
     int fmac_seen;
     uint8_t *data;
+    int native;    /* the strip goes to the renderer as a mesh (vu1_mesh_kick), the clipper's pieces aside */
+    int clip_test; /* MSCAL 0x096 (with the clip test), not 0x372 */
+    uint32_t clip_marked; /* the vertices whose triangle the transform left to the clipper (bit a vertex) */
 } Vu;
 
 /* ---- Instructions ------------------------------------------------------------------------------ */
@@ -368,6 +378,7 @@ static void transform_clipped(Vu *v) {
                 v->vi[2] = v->vi[4];      /* 16B */
                 sq(v, M_ALL, 1, AT(5, 130)); /* 16C: some triangle needs clipping */
                 v->vi[2] = (uint16_t)(v->vi[2] + 0x4000);
+                v->clip_marked |= 1u << (((uint32_t)(uint16_t)(v->vi[7] - v->vi[5] - 0x83) / 3 - 1) & 31u);
             }
         }
         ftoi(v, 28, M_XYZ, 28, 4);        /* 16E */
@@ -508,6 +519,59 @@ static void point_lights(Vu *v) {
 }
 
 /* ---- 0x207: the colours (ambient + lights, by the vertex colour, to 255), the strip kicked ------ */
+/* ---- --native-draw: the batch as a mesh ---------------------------------------------------- */
+static float word_float(const uint32_t *q, int field) {
+    float f;
+
+    memcpy(&f, &q[field], 4);
+    return f;
+}
+
+static void matrix(Vu *v, uint32_t address, float out[16]) {
+    memcpy(out, qword(v, address), 64);
+}
+
+/* Where the strip at strip_at would be kicked: the batch, as the program has left it, to the renderer. The
+   input's qwords (from TOP + 2, four a vertex) hold the position and the texture coordinates as floats by now
+   (w: the matrix index, bit 15 "no drawing kick"); the strip (three a vertex from strip_at + 1) the lit colour.
+   (XYZF2's 0x4000 marks a triangle left to the clipper, but the fog shifted into w can set it too: the
+   transform's marks are kept in clip_marked.) */
+static void mesh_kick(Vu *v, uint32_t strip_at) {
+    static PortGsMeshVertex vertices[N_MAX];
+    static uint8_t strip[32768];
+    uint32_t top = v->vi[5], n = qword(v, top)[0] & 0x7FFFu;
+    PortGsMesh mesh;
+
+    memset(&mesh, 0, sizeof(mesh));
+    for (uint32_t i = 0; i < n && i < N_MAX; i++) {
+        const uint32_t *position = qword(v, top + 2 + 4 * i), *st = qword(v, top + 4 + 4 * i);
+        const uint32_t *rgbaq = qword(v, strip_at + 2 + 3 * i);
+        PortGsMeshVertex *o = &vertices[i];
+
+        o->x = word_float(position, FX);
+        o->y = word_float(position, FY);
+        o->z = word_float(position, FZ);
+        o->matrix = v->clip_test ? position[FW] & 3u : 0u;
+        o->s = word_float(st, FX);
+        o->t = word_float(st, FY);
+        o->q = word_float(st, FZ);
+        o->rgba = (rgbaq[0] & 0xFFu) | (rgbaq[1] & 0xFFu) << 8 | (rgbaq[2] & 0xFFu) << 16 | (rgbaq[3] & 0xFFu) << 24;
+        o->flags = (position[FW] & 0x8000u) ? 0u : PORT_GS_MESH_DRAWN;
+        o->flags |= (v->clip_marked >> i) & 1u ? PORT_GS_MESH_CLIPPED : 0u;
+    }
+    mesh.strip = strip;
+    mesh.strip_bytes = port_gif_path1_read(strip_at, strip);
+    mesh.vertices = vertices;
+    mesh.count = n < N_MAX ? n : N_MAX;
+    for (int k = 0; k < 4; k++) {
+        matrix(v, v->clip_test ? 96u + 4u * (uint32_t)k : 96u, mesh.screen[k]);
+        matrix(v, 112u + 4u * (uint32_t)k, mesh.clip[k]);
+    }
+    memcpy(mesh.fog, qword(v, 190), 16);
+    mesh.clip_test = v->clip_test;
+    vu1_mesh_kick(&mesh);
+}
+
 static void colour_and_kick(Vu *v) {
     v->i = I_255;                         /* 207 */
     lq(v, 2, 41);
@@ -555,7 +619,11 @@ static void colour_and_kick(Vu *v) {
     lq(v, 30, AT(5, 0));                  /* 228-229: the tag, before the strip */
     sq(v, M_ALL, 30, AT(5, 130));
     v->vi[1] = (v->last_zuo & 0xFu) ? 1 : 0; /* 22B fsand 0x1: 227's Z */
-    vu1_xgkick(v->vi[7]);                 /* 22C */
+    if (v->native) {                      /* 22C */
+        mesh_kick(v, v->vi[7]);
+    } else {
+        vu1_xgkick(v->vi[7]);
+    }
 }
 
 /* ---- 0x446: where an edge crosses plane vi03; the new vertex into the pool at vi04 ------------ */
@@ -858,7 +926,7 @@ static void clip_triangles(Vu *v) {
             v->vi[1] = v->vi[14];
             v->vi[3] = 2;
             v->vi[12] = 0x349;
-            vu1_xgkick(v->vi[10]);        /* 416 */
+            v->native ? vu1_piece_kick(v->vi[10]) : vu1_xgkick(v->vi[10]); /* 416 */
             do {
                 v->vi[10] = ilw(v, AT(8, 0), FY); /* 417 */
                 lq(v, 10, AT(10, 928));
@@ -907,7 +975,7 @@ static void clip_triangles(Vu *v) {
             v->vi[2]++;
             isw(v, 840, FX, v->vi[2]);
             sq(v, M_YZW, 30, 840);
-            vu1_xgkick(v->vi[10]);        /* 43E */
+            v->native ? vu1_piece_kick(v->vi[10]) : vu1_xgkick(v->vi[10]); /* 43E */
         }
     next:
         v->vi[7] = (uint16_t)(v->vi[7] + 3); /* 43F */
@@ -1141,6 +1209,8 @@ int vu1_mesh_run(Vu1State *vu, uint8_t *data, uint32_t pc, uint32_t top) {
     v.i = vu->i;
     v.clip = vu->clip;
     v.data = data;
+    v.native = port_options.vu1 == PORT_VU1_C && port_gs_takes_meshes();
+    v.clip_test = pc == ENTRY_CLIP;
 
     if (pc == ENTRY_CLIP) {
         mesh_clip_program(&v, top);

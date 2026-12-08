@@ -140,6 +140,39 @@ void port_gs_gif(int path, const void *data, size_t bytes) {
     }
 }
 
+int port_gs_takes_meshes(void) {
+    return port_options.native_draw && renderer != NULL && renderer->mesh != NULL;
+}
+
+/* (the game's thread, as port_gs_gif) */
+void port_gs_mesh(const PortGsMesh *mesh) {
+    static ZoneId zone;
+    int zoned = port_zone_begin(port_zone_named(&zone, "gs: meshes", ZONE_WORK));
+
+    if (recording_now()) {
+        gs_stream_gif(recording, 1, mesh->strip, mesh->strip_bytes);
+    }
+    renderer->mesh(mesh);
+    if (reference != NULL) {
+        reference->gif(1, mesh->strip, mesh->strip_bytes);
+    }
+    if (zoned) {
+        port_zone_end(zone);
+    }
+}
+
+void port_gs_mesh_piece(const void *data, size_t bytes) {
+    if (bytes == 0) {
+        return;
+    }
+    if (recording_now()) {
+        gs_stream_gif(recording, 1, data, bytes);
+    }
+    if (reference != NULL) {
+        reference->gif(1, data, bytes);
+    }
+}
+
 static void dump(const PortGsFrame *frame, const char *suffix) {
     char path[4096];
     int n = snprintf(path, sizeof(path), "%s/frame_%06lld%s.png", port_options.dump_frames, vblanks, suffix);

@@ -3,7 +3,8 @@
 `--renderer scene` (port/gs/scene/). Holyland's direction for Citadel: draw the game's frames the way a PC game
 draws, on the GPU's own rasteriser, depth test and blending, instead of emulating the GS pixel by pixel. Slice 1
 (2026-12-07): the GS's stream drawn as a scene of passes and draws, matching paraLLEl-GS, at 1x, 2x or 3x. Slice 2
-(2026-12-07): the window shows the picture from the GPU, so 2x and 3x cost no more than 1x.
+(2026-12-07): the window shows the picture from the GPU, so 2x and 3x cost no more than 1x. Slice 3 (2026-12-07):
+native draws, VU1's mesh batches placed by the GPU from their vertices and matrices (`--native-draw`, on).
 The native renderer stays the default until the scene renderer has been played more widely.
 
 ## Why
@@ -23,6 +24,7 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
 | who holds each block | scn_blocks.cpp | per 256-byte block: a version, and which holders (the CPU's copy, the GPU's copy, each surface) are in sync |
 | blending | scn_blend.cpp | the GS's (A-B)*C+D as the GPU's blend: the source's part in the shader, the destination's by dual-source blending |
 | drawer | scn_vulkan.cpp, shaders/ | Vulkan 1.3 dynamic rendering: records the scene at the vblank, three slots in flight as the native renderer |
+| meshes | port/platform/vu1_mesh.c, scn_build.cpp, shaders/scn_mesh.vert | --native-draw: VU1's mesh batches as meshes, placed by the GPU |
 | window | port/platform/window_sdl.c | SDL's Vulkan renderer on the drawer's device: the picture's image drawn as a texture, the overlays and the menu over it |
 
 - **Surfaces.** Each frame or depth buffer drawn into (FRAME's or ZBUF's base, width and format) is an image of its
@@ -55,6 +57,24 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
   picture is read late, with a wait. The flash recorder takes them at the GS's own size (a blit down), 1.1 MB a
   picture at any scale. The developer menu's Save PNG has the window read its picture back
   (`port_window_picture`).
+
+- **Native draws** (`--native-draw on`, the default with this renderer). Where VU1's mesh programs (MSCAL 0x096 and
+  0x372, port/platform/vu1_mesh.c) kick a batch's strip, the batch goes to the renderer as a mesh instead
+  (`PortGsMesh`, port/include/port/gs_backend.h): its vertices in object space with their matrix index, S T Q
+  before the divide, the colours as the program lit them, and the matrices from VU1's memory (screen and clip, by
+  index, and the fog's constants). The program still runs whole, so VU1's memory and registers are as before;
+  only where its packets go changes. The scene renderer gives the strip to the front end for the GS's state, with
+  every triangle the mesh draws marked to be drawn, and the builder makes each triangle from the mesh's vertices
+  (found by the front end's vertex serials): `scn_mesh.vert` transforms, divides by w and works out Z and the fog as
+  the program does. The triangles 0x096 leaves to its clipper (about 7% in the first area) are drawn whole, clipped
+  by the GPU against the same planes (clip distances from the clip matrix); for what they may cover and sample the
+  builder takes the whole scissor rectangle and texture. Its pieces go only to the renderers that take packets
+  (`port_gs_mesh_piece`): `--compare-renderers`' reference and `--record-gs` get exactly what they got before
+  (recordings byte for byte the same).
+  Positions are the GPU's floats, not the GS's 12.4, so edges move by less than a sixteenth of a GS pixel: at 3x,
+  0.00 to 0.02% of pixels differ by more than 8 from the strips' pictures, all single pixels along edges. It saves no
+  time yet (VU1 still does the work; the meshes' handing over costs about what the strips' parsing saved, the median
+  picture 2.24 to 2.37 ms at 3x); it is what the pictures between game frames will draw with.
 
 Not done (counted in `BuildStats`, said when met): DATE, PABE, region clamp/repeat wrap modes, FBMSK masks other than
 whole bytes, C = Ad blends, lines and points by the GS's rules (drawn as thin quads), mipmapping, COLCLAMP off. The
@@ -118,8 +138,9 @@ decoding, block lists, the books, every blend against the GS's formula, the buil
 ## Next
 
 1. ~~Present from the GPU~~ (slice 2).
-2. **Native draws**, as Holyland's game/native_draw: the mesh programs (port/platform/vu1_mesh.c, MSCAL 0x096 and
-   0x372) hand their meshes to the scene instead of GIF packets; the vertex transform on the GPU.
-3. **Pictures between game frames** from the scene (the game draws at 30): needs 2.
+2. ~~Native draws~~ (slice 3). Left: the program's transform, fog and clipper still run on the CPU for VU1's state;
+   a mode that skips them (when nothing reads what they leave) would save their time.
+3. **Pictures between game frames** from the scene (the game draws at 30): the meshes drawn again with their
+   matrices moved on (needs 1 and 2).
 4. The builder's CPU time: decode new textures on the GPU when they are big, and fewer fills and spills for the
    scratch buffers (a draw that covers a whole page needs no fill).
