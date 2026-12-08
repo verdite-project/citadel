@@ -33,6 +33,7 @@
 #include <optional>
 #include <thread>
 #include <variant>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -3000,6 +3001,57 @@ void between_now(const BetweenPicture &b) {
     g->pulled.made++;
 }
 
+// STA_SCENE_MESH_CHECK=1 (developers'): each mesh vertex drawn and not left to the clipper, placed as scn_mesh.vert
+// places it (its screen x y, Z, fog), against the strip VU1 kicked for it, and its colour; the first differences
+// logged. Native draws stand on these being the same.
+void check_mesh(const PortGsMesh *mesh) {
+    static int logged = 0;
+    for (uint32_t i = 0; i < mesh->count && logged < 100; i++) {
+        const PortGsMeshVertex &vx = mesh->vertices[i];
+        if (!(vx.flags & PORT_GS_MESH_DRAWN) || (vx.flags & PORT_GS_MESH_CLIPPED)) {
+            continue;
+        }
+        const float *sm = mesh->screen[vx.matrix], *cm = mesh->clip[vx.matrix];
+        float s[4];
+        for (int r = 0; r < 4; r++) {
+            s[r] = sm[r] * vx.x + sm[4 + r] * vx.y + sm[8 + r] * vx.z + sm[12 + r];
+        }
+        float cw = cm[3] * vx.x + cm[7] * vx.y + cm[11] * vx.z + cm[15];
+        float q = 1.0f / s[3], w = mesh->clip_test ? cw : s[3];
+        float fog = std::min(std::max((vu_float(mesh->fog[1]) - w) * vu_float(mesh->fog[2]), vu_float(mesh->fog[3])),
+                             vu_float(mesh->fog[0]));
+        float f4096 = fog * 4096.0f;
+        uint32_t fixed = f4096 >= 2147483648.0f   ? 0xFFFFu
+                         : f4096 <= -2147483648.0f ? 0u
+                                                   : static_cast<uint32_t>(static_cast<int>(f4096)) & 0xFFFFu;
+        const auto *strip = static_cast<const uint8_t *>(mesh->strip);
+        uint32_t rgbaq[4], xyzf[4];
+        float st[4]; // (packed ST: S T and Q)
+        std::memcpy(st, strip + (1 + 3 * static_cast<size_t>(i)) * 16, 16);
+        std::memcpy(rgbaq, strip + (2 + 3 * static_cast<size_t>(i)) * 16, 16);
+        float strip_q = st[2];
+        float ms = vx.s * q, mt = vx.t * q, mq = vx.q * q;
+        bool stq_off = std::fabs(ms - st[0]) > 1e-3f * (1 + std::fabs(st[0])) ||
+                       std::fabs(mt - st[1]) > 1e-3f * (1 + std::fabs(st[1])) ||
+                       std::fabs(mq - strip_q) > 1e-3f * (1 + std::fabs(strip_q));
+        std::memcpy(xyzf, strip + (3 + 3 * static_cast<size_t>(i)) * 16, 16);
+        uint32_t rgba = (rgbaq[0] & 0xFFu) | (rgbaq[1] & 0xFFu) << 8 | (rgbaq[2] & 0xFFu) << 16 | (rgbaq[3] & 0xFFu) << 24;
+        float mx = s[0] * q, my = s[1] * q, mz = std::floor(s[2] * q);
+        float sx = static_cast<float>(xyzf[0] & 0xFFFF) / 16.0f, sy = static_cast<float>(xyzf[1] & 0xFFFF) / 16.0f;
+        float sz = static_cast<float>(xyzf[2] >> 4);
+        uint32_t mf = (fixed >> 3) & 0xFFu, sf = (xyzf[3] >> 4) & 0xFFu;
+        if (std::fabs(mx - sx) > 1 || std::fabs(my - sy) > 1 || std::fabs(mz - sz) > 2 || mf != sf || rgba != vx.rgba ||
+            stq_off) {
+            std::fprintf(stderr,
+                         "[port] mesh check at vblank %llu (program %s, matrix %u): x y z fog %.1f %.1f %.0f %u, the "
+                         "strip's %.1f %.1f %.0f %u; rgba %08x, the strip's %08x; s t q %g %g %g, the strip's %g %g %g\n",
+                         static_cast<unsigned long long>(g->vblanks), mesh->clip_test ? "0x096" : "0x372", vx.matrix,
+                         mx, my, mz, mf, sx, sy, sz, sf, vx.rgba, rgba, ms, mt, mq, st[0], st[1], strip_q);
+            logged++;
+        }
+    }
+}
+
 // (the renderer's thread) A mesh batch: its strip to the front end as VU1 kicks it, except that the triangles VU1
 // leaves to its clipper are drawn too (the GPU clips them), and the builder told whose vertices the strip's are
 void mesh_now(const PortGsMesh *mesh) {
@@ -3017,6 +3069,10 @@ void mesh_now(const PortGsMesh *mesh) {
         } else {
             *adc_byte |= 0x80;
         }
+    }
+    static const bool checking = std::getenv("STA_SCENE_MESH_CHECK") != nullptr;
+    if (checking) {
+        check_mesh(mesh);
     }
     g->builder->begin_mesh(*mesh, gs_front_vertex_serial(g->front));
     gs_front_gif(g->front, 1, strip.data(), strip.size());

@@ -222,6 +222,9 @@ struct PortGsMesh;
 int port_gs_takes_meshes(void);
 void port_gs_mesh(const struct PortGsMesh *mesh);
 void port_gs_mesh_piece(const void *data, size_t bytes);
+/* A piece the renderer that takes meshes draws as well: one of a batch whose clipped triangles reach behind the camera
+   (w <= 0), where the VU's clipping (by |w|) is not the GPU's; the batch's mesh leaves those triangles out */
+void port_gs_mesh_drawn_piece(const void *data, size_t bytes);
 /* Pictures between the game's frames (PortGsRenderer::set_frame_rate): 1 when the renderer makes them (the scene
    renderer, not compared with paraLLEl-GS); they need its meshes too (--native-draw on). port_gs_set_frame_rate
    (30, 60, 120, 180 or 240) changes --frame-rate at any vblank. */

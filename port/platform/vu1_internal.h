@@ -341,5 +341,7 @@ void vu1_xgkick(uint32_t address);
 struct PortGsMesh;
 void vu1_mesh_kick(const struct PortGsMesh *mesh);
 void vu1_piece_kick(uint32_t address);
+/* ... and one the renderer draws in the mesh's place (port_gs_mesh_drawn_piece) */
+void vu1_drawn_piece_kick(uint32_t address);
 
 #endif

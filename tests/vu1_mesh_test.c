@@ -31,7 +31,8 @@ void *ee_hw_ptr(uint32_t ee_address) {
 }
 
 static int takes_meshes; /* the second part: port_gs_takes_meshes */
-static unsigned long long meshes, pieces, path1_packets, mesh_vertices_checked, clipped_vertices, fog_hidden;
+static unsigned long long meshes, pieces, path1_packets, mesh_vertices_checked, clipped_vertices, fog_hidden,
+    drawn_pieces;
 static uint32_t mesh_top; /* the batch's TOP, for check_mesh */
 static void check_mesh(const PortGsMesh *mesh);
 
@@ -53,6 +54,13 @@ void port_gs_mesh(const PortGsMesh *mesh) {
 void port_gs_mesh_piece(const void *data, size_t bytes) {
     (void)data;
     pieces += bytes != 0;
+}
+
+/* (a piece drawn in the place of its batch's clipped triangles, which reach behind the camera) */
+void port_gs_mesh_drawn_piece(const void *data, size_t bytes) {
+    (void)data;
+    pieces += bytes != 0;
+    drawn_pieces += bytes != 0;
 }
 
 ZoneId port_zone_id(const char *name, ZoneKind kind) {
@@ -342,9 +350,9 @@ int main(void) {
         mesh_top = top;
         port_vu1_start(pc, top, 0);
     }
-    printf("vu1_mesh: --native-draw: %llu meshes (%llu vertices placed and checked), %llu clipper pieces aside, "
-           "%llu PATH1 packets\n",
-           meshes, mesh_vertices_checked, pieces, path1_packets);
+    printf("vu1_mesh: --native-draw: %llu meshes (%llu vertices placed and checked), %llu clipper pieces (%llu drawn "
+           "in the place of triangles reaching behind the camera), %llu PATH1 packets\n",
+           meshes, mesh_vertices_checked, pieces, drawn_pieces, path1_packets);
     CHECK(meshes > RUNS / 2);
     CHECK(mesh_vertices_checked > meshes * 5);
     CHECK(pieces > 0);

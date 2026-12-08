@@ -90,6 +90,7 @@ typedef struct {
     int clip_test; /* MSCAL 0x096 (with the clip test), not 0x372 */
     uint32_t clip_marked; /* the vertices whose triangle the transform left to the clipper (bit a vertex) */
     uint32_t fog_carried; /* the vertices whose fog carried into XYZF2's ADC (bit a vertex): not drawn */
+    int pieces_drawn;     /* the batch's clipped triangles drawn as the clipper's pieces (mesh_kick) */
 } Vu;
 
 /* ---- Instructions ------------------------------------------------------------------------------ */
@@ -524,6 +525,38 @@ static void point_lights(Vu *v) {
 
 /* ---- 0x207: the colours (ambient + lights, by the vertex colour, to 255), the strip kicked ------ */
 /* ---- --native-draw: the batch as a mesh ---------------------------------------------------- */
+
+/* A piece of the clipper's: down PATH1, or with native draws aside, or drawn in the mesh's place (pieces_drawn) */
+static void piece_kick(Vu *v, uint32_t address) {
+    if (!v->native) {
+        vu1_xgkick(address);
+    } else if (v->pieces_drawn) {
+        vu1_drawn_piece_kick(address);
+    } else {
+        vu1_piece_kick(address);
+    }
+}
+
+/* Whether a clipped triangle of the batch reaches behind the camera (a corner's clip w <= 0). The VU clips by |w|
+   (CLIP's test, and the clipper's planes after it), the GPU by w: in front they cut the same, behind they do not
+   (area 70's lit passes: 55% of the picture off). Such a batch's clipped triangles are drawn as the clipper's own
+   pieces, exact but not moved in a picture between; the rest of it, and every other batch, as the mesh. */
+static int clips_behind(const PortGsMesh *mesh) {
+    for (uint32_t i = 2; i < mesh->count; i++) {
+        if (!(mesh->vertices[i].flags & PORT_GS_MESH_CLIPPED)) {
+            continue;
+        }
+        for (uint32_t c = i - 2; c <= i; c++) {
+            const PortGsMeshVertex *p = &mesh->vertices[c];
+            const float *m = mesh->clip[p->matrix];
+            if (m[3] * p->x + m[7] * p->y + m[11] * p->z + m[15] <= 0.0f) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static float word_float(const uint32_t *q, int field) {
     float f;
 
@@ -583,6 +616,14 @@ static void mesh_kick(Vu *v, uint32_t strip_at) {
     }
     memcpy(mesh.fog, qword(v, 190), 16);
     mesh.clip_test = v->clip_test;
+    v->pieces_drawn = v->clip_test && clips_behind(&mesh);
+    if (v->pieces_drawn) {
+        for (uint32_t i = 0; i < mesh.count; i++) {
+            if (vertices[i].flags & PORT_GS_MESH_CLIPPED) {
+                vertices[i].flags &= ~(uint32_t)PORT_GS_MESH_DRAWN;
+            }
+        }
+    }
     vu1_mesh_kick(&mesh);
 }
 
@@ -940,7 +981,7 @@ static void clip_triangles(Vu *v) {
             v->vi[1] = v->vi[14];
             v->vi[3] = 2;
             v->vi[12] = 0x349;
-            v->native ? vu1_piece_kick(v->vi[10]) : vu1_xgkick(v->vi[10]); /* 416 */
+            piece_kick(v, v->vi[10]); /* 416 */
             do {
                 v->vi[10] = ilw(v, AT(8, 0), FY); /* 417 */
                 lq(v, 10, AT(10, 928));
@@ -989,7 +1030,7 @@ static void clip_triangles(Vu *v) {
             v->vi[2]++;
             isw(v, 840, FX, v->vi[2]);
             sq(v, M_YZW, 30, 840);
-            v->native ? vu1_piece_kick(v->vi[10]) : vu1_xgkick(v->vi[10]); /* 43E */
+            piece_kick(v, v->vi[10]); /* 43E */
         }
     next:
         v->vi[7] = (uint16_t)(v->vi[7] + 3); /* 43F */

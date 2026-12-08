@@ -34,7 +34,7 @@ docs/SCENE_RENDERER.md and the memory note.
       --press if needed; tools/frame_test.py (Holyland's): two runs' pictures at set vblanks byte for byte the same.
 - [x] A2. Getting anywhere: a teleport (Holyland's --teleport MAP:PLACE) or loading a memory-card save, so a case
       can start in any area. Find Citadel's map-change call in the decomp first.
-- [ ] A3. Motion cases (Holyland's motion_compare.py): menus, combat, creatures, shadows, effects, fades, each
+- [x] A3. Motion cases (Holyland's motion_compare.py): menus, combat, creatures, shadows, effects, fades, each
       played by the scene renderer and by paraLLEl-GS and compared picture by picture; a report of the worst frames
       (crops and the differing pixels marked), and pictures between at 60/240 judged against their game frames.
 - [ ] A4. The game's speed: game frames a second of play and vblanks a second against the PS2's (30 / 59.94), with
@@ -43,7 +43,10 @@ docs/SCENE_RENDERER.md and the memory note.
 ### B. Fix what A finds
 - [ ] B1. The shadow artifacts (A3's worst frames): root cause, fix, the tour shows them gone.
 - [ ] B2. The fast animations (A4): root cause, fix, the speed check shows the PS2's rate.
-- [ ] B3. Whatever else A3 ranks worst, in order.
+- [ ] B3. Whatever else A3 ranks worst, in order. (Done so far: the fog's ADC, twice; the clipper's |w|.)
+- [ ] B4. The clipper's pieces moved in pictures between: a batch whose clipped triangles reach behind the camera
+      draws VU1's pieces (exact) but they stand still at 60+; each piece corner is a mix of its triangle's corners,
+      so it can be put back in object space (the clip matrix's inverse) and drawn as a mesh that moves.
 
 ### C. Holyland's later scene renderer work, where Citadel needs it
 - [ ] C1. Every pipeline made before play (no first-use hitches).
@@ -74,3 +77,11 @@ docs/SCENE_RENDERER.md and the memory note.
   Tried 0 to 159: 28 map files load (tools/sta_runs.py AREAS), a contact sheet of all looked right; in 41, 42, 52,
   64 and 80 creatures kill the player by 5600 (pictures at 4800, or an invincible switch later). A number with no
   file stops in File_GetBufSize (the game's own). Next: A3, motion cases against paraLLEl-GS.
+- 03:05 A3 done: tools/motion_compare.py (the walk and 28 areas, both renderers in one run, field 1 every second
+  vblank, worst pictures marked). First run: 15 of 28 areas 25 to 99% off paraLLEl-GS.
+- 03:40 B3, three fixes found by it, each checked against VU1 wholly interpreted: (1) VU1 puts the fog shifted into
+  XYZF2's w and a big fog carries into ADC, so the GS draws no triangle there; native draws drew them (16d7405).
+  (2) The same for triangles left to the clipper (972c82b). (3) The VU clips by |w|, the GPU by w: batches whose
+  clipped triangles reach behind the camera now draw VU1's own clipper pieces (7% of the walk's batches; the pieces
+  do not move in pictures between: B4). STA_SCENE_MESH_CHECK=1 checks every mesh vertex against VU1's strip. Now
+  every area's median is at most 1.43% off (most 0.02%), the worst picture 5%.
