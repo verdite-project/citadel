@@ -67,11 +67,9 @@ docs/SCENE_RENDERER.md and the memory note.
 - Slice 5 (15f4d2c); a vblank with nothing new shown again (e8fba28); CI's Windows link fixed (9ace6e7).
 
 ## For the owner
-- **Area 40's fog colour from a NaN (the game's code, not the renderer).** Under UBSan, area 40 (its start, the
-  turn, the attack): decomp light.c:39, Fog_SetReg, converts the fog colour's floats to integers and they are NaN.
-  The PC gives 0 (a black fog colour); the PS2's FPU has no NaN (exponent 255 is a number there), so the console
-  would give some other colour. paraLLEl-GS gets the same register from the same code, so the comparisons cannot
-  see it. A question of the EE's float rules in the decomp (like VU1's fog tonight), not looked into.
+- **Area 40's fog colour from a NaN: looked into, harmless.** UBSan flags decomp light.c:39 (Fog_SetReg) in area 40:
+  an enemy's fog colour is 0xFFFFFFFF (the PS2's largest negative number, the PC's NaN), drawn with fog constants so
+  large there is no fog. Both give 0 a channel, and with no fog the colour is not used. Left as it is.
 - **Fast animations (B2): need an example.** Measured: in play the game runs at exactly 30 game frames a second (the
   walk, vblanks 5500 to 8000: every second vblank sends nothing new), as the PS2 does when it keeps up; the game
   flips only on an odd field (Gfx_FlipBuffers: sceGsSyncV until field 1) and its animations step a fixed amount a
