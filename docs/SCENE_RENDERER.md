@@ -239,7 +239,7 @@ settings.json in the working folder (beside saves/ and captures/; Holyland's set
 player's renderer, scale, frame rate, native draws, PS2 scanout, fullscreen and sharp pixels: read at the start in
 place of the defaults, the command line winning for its run, and written when the menu or F11 changes one (a value
 given on the command line is never written). A test's run (--headless, --press, --frames, --dump-frames, ...) reads
-and writes none. The renderer and scale change only by the file for now. Kernel: VU1's mesh programs (C, interpreted, compared) change live.
+and writes none. The menu's Next Start row chooses the renderer and scale the next start takes. Kernel: VU1's mesh programs (C, interpreted, compared) change live.
 
 Developers' tools:
 

@@ -36,6 +36,14 @@ void port_settings_load(void);
 void port_settings_apply_window(void);
 /* (the game's thread, once a vblank) settings.json written if a setting has changed since it was last */
 void port_settings_poll(void);
+/* 1 when this run keeps settings (port_settings_load ran): the developer menu's next-start choices count */
+int port_settings_active(void);
+/* (the developer menu) The renderer (PORT_RENDERER_*) and scale (1 to 3) the next start takes: kept in settings.json
+   now, this run's unchanged. Nothing when the run keeps no settings. */
+void port_settings_set_next_start(int renderer, int scale);
+/* What the next start takes (this run's when nothing was chosen) */
+int port_settings_next_renderer(void);
+int port_settings_next_scale(void);
 
 #ifdef __cplusplus
 }

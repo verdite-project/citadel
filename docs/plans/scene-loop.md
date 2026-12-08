@@ -121,7 +121,7 @@ docs/SCENE_RENDERER.md and the memory note.
   ShaderOutputNotConsumed. Next: D1, settings.json.
 - 04:50 D1: settings.json (port/platform/settings.c, settings_json.c with cJSON 1.7.18 vendored from Holyland,
   settings_test). Checked by a player's run in a scratch folder: scale 2 and 30 a second taken from the file, the
-  file left alone. Not done: changing the renderer and scale from the menu for the next start.
+  file left alone. Later: F1 > Picture > Next Start chooses the renderer and scale for the next start.
 - D2: tools/pace_test.py (the walk or an area, in a window, at each rate; the renderer's own counts). The walk:
   at 60, 6999 pictures, late 0.06 ms median and 90th, 6.2 at most, none half a vblank late, 2182 shown again; at
   240, 14881 pictures, the same lateness (6.7 at most), 7885 pictures between made of 21000 offered (13110 with none

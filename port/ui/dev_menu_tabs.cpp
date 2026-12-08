@@ -20,6 +20,7 @@ extern "C" {
 #include <port/log_ring.h>
 #include <port/platform.h>
 #include <port/png.h>
+#include <port/settings.h>
 #include <port/window.h>
 }
 
@@ -406,6 +407,9 @@ void write_screenshot() {
     }
 }
 
+const Choice renderers[] = {{PORT_RENDERER_SCENE, "Scene"}, {PORT_RENDERER_NATIVE, "Native"},
+                             {PORT_RENDERER_GS, "paraLLEl-GS"}};
+const Choice scales[] = {{1, "1x"}, {2, "2x"}, {3, "3x"}};
 const Choice frame_rates[] = {{30, "30 (as the PS2)"}, {60, "60"}, {120, "120"}, {180, "180"}, {240, "240"}};
 
 void picture_tab(Session &s) {
@@ -423,6 +427,18 @@ void picture_tab(Session &s) {
         ImGui::TextColored(colour_dim, "1x (the scene renderer only)");
     }
     help("--scale 1|2|3: the scene renderer draws at 1, 2 or 3 times the PS2's size.");
+    row_label("Next Start");
+    ImGui::BeginDisabled(port_settings_active() == 0);
+    int next_renderer = port_settings_next_renderer(), next_scale = port_settings_next_scale();
+    bool renderer_chosen = choose("next_renderer", renderers, COUNT(renderers), next_renderer);
+    ImGui::SameLine();
+    bool scale_chosen = choose("next_scale", scales, COUNT(scales), next_scale);
+    if (renderer_chosen || scale_chosen) {
+        port_settings_set_next_start(next_renderer, next_scale);
+    }
+    ImGui::EndDisabled();
+    help("The renderer and scale the next start takes, kept in settings.json (the command line still wins). A test's "
+         "run (--press, --headless, ...) keeps no settings.");
     row_label("Picture");
     if (s.picture.width != 0) {
         ImGui::Text("%u x %u", s.picture.width, s.picture.height);

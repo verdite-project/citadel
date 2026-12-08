@@ -124,6 +124,27 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     return changed;
 }
 
+int port_settings_active(void) {
+    return settings.active;
+}
+
+void port_settings_set_next_start(int renderer, int scale) {
+    if (!settings.active || (renderer == settings.kept.renderer && scale == settings.kept.scale)) {
+        return;
+    }
+    settings.kept.renderer = renderer;
+    settings.kept.scale = scale < 1 ? 1 : scale > 3 ? 3 : scale;
+    write_file();
+}
+
+int port_settings_next_renderer(void) {
+    return settings.active ? settings.kept.renderer : port_options.renderer;
+}
+
+int port_settings_next_scale(void) {
+    return settings.active ? settings.kept.scale : port_options.scale;
+}
+
 void port_settings_poll(void) {
     PortSettings is;
 
