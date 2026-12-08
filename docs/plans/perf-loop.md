@@ -52,7 +52,7 @@ What the trace of vblank 6001 shows (one game frame of the first area):
 - [ ] P4. Barriers: a full barrier after each step; only where the next step reads what the last wrote.
 
 ### N. The GS's way done the PC's way
-- [ ] N1. Spills and fills (a surface's content moved to another through the GS-layout buffer): image to image
+- [ ] N1. (first step done: each only over the pages its blocks are in) Spills and fills (a surface's content moved to another through the GS-layout buffer): image to image
       where the two have the same layout (a copy or a draw), the buffer only where the formats differ.
 - [ ] N2. A draw that covers whole pages of a surface needs no fill of them first (SCENE_RENDERER.md's Next 4).
 - [ ] N3. The renderer thread's packets (1.81 ms): where it goes (the front end, the upload copy into the CPU's GS
@@ -77,5 +77,10 @@ What the trace of vblank 6001 shows (one game frame of the first area):
   The walk at 1x: feedback copies 0.127 -> 0.069 ms a picture (21 a picture); at 3x the saving is 9 times the
   pixels. The rest of "copies" is the spills (0.157, 12) and fills (0.144, 14): N1 next. Pictures byte for byte the
   base's (walk at 30 and 60); motion_compare over all 31 cases the same numbers as the base's.
+- 09:55 N1 (first step): a spill's dispatch and a fill's draw cover only the pages its blocks are in (blocks_rect),
+  not the whole surface: spills 0.157 -> 0.141, fills 0.144 -> 0.133 ms at 1x (most move whole buffers). Pictures
+  byte for byte. Tool: STA_SCENE_STEP_TIMES=V, each step of vblank V timed on the GPU, the dearest listed. At 3x it
+  showed one draw, a glow (four offset copies of a 256x256 buffer over the frame, 4 screens of pixels), 0.40 ms of
+  the frame's 1.73, shading at 25 Gpixel/s against the clear's 130: the GS's bilinear done as four fetches.
 
 ## Next (not started)

@@ -13,10 +13,11 @@ layout(push_constant) uniform Spill {
     uint base, width_64, psm, scale;
     float depth_max;
     uint depth, width, height;
+    uint x0, y0; // (the dispatch's first pixel: it covers only the pages its blocks are in)
 } sp;
 
 void main() {
-    uvec2 p = gl_GlobalInvocationID.xy;
+    uvec2 p = gl_GlobalInvocationID.xy + uvec2(sp.x0, sp.y0);
     if (p.x >= sp.width || p.y >= sp.height) {
         return;
     }

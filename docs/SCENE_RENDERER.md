@@ -290,6 +290,10 @@ Developers' tools:
   twice, pictures at set vblanks and a stretch of the turn compared byte for byte, and the last dumped alone. Every
   comparison tool stands on it. `tools/sta_runs.py`: the walk and the run, shared by the tools.
 - `STA_SCENE_TRACE=V`: vblank V's scene on stderr (surfaces, steps, draws, the builder's counts).
+  `STA_SCENE_STEP_TIMES=V`: vblank V's steps timed on the GPU (a timestamp after each), the time by kind of step and
+  the 40 dearest steps, a 2D draw with the area of its triangles at 1x (the pixels it shades, overlaps counted again).
+  The profiler's GPU lane splits the scene renderer's work into draws, spills, fills, feedback copies, texture decodes
+  and uploads.
   `STA_SCENE_STEPS=N`: each scene's first N steps only.
 
 `ctest -R scn_core`: the CPU side without a GPU (transfers in every format against gs_swizzle, CLUT and texture

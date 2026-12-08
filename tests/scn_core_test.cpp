@@ -145,6 +145,36 @@ static void test_rect_blocks() {
     }
 }
 
+// The rectangle a block list lies in (blocks_rect): a rectangle's blocks give back that rectangle widened to whole
+// pages and cut to the buffer; one block gives its page; none, or blocks outside the buffer, give nothing
+static void test_blocks_rect() {
+    std::mt19937 rng(5);
+    static const uint32_t formats[] = {GS_PSMCT32, GS_PSMCT16S, GS_PSMZ16S, GS_PSMZ32};
+    for (uint32_t psm : formats) {
+        const GsLayoutInfo *info = gs_layout_info(gs_layout_of(psm));
+        for (int round = 0; round < 50; round++) {
+            uint32_t base = rng() % block_count, w64 = 1 + rng() % 10;
+            uint32_t width = w64 * 64, height = info->page_height * (1 + rng() % 8);
+            uint32_t x0 = rng() % width, y0 = rng() % height;
+            uint32_t x1 = std::min(width - 1, x0 + static_cast<uint32_t>(rng() % 200)), y1 = std::min(height - 1, y0 + static_cast<uint32_t>(rng() % 200));
+            std::vector<uint32_t> blocks;
+            rect_blocks(psm, base, w64, x0, y0, x1, y1, blocks);
+            PixelRect r = blocks_rect(SurfaceDesc{base, w64, psm, width, height, false}, blocks);
+            uint32_t pw = info->page_width, ph = info->page_height;
+            CHECK(r.x == x0 / pw * pw && r.y == y0 / ph * ph);
+            CHECK(r.x + r.width == std::min(width, (x1 / pw + 1) * pw));
+            CHECK(r.y + r.height == std::min(height, (y1 / ph + 1) * ph));
+        }
+        PixelRect one = blocks_rect(SurfaceDesc{100, 4, psm, 256, 4 * info->page_height, false},
+                                    std::vector<uint32_t>{100 + 32 * 5 + 7});
+        CHECK(one.x == info->page_width && one.y == info->page_height && one.width == info->page_width &&
+              one.height == info->page_height);
+        CHECK(blocks_rect(SurfaceDesc{100, 4, psm, 256, 64, false}, std::vector<uint32_t>{}).width == 0);
+        CHECK(blocks_rect(SurfaceDesc{100, 4, psm, 256, info->page_height, false}, std::vector<uint32_t>{100 + 32 * 9}).width ==
+              0);
+    }
+}
+
 static void test_blocks() {
     Blocks books;
     Holder s0 = surface_holder(0), s1 = surface_holder(1);
@@ -658,6 +688,7 @@ int main() {
     test_upload();
     test_decode();
     test_rect_blocks();
+    test_blocks_rect();
     test_blocks();
     test_blend();
     test_builder();

@@ -18,13 +18,6 @@ namespace scn {
 inline constexpr uint32_t no_surface = 0xFFFFFFFFu;
 inline constexpr uint32_t no_texture = 0xFFFFFFFFu;
 
-// A surface: an image a frame or depth buffer is drawn into, at the renderer's scale
-struct SurfaceDesc {
-    uint32_t base = 0, width_64 = 0, psm = 0; // the GS buffer it is (FRAME's FBP * 32 or ZBUF's ZBP * 32, FBW, PSM)
-    uint32_t width = 0, height = 0;           // GS pixels (width_64 * 64; rows, a whole number of pages)
-    bool depth = false;                       // a depth image (the Z formats)
-};
-
 // A primitive's corners as the shaders read them (scn_draw.vert): GS window coordinates (XYOFFSET taken off) in
 // pixels, Z as the GS's integer, the colour (R in the low byte), S T Q (or U V 1 in texels), fog (0 to 255).
 // A mesh's (PipelineKey::mesh, scn_mesh.vert): x y z in object space, S T Q before the divide by w, and in fog's
@@ -159,11 +152,6 @@ struct Step {
     Kind kind;
     uint32_t index = 0;
     uint32_t surface = no_surface;
-};
-
-// A rectangle of a surface in the GS's pixels (the drawer scales it)
-struct PixelRect {
-    uint32_t x = 0, y = 0, width = 0, height = 0;
 };
 
 struct GpuUpload {
