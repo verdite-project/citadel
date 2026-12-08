@@ -2266,6 +2266,24 @@ bool create_late() {
     return check(vt().vkAllocateCommandBuffers(g->device, &alloc, &g->late_cmd), "vkAllocateCommandBuffers");
 }
 
+// A zone of a thread's, as the frame profiler shows it (port/include/port/zones.h)
+class ThreadZone {
+public:
+    ThreadZone(ZoneId *id, const char *name, ZoneKind kind)
+        : zone_(port_zone_named(id, name, kind)), on_(port_zone_begin(zone_)) {}
+    ~ThreadZone() {
+        if (on_) {
+            port_zone_end(zone_);
+        }
+    }
+    ThreadZone(const ThreadZone &) = delete;
+    ThreadZone &operator=(const ThreadZone &) = delete;
+
+private:
+    ZoneId zone_;
+    int on_;
+};
+
 // A slot's whole picture read back now, its work done but its pixels not read with it: waits for the GPU (all the
 // work submitted so far)
 bool read_late(Slot &slot) {
@@ -2297,6 +2315,8 @@ bool read_late(Slot &slot) {
         std::lock_guard<std::recursive_mutex> hold(queue_lock);
         submitted = check(vt().vkQueueSubmit(g->queue, 1, &submit_info, g->late_fence), "vkQueueSubmit");
     }
+    static ZoneId zone;
+    ThreadZone wait(&zone, "scene: pixels read back late", ZONE_WAIT);
     if (!submitted ||
         !check(vt().vkWaitForFences(g->device, 1, &g->late_fence, VK_TRUE, UINT64_MAX), "vkWaitForFences")) {
         return false;
@@ -2311,12 +2331,14 @@ bool read_late(Slot &slot) {
 // (PortGsRenderer::take_picture), so PORT_GS_IMAGE is said given where the window can take it.
 int give(Slot &slot, PortGsFrame *frame) {
     int gave = (frame->want & PORT_GS_IMAGE) && g->swapchain ? PORT_GS_IMAGE : 0;
-    // (a renderer that cannot leave the picture on the GPU gives pixels instead)
-    bool pixels = (frame->want & (PORT_GS_PIXELS | PORT_GS_SMALL)) || gave == 0;
+    // (a renderer that cannot leave the picture on the GPU gives pixels instead; a request without the image, the
+    // flash recorder's small pixels, is not that: it read the whole picture back late, waiting for the GPU, every vblank)
+    bool image_kept_back = (frame->want & PORT_GS_IMAGE) && gave == 0;
+    bool pixels = (frame->want & (PORT_GS_PIXELS | PORT_GS_SMALL)) || image_kept_back;
     if (!pixels) {
         return gave;
     }
-    bool need_full = (frame->want & PORT_GS_PIXELS) || gave == 0;
+    bool need_full = (frame->want & PORT_GS_PIXELS) || image_kept_back;
     if ((slot.readback == Readback::none || (need_full && slot.readback != Readback::full)) && !read_late(slot)) {
         return gave;
     }
@@ -2784,24 +2806,6 @@ size_t message_bytes(const Message &m) {
     }
     return 0;
 }
-
-// A zone of a thread's, as the frame profiler shows it (port/include/port/zones.h)
-class ThreadZone {
-public:
-    ThreadZone(ZoneId *id, const char *name, ZoneKind kind)
-        : zone_(port_zone_named(id, name, kind)), on_(port_zone_begin(zone_)) {}
-    ~ThreadZone() {
-        if (on_) {
-            port_zone_end(zone_);
-        }
-    }
-    ThreadZone(const ThreadZone &) = delete;
-    ThreadZone &operator=(const ThreadZone &) = delete;
-
-private:
-    ZoneId zone_;
-    int on_;
-};
 
 // The queue from the game's thread to the renderer's, and the waits on it (Holyland's Inbox): for room (the packets'
 // bytes held), for a sender's reply, for the renderer to be at most two vblanks behind
