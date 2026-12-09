@@ -38,9 +38,9 @@
    the one at 0x700 relies on it (its loop at 0x7BE).
 
    From Holyland's port/platform/vu1.c, without its HLE of KF4's programs and its save states. Shadow
-   Tower Abyss's mesh programs (MSCAL 0x096 and 0x372, 98% of VU1's time) run in C instead
-   (port/platform/vu1_mesh.c), leaving the same memory, packets, registers and flags; the rest is
-   interpreted. --vu1 interp interprets everything; --vu1 check runs both and compares them (check_run).
+   Tower Abyss's programs run in C instead (port/platform/vu1_programs.c), leaving the same memory,
+   packets, registers and flags; what they leave (another start, something in flight) is interpreted.
+   --vu1 interp interprets everything; --vu1 check runs both and compares them (check_run).
    Each start address is its own profiler zone ("vu1: program 0x096").
 
    Only the DMA controller calls in here (port/platform/dmac.c), on the game's thread. */
@@ -636,7 +636,7 @@ static uint32_t micro_word(uint32_t pc, int upper) {
 static unsigned run_csr; /* MXCSR as run found it, rounding toward zero: what XGKICK runs with */
 #endif
 
-static int mesh_in_c;   /* micro memory holds the game's program: its mesh code can run in C */
+static int program_in_c; /* micro memory holds the game's program: it can run in C */
 static int check_kicks; /* --vu1 check: XGKICK records its packets (check_kick) instead of, or as well as, sending them */
 static int check_kick(uint32_t address);
 
@@ -1156,7 +1156,7 @@ static uint64_t interpret(uint32_t pc, uint32_t top, uint32_t itop) {
    runs on the original, its kicks recorded and sent. What each leaves is compared: data memory, the
    kicks' packets, the registers and flags. The interpreter's result is kept either way. */
 #define CHECK_KICKS 64
-uint64_t port_vu1_check_runs, port_vu1_check_differ;
+uint64_t port_vu1_check_runs, port_vu1_check_differ, port_vu1_interpreted;
 static struct {
     int count;
     uint32_t address[CHECK_KICKS];
@@ -1190,8 +1190,9 @@ static int check_report(const char *what, unsigned index, uint64_t c, uint64_t i
 }
 
 static void check_summary(void) {
-    fprintf(stderr, "vu1 check: %llu runs in C compared with the interpreter, %llu differed\n",
-            (unsigned long long)port_vu1_check_runs, (unsigned long long)port_vu1_check_differ);
+    fprintf(stderr, "vu1 check: %llu runs in C compared with the interpreter, %llu differed; %llu left to the "
+            "interpreter\n", (unsigned long long)port_vu1_check_runs, (unsigned long long)port_vu1_check_differ,
+            (unsigned long long)port_vu1_interpreted);
 }
 
 static void check_run(uint32_t pc, uint32_t top, uint32_t itop) {
@@ -1208,8 +1209,9 @@ static void check_run(uint32_t pc, uint32_t top, uint32_t itop) {
     check_record[0].count = check_record[1].count = 0;
     check_kicks = 1;
     check_phase = 0;
-    if (!vu1_mesh_run(&vu, data, pc, top)) {
+    if (!vu1_programs_run(&vu, data, pc, top)) {
         check_kicks = 0;
+        port_vu1_interpreted++;
         interpret(pc, top, itop);
         return;
     }
@@ -1285,17 +1287,20 @@ static void run(uint32_t pc, uint32_t top, uint32_t itop) {
     if (!vu.decoded) {
         vu.flags_read = 0;
         decode_all();
-        mesh_in_c = vu1_mesh_recognise(micro);
+        program_in_c = vu1_programs_recognise(micro);
     }
     fesetround(FE_TOWARDZERO);
 #if VU_DAZ
     run_csr = _mm_getcsr();
     _mm_setcsr(run_csr | MXCSR_DAZ);
 #endif
-    if (mesh_in_c && port_options.vu1 == PORT_VU1_CHECK) {
+    if (program_in_c && port_options.vu1 == PORT_VU1_CHECK) {
         check_run(pc, top, itop);
-    } else if (!mesh_in_c || port_options.vu1 == PORT_VU1_INTERP || !vu1_mesh_run(&vu, data, pc, top)) {
-        interpret(pc, top, itop); /* the interpreter, or a run vu1_mesh.c leaves to it */
+    } else if (!program_in_c || port_options.vu1 == PORT_VU1_INTERP) {
+        interpret(pc, top, itop);
+    } else if (!vu1_programs_run(&vu, data, pc, top)) {
+        port_vu1_interpreted++; /* a run the programs in C leave to the interpreter */
+        interpret(pc, top, itop);
     }
 #if VU_DAZ
     _mm_setcsr(run_csr);

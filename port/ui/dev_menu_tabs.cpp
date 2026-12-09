@@ -348,14 +348,14 @@ void kernel_tab(Session &) {
     ImGui::TextColored(colour_dim, "The vblank comes while the threads wait or poll, so none may show as running.");
 
     heading("VU1");
-    row_label("Mesh Programs");
+    row_label("Programs");
     static const Choice vu1_modes[] = {
         {PORT_VU1_C, "C"}, {PORT_VU1_INTERP, "Interpreted"}, {PORT_VU1_CHECK, "Both, compared"}};
     int mode = port_options.vu1;
     if (choose("vu1", vu1_modes, COUNT(vu1_modes), mode)) {
         port_options.vu1 = mode;
     }
-    help("--vu1 c|interp|check: VU1's mesh programs in C (fast), interpreted, or both, each run compared (slow; "
+    help("--vu1 c|interp|check: VU1's programs in C (fast), interpreted, or both, each run compared (slow; "
          "differences go to the Log). Interpreted and compared draw no native meshes, so no pictures between.");
     if (port_options.vu1 == PORT_VU1_CHECK) {
         ImGui::SameLine();
