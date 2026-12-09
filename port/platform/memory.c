@@ -11,6 +11,7 @@
 #endif
 
 #include "port/host.h"
+#include "port/savestate.h"
 
 /* Game RAM goes at a fixed address when it can, so that pointers into it mean the same in every run
    (for save states later). ASan's shadow memory on x86-64 Linux ends at 0x10007FFF7FFF: go above it. */
@@ -36,6 +37,7 @@ EeVu0 ee_vu0;
 static unsigned char ee_io[0x10000] __attribute__((aligned(16)));
 static unsigned char ee_vu_memory[0x10000] __attribute__((aligned(16)));
 static unsigned char gs_privileged[0x2000] __attribute__((aligned(16)));
+static int ram_fixed; /* game RAM is at EE_RAM_FIXED_ADDRESS */
 
 /* A zeroed block at exactly `address`, or NULL */
 static unsigned char *alloc_fixed(uintptr_t address, size_t size) {
@@ -60,6 +62,7 @@ void port_memory_init(void) {
 
     if (block != NULL) {
         ee_ram = block;
+        ram_fixed = 1;
     } else {
         /* 1 MB aligned, so EE addresses keep the alignment the game's 16-byte and 64-byte data expect */
         block = calloc(1, EE_RAM_SIZE + 0x100000);
@@ -69,6 +72,20 @@ void port_memory_init(void) {
         ee_ram = (unsigned char *)(((uintptr_t)block + 0xFFFFF) & ~(uintptr_t)0xFFFFF);
     }
     ee_vu0.vf[0][3] = 1.0f;
+}
+
+int port_memory_fixed(void) {
+    return ram_fixed;
+}
+
+/* (a save state) game RAM, the scratchpad, VU0 and the register pages */
+void port_memory_state(PortStateIo *io) {
+    port_state_bytes(io, ee_ram, EE_RAM_SIZE);
+    PORT_STATE(io, ee_scratchpad);
+    PORT_STATE(io, ee_vu0);
+    PORT_STATE(io, ee_io);
+    PORT_STATE(io, ee_vu_memory);
+    PORT_STATE(io, gs_privileged);
 }
 
 void *ee_hw_ptr(uint32_t ee_address) {

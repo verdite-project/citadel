@@ -5,6 +5,7 @@
 
 #include "port/audio_out.h"
 #include "port/bgm_player.h"
+#include "port/savestate.h"
 #include "port/spu_adpcm.h"
 
 #define FULL_VOLUME 0x3FFF
@@ -163,4 +164,14 @@ void bgm_player_vblank(void) {
         out[i] = (int16_t)clamp(mix[i], -32768, 32767);
     }
     port_audio_out_put(AUDIO_LINE_AREA_MUSIC, out, frames);
+}
+
+/* (a save state, port_sound_state) the tracks and where each plays */
+void bgm_player_state(PortStateIo *io) {
+    PORT_STATE(io, ports);
+    PORT_STATE(io, status);
+    PORT_STATE(io, master_l);
+    PORT_STATE(io, master_r);
+    PORT_STATE(io, fade_left);
+    PORT_STATE(io, vblank_remainder);
 }

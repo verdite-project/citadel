@@ -240,6 +240,9 @@ add_library(sta_port STATIC
     port/platform/settings_json.c
     port/platform/data_dir.c
     port/platform/crash_note.c
+    port/platform/file_replace.c
+    port/platform/lz4_block.c
+    port/platform/savestate.c
     ${CMAKE_BINARY_DIR}/version.c
     third_party/cjson/cJSON.c
     port/platform/input.c
@@ -444,7 +447,19 @@ set(STA_OBJECTS)
 foreach(target ${STA_GAME_TARGETS} ${STA_SDK_TARGETS})
     list(APPEND STA_OBJECTS $<TARGET_OBJECTS:${target}>)
 endforeach()
-add_executable(citadel port/platform/main_host.c ${STA_OBJECTS})
+# Save states (port/platform/savestate.c) copy the globals of the game and of the SDK built from the decomp as one
+# block of the program's image: their objects are linked between two markers, which the linker keeps in that order.
+# The program is linked at a fixed address (no ASLR), so that a state's pointers to the program's code and data hold
+# in the next run of the same build.
+add_library(sta_state_begin OBJECT port/platform/state_begin.c)
+add_library(sta_state_end OBJECT port/platform/state_end.c)
+add_executable(citadel port/platform/main_host.c $<TARGET_OBJECTS:sta_state_begin> ${STA_OBJECTS}
+    $<TARGET_OBJECTS:sta_state_end>)
+if(WIN32)
+    target_link_options(citadel PRIVATE -Wl,--disable-dynamicbase)
+else()
+    target_link_options(citadel PRIVATE -no-pie)
+endif()
 target_link_libraries(citadel PRIVATE sta_port m)
 
 # ---- Tests ------------------------------------------------------------------------------------------
@@ -452,6 +467,9 @@ enable_testing()
 add_executable(ads_test tests/ads_test.c port/audio/ads.c)
 target_include_directories(ads_test PRIVATE port/include)
 add_test(NAME ads COMMAND ads_test)
+add_executable(file_replace_test tests/file_replace_test.c port/platform/file_replace.c)
+target_include_directories(file_replace_test PRIVATE port/include)
+add_test(NAME file_replace COMMAND file_replace_test)
 add_executable(data_dir_test tests/data_dir_test.c port/platform/data_dir.c)
 target_include_directories(data_dir_test PRIVATE port/include)
 add_test(NAME data_dir COMMAND data_dir_test)

@@ -6,6 +6,7 @@
 #include "port/host.h"
 #include "port/input.h"
 #include "port/platform.h"
+#include "port/savestate.h"
 #include "sdk/libpad.h"
 
 #define PAD_STATE_STABLE 6
@@ -123,4 +124,10 @@ int scePadExitPressMode(int port, int slot) {
     }
     pad_mode = PORT_PAD_ANALOG;
     return 1;
+}
+
+/* (a save state) the report the game last read and the pad's mode */
+void port_pad_state(PortStateIo *io) {
+    PORT_STATE(io, held);
+    PORT_STATE(io, pad_mode);
 }

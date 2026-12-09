@@ -12,6 +12,7 @@
 #include "port/host.h"
 #include "port/libc_ps2.h"
 #include "port/platform.h"
+#include "port/savestate.h"
 
 static int32_t rand_next = 1;
 
@@ -140,4 +141,10 @@ int32_t _gp;
 
 void text_start(void) {
     PORT_FATAL("text_start called");
+}
+
+/* (a save state) rand's seed */
+void port_libc_state(PortStateIo *io) {
+    PORT_STATE(io, rand_next);
+    PORT_STATE(io, _gp);
 }

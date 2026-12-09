@@ -5,11 +5,9 @@
    written. */
 #include <stdio.h>
 #include <stdlib.h>
-#ifdef _WIN32
-#include <windows.h>
-#endif
 
 #include "port/data_dir.h"
+#include "port/file_replace.h"
 #include "port/gs_backend.h"
 #include "port/host.h"
 #include "port/platform.h"
@@ -78,15 +76,6 @@ const char *port_data_captures_dir(void) {
     return in_data_dir(path, sizeof(path), "captures");
 }
 
-/* `temporary` put in `path`'s place, whole: 1 when it was */
-static int replace_file(const char *temporary, const char *path) {
-#ifdef _WIN32
-    return MoveFileExA(temporary, path, MOVEFILE_REPLACE_EXISTING) != 0;
-#else
-    return rename(temporary, path) == 0;
-#endif
-}
-
 /* settings.json's text, read whole: the caller's to free; NULL when there is none or it is too big */
 static char *read_file(void) {
     FILE *f = fopen(port_settings_path(), "rb");
@@ -134,7 +123,7 @@ static void write_file(void) {
     if (f != NULL && fclose(f) != 0) {
         ok = 0;
     }
-    if (ok && !replace_file(temporary, port_settings_path())) {
+    if (ok && !port_replace_file(temporary, port_settings_path())) {
         ok = 0;
         remove(temporary);
     }

@@ -21,6 +21,7 @@
 #include "port/input.h"
 #include "port/platform.h"
 #include "port/png.h"
+#include "port/savestate.h"
 #include "port/window.h"
 
 #define WINDOW_WIDTH 1280
@@ -254,6 +255,13 @@ static void handle_events(void) {
             }
             if (event.key.scancode == SDL_SCANCODE_F11 && !event.key.repeat) {
                 port_window_set_fullscreen(!port_window_fullscreen());
+            }
+            /* the quick save state, as Holyland's F5 and F7 (port/include/port/savestate.h) */
+            if (event.key.scancode == SDL_SCANCODE_F5 && !event.key.repeat) {
+                port_state_request_save(0);
+            }
+            if (event.key.scancode == SDL_SCANCODE_F7 && !event.key.repeat) {
+                port_state_request_load(0);
             }
             break;
         case SDL_EVENT_QUIT:

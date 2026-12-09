@@ -24,6 +24,7 @@
 #include "port/mc_path.h"
 #include "port/platform.h"
 #include "port/settings.h"
+#include "port/savestate.h"
 #include "sdk/libmc.h"
 
 #define MC_OK 0
@@ -444,4 +445,23 @@ int sceMcFormat(int port, int slot) {
 int sceMcUnformat(int port, int slot) {
     /* never erases the folder: the card stays formatted */
     return finish(18, card_present(port, slot) ? MC_OK : MC_NO_CARD);
+}
+
+/* (a save state) a state is not taken with a file open on the card: its host FILE is not the next run's */
+const char *port_mc_state_busy(void) {
+    for (int i = 0; i < MC_MAX_OPEN; i++) {
+        if (open_files[i].file != NULL) {
+            return "a file is open on the memory card";
+        }
+    }
+    return NULL;
+}
+
+/* (a save state) the card's calls: the folder the game is in and a result not yet given */
+void port_mc_state(PortStateIo *io) {
+    PORT_STATE(io, current_dir);
+    PORT_STATE(io, card_seen);
+    PORT_STATE(io, result_ready);
+    PORT_STATE(io, result_value);
+    PORT_STATE(io, result_command);
 }

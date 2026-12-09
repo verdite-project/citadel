@@ -9,6 +9,7 @@
 #include "port/platform.h"
 #include "port/se_bank.h"
 #include "port/se_player.h"
+#include "port/savestate.h"
 #include "port/spu_adpcm.h"
 
 #define FULL_VOLUME 0x3FFF
@@ -323,4 +324,13 @@ void se_player_vblank(void) {
         out[i] = (int16_t)clamp(mix[i], -32768, 32767);
     }
     port_audio_out_put(AUDIO_LINE_EFFECTS, out, frames);
+}
+
+/* (a save state, port_sound_state) the sound RAM, the channels and where each plays */
+void se_player_state(PortStateIo *io) {
+    PORT_STATE(io, spu_ram);
+    PORT_STATE(io, channels);
+    PORT_STATE(io, master_volume);
+    PORT_STATE(io, volumes_set);
+    PORT_STATE(io, vblank_remainder);
 }

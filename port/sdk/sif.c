@@ -7,6 +7,7 @@
 #include "port/host.h"
 #include "port/iop.h"
 #include "port/platform.h"
+#include "port/savestate.h"
 #include "sdk/eekernel.h"
 #include "sdk/sifdev.h"
 #include "sdk/sifrpc.h"
@@ -217,4 +218,14 @@ void sceSifLoadModuleBuffer(void *addr, int args, int argp) {
 
 int sceFsReset(void) {
     return 0;
+}
+
+/* (a save state) the IOP's memory, its RPC servers and its heap */
+void port_sif_state(PortStateIo *io) {
+    PORT_STATE(io, iop_ram);
+    PORT_STATE(io, servers);
+    PORT_STATE(io, server_count);
+    PORT_STATE(io, iop_blocks);
+    PORT_STATE(io, iop_block_count);
+    PORT_STATE(io, dma_serial);
 }

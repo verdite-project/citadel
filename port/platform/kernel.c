@@ -32,6 +32,7 @@
 #include "port/se_player.h"
 #include "port/platform.h"
 #include "port/profile_run.h"
+#include "port/savestate.h"
 #include "port/zones.h"
 #include "sdk/eekernel.h"
 
@@ -380,6 +381,11 @@ static void vblank_start(void) {
     port_profile_run_vblank(vblank_count);
     port_host_float_end(mode);
     zone_resume();
+    /* A save state is taken here, between two fields, with every thread in a kernel call: the host's fiber takes it
+       while this one waits (port_kernel_run), and a state loaded later goes on from this point. */
+    if (port_state_wanted()) {
+        port_fiber_switch(threads[current].fiber, port_fiber_main());
+    }
 }
 
 /* Moves EE time on to `until`, raising the vblank and timer interrupts it passes, in their order. */
@@ -616,9 +622,13 @@ int port_kernel_run(int (*main_function)(void)) {
     game_main = main_function;
     threads[1].stack_size = MAIN_FIBER_STACK;
     threads[1].fiber = port_fiber_create(MAIN_FIBER_STACK, main_entry, NULL);
-    /* the host's thread runs the EE threads; the game's main ends the program (main_entry) */
-    port_fiber_switch(host, threads[1].fiber);
-    PORT_FATAL("the EE threads gave the host's thread back");
+    /* The host's fiber runs the EE threads, and is back here only when a vblank asks for a save state (or one is
+       loaded before the game starts); then it runs the thread that is current, which after a load is the state's.
+       The game's main ends the program (main_entry). */
+    for (;;) {
+        port_state_host();
+        port_fiber_switch(host, threads[current].fiber);
+    }
 }
 
 void port_kernel_poll(void) {
@@ -1070,5 +1080,32 @@ static void frame_end(void) {
         port_log("stop: %lld vblanks run", port_options.frames);
         port_gs_shutdown();
         exit(0);
+    }
+}
+
+/* (a save state, port/platform/savestate.c) */
+void port_kernel_state(PortStateIo *io) {
+    PORT_STATE(io, threads);
+    PORT_STATE(io, semas);
+    PORT_STATE(io, current);
+    PORT_STATE(io, order_tail);
+    PORT_STATE(io, order_head);
+    PORT_STATE(io, need_reschedule);
+    PORT_STATE(io, intc_chains);
+    PORT_STATE(io, dmac_chains);
+    PORT_STATE(io, next_handler_id);
+    PORT_STATE(io, in_interrupt);
+    PORT_STATE(io, ee_cycle);
+    PORT_STATE(io, vblank_count);
+    PORT_STATE(io, next_vblank_start);
+    PORT_STATE(io, next_vblank_end);
+    PORT_STATE(io, timer_synced);
+    PORT_STATE(io, intc_pending);
+    PORT_STATE(io, crt_interlace);
+    PORT_STATE(io, crt_omode);
+    PORT_STATE(io, crt_ffmd);
+    if (io->loading) {
+        /* the vblanks are paced from here on */
+        pace_start_wall = port_wall_seconds() - (double)ee_cycle / (double)EE_BUS_HZ;
     }
 }

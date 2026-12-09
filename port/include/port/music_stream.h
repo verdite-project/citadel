@@ -16,4 +16,7 @@ void music_stream_close(void);
 /* Once a vblank: keeps the output a little ahead of the speakers. */
 void music_stream_vblank(void);
 
+struct PortStateIo;
+/* (a save state, port/platform/savestate.c) */
+void music_stream_state(struct PortStateIo *io);
 #endif

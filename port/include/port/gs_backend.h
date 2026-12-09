@@ -8,6 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct PortStateIo;
+
 #define PORT_GS_FRAME_PIXELS (2048u * 2048u)
 
 /* What a vsync is asked for of its picture, and what it gave (bits) */
@@ -137,6 +139,10 @@ typedef struct {
        triangle marked PORT_GS_MESH_BETWEEN_ONLY, which the pictures between draw whole and moved. NULL when the
        renderer takes no meshes. */
     void (*frame_piece)(const void *data, size_t bytes);
+    /* Save states (port/include/port/savestate.h): the GS as the renderer holds it (its memory with every buffer's
+       newest pixels, its registers, what the scanout keeps of the last pictures) written into a state or read back
+       from one through io, between vblanks. NULL: the renderer takes no save states. */
+    void (*state)(struct PortStateIo *io);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

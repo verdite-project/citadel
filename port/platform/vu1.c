@@ -52,6 +52,7 @@
 #include <string.h>
 
 #include "port/host.h"
+#include "port/savestate.h"
 #include "port/platform.h"
 #include "port/zones.h"
 #include "vu1_internal.h"
@@ -1340,4 +1341,16 @@ void port_vu1_start(uint32_t address, uint32_t top, uint32_t itop) {
 
 void port_vu1_continue(uint32_t top, uint32_t itop) {
     run_zoned(vu.pc, top, itop);
+}
+
+/* (a save state) VU1's registers and pipeline; micro and data memory are in the register pages
+   (port_memory_state). The decode is made again from the micro memory loaded. */
+void port_vu1_state(PortStateIo *io) {
+    PORT_STATE(io, vu);
+    if (io->loading) {
+        /* (a state loaded before the game reset VU1 finds these unset) */
+        micro = ee_hw_ptr(0x11008000);
+        data = ee_hw_ptr(0x1100C000);
+        vu.decoded = 0;
+    }
 }

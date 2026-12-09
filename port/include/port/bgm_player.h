@@ -36,4 +36,7 @@ BgmStatus bgm_player_status(void);
 /* Once a vblank: mixes one vblank of music and queues it. */
 void bgm_player_vblank(void);
 
+struct PortStateIo;
+/* (a save state, port/platform/savestate.c) */
+void bgm_player_state(struct PortStateIo *io);
 #endif

@@ -20,10 +20,12 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "port/debug_at.h"
 #include "port/flash_recorder.h"
 #include "port/gs_backend.h"
+#include "port/savestate.h"
 #include "port/gs_stream.h"
 #include "port/host.h"
 #include "port/platform.h"
@@ -482,4 +484,36 @@ void port_gs_vblank(void) {
         present(&frame);
     }
     port_zone_picture();
+}
+
+/* ---- Save states (port/include/port/savestate.h) ----------------------------------------------- */
+const char *port_gs_state_busy(void) {
+    if (renderer == NULL || renderer->state == NULL) {
+        return "this renderer takes no save states yet (--renderer gs does)";
+    }
+    if (reference != NULL) {
+        return "renderers are being compared (--compare-renderers)";
+    }
+    return NULL;
+}
+
+/* The renderer's name, then its own state: a state loads only into the renderer that saved it */
+void port_gs_state(PortStateIo *io) {
+    char name[16] = {0};
+
+    snprintf(name, sizeof(name), "%s", renderer->name);
+    PORT_STATE(io, name);
+    if (io->loading && strncmp(name, renderer->name, sizeof(name)) != 0) {
+        PORT_FATAL("a save state of the %.16s renderer loaded into %s (port_state_host checks this first)", name,
+                   renderer->name);
+    }
+    PORT_STATE(io, vblanks); /* (the vsyncs counted: the dumps' and the recording's vblank numbers) */
+    if (io->loading) {
+        memset(&timed, 0, sizeof(timed)); /* (no picture of the run left waiting) */
+    }
+    renderer->state(io);
+}
+
+const char *port_gs_renderer_name(void) {
+    return renderer != NULL ? renderer->name : "none";
 }

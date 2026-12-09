@@ -92,6 +92,7 @@ void port_int_divide_init(void);
    the game's fibers switches to the host's mode around it (port_host_float_begin/end). */
 #define PORT_MXCSR_EE 0xFFC0u   /* exceptions masked, round toward zero, FTZ, DAZ */
 #define PORT_MXCSR_HOST 0x1F80u /* exceptions masked, round to nearest */
+#define PORT_MXCSR_FLAGS 0x003Fu /* the sticky exception flags (a save state keeps them, not the mode) */
 /* The MXCSR an EE thread's fiber starts with. */
 uint32_t port_ee_mxcsr(void);
 #if (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__)

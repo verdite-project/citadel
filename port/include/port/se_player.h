@@ -45,4 +45,7 @@ uint32_t se_player_playing(int channel);
 /* Once a vblank: mixes one vblank of sound and queues it. */
 void se_player_vblank(void);
 
+struct PortStateIo;
+/* (a save state, port/platform/savestate.c) */
+void se_player_state(struct PortStateIo *io);
 #endif

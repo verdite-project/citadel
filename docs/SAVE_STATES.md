@@ -1,0 +1,34 @@
+# Save states
+
+Holyland's save states (its port/platform/savestate.c), in Citadel: the whole running game written to a file and
+read back. **F5** saves to the quick slot, **F7** loads it. The game waits only while the state is copied in memory
+(about 60 ms); a thread of its own (`state writer`) packs it (LZ4 blocks) and writes it to
+`<data folder>/states/slot<N>.stastate` (about 9 MB in the first area).
+
+A state loads only in the build that saved it (a hash of the program's code), with the same disc and the same
+renderer. It is taken at a vblank, with every EE thread parked in a kernel call; while a movie plays or a memory
+card file is open the request waits for the next vblank.
+
+## What a state holds
+
+`port/platform/savestate.c` lists the parts in their order (`parts[]`; a new part is a new row and `STATE_VERSION`
+one more): game RAM, the scratchpad, VU0 and the register pages (`port_memory_state`); the program's image of the
+game's and the decomp SDK's globals, which the build links between `port/platform/state_begin.c` and
+`state_end.c`; the EE threads' fibers and the live part of their stacks; the kernel; the game's heap; the DMA
+controller, VIF1 and VU1; the GS as the renderer holds it (`PortGsRenderer::state`); the pad, CD-ROM, SIF (the IOP's
+memory) and C library; the memory card's calls; the sound driver, effects, area music and streamed music.
+
+Pointers stay good across runs because game RAM (memory.c) and the EE threads' stacks (fiber.c) are at fixed
+addresses and the program is linked without ASLR (`-no-pie`, `--disable-dynamicbase`).
+
+## Renderers
+
+- `--renderer gs` (paraLLEl-GS): VRAM, the registers and the scanout's last four fields, as Holyland's.
+- `--renderer scene` and `native`: not yet; F5 says so.
+
+## Options and checks
+
+- `--state-save-at V[:SLOT],...` saves at vblank V; `--state-load [V:]SLOT` loads before the game starts (or at V).
+- `tools/state_test.py --disc ISO --renderer gs` runs the scripted walk saving at vblank 5000, then again loading
+  that state, and compares the pictures after it byte for byte (20 of 20 the same with paraLLEl-GS, also under ASan
+  and UBSan, 2026-12-09).

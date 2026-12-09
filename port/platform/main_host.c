@@ -26,6 +26,7 @@
 #include "port/version.h"
 #include "port/window.h"
 #include "port/sanitize.h"
+#include "port/savestate.h"
 #include "port/sound_driver.h"
 
 #if PORT_ASAN
@@ -96,8 +97,11 @@ static void usage(void) {
           "  --profile-at V:S:FILE (developers) a profile run from vblank V for S seconds, saved to FILE\n"
           "  --debug-at WHAT@V[,...] (developers) at vblank V as if a key were pressed: flash (F8), profiler\n"
           "                     (Shift+P), run, slowest, save (its Shift+H, U, B), shot (the window to a PNG)\n"
+          "  --state-save-at V[:SLOT],...  save a state at vblank V (to slot SLOT, 0 by default; docs/SAVE_STATES.md)\n"
+          "  --state-load [V:]SLOT  load slot SLOT's state before the game starts (or at vblank V)\n"
           "In the window, F1 opens the developer menu (docs/DEV_MENU.md), Pause pauses the game, Shift+P shows the\n"
-          "profiler (docs/PROFILING.md) and F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md).\n"
+          "profiler (docs/PROFILING.md), F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md), F5 saves\n"
+          "a state and F7 loads it (docs/SAVE_STATES.md).\n"
           "STA_PROFILE=1, STA_PROFILE_OUT=FILE and STA_PROFILE_SPIKE=MS record the frame profiler without the window.\n",
             stderr);
 }
@@ -108,6 +112,8 @@ int port_whole_frame(void) {
 
 static float flash_asked = -1.0f; /* --flash-recorder's seconds (-1: not given) */
 static int start_area = -1;       /* --start-area (-1: not given) */
+static const char *state_save_at; /* --state-save-at (NULL: not given) */
+static const char *state_load;    /* --state-load (NULL: not given) */
 
 /* --clock YYYY-MM-DDTHH:MM:SS (Holyland's parse_clock): exactly that shape, digits where they go */
 static int parse_clock(const char *text) {
@@ -279,6 +285,10 @@ static void parse_options(int argc, char **argv) {
             }
         } else if (strcmp(arg, "--record-gs") == 0 && i + 1 < argc) {
             port_options.record_gs = argv[++i];
+        } else if (strcmp(arg, "--state-save-at") == 0 && i + 1 < argc) {
+            state_save_at = argv[++i];
+        } else if (strcmp(arg, "--state-load") == 0 && i + 1 < argc) {
+            state_load = argv[++i];
         } else if (strcmp(arg, "--record-from") == 0 && i + 1 < argc) {
             port_options.record_from = strtoll(argv[++i], NULL, 10);
         } else if (strcmp(arg, "--trace-kernel") == 0) {
@@ -406,5 +416,6 @@ int main(int argc, char **argv) {
         port_dev_set_start_area(start_area);
     }
     port_kernel_init();
+    port_state_init(state_save_at, state_load);
     return port_kernel_run(sta_game_main);
 }

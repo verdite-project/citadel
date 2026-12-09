@@ -73,3 +73,22 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   the new files (one stream warning fixed) and the changed files (only old findings, not on changed lines).
   Not run: the Windows build and its crash report (no Windows here); pictures not compared (no rendering touched).
 - Next: backlog 2, save states and quick save.
+
+### Round 2 (2026-12-09 03:10): save states, part 1 (backlog 2, under way)
+
+- Holyland's save states ported: `port/include/port/savestate.h`, `port/platform/savestate.c` (header, LZ4 blocks,
+  build id, background writer), `state_begin.c`/`state_end.c` around the game's and the decomp SDK's objects,
+  `-no-pie`; each part's state function (memory, fibers, kernel, heap, DMAC, VIF1, VU1, GS, pad, CD, SIF, libc,
+  memory card, sound). F5 / F7, `--state-save-at`, `--state-load`. `file_replace.c` and `lz4_block.c` copied
+  (settings.json now uses port_replace_file).
+- Deviations: no DMA-controller thread call or sound lock (Citadel runs both on the game's thread); slots only, no
+  file targets (Holyland's are for its quick saves and flash recorder, not ported yet); the parts are a table; the
+  disc is named by a hash of its volume descriptor; a state names its renderer and loads only into it (Holyland
+  could hand VRAM between its renderers). The GS front end (gs.c) keeps no GIF path state in Citadel: the renderers
+  do, so the GS part is the renderer's (`PortGsRenderer::state`).
+- Found: VU1's memory pointers are set only by the game's VU1 reset: set again on load. gs.c's own vsync count is in
+  the state (the dumps are named by it).
+- Checks: build clean, ctest 27/27 (file_replace test added), `tools/state_test.py --renderer gs`: 20 of 20 pictures
+  after the load byte-identical, also under ASan+UBSan (only paraLLEl-GS's own UBSan reports, in both runs).
+- Next: the scene renderer's state (its CPU copy of GS memory, the GPU's copy and surfaces, pictures between), then
+  quick saves in the game's own format (game/quicksave.c) if STA's save image allows.
