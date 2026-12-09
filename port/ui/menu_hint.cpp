@@ -1,6 +1,8 @@
 // The "how to open" hint: menu_hint.hpp
 #include "menu_hint.hpp"
 
+#include "key_glyphs.hpp"
+
 namespace ui {
 
 void MenuHint::tick(uint64_t vblank, uint64_t now_ms, bool pad_connected, PadFamily family) {
@@ -38,7 +40,7 @@ std::string MenuHint::rml() const {
         return pad_glyph_rml(family_, PadButton::left_stick) + "<span class=\"plus\">+</span>" +
                pad_glyph_rml(family_, PadButton::right_stick) + " Settings";
     }
-    return "<key>F1</key> Settings";
+    return key_glyph_rml("F1") + " Settings";
 }
 
 } // namespace ui

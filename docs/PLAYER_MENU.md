@@ -36,8 +36,16 @@ pictures, in its own family's look: PlayStation's (Cross, Circle, L1), Xbox's (A
 a Switch's (B, A, L, where SDL's south, east and left shoulder sit). The Key Bindings' controller slots always show
 pictures, of the controller last used, or the first one open when the menu opens (Xbox's when there is none). The
 family comes from SDL's type of the controller; the pictures are Kenney's Input Prompts fonts (CC0,
-`third_party/kenney_input_prompts`), and `port/ui/pad_glyphs.hpp` holds each family's table. Keyboard keys keep
-their boxes.
+`third_party/kenney_input_prompts`), and `port/ui/pad_glyphs.hpp` holds each family's table.
+
+**Key pictures**, as Holyland's: the keyboard's keys and the mouse's buttons are drawn as pictures wherever the menu
+shows them (the keys along the bottom, the Key Bindings slots, the hint, the setup's Controls preview): a black key
+seen a little from above, as wide as on a real keyboard (Return 2.25 keys, Space 3), its label in Barlow (ESC, SHIFT,
+arrows for the arrow keys); a mouse button as a mouse with that button lit. `port/ui/key_pictures.h` draws them (into
+an image the size the menu asks for), `key_letters.h` holds Barlow's letters as pictures
+(`tools/make_key_letters.py` writes `key_letters_data.h` from `third_party/barlow`), and `key_glyphs.hpp` names each
+key's image in the RML (`keycap/<the key's name in hex>.tex`), which the overlays' renderer loads through its
+`ImageSource` (`ui_render.hpp`).
 
 **Sounds**, as Holyland's, in Shadow Tower Abyss's own menu sounds and at its sound effects volume: the cursor's
 (`SE_MENU_CURSOR`) for a move, a list's highlight, a section or a value that changed; the choice's (`SE_MENU_SELECT`)
@@ -129,7 +137,8 @@ subject the player walks to the end, in the menu's own window (`body.setup`).
   overlays decide whether to draw.
 - `port/ui/pad_glyphs.hpp` (Holyland's): a controller type's family, a binding's button, the button's picture as RML.
 - Tests: `ui_menu` (the model, Holyland's), `ui_rows` (one row's functions and the RML, the binding slots),
-  `ui_menu_hint` (the hint's start, its 8 s and 5 s, its keys, found, scripted), `ui_pad_glyphs` (Holyland's: the families, each family's face buttons against SDL's own labels, the bindings),
+  `ui_key_glyphs` (Holyland's key tests: widths, labels, the letters; a key's image name and back, others refused,
+  premultiplied), `ui_menu_hint` (the hint's start, its 8 s and 5 s, its keys, found, scripted), `ui_pad_glyphs` (Holyland's: the families, each family's face buttons against SDL's own labels, the bindings),
   `settings` (the rebinding: a slot set, a slot waiting, Delete and F1).
 
 A new setting is a new `SettingRow` in its tab's table; a new section a new `SettingTab`.
@@ -150,8 +159,7 @@ controller were used.
 - No mods page (Citadel has no mods). The hint is a page of its own (Holyland's is the menu's document with
   `body.closed`).
 - The setup: no Gameplay, Quick Slots or Emulator Saves pages (King's Field IV's options; Citadel imports no
-  emulator saves), no Language row, no SMAA T2x; keys in their boxes on the Controls preview (Holyland draws key
-  pictures).
+  emulator saves), no Language row, no SMAA T2x.
   The sidebar has no section keys to draw as pictures (Holyland's shows L1 / R1 there).
 - Key Bindings: every action is shown (Holyland shows those in use), the help stays in its column (Holyland's page
   has no help column and the intro under the title), a button with no picture (the guide, a paddle) says "Pad button 12" and the like, and a

@@ -231,9 +231,10 @@ value.slots {
 	flex: 1 1 auto;
 }
 
+/* (as wide as the widest key's picture: Space, 3 U, 84dp at slot keycap's 28dp a U; key_pictures.h) */
 slot {
 	display: inline-block;
-	width: 84dp;
+	width: 88dp;
 	margin-left: 4dp;
 	font-size: 15dp;
 	white-space: nowrap;
@@ -349,6 +350,38 @@ key {
 
 key + key {
 	margin-left: 0;
+}
+
+/* ---- A key or mouse button, as its picture (key_glyphs.hpp), as Holyland's: the image is as tall as set here ---- */
+keycap {
+	display: inline-block;
+	vertical-align: middle;
+	margin-right: 3dp;
+}
+
+keycap img {
+	height: 32dp;
+}
+
+#prompts keycap,
+legend keycap,
+#hint keycap {
+	position: relative;
+	top: -4dp; /* (centred on the words' capitals) */
+}
+
+#prompts keycap + keycap,
+#hint keycap,
+slot keycap {
+	margin-right: 0;
+}
+
+slot keycap {
+	margin: -6dp 0 -6dp 0; /* (its slot as tall as one with words: the key reaching over its padding) */
+}
+
+slot keycap img {
+	height: 28dp;
 }
 
 /* ---- A controller's button, as its picture (pad_glyphs.hpp): Kenney's fonts, one for each family (Holyland's) ---- */

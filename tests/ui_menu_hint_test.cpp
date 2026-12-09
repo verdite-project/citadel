@@ -1,4 +1,5 @@
 // The "how to open" hint (port/ui/menu_hint.hpp): when it shows, for how long, with which keys
+#include "key_glyphs.hpp"
 #include "menu_hint.hpp"
 
 #include <cstdio>
@@ -26,15 +27,15 @@ void start() {
     CHECK(!hint.shown(1000) && hint.waiting()); // (before the start of play)
     hint.tick(MenuHint::START_VBLANKS, 2000, false, PadFamily::xbox);
     CHECK(hint.shown(2000) && !hint.waiting());
-    CHECK(hint.rml() == "<key>F1</key> Settings");
+    CHECK(hint.rml() == key_glyph_rml("F1") + " Settings");
     hint.tick(MenuHint::START_VBLANKS + 600, 9000, true, PadFamily::playstation); // (started: ticks change nothing)
-    CHECK(hint.rml() == "<key>F1</key> Settings");
+    CHECK(hint.rml() == key_glyph_rml("F1") + " Settings");
     CHECK(hint.shown(2000 + MenuHint::SHOW_MS - 1) && !hint.shown(2000 + MenuHint::SHOW_MS));
     hint.pad_connected(20000, PadFamily::playstation); // a controller later: 5 s, its keys
     CHECK(hint.shown(20000 + MenuHint::AGAIN_MS - 1) && !hint.shown(20000 + MenuHint::AGAIN_MS));
     CHECK(contains(hint.rml(), "class=\"playstation\"") && contains(hint.rml(), "Settings"));
     hint.used(false, PadFamily::xbox); // a key pressed: F1 again
-    CHECK(hint.rml() == "<key>F1</key> Settings");
+    CHECK(hint.rml() == key_glyph_rml("F1") + " Settings");
     hint.found(); // the menu opened: never again
     CHECK(!hint.shown(20001));
     hint.pad_connected(30000, PadFamily::xbox);

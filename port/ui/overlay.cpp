@@ -17,11 +17,12 @@
 #include <unordered_map>
 #include <vector>
 
-#include "profiler_charts.hpp"
+#include "automap_view.hpp"
+#include "key_glyphs.hpp"
 #include "player_menu.hpp"
+#include "profiler_charts.hpp"
 #include "profiler_overlay.hpp"
 #include "stats_overlay.hpp"
-#include "automap_view.hpp"
 #include "ui_frame.hpp"
 #include "ui_render.hpp"
 #include "ui_ties.hpp"
@@ -52,6 +53,15 @@ std::string notice_rml(std::string_view text) {
     }
     return out;
 }
+
+// The overlays' images: the keys' pictures (key_glyphs.hpp)
+class KeyPictures final : public ui::ImageSource {
+  public:
+    bool has(const std::string &source) const override { return ui::is_key_glyph_source(source); }
+    std::optional<ui::TextureUpload> load(const std::string &source) const override {
+        return ui::load_key_glyph(source);
+    }
+};
 
 class Overlays {
 public:
@@ -109,6 +119,7 @@ private:
     ui::SystemTies system_;
     ui::AssetFiles files_;
     ui::Recorder recorder_;
+    KeyPictures key_pictures_;
     bool rml_started_ = false;
     Rml::Context *context_ = nullptr;
     ui::ProfilerOverlay profiler_;
@@ -131,6 +142,7 @@ bool Overlays::start(SDL_Window *window, SDL_Renderer *renderer) {
     renderer_ = renderer;
     Rml::SetSystemInterface(&system_);
     Rml::SetFileInterface(&files_);
+    recorder_.set_images(&key_pictures_);
     Rml::SetRenderInterface(&recorder_);
     if (!Rml::Initialise()) {
         std::fprintf(stderr, "[ui] RmlUi did not start: no overlays\n");

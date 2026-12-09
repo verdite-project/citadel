@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <string>
 
+#include "key_glyphs.hpp"
 #include "menu_hint.hpp"
 #include "menu_model.hpp"
 #include "pad_glyphs.hpp"
@@ -258,30 +259,38 @@ void PlayerMenu::State::use_pad(SDL_JoystickID id) {
     rows.set_pad_family(pad_family);
 }
 
-// A prompt's button: the controller's picture once it was used, else the key in its box
+// A prompt's button: the controller's picture once it was used, else the key's (SDL's name: "Return"; "Up" the
+// up and down arrows, "Left" the left and right), as Holyland's
 std::string PlayerMenu::State::button(PadButton pad, const char *key) const {
     if (pad_used) {
         return pad_glyph_rml(pad_family, pad);
     }
-    return std::string("<key>") + key + "</key>";
+    const std::string_view name = key;
+    if (name == "Up") {
+        return key_glyph_rml("Up") + key_glyph_rml("Down");
+    }
+    if (name == "Left") {
+        return key_glyph_rml("Left") + key_glyph_rml("Right");
+    }
+    return key_glyph_rml(name);
 }
 
 // The keys along the bottom, for what has the focus: a list, a key binding, a slot waiting, or any other row
 std::string PlayerMenu::State::prompts_rml() const {
     if (port_controls_listening(nullptr, nullptr) != 0) {
-        return "<p>Press the key or button <key>F1</key> Stop <key>Delete</key> Empty</p>";
+        return "<p>Press the key or button " + key_glyph_rml("F1") + " Stop " + key_glyph_rml("Delete") + " Empty</p>";
     }
     if (model.list_open()) {
-        return "<p>" + button(PadButton::dpad_vertical, "Arrows") + " Highlight " + button(PadButton::south, "Enter") +
-               " Choose " + button(PadButton::east, "Esc") + " Close the list</p>";
+        return "<p>" + button(PadButton::dpad_vertical, "Up") + " Highlight " + button(PadButton::south, "Return") +
+               " Choose " + button(PadButton::east, "Escape") + " Close the list</p>";
     }
-    std::string out = "<p>" + button(PadButton::dpad_vertical, "Arrows") + " Move ";
+    std::string out = "<p>" + button(PadButton::dpad_vertical, "Up") + " Move ";
     if (model.row() >= 0 && rows.shape(model.tab(), model.row()).kind == RowKind::binding) {
-        out += button(PadButton::south, "Enter") + " Set " + button(PadButton::west, "Delete") + " Empty ";
+        out += button(PadButton::south, "Return") + " Set " + button(PadButton::west, "Delete") + " Empty ";
     } else {
-        out += button(PadButton::south, "Enter") + " Choose ";
+        out += button(PadButton::south, "Return") + " Choose ";
     }
-    out += button(PadButton::east, "Esc") + " Back " + button(PadButton::left_shoulder, "Q") +
+    out += button(PadButton::east, "Escape") + " Back " + button(PadButton::left_shoulder, "Q") +
            button(PadButton::right_shoulder, "E") + " Section " + button(PadButton::start, "F1") + " Close</p>";
     return out;
 }
@@ -501,11 +510,11 @@ void PlayerMenu::State::setup_pointer(Rml::Element *target) {
 
 // The setup's keys: moving, changing, going on and back a page
 std::string PlayerMenu::State::setup_prompts_rml() const {
-    const std::string move = button(PadButton::dpad_vertical, "Arrows") + " Move ";
-    const std::string choose = button(PadButton::south, "Enter");
-    const std::string back = button(PadButton::east, "Esc");
+    const std::string move = button(PadButton::dpad_vertical, "Up") + " Move ";
+    const std::string choose = button(PadButton::south, "Return");
+    const std::string back = button(PadButton::east, "Escape");
     if (setup.model().list_open()) {
-        return "<p>" + button(PadButton::dpad_vertical, "Arrows") + " Highlight " + choose + " Choose " + back +
+        return "<p>" + button(PadButton::dpad_vertical, "Up") + " Highlight " + choose + " Choose " + back +
                " Close the list</p>";
     }
     if (setup.page() == 0) {

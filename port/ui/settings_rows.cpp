@@ -9,6 +9,8 @@
 #include <cstring>
 #include <ctime>
 
+#include "key_glyphs.hpp"
+
 extern "C" {
 #include "port/anisotropy.h"
 #include "port/antialias.h"
@@ -1067,8 +1069,17 @@ std::string SettingsRows::slot_rml(int tab, int row, int slot) const {
     if (r.kind != RowKind::binding || r.action < 0 || r.action >= ACTION_COUNT || slot < 0 || slot >= BINDING_SLOTS) {
         return {};
     }
-    const std::optional<PadButton> button = pad_button_of_binding(port_controls()->bindings[r.action][slot]);
-    return button ? pad_glyph_rml(pad_family_, *button) : std::string();
+    const int binding = port_controls()->bindings[r.action][slot];
+    const std::optional<PadButton> button = pad_button_of_binding(binding);
+    if (button) {
+        return pad_glyph_rml(pad_family_, *button);
+    }
+    if (BINDING_KIND(binding) != BINDING_KEY && BINDING_KIND(binding) != BINDING_MOUSE) {
+        return {}; // (none, or a button with no picture: its words)
+    }
+    char label[64] = "";
+    port_controls_binding_label(binding, label, sizeof(label));
+    return key_glyph_rml(label); // (as Holyland's)
 }
 
 bool SettingsRows::choice_enabled(int tab, int row, int choice) const {

@@ -67,6 +67,16 @@ not show, then the parts earlier rounds left for later, in the order they would 
 20. The first-start setup (Holyland's onboarding), over the settings above.
 21. The automap's ways between areas: round 27.
 
+Added in round 40 (the list above done), from Holyland's modules Citadel lacks, small and self-contained first:
+
+22. Key pictures: the keyboard's keys and mouse buttons drawn as pictures in the menu (key_pictures, key_glyphs).
+23. Asking the system to run the game as a game (play_priority.c).
+24. Teleport for developers: the maps' places, from the map files (teleport.c), if STA's map files hold them.
+25. Pictures between the game's frames above 30 (frame_interp.c, interp_camera.c): large; Citadel's pacing first
+    (docs/PACING.md) to see what it already has.
+Not taken: mods, hands, signs, update notice, disc list and check, emulator card import (King's Field IV's or
+Holyland's launcher's; Citadel has none of them), the cheats and the trailer's camera (Holyland's own tools).
+
 ## For the owner
 
 ## Log
@@ -894,3 +904,27 @@ not show, then the parts earlier rounds left for later, in the order they would 
   port and test lines: one widening in the test, fixed. Not linted: the game side's Automap_Crossing (in work/,
   built from decomp_src). No Vulkan validation (no renderer change).
 - Next: the backlog's items are done. Next round picks from Holyland's features not yet listed (logged there).
+
+### Round 40 (2026-12-09 11:34): key pictures (backlog 22, done; the list above it done, 22 to 25 added)
+
+- The keyboard's keys and the mouse's buttons are pictures now wherever the menu shows them: the keys along the
+  bottom (the arrows as an Up and a Down key, as Holyland's), the Key Bindings slots (a key's or mouse button's
+  picture, the controller's buttons as before), the F1 hint, the setup's Controls preview. docs/PLAYER_MENU.md.
+- Holyland's code, as it is: port/gs/shared/key_pictures (the drawing) and key_letters (Barlow's letters baked by
+  tools/make_key_letters.py, which regenerates the same data here) into port/ui/; port/ui/key_glyphs; the
+  Recorder's `ImageSource` and `set_images` (ui_render.hpp). Formatted to Citadel's style.
+- Interface added: port/ui/key_pictures.h (`pcr::key_width_u`, `key_label_text`, `KeyDrawing`, `KeyPicture`,
+  `key_picture`), key_letters.h (`LetterGlyph`, `LetterFont`, `key_font`, `LetterText`), key_glyphs.hpp
+  (`key_glyph_rml`, `is_key_glyph_source`, `load_key_glyph`), ui_render.hpp `ImageSource`, `Recorder::set_images`.
+  The menu's `button()` takes SDL's key names now ("Return", "Escape"; "Up" both arrows).
+- Deviations: no Xbox letters (Citadel's controller pictures are Kenney's fonts); no alpha masks in the Recorder
+  (Citadel's menu has no mask pictures); the profiler overlay keeps its key boxes (Holyland's profiler does too).
+- Checked: in a window, the menu's prompts (arrows, ENTER, ESC, Q, E, F1), the Key Bindings slots (arrows, BKSP,
+  ENTER, F, T, SHIFT...), the setup's Controls page; the hint not seen (scripted runs never show it; its RML is
+  unit-tested). ctest 51/51 (new ui_key_glyphs: Holyland's key tests, a key's image name and back, bad names
+  refused, the image premultiplied; ui_menu_hint now expects the picture); ASan+UBSan 51/51 and a window run
+  through the menu, its bindings and the setup: nothing new; the 8 default dumps byte-identical to a stash-built
+  base; clang-tidy on the new and changed lines: two narrowings in key_pictures.cpp's sampling, fixed (the same
+  values). No Vulkan validation (no renderer change; the window's 2D overlay drawing takes the image as any other
+  texture).
+- Next: 23, asking the system to run the game as a game.

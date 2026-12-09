@@ -97,10 +97,18 @@ void Recorder::ReleaseGeometry(Rml::CompiledGeometryHandle handle) {
 }
 
 Rml::TextureHandle Recorder::LoadTexture(Rml::Vector2i &dimensions, const Rml::String &source) {
-    (void)source;
     dimensions = {0, 0};
-    not_drawn("an image");
-    return 0;
+    if (images_ == nullptr || !images_->has(source)) {
+        not_drawn("an image other than the key pictures");
+        return 0;
+    }
+    std::optional<TextureUpload> upload = images_->load(source);
+    if (!upload || upload->width <= 0 || upload->height <= 0 ||
+        upload->rgba.size() != size_t(upload->width) * size_t(upload->height) * 4) {
+        return 0;
+    }
+    dimensions = {upload->width, upload->height};
+    return Rml::TextureHandle(add_upload(std::move(*upload)));
 }
 
 Rml::TextureHandle Recorder::GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i dimensions) {

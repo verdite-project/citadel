@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <span>
 
+#include "key_glyphs.hpp"
 #include "rows_rml.hpp"
 
 extern "C" {
@@ -68,13 +69,14 @@ std::string screen_preview() {
            caption(text) + "</preview>";
 }
 
-// The key bound to an action (its first slot) in its box; a dash when none is
+// The key bound to an action (its first slot) as its picture; a dash when none is
 std::string key_of(int action) {
     char text[32] = "";
     port_controls_binding_label(port_controls()->bindings[action][0], text, sizeof(text));
-    std::string out = "<key>";
-    rml_escaped(out, text[0] != 0 ? text : "-");
-    return out + "</key>";
+    if (text[0] == 0) {
+        return "-";
+    }
+    return key_glyph_rml(text);
 }
 
 void line(std::string &out, const std::string &keys, const char *what) {
@@ -95,8 +97,7 @@ std::string controls_preview(const SetupFlow &flow, PadFamily family) {
              key_of(ACTION_LEFT_STICK_UP) + key_of(ACTION_LEFT_STICK_LEFT) + key_of(ACTION_LEFT_STICK_DOWN) +
                  key_of(ACTION_LEFT_STICK_RIGHT),
              "Move and Turn");
-        line(out, port_controls()->mouse_look != 0 ? std::string("<key>Mouse</key>") : key_of(ACTION_RIGHT_STICK_UP),
-             "Look");
+        line(out, port_controls()->mouse_look != 0 ? key_glyph_rml("Mouse") : key_of(ACTION_RIGHT_STICK_UP), "Look");
         line(out, key_of(ACTION_CROSS), "Interact");
     }
     out += caption("Rebind keys and buttons in F1 > Key Bindings.");
