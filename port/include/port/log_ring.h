@@ -18,7 +18,12 @@ size_t log_ring_count(void);
 const char *log_ring_line(size_t index);
 /* Every line ever added, kept or dropped (a reader tells new lines by it). */
 uint64_t log_ring_total(void);
-/* Forgets the kept lines (the total stays). */
+/* The first LOG_RING_FIRST_LINES lines ever added are kept apart too (the build, the GPU, the options: a problem
+   report's log starts with them): how many, and each (NULL past the end) */
+#define LOG_RING_FIRST_LINES 64
+size_t log_ring_first_count(void);
+const char *log_ring_first_line(size_t index);
+/* Forgets the kept lines (the total and the first lines stay). */
 void log_ring_clear(void);
 
 #endif

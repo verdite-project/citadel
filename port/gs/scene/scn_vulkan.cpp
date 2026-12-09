@@ -4292,6 +4292,30 @@ void scene_state(PortStateIo *io) {
     }
 }
 
+// (any thread) the GPU and its driver, for a problem report
+void scene_describe(char *out, size_t size) {
+    if (size == 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (g == nullptr || g->physical == VK_NULL_HANDLE) {
+        return;
+    }
+    // (its driver id none until the driver says)
+    VkPhysicalDeviceDriverProperties driver = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES, nullptr,
+                                               VK_DRIVER_ID_MAX_ENUM, {}, {}, {}};
+    VkPhysicalDeviceProperties2 props{};
+    props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    props.pNext = &driver;
+    vkGetPhysicalDeviceProperties2(g->physical, &props);
+    const VkPhysicalDeviceProperties &p = props.properties;
+    std::snprintf(out, size,
+                  "GPU: %s (%04x:%04x)\nGPU driver: %s %s (Vulkan %u.%u.%u)\nScene renderer: %ux across, %ux down\n",
+                  p.deviceName, p.vendorID, p.deviceID, driver.driverName, driver.driverInfo,
+                  VK_API_VERSION_MAJOR(p.apiVersion), VK_API_VERSION_MINOR(p.apiVersion),
+                  VK_API_VERSION_PATCH(p.apiVersion), g->scale_x, g->scale_y);
+}
+
 const PortGsDevice *scene_device() {
     return g != nullptr && g->swapchain ? &g->shared : nullptr;
 }
@@ -4313,4 +4337,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_state,
                                                  scn::scene_set_antialias,
                                                  scn::scene_set_anisotropy,
-                                                 scn::scene_set_screen};
+                                                 scn::scene_set_screen,
+                                                 scn::scene_describe};

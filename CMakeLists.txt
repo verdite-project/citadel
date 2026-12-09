@@ -408,6 +408,19 @@ target_include_directories(gs_census PRIVATE port/gs/native port/include)
 target_link_libraries(gs_census PRIVATE sta_gs_stream)
 
 target_link_libraries(sta_port PRIVATE sta_chdr sta_gs sta_native sta_scene sta_gs_stream)
+# the problem report (port/include/port/problem_report.h, docs/PROBLEM_REPORTS.md): Holyland's port/report, its zip
+# deflated by libchdr's miniz
+add_library(sta_report STATIC port/report/problem_report.cpp port/report/system_facts.cpp port/report/pc_facts.cpp
+    port/report/report_bundle.cpp port/report/report_text.cpp port/report/zip_archive.cpp)
+target_include_directories(sta_report PRIVATE port/include port/report third_party/libchdr)
+set_target_properties(sta_report PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(sta_report PRIVATE -Wall -Wextra -Wshadow)
+# (it calls back into the port: the facts, the log, the window; CMake repeats the two static libraries)
+target_link_libraries(sta_report PRIVATE sta_chdr sta_port)
+if(WIN32)
+    target_link_libraries(sta_report PRIVATE psapi)
+endif()
+target_link_libraries(sta_port PRIVATE sta_report)
 if(WIN32)
     target_link_libraries(sta_port PRIVATE winmm pdh powrprof) # timeBeginPeriod (host_time.c); pdh, powrprof (host_load.c)
 endif()
@@ -517,6 +530,15 @@ add_executable(game_speed_test tests/game_speed_test.c port/platform/game_speed.
 target_include_directories(game_speed_test PRIVATE port/include)
 target_link_libraries(game_speed_test PRIVATE m)
 add_test(NAME game_speed COMMAND game_speed_test)
+# the problem report's parts (port/report/report_text.hpp, zip_archive.hpp, report_bundle.hpp): redaction, the issue
+# link and its cutting, a log's start and end, a zip read back, a bundle's redaction and saves budget
+add_executable(report_test tests/report_test.cpp port/report/report_text.cpp port/report/zip_archive.cpp
+               port/report/report_bundle.cpp)
+target_include_directories(report_test PRIVATE port/report third_party/libchdr)
+target_link_libraries(report_test PRIVATE sta_chdr)
+set_target_properties(report_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(report_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME report COMMAND report_test)
 add_executable(adaptive_sync_test tests/adaptive_sync_test.c port/platform/adaptive_sync.c)
 target_include_directories(adaptive_sync_test PRIVATE port/include)
 add_test(NAME adaptive_sync COMMAND adaptive_sync_test)

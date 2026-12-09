@@ -254,6 +254,9 @@ void port_gs_mesh_frame_piece(const void *data, size_t bytes);
    (30, 60, 120, 180 or 240) changes --frame-rate at any vblank. */
 int port_gs_makes_pictures_between(void);
 void port_gs_set_frame_rate(int pictures_a_second);
+/* The renderer's GPU and driver for a problem report, a fact a line into out (size bytes, always ended): its
+   PortGsRenderer::describe, or its name only */
+void port_gs_describe(char *out, size_t size);
 /* The pictures a second now: port_options.frame_rate on this screen (port/include/port/pacing.h's port_pacing_rate) */
 int port_gs_frame_rate(void);
 /* The pacing's wait (port/platform/kernel.c): until the wall clock (port_wall_seconds) reaches due, the pictures due

@@ -7,6 +7,8 @@ static char lines[LOG_RING_LINES][LOG_RING_LINE_BYTES];
 static size_t first; /* the oldest kept line's slot */
 static size_t count;
 static uint64_t total;
+static char first_lines[LOG_RING_FIRST_LINES][LOG_RING_LINE_BYTES]; /* the first lines ever added */
+static size_t first_count;
 
 void log_ring_add(const char *line) {
     size_t slot = (first + count) % LOG_RING_LINES;
@@ -20,6 +22,10 @@ void log_ring_add(const char *line) {
     }
     memcpy(lines[slot], line, length);
     lines[slot][length] = '\0';
+    if (first_count < LOG_RING_FIRST_LINES) {
+        memcpy(first_lines[first_count], lines[slot], length + 1);
+        first_count++;
+    }
     if (count < LOG_RING_LINES) {
         count++;
     } else {
@@ -37,6 +43,14 @@ const char *log_ring_line(size_t index) {
         return NULL;
     }
     return lines[(first + index) % LOG_RING_LINES];
+}
+
+size_t log_ring_first_count(void) {
+    return first_count;
+}
+
+const char *log_ring_first_line(size_t index) {
+    return index < first_count ? first_lines[index] : NULL;
 }
 
 uint64_t log_ring_total(void) {

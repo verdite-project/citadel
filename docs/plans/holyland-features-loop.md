@@ -411,3 +411,25 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   the game file's build copy): clean. Vulkan validation not run: no renderer change. docs/PACING.md "Game speed".
 - Next: 12, problem reports.
 
+### Round 21 (2026-12-09 07:19): problem reports (backlog 12, done)
+
+- The developer menu's Report a Problem (F1, Overlays tab) and `--debug-at report@V`: a zip in
+  `<data folder>/reports/` (system, run, environment, settings, log, screenshot, saves; redacted) and GitHub's issue
+  form opened filled in (Where in the game, Details), with the zip's folder. `port/include/port/problem_report.h`
+  (new), `port/report/` (Holyland's report_text, report_bundle, zip_archive, pc_facts as they are, but the names;
+  system_facts and problem_report written for Citadel), `.github/ISSUE_TEMPLATE/report.yml` (Holyland's form,
+  adapted), docs/PROBLEM_REPORTS.md.
+- New hooks: `PortGsRenderer::describe` (the scene renderer's GPU and driver), `port_gs_describe`,
+  `port_window_facts` and `port_window_open_url` (SDL's, and none without it), the log ring's first 64 lines, the
+  game side's place (`Quick_Frame` asks `port_report_wants_place`). libchdr's miniz now builds its deflate
+  (`MINIZ_DEFLATE_APIS`, as Holyland's).
+- Deviations (forced): no launcher, so no crash report and the log is the port's own lines unless `STA_GAME_LOG` names
+  a file of the game's output; no quick save where the player stands (slots only) and no F10 state dump, so Where
+  comes from the quick save's facts; the developer menu until the player menu (backlog 13).
+- Checked: the 8 default dumps byte-identical to a stash-built base; reports made headless and in a window (Where,
+  GPU, displays, controller, screenshot; the user's name and home folder nowhere in the zip or link); Vulkan
+  validation on a report run: clean; ctest 39/39 with Holyland's report_test (34 checks) and the log ring's new
+  checks; ASan+UBSan 39/39 and a game run making two reports: clean; clang-tidy on the changed lines (three findings
+  fixed: an atoll, a widening multiplication, an enum's zero) and the game file's lines: clean.
+- Next: 13, the player menu.
+

@@ -332,6 +332,19 @@ int port_gs_makes_pictures_between(void) {
     return renderer != NULL && renderer->set_frame_rate != NULL && reference == NULL;
 }
 
+void port_gs_describe(char *out, size_t size) {
+    if (size == 0) {
+        return;
+    }
+    if (renderer == NULL) {
+        snprintf(out, size, "Renderer: none\n");
+    } else if (renderer->describe != NULL) {
+        renderer->describe(out, size);
+    } else {
+        snprintf(out, size, "Renderer: %s (it says nothing of its GPU)\n", renderer->name);
+    }
+}
+
 int port_gs_frame_rate(void) {
     return port_pacing_rate(port_options.frame_rate, port_window_refresh_hz(), port_options.adaptive_sync);
 }

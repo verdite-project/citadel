@@ -42,6 +42,12 @@ void port_window_set_sharp(int sharp);
 /* The window over the whole screen (1; F11 changes it) or a window (0, the default). */
 int port_window_fullscreen(void);
 void port_window_set_fullscreen(int fullscreen);
+/* What a problem report says of the window (port/include/port/problem_report.h), a fact a line into out (size
+   bytes, always ended): SDL's version, the video driver, each display, the window, the sound driver, the
+   controllers. Without SDL: that there is none. */
+void port_window_facts(char *out, size_t size);
+/* Opens a link (https:// or file://) in the system's browser or file manager; 0 when it could not (it says why) */
+int port_window_open_url(const char *url);
 /* The screen's refreshes a second as the system names it, rounded; 0 when not known (no window) */
 int port_window_refresh_hz(void);
 /* With --vsync or --adaptive-sync: when the screen refreshes, from the times its presents returned at

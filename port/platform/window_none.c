@@ -1,4 +1,6 @@
 /* Built without SDL3: no window, and the host's devices give nothing (port/include/port/window.h, input.h). */
+#include <stdio.h>
+
 #include "port/dev_menu.h"
 #include "port/input.h"
 #include "port/overlay.h"
@@ -60,6 +62,17 @@ void port_window_set_fullscreen(int fullscreen) {
 
 void port_window_request_shot(void) {
     port_log("shot: built without a window");
+}
+
+void port_window_facts(char *out, size_t size) {
+    if (size > 0) {
+        snprintf(out, size, "Window: none (built without SDL3)\n");
+    }
+}
+
+int port_window_open_url(const char *url) {
+    port_log("no window to open %s with (built without SDL3)", url);
+    return 0;
 }
 
 int port_window_refresh_hz(void) {

@@ -12,6 +12,8 @@ function(sta_add_libchdr root)
     # bytes out), and each hunk's checksum checked
     target_compile_definitions(sta_chdr PRIVATE WANT_RAW_DATA_SECTOR=1 WANT_SUBCODE=1 VERIFY_BLOCK_CRC=1
         LOWRAM_TARGET=0)
+    # miniz's deflate too, as Holyland's: the problem report's zip (port/report/zip_archive.cpp)
+    target_compile_definitions(sta_chdr PRIVATE MINIZ_DEFLATE_APIS)
     if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
         target_compile_options(sta_chdr PRIVATE -w) # third-party code: its warnings are not ours to fix
     endif()

@@ -9,7 +9,9 @@
    recorder's (port/include/port/flash_recorder.h). */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
+#include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -192,6 +194,87 @@ static void show_again_waiting(void) {
     }
     held_back = 0;
     waits_for_screen = wait_for_screen(1);
+}
+
+/* (port_window_facts) a line's printf into out at *used, kept within size */
+static void add_fact(char *out, size_t size, size_t *used, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
+static void add_fact(char *out, size_t size, size_t *used, const char *fmt, ...) {
+    va_list args;
+    int n;
+
+    if (*used >= size) {
+        return;
+    }
+    va_start(args, fmt);
+    n = vsnprintf(out + *used, size - *used, fmt, args);
+    va_end(args);
+    *used = n < 0 ? size : *used + (size_t)n < size ? *used + (size_t)n : size;
+}
+
+void port_window_facts(char *out, size_t size) {
+    const int version = SDL_GetVersion();
+    const char *video = SDL_GetCurrentVideoDriver();
+    const char *sound = SDL_GetCurrentAudioDriver();
+    SDL_DisplayID *displays;
+    SDL_JoystickID *pads;
+    size_t used = 0;
+    int count = 0;
+
+    if (size == 0) {
+        return;
+    }
+    out[0] = '\0';
+    add_fact(out, size, &used, "SDL: %d.%d.%d (%s)\nVideo driver: %s\n", SDL_VERSIONNUM_MAJOR(version),
+             SDL_VERSIONNUM_MINOR(version), SDL_VERSIONNUM_MICRO(version), SDL_GetRevision(),
+             video != NULL ? video : "none");
+    displays = SDL_GetDisplays(&count);
+    for (int k = 0; displays != NULL && k < count; k++) {
+        const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(displays[k]);
+        const char *name = SDL_GetDisplayName(displays[k]);
+
+        add_fact(out, size, &used, "Display %d: %s", k + 1, name != NULL ? name : "?");
+        if (mode != NULL) {
+            add_fact(out, size, &used, ", %d x %d at %.2f Hz", mode->w, mode->h, (double)mode->refresh_rate);
+        }
+        add_fact(out, size, &used, ", scale %.2f%s\n", (double)SDL_GetDisplayContentScale(displays[k]),
+                 displays[k] == SDL_GetPrimaryDisplay() ? " (primary)" : "");
+    }
+    SDL_free(displays);
+    if (window != NULL) {
+        int w = 0, h = 0, pw = 0, ph = 0;
+
+        if (!SDL_GetWindowSize(window, &w, &h) || !SDL_GetWindowSizeInPixels(window, &pw, &ph)) {
+            port_log("window: %s", SDL_GetError());
+        }
+        add_fact(out, size, &used, "Window: %d x %d (%d x %d pixels), %s, SDL's %s renderer%s; VSync %s\n", w, h, pw,
+                 ph, (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ? "fullscreen" : "windowed",
+                 SDL_GetRendererName(renderer), shared_surface != 0 ? " on the renderer's device" : "",
+                 waits_for_screen ? "on" : held_back ? "held back (a covered window)" : "off");
+    } else {
+        add_fact(out, size, &used, "Window: none (headless)\n");
+    }
+    add_fact(out, size, &used, "Sound driver: %s\n", sound != NULL ? sound : "none");
+    count = 0;
+    pads = SDL_GetGamepads(&count);
+    for (int k = 0; pads != NULL && k < count; k++) {
+        const char *name = SDL_GetGamepadNameForID(pads[k]);
+
+        add_fact(out, size, &used, "Controller %d: %s (%s, %04x:%04x)\n", k + 1, name != NULL ? name : "?",
+                 SDL_GetGamepadStringForType(SDL_GetGamepadTypeForID(pads[k])),
+                 (unsigned)SDL_GetJoystickVendorForID(pads[k]), (unsigned)SDL_GetJoystickProductForID(pads[k]));
+    }
+    if (pads == NULL || count == 0) {
+        add_fact(out, size, &used, "Controllers: none\n");
+    }
+    SDL_free(pads);
+}
+
+int port_window_open_url(const char *url) {
+    if (!SDL_OpenURL(url)) {
+        port_log("window: %s did not open: %s", url, SDL_GetError());
+        return 0;
+    }
+    return 1;
 }
 
 int port_window_refresh_hz(void) {

@@ -627,10 +627,10 @@ index 8304bff94bb9a205ab5582e2686bf3fcb680e566..ca40608da2dfe13a647ff941e028bfe8
              capacity *= 2;
 diff --git a/src/game/core/quicksave.c b/src/game/core/quicksave.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..1bd230cbf2a06707c1317ee317c37f02bab7c463
+index 0000000000000000000000000000000000000000..d0106e656a5a51f253bdb1dd571f4a94c484f622
 --- /dev/null
 +++ b/src/game/core/quicksave.c
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,160 @@
 +/* Quick saves, the game's side (port/include/port/quicksave.h; the host's side is port/platform/quicksave.c), as
 +   Holyland's game/quicksave.c: a save takes the image a save point's save writes (Save_StoreGame) and puts back
 +   everything that made, so the game goes on as if nothing had happened; a load checks the image's chunks against the
@@ -644,6 +644,7 @@ index 0000000000000000000000000000000000000000..1bd230cbf2a06707c1317ee317c37f02
 +#include "game/ui.h"
 +#include "sdk/string.h"
 +#include "port/game_speed.h"
++#include "port/problem_report.h"
 +#include "port/quicksave.h"
 +
 +/* Saving changes save_data (the card's buffer) and the player data's play time: kept here meanwhile */
@@ -760,6 +761,11 @@ index 0000000000000000000000000000000000000000..1bd230cbf2a06707c1317ee317c37f02
 +        port_clock_played();
 +    } else {
 +        port_clock_stopped();
++    }
++    /* where the player stands, for a problem report's "Where in the game" (port/include/port/problem_report.h) */
++    if (in_play && Player_Exists() && port_report_wants_place()) {
++        Quick_Info(PlayerData_Get(), &now);
++        port_report_place(&now);
 +    }
 +
 +    /* the check once the game knows the player's area again (0 until it finds the floor under him: Map_Unload, then

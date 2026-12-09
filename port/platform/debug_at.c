@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/problem_report.h"
 #include "port/debug_at.h"
 #include "port/flash_recorder.h"
 #include "port/overlay.h"
@@ -33,12 +34,16 @@ static void do_shot(void) {
     port_window_request_shot();
 }
 
+static void do_report(void) {
+    port_report_start();
+}
+
 static const struct {
     const char *name;
     void (*act)(void);
 } actions[] = {
     {"flash", do_flash}, {"profiler", do_profiler}, {"run", do_run},
-    {"slowest", do_slowest}, {"save", do_save},     {"shot", do_shot},
+    {"slowest", do_slowest}, {"save", do_save},     {"shot", do_shot}, {"report", do_report},
 };
 
 static struct {

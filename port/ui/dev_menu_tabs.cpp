@@ -19,6 +19,7 @@ extern "C" {
 #include <port/game_speed.h>
 #include <port/input.h>
 #include <port/pacing.h>
+#include <port/problem_report.h>
 #include <port/log_ring.h>
 #include <port/platform.h>
 #include <port/png.h>
@@ -134,6 +135,20 @@ void run_tab(Session &s) {
     row_label("FPS Counter");
     ImGui::Checkbox("##show_fps", &s.show_fps);
     help("Pictures a second and the frame time in the window's top right corner, with the menu closed too.");
+
+    heading("Report a Problem");
+    row_label("Make a Report");
+    if (ImGui::Button("Make a Report##report")) {
+        port_report_start();
+    }
+    help("Saves a zip (the log, this PC's facts, the settings, the last picture, the saves) in the data folder's "
+         "reports/, and opens GitHub's issue form, filled in, with that folder: drag the zip into the form. The "
+         "names of your home folder, user and computer are taken out. The saves hold your character, and are "
+         "posted with the issue.");
+    const char *report_note = port_report_message();
+    if (report_note[0] != '\0') {
+        ImGui::TextWrapped("%s", report_note);
+    }
 }
 
 // ---- Game: the player and the game's menus --------------------------------------------------------------------------

@@ -7,6 +7,7 @@
      slowest    Shift+U in the profiler: its timeline's picture the slowest, or the newest again
      save       Shift+B in the profiler: the profile run saved to the captures folder
      shot       the window as shown, overlays and all, to the captures folder: shot_<vblank>_<time>.png
+     report     a problem report made (port/include/port/problem_report.h)
 
    port/platform/debug_at.c. The game's thread. */
 #ifndef PORT_DEBUG_AT_H

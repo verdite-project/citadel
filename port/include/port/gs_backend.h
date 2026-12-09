@@ -154,6 +154,9 @@ typedef struct {
     /* The screen shader from the next picture on: PORT_SCREEN_* and its settings (port/include/port/screen_shader.h),
        copied. NULL: the renderer has none (its picture as drawn). */
     void (*set_screen)(int shader, const struct PortScreenLook *look);
+    /* Its GPU and driver for a problem report (port/include/port/problem_report.h), a fact a line into out (size
+       bytes, always ended). Any thread, from open to close. NULL: the renderer says nothing of it. */
+    void (*describe)(char *out, size_t size);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */
