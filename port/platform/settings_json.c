@@ -8,6 +8,7 @@
 #include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/game_speed.h"
+#include "port/hud_fade.h"
 #include "port/pacing.h"
 #include "port/screen_shader.h"
 #include "port/fov.h"
@@ -93,6 +94,12 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     s.vsync = read_bool(root, "vsync", fallback.vsync);
     s.adaptive_sync = read_bool(root, "adaptive_sync", fallback.adaptive_sync);
     s.game_speed_q = read_game_speed(root, fallback.game_speed_q);
+    {
+        const cJSON *fade = cJSON_GetObjectItemCaseSensitive(root, "hud_fade");
+        int chosen = cJSON_IsString(fade) ? port_hud_fade_from_name(fade->valuestring) : -1;
+
+        s.hud_fade = chosen >= 0 ? chosen : fallback.hud_fade;
+    }
     s.fullscreen = read_bool(root, "fullscreen", fallback.fullscreen);
     s.sharp = read_bool(root, "sharp", fallback.sharp);
     {
@@ -154,6 +161,8 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddBoolToObject(root, "vsync", settings->vsync) == NULL ||
         cJSON_AddBoolToObject(root, "adaptive_sync", settings->adaptive_sync) == NULL ||
         cJSON_AddNumberToObject(root, "game_speed", (double)settings->game_speed_q / PORT_GAME_SPEED_LEAST_Q) == NULL ||
+        port_hud_fade_choice(settings->hud_fade) == NULL ||
+        cJSON_AddStringToObject(root, "hud_fade", port_hud_fade_choice(settings->hud_fade)->name) == NULL ||
         cJSON_AddBoolToObject(root, "native_draw", settings->native_draw) == NULL ||
         cJSON_AddBoolToObject(root, "ps2_scanout", settings->ps2_scanout) == NULL ||
         cJSON_AddBoolToObject(root, "fullscreen", settings->fullscreen) == NULL ||

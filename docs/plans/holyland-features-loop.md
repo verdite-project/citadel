@@ -464,3 +464,26 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   Not checked: F1 and L3 + R3 pressed for real (no tool here sends keys to the window; `--debug-at` drives the same
   model and holds).
 - Next: 14, game-side extras.
+
+### Round 23 (2026-12-09 07:52): HUD fade (backlog 14, under way)
+
+- `--hud-fade dim|hide` (settings.json `hud_fade`, the player menu's new Interface tab): the HUD (lamps, HP and MP
+  bars and numbers, the body figure) fades after 4 s idle and comes back on a swing, a shot, a spell, the lamps
+  filling, a raised gun, a hit or healing, an equipment change, or after a menu or load. Off by default.
+  docs/HUD_FADE.md.
+- Holyland's design: its timing (`port/platform/hud_fade.c`, the same constants and climb) and its wake rules read
+  from the game each HUD frame (`work/src/game/ui/hud_fade.c`, new, in ui.patch); the HUD drawn through STA's own UI
+  alpha (`Ui_SetAlphaClamped`) in `Hud_DrawMain`, the messages drawn first at full alpha.
+- Interface added: `port/include/port/hud_fade.h` (`PortHudFade`, `port_hud_fade_choice`, `port_hud_fade_from_name`,
+  `port_hud_fade_set`, `port_hud_fade_wake`, `port_hud_fade_alpha`); `port_options.hud_fade`;
+  `PortSettings.hud_fade`; the game's `HudFade_Update` (ui.h).
+- Deviations: STA's HUD has no breath bar, minimap, hand-key cross or timers; STA attacks with the right stick and
+  guns with R3, so the lamps and the arm's state wake it (not Holyland's button presses); a raised gun keeps the HUD
+  shown; the setting is a top-level key (Holyland's `mods.hud_fade`) and its names live in the header, as
+  widescreen's do. `port_hud_fade_set` forgets the last wake so a change from off shows at once with no climb.
+- Checked: the 8 default dumps byte-identical to a stash-built base; headless walks with dim (a quarter at 6500) and
+  hide (gone, then back on raising the gun, a shot taking a lamp); ctest 42/42 (new hud_fade; settings_test reads,
+  rejects and round-trips hud_fade); ASan+UBSan 42/42 and a game run with the fade and a shot: clean; clang-tidy on
+  the changed port lines: clean; on the game file's lines: one narrowing fixed. No Vulkan validation (no renderer
+  change). Not seen: the HUD Fade row in a window (the menu's rows are the same code as round 22's, tested there).
+- Next: 14 goes on: extended stats, then the automap where STA allows.

@@ -32,6 +32,7 @@ typedef struct {
     PortScreenLook screen_look; /* its settings, each its own key (port_look_setting's table) */
     int vsync;          /* the window waits for the screen's refresh */
     int adaptive_sync;  /* VSync for a VRR screen, the rate under its top */
+    int hud_fade;       /* PORT_HUD_FADE_* (port/include/port/hud_fade.h): "hud_fade" "off", "dim", "hide" */
     int game_speed_q;   /* the game's clock in play, in quarters: "game_speed" 1 to 2 (port/include/port/game_speed.h) */
     PortControls controls; /* "controls" (port/include/port/controls.h): from the start */
 } PortSettings;

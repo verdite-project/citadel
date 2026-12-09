@@ -308,7 +308,7 @@ index e24369c00ad5d04512db55fcb49c9e10f3303ad4..1b01066d159db8cbe5ff518a2ed440fc
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
 diff --git a/src/game/ui/hud_draw.c b/src/game/ui/hud_draw.c
-index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..8e24bdeaeb6c27cc3c45c2eab16b412fc4a88bc1 100644
+index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..e5563133255f55bc8dd790f66581d1d19f963402 100644
 --- a/src/game/ui/hud_draw.c
 +++ b/src/game/ui/hud_draw.c
 @@ -9,6 +9,7 @@
@@ -319,7 +319,7 @@ index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..8e24bdeaeb6c27cc3c45c2eab16b412f
  /* Layout element ids of the HUD's equipment slots (frontend.mnu, list 0; Hud_DrawEquipSlot
     matches them against the elements it draws). Each is one sprite of the HUD texture; the
     two-letter suffixes are the hand a sprite belongs to, the plain names the weapon slot's
-@@ -106,15 +107,29 @@ void Hud_ClearPipFades(void) {
+@@ -106,15 +107,39 @@ void Hud_ClearPipFades(void) {
      }
  }
  
@@ -338,17 +338,103 @@ index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..8e24bdeaeb6c27cc3c45c2eab16b412f
  void Hud_DrawMain(MenuEvent *ev) {
      UiList *list = MenuLayout_Get(LAYOUT_FRONTEND)->lists[0];
      UiSpriteGroup *groups = MenuLayout_GetGroups(LAYOUT_FRONTEND);
++    s32 fade = HudFade_Update(); /* PC: the HUD's fade when idle (port/include/port/hud_fade.h); 0x80 when off */
  
      Msg_Draw();
++    if (fade != 0x80) {
++        Text_DrawGlyphs(TEXT_GLYPHS_PLAIN); /* PC: the messages unfaded, before the HUD's alpha */
++    }
      Ui_FlushSprites();
 +    Hud_MarkWidescreen(PORT_WIDESCREEN_HUD_SIDES); /* PC: the gauges and the stance figure against the edges */
++    if (fade != 0x80) {
++        Ui_SetAlphaClamped(fade);
++    }
      Hud_DrawStatus(list, groups);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
      Ui_FlushSprites();
++    if (fade != 0x80) {
++        Ui_SetAlphaClamped(0x80);
++    }
 +    Hud_MarkWidescreen(PORT_WIDESCREEN_2D);
  }
  
  static void Hud_DrawStatus(UiList *list, UiSpriteGroup *groups) {
+diff --git a/src/game/ui/hud_fade.c b/src/game/ui/hud_fade.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..9319a77a3b83ea3b71584945e17a3f48e27b912d
+--- /dev/null
++++ b/src/game/ui/hud_fade.c
+@@ -0,0 +1,70 @@
++/* hud_fade.c: PC-only. What wakes the faded HUD (port/include/port/hud_fade.h), as Holyland's game/hud_fade.c, read
++   from the game each frame it draws the HUD (Hud_DrawMain):
++   - an attack, a shot or a spell, and its gauge's lamps filling again: a gauge's lamps changing (for a gun they
++     are the magazine, which may stay part empty: a change wakes the HUD, not the lamps being short of full);
++   - HP or MP moving by more than a point in a frame: a hit, healing, an item, a spell's cost (one-point steps, as
++     of regeneration, are left out, or the HUD would never fade);
++   - the weapon not at rest: a gun raised, a swing or a reload under way (as Holyland's "the weapon still in
++     motion");
++   - the equipment changing (the game's own hand-change highlight, hud_hand_change_timer);
++   - the HUD drawn again after a gap (a load, a menu that stopped it). */
++#include "game/core.h"
++#include "game/mdl.h"
++#include "game/ui_types.h"
++#include "game/player.h"
++#include "game/ui.h"
++#include "port/hud_fade.h"
++#include "port/platform.h"
++
++#define GAP_VBLANKS 30 /* the HUD not drawn for half a second: play starts again */
++
++static struct {
++    u64 vblank; /* the last update (0: none yet) */
++    s32 hp, mp;
++    u32 gauges; /* the attack and magic gauges and their tops, one byte each */
++} last;
++
++static s32 HudFade_Moved(s32 a, s32 b) {
++    return a - b > 1 || b - a > 1;
++}
++
++static s32 HudFade_Woken(u64 now) {
++    PlayerData *pd = PlayerData_Get();
++    ActorCtl *ctl;
++    u32 gauges;
++    s32 wake = last.vblank == 0 || now > last.vblank + GAP_VBLANKS;
++
++    if (HudFade_Moved(pd->summary.hp, last.hp) || HudFade_Moved(pd->summary.mp, last.mp)) {
++        wake = 1;
++    }
++    if (hud_hand_change_timer > 0.0f) {
++        wake = 1;
++    }
++    if (Player_Exists()) {
++        ctl = &player_actor->body->ctl;
++        gauges = (u32)(u8)ctl->attack_gauge | ((u32)(u8)ctl->attack_gauge_max << 8) |
++                 ((u32)(u8)ctl->magic_gauge << 16) | ((u32)(u8)ctl->magic_gauge_max << 24);
++        if (gauges != last.gauges || ctl->arm_state != 0) { /* (0: player.c's PLAYER_ARM_IDLE) */
++            wake = 1;
++        }
++        last.gauges = gauges;
++    }
++    last.hp = pd->summary.hp;
++    last.mp = pd->summary.mp;
++    return wake;
++}
++
++/* (Hud_DrawMain) the HUD's alpha this frame, 0 to 0x80 (ui_alpha's scale); 0x80 with the fade off */
++s32 HudFade_Update(void) {
++    u64 now = port_vblank_count();
++
++    if (port_options.hud_fade == PORT_HUD_FADE_OFF) {
++        last.vblank = 0; /* turned on later: starts shown */
++        return 0x80;
++    }
++    if (HudFade_Woken(now)) {
++        port_hud_fade_wake();
++    }
++    last.vblank = now;
++    return (s32)(port_hud_fade_alpha() * 128.0f + 0.5f);
++}
 diff --git a/src/game/ui/item_menu_draw.c b/src/game/ui/item_menu_draw.c
 index ae19c918ca14806f15b82d5b33756035bf8f9905..19366d4e2748e3ad4b396c67f86477f13fed0e81 100644
 --- a/src/game/ui/item_menu_draw.c

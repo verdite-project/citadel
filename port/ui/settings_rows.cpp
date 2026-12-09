@@ -11,6 +11,7 @@ extern "C" {
 #include "port/antialias.h"
 #include "port/fov.h"
 #include "port/game_speed.h"
+#include "port/hud_fade.h"
 #include "port/pacing.h"
 #include "port/platform.h"
 #include "port/problem_report.h"
@@ -39,11 +40,13 @@ const PortShapeChoice *shape_entry(int i) { return port_shape_choice(i); }
 const PortHudArea *hud_entry(int i) { return port_hud_area(i); }
 const PortAntiAlias *antialias_entry(int i) { return port_antialias(i); }
 const PortScreenShader *screen_entry(int i) { return port_screen_shader(i); }
+const PortHudFadeChoice *hud_fade_entry(int i) { return port_hud_fade_choice(i); }
 
 const auto shapes = labelled<PORT_SHAPE_COUNT>(shape_entry);
 const auto hud_areas = labelled<PORT_HUD_COUNT>(hud_entry);
 const auto antialias_methods = labelled<PORT_AA_COUNT>(antialias_entry);
 const auto screen_shaders = labelled<PORT_SCREEN_COUNT>(screen_entry);
+const auto hud_fades = labelled<PORT_HUD_FADE_COUNT>(hud_fade_entry);
 
 constexpr Choice anisotropy_taps[] = {{"Off", 1}, {"2x", 2}, {"4x", 4}, {"8x", 8}, {"16x", 16}};
 constexpr Choice frame_rates[] = {{"30 (the PS2's)", 30},
@@ -55,8 +58,7 @@ constexpr Choice frame_rates[] = {{"30 (the PS2's)", 30},
                                   {"The Screen's", PORT_PACING_SCREEN}};
 constexpr Choice game_speeds[] = {{"1x (the PS2's)", 4}, {"1.25x", 5}, {"1.5x", 6}, {"1.75x", 7}, {"2x", 8}};
 
-// ---- Display
-// ---------------------------------------------------------------------------------------------------------
+// ---- Display --------------------------------------------------------------------------------------------------------
 
 int get_fullscreen() { return port_window_fullscreen(); }
 void set_fullscreen(int on) { port_window_set_fullscreen(on); }
@@ -117,7 +119,7 @@ const SettingRow display_rows[] = {
      set_sharp},
 };
 
-// ---- Graphics ------------------------------------------------------------------------------------------------------
+// ---- Graphics -------------------------------------------------------------------------------------------------------
 
 bool scene_renderer() { return port_gs_makes_pictures_between() != 0; }
 bool between_pictures() { return scene_renderer() && port_options.native_draw != 0; }
@@ -205,7 +207,7 @@ const SettingRow graphics_rows[] = {
      scene_renderer},
 };
 
-// ---- Gameplay ------------------------------------------------------------------------------------------------------
+// ---- Gameplay -------------------------------------------------------------------------------------------------------
 
 int get_game_speed() { return port_options.game_speed_q; }
 void set_game_speed(int quarters) { port_options.game_speed_q = quarters; }
@@ -221,8 +223,7 @@ const SettingRow gameplay_rows[] = {
      set_game_speed},
 };
 
-// ---- Report a Problem
-// ------------------------------------------------------------------------------------------------
+// ---- Report a Problem -----------------------------------------------------------------------------------------------
 
 void make_report() { port_report_start(); }
 const char *report_note() { return port_report_message(); }
@@ -244,9 +245,23 @@ const SettingRow report_rows[] = {
      report_note},
 };
 
+// ---- Interface -----------------------------------------------------------------------------------------------------
+
+int get_hud_fade() { return port_options.hud_fade; }
+void set_hud_fade(int fade) { port_hud_fade_set(fade); }
+
+const SettingRow interface_rows[] = {
+    {"HUD Fade",
+     "The gauges, HP and MP and the body figure fade after a few seconds in which nothing they show happens, and come "
+     "back on an attack, a shot, a spell, a hit, healing or a change of equipment. Walking and looking about leave "
+     "them faded.\nDim: down to a quarter. Hide: gone.",
+     RowKind::choice, hud_fades, {}, get_hud_fade, set_hud_fade},
+};
+
 const SettingTab tabs[] = {
     {"display", "Display", display_rows},
     {"graphics", "Graphics", graphics_rows},
+    {"interface", "Interface", interface_rows},
     {"gameplay", "Gameplay", gameplay_rows},
     {"report", "Report a Problem", report_rows},
 };
@@ -255,8 +270,7 @@ const SettingTab tabs[] = {
 
 std::span<const SettingTab> setting_tabs() { return tabs; }
 
-// ---- The shown tabs' shown rows
-// --------------------------------------------------------------------------------------
+// ---- The shown tabs' shown rows -------------------------------------------------------------------------------------
 namespace {
 
 bool tab_shown(const SettingTab &t) { return t.shown == nullptr || t.shown(); }

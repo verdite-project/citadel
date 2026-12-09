@@ -33,6 +33,7 @@
 #include "port/antialias.h"
 #include "port/fov.h"
 #include "port/game_speed.h"
+#include "port/hud_fade.h"
 #include "port/pacing.h"
 #include "port/screen_shader.h"
 #include "port/widescreen.h"
@@ -98,6 +99,8 @@ static void usage(void) {
           "  --adaptive-sync    for a VRR screen: VSync, the rate kept under the top of the screen's range\n"
           "  --game-speed N     the game's clock in play, 1 (the PS2's, the default) to 2 in quarters: 1.5 runs the\n"
           "                     play half again as fast; pauses, menus and movies, the music and sounds keep 1\n"
+          "  --hud-fade WHAT    the HUD's fade when idle: off (the default, the PS2's), dim or hide; an attack,\n"
+          "                     a spell, a hit or healing brings it back (docs/HUD_FADE.md)\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --trace-player N   (developers) log the player's position every N vblanks\n"
           "  --start-area N     (developers) a new game begins in map file N, at its start (10, the first area)\n"
@@ -188,6 +191,7 @@ static void set_defaults(void) {
     port_options.native_draw = 1;
     port_options.frame_rate = 60;
     port_options.game_speed_q = PORT_GAME_SPEED_LEAST_Q;
+    port_options.hud_fade = PORT_HUD_FADE_OFF;
     port_options.dump_every = 1;
 }
 
@@ -312,6 +316,14 @@ static void parse_options(int argc, char **argv) {
                 exit(2);
             }
             port_options.game_speed_q = quarters;
+        } else if (strcmp(arg, "--hud-fade") == 0 && i + 1 < argc) {
+            int fade = port_hud_fade_from_name(argv[++i]);
+
+            if (fade < 0) {
+                fprintf(stderr, "--hud-fade wants off, dim or hide, not %s\n", argv[i]);
+                exit(2);
+            }
+            port_options.hud_fade = fade;
         } else if (strcmp(arg, "--vsync") == 0) {
             port_options.vsync = 1;
         } else if (strcmp(arg, "--adaptive-sync") == 0) {

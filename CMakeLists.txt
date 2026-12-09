@@ -244,6 +244,7 @@ add_library(sta_port STATIC
     port/platform/fov.c
     port/platform/pacing.c
     port/platform/game_speed.c
+    port/platform/hud_fade.c
     port/platform/adaptive_sync.c
     port/platform/refresh_clock.c
     port/platform/gs_squeeze.c
@@ -533,6 +534,10 @@ add_executable(game_speed_test tests/game_speed_test.c port/platform/game_speed.
 target_include_directories(game_speed_test PRIVATE port/include)
 target_link_libraries(game_speed_test PRIVATE m)
 add_test(NAME game_speed COMMAND game_speed_test)
+add_executable(hud_fade_test tests/hud_fade_test.c port/platform/hud_fade.c)
+target_include_directories(hud_fade_test PRIVATE port/include)
+target_link_libraries(hud_fade_test PRIVATE m)
+add_test(NAME hud_fade COMMAND hud_fade_test)
 # the problem report's parts (port/report/report_text.hpp, zip_archive.hpp, report_bundle.hpp): redaction, the issue
 # link and its cutting, a log's start and end, a zip read back, a bundle's redaction and saves budget
 add_executable(report_test tests/report_test.cpp port/report/report_text.cpp port/report/zip_archive.cpp
