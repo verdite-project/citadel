@@ -18,7 +18,7 @@ extern "C" {
 typedef struct {
     int renderer;    /* PORT_RENDERER_*: from the next start */
     int scale;       /* the scene renderer's, 1 to 3: from the next start */
-    int frame_rate;  /* 30, 60, 120, 180 or 240 */
+    int frame_rate;  /* 30, 60 to 360, or "screen" (PORT_PACING_SCREEN): port/include/port/pacing.h */
     int native_draw; /* 0 or 1 */
     int ps2_scanout; /* 0 or 1 */
     int fullscreen;  /* 0 or 1 */
@@ -30,6 +30,8 @@ typedef struct {
     int anisotropy;     /* 1 (off), 2, 4, 8 or 16 (port/include/port/anisotropy.h) */
     int screen_shader;  /* PORT_SCREEN_* (port/include/port/screen_shader.h): "off", "scanlines", "crt", ... */
     PortScreenLook screen_look; /* its settings, each its own key (port_look_setting's table) */
+    int vsync;          /* the window waits for the screen's refresh */
+    int adaptive_sync;  /* VSync for a VRR screen, the rate under its top */
     PortControls controls; /* "controls" (port/include/port/controls.h): from the start */
 } PortSettings;
 

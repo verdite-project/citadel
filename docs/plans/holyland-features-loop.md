@@ -368,3 +368,26 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   screen_shader_test (grid, table, constants, the struct's size) and the settings test's new keys; ASan 34/34;
   clang-tidy on the changed lines and the new files (one finding, an integer division made explicit).
 - Next: 10, pacing.
+
+### Round 19 (2026-12-09 06:43): pacing (backlog 10, done)
+
+- `--frame-rate` now takes 30, any rate from 60 to 360, or `screen`; new `--vsync` and `--adaptive-sync`, all three
+  in settings.json (`"frame_rate": "screen"`, `"vsync"`, `"adaptive_sync"`) and the developer menu's list (144 and
+  the screen's added). `port/include/port/pacing.h` (new): the rate for a screen and the moments between a vblank's
+  pictures, as a clock's ticks. Holyland's `refresh_clock` and `adaptive_sync` copied unchanged, with their tests.
+- The window (`window_sdl.c`) learns the screen's rate from SDL, turns VSync on where asked and feeds the refresh
+  clock from when its presents return; at the screen's rate with VSync, pictures between are timed half a refresh
+  before each refresh (Holyland's "drawn when ready" timing). The rate is set again once the window has opened.
+- Deviations (forced): SDL's renderer presents on the game's thread, so refresh times come from VSync presents, not
+  the system's vblank times; Holyland's renderer-side "drawn when ready" (start when the GPU has room, never drop
+  late) is its renderer's own and not ported. New, not Holyland's: on KDE Wayland a covered window's VSync presents
+  are held ~50 ms each (the game fell to 20 frames a second), so after 8 held presents running the window stops
+  waiting and starts again when shown, restored or focused.
+- Checked: the 8 default dumps byte-identical to a stash-built base; real-window runs on the 120 Hz screen (screen
+  rate + VSync through X11 into play: 2,227 pictures between made, 2 late, clock locked at 119.88 Hz; 144: 1.40
+  moments a vblank; Wayland covered: the guard turned VSync off, full speed); ctest 37/37 with the new pacing,
+  adaptive_sync (16 checks) and refresh_clock (341 checks) tests and the settings test's new keys; ASan+UBSan
+  37/37; clang-tidy on the changed lines and new files (one finding, a float loop counter, fixed). Vulkan validation
+  not run: the renderer change is one clamp on the rate. docs/PACING.md.
+- Next: 11, game speed.
+

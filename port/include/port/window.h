@@ -42,5 +42,11 @@ void port_window_set_sharp(int sharp);
 /* The window over the whole screen (1; F11 changes it) or a window (0, the default). */
 int port_window_fullscreen(void);
 void port_window_set_fullscreen(int fullscreen);
+/* The screen's refreshes a second as the system names it, rounded; 0 when not known (no window) */
+int port_window_refresh_hz(void);
+/* With --vsync or --adaptive-sync: when the screen refreshes, from the times its presents returned at
+   (port/include/port/refresh_clock.h). 1, with a refresh's time into at_s and its length into period_s, once the
+   clock is sure of them; else 0. */
+int port_window_refresh(double *at_s, double *period_s);
 
 #endif

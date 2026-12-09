@@ -4258,7 +4258,7 @@ void scene_set_screen(int shader, const PortScreenLook *look) {
 }
 
 void scene_set_frame_rate(int pictures_a_second) {
-    int rate = pictures_a_second < 60 ? 30 : std::clamp(pictures_a_second / 60, 1, 4) * 60;
+    int rate = pictures_a_second < 60 ? 30 : std::min(pictures_a_second, 360); // (port/include/port/pacing.h's)
     if (rate != th->frame_rate.load(std::memory_order_relaxed)) {
         if (rate == 30) {
             std::fprintf(stderr, "[port] scene renderer: no pictures between the game's frames (30 a second, as the "

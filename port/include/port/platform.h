@@ -30,7 +30,10 @@ typedef struct {
     int ps2_scanout;         /* --ps2-scanout: the game's pictures for an interlaced TV (port_whole_frame() 0) */
     int vu1;                 /* --vu1: PORT_VU1_* */
     int native_draw;         /* --native-draw on|off: VU1's mesh batches to a renderer that takes them as meshes */
-    int frame_rate;          /* --frame-rate 30|60|120|180|240: pictures a second in play (PortGsRenderer::set_frame_rate) */
+    int frame_rate;          /* --frame-rate 30|60-360|screen: pictures a second in play (port/include/port/pacing.h;
+                                PORT_PACING_SCREEN the screen's) */
+    int vsync;               /* --vsync: the window waits for the screen's refresh */
+    int adaptive_sync;       /* --adaptive-sync: VSync, the rate under the top of a VRR screen's range */
     int scale;               /* --scale 1|2|3: the scene renderer's pictures against the GS's size */
     const char *record_gs;   /* --record-gs FILE: what the GS is given, recorded (port/include/port/gs_stream.h) */
     long long record_from;   /* --record-from V: from vblank V (0) */
@@ -249,6 +252,8 @@ void port_gs_mesh_frame_piece(const void *data, size_t bytes);
    (30, 60, 120, 180 or 240) changes --frame-rate at any vblank. */
 int port_gs_makes_pictures_between(void);
 void port_gs_set_frame_rate(int pictures_a_second);
+/* The pictures a second now: port_options.frame_rate on this screen (port/include/port/pacing.h's port_pacing_rate) */
+int port_gs_frame_rate(void);
 /* The pacing's wait (port/platform/kernel.c): until the wall clock (port_wall_seconds) reaches due, the pictures due
    meanwhile shown at their times, and the vblank's own picture at the end (port/platform/gs.c's "Pictures at their
    times"). Those due later are shown between vblanks, as the GS is given packets. */

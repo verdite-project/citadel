@@ -42,6 +42,8 @@ static PortSettings now(void) {
     s.anisotropy = port_options.anisotropy;
     s.screen_shader = port_options.screen_shader;
     s.screen_look = port_options.screen_look;
+    s.vsync = port_options.vsync;
+    s.adaptive_sync = port_options.adaptive_sync;
     s.controls = settings.kept.controls; /* (no menu changes them yet) */
     return s;
 }
@@ -167,6 +169,7 @@ void port_settings_load(void) {
                              port_options.native_draw, port_options.ps2_scanout, 0, 0, port_options.widescreen,
                              port_options.widescreen_hud, port_options.fov, port_options.antialias,
                              port_options.anisotropy, port_options.screen_shader, port_options.screen_look,
+                             port_options.vsync, port_options.adaptive_sync,
                              port_controls_defaults()};
     char *text = read_file();
 
@@ -185,6 +188,8 @@ void port_settings_load(void) {
     port_options.anisotropy = settings.kept.anisotropy;
     port_options.screen_shader = settings.kept.screen_shader;
     port_options.screen_look = settings.kept.screen_look;
+    port_options.vsync = settings.kept.vsync;
+    port_options.adaptive_sync = settings.kept.adaptive_sync;
     port_controls_set(&settings.kept.controls);
     log_controls(&settings.kept.controls);
 }
@@ -221,6 +226,8 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.antialias, was->antialias, is->antialias);
     changed |= take(&settings.kept.anisotropy, was->anisotropy, is->anisotropy);
     changed |= take(&settings.kept.screen_shader, was->screen_shader, is->screen_shader);
+    changed |= take(&settings.kept.vsync, was->vsync, is->vsync);
+    changed |= take(&settings.kept.adaptive_sync, was->adaptive_sync, is->adaptive_sync);
     for (int i = 0; i < PORT_LOOK_COUNT; i++) {
         changed |= take(&settings.kept.screen_look.value[i], was->screen_look.value[i], is->screen_look.value[i]);
     }

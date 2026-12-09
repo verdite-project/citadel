@@ -7,6 +7,7 @@
 #include "port/settings.h"
 #include "port/anisotropy.h"
 #include "port/antialias.h"
+#include "port/pacing.h"
 #include "port/screen_shader.h"
 #include "port/fov.h"
 #include "port/widescreen.h"
@@ -36,9 +37,14 @@ static int read_int(const cJSON *object, const char *key, Range range, int fallb
     return (int)item->valuedouble;
 }
 
+/* A number (30, 60 to PORT_PACING_MOST) or "screen" */
 static int read_frame_rate(const cJSON *object, int fallback) {
-    int rate = read_int(object, "frame_rate", (Range){30, 240}, fallback);
-    return rate == 30 || rate % 60 == 0 ? rate : fallback;
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, "frame_rate");
+    if (cJSON_IsString(item) && strcmp(item->valuestring, "screen") == 0) {
+        return PORT_PACING_SCREEN;
+    }
+    int rate = read_int(object, "frame_rate", (Range){PORT_PACING_PS2, PORT_PACING_MOST}, fallback);
+    return port_pacing_valid(rate) ? rate : fallback;
 }
 
 static int read_renderer(const cJSON *object, int fallback) {
@@ -76,6 +82,8 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     s.frame_rate = read_frame_rate(root, fallback.frame_rate);
     s.native_draw = read_bool(root, "native_draw", fallback.native_draw);
     s.ps2_scanout = read_bool(root, "ps2_scanout", fallback.ps2_scanout);
+    s.vsync = read_bool(root, "vsync", fallback.vsync);
+    s.adaptive_sync = read_bool(root, "adaptive_sync", fallback.adaptive_sync);
     s.fullscreen = read_bool(root, "fullscreen", fallback.fullscreen);
     s.sharp = read_bool(root, "sharp", fallback.sharp);
     {
@@ -131,7 +139,11 @@ char *port_settings_text(const PortSettings *settings) {
     }
     if (cJSON_AddStringToObject(root, "renderer", renderer_name(settings->renderer)) == NULL ||
         cJSON_AddNumberToObject(root, "scale", settings->scale) == NULL ||
-        cJSON_AddNumberToObject(root, "frame_rate", settings->frame_rate) == NULL ||
+        (settings->frame_rate == PORT_PACING_SCREEN
+             ? cJSON_AddStringToObject(root, "frame_rate", "screen") == NULL
+             : cJSON_AddNumberToObject(root, "frame_rate", settings->frame_rate) == NULL) ||
+        cJSON_AddBoolToObject(root, "vsync", settings->vsync) == NULL ||
+        cJSON_AddBoolToObject(root, "adaptive_sync", settings->adaptive_sync) == NULL ||
         cJSON_AddBoolToObject(root, "native_draw", settings->native_draw) == NULL ||
         cJSON_AddBoolToObject(root, "ps2_scanout", settings->ps2_scanout) == NULL ||
         cJSON_AddBoolToObject(root, "fullscreen", settings->fullscreen) == NULL ||

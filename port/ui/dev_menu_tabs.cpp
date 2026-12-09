@@ -17,6 +17,7 @@ extern "C" {
 #include <port/audio_out.h>
 #include <port/ee_heap.h>
 #include <port/input.h>
+#include <port/pacing.h>
 #include <port/log_ring.h>
 #include <port/platform.h>
 #include <port/png.h>
@@ -410,7 +411,8 @@ void write_screenshot() {
 const Choice renderers[] = {{PORT_RENDERER_SCENE, "Scene"}, {PORT_RENDERER_NATIVE, "Native"},
                              {PORT_RENDERER_GS, "paraLLEl-GS"}};
 const Choice scales[] = {{1, "1x"}, {2, "2x"}, {3, "3x"}};
-const Choice frame_rates[] = {{30, "30 (as the PS2)"}, {60, "60"}, {120, "120"}, {180, "180"}, {240, "240"}};
+const Choice frame_rates[] = {{30, "30 (as the PS2)"}, {60, "60"},  {120, "120"}, {144, "144"},
+                              {180, "180"},           {240, "240"}, {PORT_PACING_SCREEN, "the screen's"}};
 
 void picture_tab(Session &s) {
     const bool scene = port_options.renderer == PORT_RENDERER_SCENE;

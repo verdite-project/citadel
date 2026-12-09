@@ -32,6 +32,7 @@
 #include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/fov.h"
+#include "port/pacing.h"
 #include "port/screen_shader.h"
 #include "port/widescreen.h"
 
@@ -87,9 +88,13 @@ static void usage(void) {
           "                     compared run by run\n"
           "  --native-draw on|off  with --renderer scene: VU1's mesh batches drawn from their vertices and matrices\n"
           "                     by the GPU, not from the strips VU1 makes of them (on)\n"
-          "  --frame-rate 30|60|120|180|240 with --renderer scene and --native-draw on: 60 draws a picture between\n"
+          "  --frame-rate 30|60-360|screen with --renderer scene and --native-draw on: 60 draws a picture between\n"
           "                     each two of the game's frames, its 3D moved half way (60); above 60 more pictures\n"
-          "                     between, as many as fit; 30 shows each frame twice, as the PS2\n"
+          "                     between, as many as fit; screen, as many as the screen shows; 30 shows each frame\n"
+          "                     twice, as the PS2 (docs/PACING.md)\n"
+          "  --vsync            the window waits for the screen's refresh (off: shown at once, may tear); with\n"
+          "                     --frame-rate screen the pictures between are timed by the refreshes\n"
+          "  --adaptive-sync    for a VRR screen: VSync, the rate kept under the top of the screen's range\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --trace-player N   (developers) log the player's position every N vblanks\n"
           "  --start-area N     (developers) a new game begins in map file N, at its start (10, the first area)\n"
@@ -285,12 +290,18 @@ static void parse_options(int argc, char **argv) {
                 exit(2);
             }
         } else if (strcmp(arg, "--frame-rate") == 0 && i + 1 < argc) {
-            port_options.frame_rate = (int)strtol(argv[++i], NULL, 10);
-            if (port_options.frame_rate != 30 && (port_options.frame_rate % 60 != 0 || port_options.frame_rate < 60 ||
-                                                  port_options.frame_rate > 240)) {
-                usage();
+            char *end = NULL;
+            long rate = strcmp(argv[++i], "screen") == 0 ? PORT_PACING_SCREEN : strtol(argv[i], &end, 10);
+
+            if ((end != NULL && (end == argv[i] || *end != '\0')) || !port_pacing_valid(rate)) {
+                fprintf(stderr, "--frame-rate wants 30, 60 to %d or screen, not %s\n", PORT_PACING_MOST, argv[i]);
                 exit(2);
             }
+            port_options.frame_rate = (int)rate;
+        } else if (strcmp(arg, "--vsync") == 0) {
+            port_options.vsync = 1;
+        } else if (strcmp(arg, "--adaptive-sync") == 0) {
+            port_options.adaptive_sync = 1;
         } else if (strcmp(arg, "--compare-renderers") == 0) {
             port_options.compare_renderers = 1;
         } else if (strcmp(arg, "--dump-frames") == 0 && i + 1 < argc) {
@@ -483,6 +494,7 @@ int main(int argc, char **argv) {
     if (!port_options.headless && port_options.renderer != PORT_RENDERER_NONE) {
         if (port_window_open(gpu)) {
             port_settings_apply_window();
+            port_gs_set_frame_rate(port_options.frame_rate); /* (the screen's rate known now: --frame-rate screen) */
             port_audio_out_open(); /* sound with the window only: a headless run is silent */
         } else {
             port_log("no window: running headless");

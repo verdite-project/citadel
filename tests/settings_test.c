@@ -7,6 +7,7 @@
 #include "port/settings.h"
 #include "port/anisotropy.h"
 #include "port/antialias.h"
+#include "port/pacing.h"
 #include "port/screen_shader.h"
 #include "port/fov.h"
 #include "port/widescreen.h"
@@ -24,7 +25,7 @@ static int failures;
 static PortSettings defaults;
 
 static int same(PortSettings a, PortSettings b) {
-    return a.renderer == b.renderer && a.scale == b.scale && a.frame_rate == b.frame_rate &&
+    return a.renderer == b.renderer && a.scale == b.scale && a.frame_rate == b.frame_rate && a.vsync == b.vsync && a.adaptive_sync == b.adaptive_sync &&
            a.native_draw == b.native_draw && a.ps2_scanout == b.ps2_scanout && a.fullscreen == b.fullscreen &&
            a.sharp == b.sharp && a.widescreen == b.widescreen && a.widescreen_hud == b.widescreen_hud && a.fov == b.fov &&
            a.antialias == b.antialias && a.anisotropy == b.anisotropy &&
@@ -95,10 +96,11 @@ static void controls(void) {
 int main(void) {
     defaults = (PortSettings){PORT_RENDERER_SCENE, 1, 60, 1, 0, 0, 0, PORT_SHAPE_4_3, PORT_HUD_EDGES,
                               PORT_FOV_GAME, PORT_AA_OFF, PORT_ANISO_OFF,
-                              PORT_SCREEN_OFF, port_screen_look_defaults(), port_controls_defaults()};
+                              PORT_SCREEN_OFF, port_screen_look_defaults(), 0, 0,
+                              port_controls_defaults()};
     PortSettings chosen = {PORT_RENDERER_NATIVE, 3, 240, 0, 1, 1, 1, PORT_SHAPE_21_9, PORT_HUD_16_9, 90,
                            PORT_AA_FXAA, 8, PORT_SCREEN_CRT_HYLLIAN,
-                           port_screen_look_defaults(), port_controls_defaults()};
+                           port_screen_look_defaults(), 1, 1, port_controls_defaults()};
     chosen.screen_look.value[PORT_LOOK_RETRO_TINT] = PORT_RETRO_TINT_AMBER;
     chosen.screen_look.value[PORT_LOOK_CRT_SCANLINES] = 40;
     char *text = port_settings_text(&chosen);
@@ -117,7 +119,7 @@ int main(void) {
     /* each value of its kind and range taken, the others the defaults' */
     PortSettings s = port_settings_parse("{\"scale\": 2, \"frame_rate\": 120, \"sharp\": true}", defaults);
     CHECK(s.scale == 2 && s.frame_rate == 120 && s.sharp == 1 && s.renderer == PORT_RENDERER_SCENE);
-    s = port_settings_parse("{\"scale\": 9, \"frame_rate\": 100, \"renderer\": \"vulkan\", \"native_draw\": 0,"
+    s = port_settings_parse("{\"scale\": 9, \"frame_rate\": 400, \"renderer\": \"vulkan\", \"native_draw\": 0,"
                             " \"fullscreen\": \"yes\", \"scale\": 2.5}",
                             defaults);
     CHECK(same(s, defaults));
@@ -159,6 +161,21 @@ int main(void) {
           s.screen_look.value[PORT_LOOK_CRT_MASK] == defaults.screen_look.value[PORT_LOOK_CRT_MASK]);
     s = port_settings_parse("{\"screen_shader\": \"vhs\"}", defaults);
     CHECK(s.screen_shader == PORT_SCREEN_OFF);
+
+    s = port_settings_parse("{\"frame_rate\": \"screen\", \"vsync\": true}", defaults);
+    CHECK(s.frame_rate == PORT_PACING_SCREEN && s.vsync == 1 && s.adaptive_sync == 0);
+    s = port_settings_parse("{\"frame_rate\": 144}", defaults);
+    CHECK(s.frame_rate == 144);
+    s = port_settings_parse("{\"frame_rate\": 45}", defaults);
+    CHECK(s.frame_rate == defaults.frame_rate);
+    {
+        PortSettings screen = defaults;
+        screen.frame_rate = PORT_PACING_SCREEN;
+        char *written = port_settings_text(&screen);
+        CHECK(written != NULL && strstr(written, "\"frame_rate\":\t\"screen\"") != NULL);
+        CHECK(same(port_settings_parse(written, defaults), screen));
+        free(written);
+    }
 
     /* the methods by name and back */
     for (int m = 0; m < PORT_AA_COUNT; m++) {

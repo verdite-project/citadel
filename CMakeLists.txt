@@ -242,6 +242,9 @@ add_library(sta_port STATIC
     port/platform/mouse_look.c
     port/platform/widescreen.c
     port/platform/fov.c
+    port/platform/pacing.c
+    port/platform/adaptive_sync.c
+    port/platform/refresh_clock.c
     port/platform/gs_squeeze.c
     port/platform/data_dir.c
     port/platform/crash_note.c
@@ -505,6 +508,17 @@ add_test(NAME fov COMMAND fov_test)
 add_executable(screen_shader_test tests/screen_shader_test.c port/platform/screen_shader.c)
 target_include_directories(screen_shader_test PRIVATE port/include)
 add_test(NAME screen_shader COMMAND screen_shader_test)
+add_executable(pacing_test tests/pacing_test.c port/platform/pacing.c port/platform/adaptive_sync.c)
+target_include_directories(pacing_test PRIVATE port/include)
+target_link_libraries(pacing_test PRIVATE m)
+add_test(NAME pacing COMMAND pacing_test)
+add_executable(adaptive_sync_test tests/adaptive_sync_test.c port/platform/adaptive_sync.c)
+target_include_directories(adaptive_sync_test PRIVATE port/include)
+add_test(NAME adaptive_sync COMMAND adaptive_sync_test)
+add_executable(refresh_clock_test tests/refresh_clock_test.c port/platform/refresh_clock.c)
+target_include_directories(refresh_clock_test PRIVATE port/include)
+target_link_libraries(refresh_clock_test PRIVATE m)
+add_test(NAME refresh_clock COMMAND refresh_clock_test)
 add_executable(quick_history_test tests/quick_history_test.c port/platform/quick_history_rules.c)
 target_include_directories(quick_history_test PRIVATE port/include)
 add_test(NAME quick_history COMMAND quick_history_test)
@@ -587,9 +601,11 @@ add_test(NAME vblank_list COMMAND vblank_list_test)
 add_executable(picture_shrink_test tests/picture_shrink_test.c port/platform/picture_shrink.c)
 target_include_directories(picture_shrink_test PRIVATE port/include)
 add_test(NAME picture_shrink COMMAND picture_shrink_test)
-add_executable(settings_test tests/settings_test.c port/platform/settings_json.c port/platform/screen_shader.c port/platform/controls_json.c
+add_executable(settings_test tests/settings_test.c port/platform/settings_json.c port/platform/screen_shader.c
+    port/platform/pacing.c port/platform/adaptive_sync.c port/platform/controls_json.c
                third_party/cjson/cJSON.c)
 target_include_directories(settings_test PRIVATE port/include third_party/cjson)
+target_link_libraries(settings_test PRIVATE m) # (pacing.c)
 if(SDL3_FOUND) # the controls' names are SDL's
     target_sources(settings_test PRIVATE port/platform/controls_sdl.c)
     target_link_libraries(settings_test PRIVATE SDL3::SDL3)

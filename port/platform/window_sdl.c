@@ -25,6 +25,7 @@
 #include "port/platform.h"
 #include "port/png.h"
 #include "port/quicksave.h"
+#include "port/refresh_clock.h"
 #include "port/savestate.h"
 #include "port/widescreen.h"
 #include "port/window.h"
@@ -54,6 +55,13 @@ static int shot_wanted;          /* port_window_request_shot: at the next show *
 static double shown_at[SHOWN_TIMES];
 static unsigned shown_count;
 static SDL_Gamepad *gamepad;
+static int waits_for_screen; /* --vsync or --adaptive-sync, and SDL took it: each present waits for a refresh */
+static int screen_hz;        /* the screen's rate as the system names it, rounded; 0 not known */
+static double screen_named_hz; /* and as named (119.88, say) */
+static RefreshClock refresh;  /* the screen's refreshes, from the presents' times (waits_for_screen) */
+#define HELD_PRESENTS 8       /* presents held back this many times running: the window stops waiting (held_back) */
+static int held_count;        /* presents held back running */
+static int held_back;         /* the compositor held the presents back (a covered window): no waiting until shown */
 static void (*lock_queue)(void), (*unlock_queue)(void); /* the renderer's queue, shared (PortGsDevice) */
 
 /* SDL's rendering on the renderer's device holds its queue (the scene renderer submits from a thread of its own) */
@@ -129,6 +137,76 @@ fail:
     return 0;
 }
 
+/* Each present waits for a refresh (wait 1) or not (0); 1 when SDL took it. The refresh clock starts again. */
+static int wait_for_screen(int wait) {
+    held_count = 0;
+    refresh_clock_init(&refresh, screen_named_hz);
+    if (!SDL_SetRenderVSync(renderer, wait)) {
+        port_log("window: VSync not %s: %s", wait ? "on" : "off", SDL_GetError());
+        return 0;
+    }
+    return 1;
+}
+
+/* The screen's rate, and VSync where asked for (--vsync, --adaptive-sync): each present waits for a refresh, and its
+   time feeds the refresh clock */
+static void learn_screen(void) {
+    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+
+    screen_named_hz = mode != NULL && mode->refresh_rate > 0.0f ? (double)mode->refresh_rate : 0.0;
+    screen_hz = (int)(screen_named_hz + 0.5);
+    refresh_clock_init(&refresh, screen_named_hz);
+    if (port_options.vsync || port_options.adaptive_sync) {
+        waits_for_screen = wait_for_screen(1);
+    }
+    port_log("window: the screen at %d a second (%s)%s", screen_hz, mode != NULL ? "the system's" : "not known",
+             waits_for_screen ? port_options.adaptive_sync ? ", adaptive sync" : ", VSync" : "");
+}
+
+/* A present that began at began_s returned: with VSync, at a refresh (give or take). The presents are the game's
+   thread's, so one held back holds the game: a compositor holds a covered window's back (KDE's Wayland, 50 ms each,
+   2026-12-09), and after HELD_PRESENTS running past 2.5 refreshes the window stops waiting for the screen until it
+   is shown again (show_again_waiting) */
+static void presented(double began_s) {
+    const double now = port_wall_seconds();
+    const double refresh_s = 1.0 / (screen_hz > 0 ? (double)screen_hz : 60.0);
+
+    if (!waits_for_screen) {
+        return;
+    }
+    held_count = now - began_s > 2.5 * refresh_s ? held_count + 1 : 0;
+    if (held_count < HELD_PRESENTS) {
+        refresh_clock_add(&refresh, now);
+        return;
+    }
+    port_log("window: the screen holds the pictures back (a covered window?): not waiting for it until shown");
+    waits_for_screen = 0;
+    held_back = 1;
+    wait_for_screen(0);
+}
+
+/* The window shown, restored or focused: waiting for the screen again, where it was held back */
+static void show_again_waiting(void) {
+    if (!held_back) {
+        return;
+    }
+    held_back = 0;
+    waits_for_screen = wait_for_screen(1);
+}
+
+int port_window_refresh_hz(void) {
+    return window != NULL ? screen_hz : 0;
+}
+
+int port_window_refresh(double *at_s, double *period_s) {
+    if (window == NULL || !waits_for_screen || !refresh_clock_locked(&refresh)) {
+        return 0;
+    }
+    *period_s = refresh_clock_period_s(&refresh);
+    *at_s = refresh_clock_next_s(&refresh, port_wall_seconds());
+    return 1;
+}
+
 int port_window_open(const PortGsDevice *gpu) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         port_log("window: SDL did not start: %s", SDL_GetError());
@@ -147,6 +225,7 @@ int port_window_open(const PortGsDevice *gpu) {
     }
     port_log("window: SDL's %s renderer%s", SDL_GetRendererName(renderer),
              shared_surface != 0 ? ", on the renderer's device (pictures shown from the GPU)" : "");
+    learn_screen();
     if (dev_menu_init(window, renderer) != 0) {
         port_log("window: no developer menu");
     }
@@ -285,6 +364,11 @@ static void handle_events(void) {
                 }
             }
             break;
+        case SDL_EVENT_WINDOW_SHOWN:
+        case SDL_EVENT_WINDOW_RESTORED:
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            show_again_waiting();
+            break;
         case SDL_EVENT_GAMEPAD_REMOVED:
             if (gamepad != NULL && SDL_GetGamepadID(gamepad) == event.gdevice.which) {
                 SDL_CloseGamepad(gamepad);
@@ -417,9 +501,11 @@ static void show(void) {
     if (shot_wanted) {
         write_shot();
     }
+    const double began_s = port_wall_seconds();
     if (!SDL_RenderPresent(renderer)) {
         port_log("window: %s", SDL_GetError());
     }
+    presented(began_s);
     free_queue();
 }
 
@@ -434,9 +520,11 @@ static void show_again(void) {
     }
     port_overlay_draw_again();
     dev_menu_draw_again();
+    const double began_s = port_wall_seconds();
     if (!SDL_RenderPresent(renderer)) {
         port_log("window: %s", SDL_GetError());
     }
+    presented(began_s);
     free_queue();
 }
 

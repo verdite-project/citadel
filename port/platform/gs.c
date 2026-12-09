@@ -31,6 +31,7 @@
 #include "port/savestate.h"
 #include "port/gs_stream.h"
 #include "port/host.h"
+#include "port/pacing.h"
 #include "port/platform.h"
 #include "port/picture_shrink.h"
 #include "port/png.h"
@@ -159,7 +160,7 @@ const PortGsDevice *port_gs_init(void) {
         PORT_FATAL("atexit");
     }
     if (port_gs_makes_pictures_between()) {
-        renderer->set_frame_rate(port_options.frame_rate);
+        renderer->set_frame_rate(port_gs_frame_rate());
     }
     if (renderer->set_antialias != NULL) {
         renderer->set_antialias(port_options.antialias);
@@ -329,10 +330,14 @@ int port_gs_makes_pictures_between(void) {
     return renderer != NULL && renderer->set_frame_rate != NULL && reference == NULL;
 }
 
+int port_gs_frame_rate(void) {
+    return port_pacing_rate(port_options.frame_rate, port_window_refresh_hz(), port_options.adaptive_sync);
+}
+
 void port_gs_set_frame_rate(int pictures_a_second) {
     port_options.frame_rate = pictures_a_second;
     if (port_gs_makes_pictures_between()) {
-        renderer->set_frame_rate(pictures_a_second);
+        renderer->set_frame_rate(port_gs_frame_rate());
     }
 }
 
@@ -492,17 +497,29 @@ static unsigned wanted(int dumping, int showing, int keeping) {
 }
 
 /* Above 60 a second: the moments between this vblank's picture (shown at own_s) and the next's offered to the renderer
-   (Holyland's gs.c offers its phases the same way), n - 1 of them at n pictures a vblank */
+   (Holyland's gs.c offers its phases the same way), at the rate's ticks; at the screen's rate with VSync, half a
+   refresh before each refresh (port/include/port/pacing.h) */
 static void offer_betweens(double own_s) {
-    int n = port_options.frame_rate / 60;
+    const int rate = port_gs_frame_rate();
+    float phases[PORT_PACING_MOMENTS_MOST];
+    double origin_s = 0.0, period_s = 1.0 / (double)rate;
+    double refresh_s, refresh_period_s;
+    int screen_hz = port_window_refresh_hz();
+    int n;
 
-    if (renderer->between == NULL || !port_gs_makes_pictures_between() || own_s <= 0) {
+    if (renderer->between == NULL || !port_gs_makes_pictures_between() || own_s <= 0 || rate < PORT_PACING_LEAST) {
         return;
     }
-    for (int i = 1; i < n; i++) {
-        float phase = (float)i / (float)n;
-
-        renderer->between(phase, own_s + (double)phase * VBLANK_SECONDS);
+    if (screen_hz > 0 && rate >= screen_hz - 1 && port_window_refresh(&refresh_s, &refresh_period_s)) {
+        origin_s = refresh_s - 0.5 * refresh_period_s;
+        period_s = refresh_period_s;
+    } else if (rate % PORT_PACING_LEAST == 0) {
+        origin_s = own_s; /* (a whole number of pictures a vblank: at its fractions, as before) */
+        period_s = VBLANK_SECONDS * PORT_PACING_LEAST / (double)rate;
+    }
+    n = port_pacing_moments(own_s, VBLANK_SECONDS, origin_s, period_s, phases, PORT_PACING_MOMENTS_MOST);
+    for (int i = 0; i < n; i++) {
+        renderer->between(phases[i], own_s + (double)phases[i] * VBLANK_SECONDS);
     }
 }
 

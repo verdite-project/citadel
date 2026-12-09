@@ -62,6 +62,16 @@ void port_window_request_shot(void) {
     port_log("shot: built without a window");
 }
 
+int port_window_refresh_hz(void) {
+    return 0;
+}
+
+int port_window_refresh(double *at_s, double *period_s) {
+    (void)at_s;
+    (void)period_s;
+    return 0;
+}
+
 double port_window_pictures_per_second(void) {
     return 0.0;
 }
