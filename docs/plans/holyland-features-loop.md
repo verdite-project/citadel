@@ -73,7 +73,9 @@ Added in round 40 (the list above done), from Holyland's modules Citadel lacks, 
 23. Asking the system to run the game as a game (play_priority.c).
 24. Teleport for developers: the maps' places, from the map files (teleport.c), if STA's map files hold them.
 25. Pictures between the game's frames above 30 (frame_interp.c, interp_camera.c): large; Citadel's pacing first
-    (docs/PACING.md) to see what it already has.
+    (docs/PACING.md) to see what it already has. Done before this loop: Citadel draws them (round 43 found).
+26. Instant mouse look (mouse_lead.c): the mouse's turn drawn into the pictures between. Part 1 round 43; part 2,
+    the renderer, next.
 Not taken: mods, hands, signs, update notice, disc list and check, emulator card import (King's Field IV's or
 Holyland's launcher's; Citadel has none of them), the cheats and the trailer's camera (Holyland's own tools).
 
@@ -968,3 +970,26 @@ Holyland's launcher's; Citadel has none of them), the cheats and the trailer's c
   Not checked: progress kept across it beyond the quick load's own (the same image path as F4's); the Game tab's
   row in a window (built; the dev menu needs a hand on it); not linted: the game side's lines (work/).
 - Next: 25, pictures between the game's frames above 30: read Citadel's pacing first.
+
+### Round 43 (2026-12-09 11:58): instant mouse look, part 1 (backlog 25 found done; 26 added)
+
+- Backlog 25 is already in Citadel: its scene renderer draws pictures between the game's frames at 60 and up
+  (docs/PACING.md, SCENE_RENDERER.md, merged 2026-12-08). What Holyland has on top, and Citadel's CONTROLS.md listed
+  as missing for want of them, is instant mouse look: item 26, taken.
+- Part 1: port/include/port/mouse_lead.h and port/platform/mouse_lead.c: Holyland's readings (the hand read with
+  its time, mixed between readings, the turn a picture is ahead of its frames, a save state's earlier time, wrapped
+  angles) with the spent total behind the lock too (Citadel's window thread reads it), and `port_mouse_lead_reset`;
+  and Citadel's own part, since its scene has no camera to turn: `mouse_lead_turned` (the view's angles turned,
+  the pitch held at the game's pi/3) and `mouse_lead_clip_turn`, the one matrix C a batch's clip (or screen)
+  matrix is multiplied by to be drawn as if the view were turned about the eye (C = P^-1 Q P). Not called yet.
+- Deviations: the view is Citadel's Camera_Update's (yaw, pitch, the fall's pitch, the roll), not Holyland's
+  GameLoop_SetCameraMatrices; Holyland's mouse_lead_turn_view/turn_picture (its own camera's floats) are not
+  ported, replaced by the clip turn; the pitch limit is STA's pi/3 (Holyland's 1.012).
+- Checked: mouse_lead_test (new): the readings (mixed, ahead, since, wrapped past pi, an earlier time, more than
+  kept), the pitch held, and the clip turn against the game's own view built with libvu0 as Camera_Update does
+  (3 views x 4 turns, within 1e-4; first failed for yaw: the test's view did not wrap its angles as the game's WRAP
+  does, and libvu0's sine is exact only within pi); ctest 53/53, ASan+UBSan 53/53; the Windows half compiled
+  (llvm-mingw, -fsyntax-only); the 8 default dumps byte-identical to the base; clang-tidy on the new lines: clean.
+- Next (part 2): carry with each game frame its spent total, its view angles and its two projections (frame_view_clip,
+  view_screen) to the scene; feed the window's mouse readings and the game's spending; in each picture between turn
+  every 3D batch's clip and screen matrices by C (moved, cut and come-into-view alike); a setting, off by default.

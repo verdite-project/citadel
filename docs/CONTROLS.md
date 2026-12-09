@@ -77,7 +77,8 @@ setting a changed copy of the table. `settings.json` keeps the table as the menu
 
 ## Not here yet
 
-Holyland's instant mouse look (it needs the pictures between frames, which Citadel does not draw), its twin-stick
+Holyland's instant mouse look (the mouse's turn drawn into the pictures between frames; part 1, its readings and
+the turn as a clip matrix, is in port/include/port/mouse_lead.h, not yet given to the renderer), its twin-stick
 and stick turn speed (STA's Control Type 4 is twin-stick, with the game's own turn speed), and its controller layouts:
 Shadow Tower Abyss has its own Control Type in its options, which moves the game's actions; a layout of the port's
 would need STA's actions under each type.

@@ -240,6 +240,7 @@ add_library(sta_port STATIC
     port/platform/settings_json.c
     port/platform/controls_json.c
     port/platform/mouse_look.c
+    port/platform/mouse_lead.c
     port/platform/widescreen.c
     port/platform/fov.c
     port/platform/pacing.c
@@ -560,6 +561,11 @@ add_executable(teleport_test tests/teleport_test.c port/platform/teleport.c)
 target_include_directories(teleport_test PRIVATE port/include)
 target_compile_options(teleport_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME teleport COMMAND teleport_test)
+add_executable(mouse_lead_test tests/mouse_lead_test.c port/platform/mouse_lead.c port/math/libvu0.c)
+target_include_directories(mouse_lead_test PRIVATE port/include)
+target_compile_options(mouse_lead_test PRIVATE -Wall -Wextra -Wshadow)
+target_link_libraries(mouse_lead_test PRIVATE m Threads::Threads)
+add_test(NAME mouse_lead COMMAND mouse_lead_test)
 # the problem report's parts (port/report/report_text.hpp, zip_archive.hpp, report_bundle.hpp): redaction, the issue
 # link and its cutting, a log's start and end, a zip read back, a bundle's redaction and saves budget
 add_executable(report_test tests/report_test.cpp port/report/report_text.cpp port/report/zip_archive.cpp
