@@ -364,7 +364,9 @@ target_link_libraries(sta_native PRIVATE granite-volk granite-volk-headers sta_p
 set(scene_shader_dir ${CMAKE_SOURCE_DIR}/port/gs/scene/shaders)
 set(scene_shader_headers)
 foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_spill.comp scn_decode.comp scn_scan.comp scn_fxaa.comp
-               scn_smaa_edges.comp scn_smaa_weights.comp scn_smaa_blend.comp scn_levels.comp scn_filter_check.comp)
+               scn_smaa_edges.comp scn_smaa_weights.comp scn_smaa_blend.comp scn_levels.comp scn_filter_check.comp
+               scn_screen_scanlines.comp scn_screen_crt.comp scn_screen_crt_curved.comp scn_screen_hyllian_lines.comp
+               scn_screen_hyllian.comp scn_screen_retro.comp)
     string(REPLACE "." "_" name ${shader})
     set(header ${CMAKE_BINARY_DIR}/scene_shaders/${name}_spv.h)
     add_custom_command(OUTPUT ${header}
@@ -372,12 +374,15 @@ foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.
                 ${scene_shader_dir}/${shader}
         DEPENDS ${scene_shader_dir}/${shader} ${scene_shader_dir}/scn_constants.glsl ${scene_shader_dir}/scn_filter.glsl ${scene_shader_dir}/scn_fxaa.glsl
                 ${scene_shader_dir}/scn_smaa.glsl ${CMAKE_SOURCE_DIR}/third_party/smaa/SMAA.hlsl
+                ${scene_shader_dir}/screen.glsl ${scene_shader_dir}/screen_main.glsl
+                ${scene_shader_dir}/screen_crt_lottes.glsl ${scene_shader_dir}/screen_hyllian.glsl
                 ${native_shader_dir}/common.glsl
         COMMENT "scene renderer: ${shader}")
     list(APPEND scene_shader_headers ${header})
 endforeach()
 add_library(sta_scene_core STATIC port/gs/scene/scn_memory.cpp port/gs/scene/scn_blocks.cpp
-    port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c)
+    port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c
+    port/platform/screen_shader.c)
 target_include_directories(sta_scene_core PUBLIC port/gs/scene port/gs/native port/include)
 set_target_properties(sta_scene_core PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(sta_scene_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wshadow>)
@@ -497,6 +502,9 @@ add_executable(fov_test tests/fov_test.c port/platform/fov.c)
 target_include_directories(fov_test PRIVATE port/include)
 target_link_libraries(fov_test PRIVATE m)
 add_test(NAME fov COMMAND fov_test)
+add_executable(screen_shader_test tests/screen_shader_test.c port/platform/screen_shader.c)
+target_include_directories(screen_shader_test PRIVATE port/include)
+add_test(NAME screen_shader COMMAND screen_shader_test)
 add_executable(quick_history_test tests/quick_history_test.c port/platform/quick_history_rules.c)
 target_include_directories(quick_history_test PRIVATE port/include)
 add_test(NAME quick_history COMMAND quick_history_test)
@@ -579,7 +587,7 @@ add_test(NAME vblank_list COMMAND vblank_list_test)
 add_executable(picture_shrink_test tests/picture_shrink_test.c port/platform/picture_shrink.c)
 target_include_directories(picture_shrink_test PRIVATE port/include)
 add_test(NAME picture_shrink COMMAND picture_shrink_test)
-add_executable(settings_test tests/settings_test.c port/platform/settings_json.c port/platform/controls_json.c
+add_executable(settings_test tests/settings_test.c port/platform/settings_json.c port/platform/screen_shader.c port/platform/controls_json.c
                third_party/cjson/cJSON.c)
 target_include_directories(settings_test PRIVATE port/include third_party/cjson)
 if(SDL3_FOUND) # the controls' names are SDL's

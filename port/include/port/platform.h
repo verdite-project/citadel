@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "port/screen_shader.h" /* PortScreenLook */
+
 /* ---- Start-up -------------------------------------------------------------------------------- */
 
 /* The game's main (src/game/core/game_main.c's main, renamed by the build). */
@@ -40,6 +42,8 @@ typedef struct {
     int fov;                 /* --fov N: the 3D view's field across at 4:3, degrees (port/include/port/fov.h; 75) */
     int antialias;           /* --antialias MODE: PORT_AA_* (port/include/port/antialias.h); 0 off */
     int anisotropy;          /* --anisotropy N: 1 (off), 2, 4, 8 or 16 (port/include/port/anisotropy.h) */
+    int screen_shader;       /* --screen-shader NAME: PORT_SCREEN_* (port/include/port/screen_shader.h); 0 off */
+    PortScreenLook screen_look; /* its settings (settings.json's, by port_look_setting's table) */
 } PortOptions;
 enum {
     PORT_VU1_C,      /* the game's programs in C (port/platform/vu1_programs.c) */

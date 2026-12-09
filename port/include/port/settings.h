@@ -9,6 +9,7 @@
 #include <stddef.h>
 
 #include "port/controls.h"
+#include "port/screen_shader.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,6 +28,8 @@ typedef struct {
     int fov;            /* the 3D view's field across at 4:3, degrees (port/include/port/fov.h): 30 to 120 */
     int antialias;      /* PORT_AA_* (port/include/port/antialias.h): "off", "fxaa", "smaa" */
     int anisotropy;     /* 1 (off), 2, 4, 8 or 16 (port/include/port/anisotropy.h) */
+    int screen_shader;  /* PORT_SCREEN_* (port/include/port/screen_shader.h): "off", "scanlines", "crt", ... */
+    PortScreenLook screen_look; /* its settings, each its own key (port_look_setting's table) */
     PortControls controls; /* "controls" (port/include/port/controls.h): from the start */
 } PortSettings;
 

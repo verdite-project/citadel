@@ -7,6 +7,7 @@
 #include "port/settings.h"
 #include "port/anisotropy.h"
 #include "port/antialias.h"
+#include "port/screen_shader.h"
 #include "port/fov.h"
 #include "port/widescreen.h"
 
@@ -104,6 +105,17 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
                            ? taps->valueint
                            : fallback.anisotropy;
     }
+    {
+        const cJSON *shader = cJSON_GetObjectItemCaseSensitive(root, "screen_shader");
+        int chosen = cJSON_IsString(shader) ? port_screen_shader_from_name(shader->valuestring) : -1;
+
+        s.screen_shader = chosen >= 0 ? chosen : fallback.screen_shader;
+    }
+    for (int i = 0; i < PORT_LOOK_COUNT; i++) {
+        const PortLookSetting *l = port_look_setting(i);
+
+        s.screen_look.value[i] = read_int(root, l->name, (Range){l->least, l->most}, fallback.screen_look.value[i]);
+    }
     port_controls_from_json(cJSON_GetObjectItemCaseSensitive(root, "controls"), &s.controls);
     cJSON_Delete(root);
     return s;
@@ -134,9 +146,18 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddStringToObject(root, "antialias", port_antialias(settings->antialias) != NULL
                                                        ? port_antialias(settings->antialias)->name
                                                        : "off") == NULL ||
-        cJSON_AddNumberToObject(root, "anisotropy", settings->anisotropy) == NULL) {
+        cJSON_AddNumberToObject(root, "anisotropy", settings->anisotropy) == NULL ||
+        cJSON_AddStringToObject(root, "screen_shader", port_screen_shader(settings->screen_shader) != NULL
+                                                           ? port_screen_shader(settings->screen_shader)->name
+                                                           : "off") == NULL) {
         cJSON_Delete(root);
         return NULL;
+    }
+    for (int i = 0; i < PORT_LOOK_COUNT; i++) {
+        if (cJSON_AddNumberToObject(root, port_look_setting(i)->name, settings->screen_look.value[i]) == NULL) {
+            cJSON_Delete(root);
+            return NULL;
+        }
     }
     controls = port_controls_to_json(&settings->controls);
     if (controls == NULL || !cJSON_AddItemToObject(root, "controls", controls)) {

@@ -55,6 +55,7 @@ extern "C" {
 #include "port/platform.h"
 #include "port/profile.h"
 #include "port/savestate.h"
+#include "port/screen_shader.h"
 #include "port/thread_name.h"
 #include "port/zones.h"
 }
@@ -74,6 +75,12 @@ extern "C" {
 #include "scn_filter_check_comp_spv.h"
 #include "scn_fxaa_comp_spv.h"
 #include "scn_levels_comp_spv.h"
+#include "scn_screen_crt_comp_spv.h"
+#include "scn_screen_crt_curved_comp_spv.h"
+#include "scn_screen_hyllian_comp_spv.h"
+#include "scn_screen_hyllian_lines_comp_spv.h"
+#include "scn_screen_retro_comp_spv.h"
+#include "scn_screen_scanlines_comp_spv.h"
 #include "scn_smaa_blend_comp_spv.h"
 #include "scn_smaa_edges_comp_spv.h"
 #include "scn_smaa_weights_comp_spv.h"
@@ -155,7 +162,9 @@ struct Slot {
     VkDescriptorPool sets = VK_NULL_HANDLE;
     Buffer arena;   // vertices, texels, block bytes, masks: written by the CPU, read by the GPU
     Image picture;  // the picture (picture_side square): shader-read-only between vblanks, for the window
-    Image drawn;    // the picture as the scanout made it, anti-aliased into picture (made at the method's first use)
+    Image drawn;    // the picture as the scanout made it, on its way to picture (anti-aliased, screen shaded; made
+                    // at their first use)
+    Image between;  // the picture anti-aliased, on its way to the screen shader (made where both are on)
     Image small;    // the picture at the GS's own size, on its way to the CPU (scale > 1 only)
     Buffer pixels;  // the picture read back
     bool in_flight = false, has_picture = false;
@@ -269,6 +278,17 @@ struct VkState {
     float most_anisotropy = 1.0f;
     std::unordered_map<int, std::array<VkSampler, 4>> grazing_samplers;
     VkPipeline levels = VK_NULL_HANDLE;
+    // The screen shader (set_screen's, from the game's thread: under screen_lock; taken at each picture), its passes
+    // (none where the push constants cannot hold its settings), Hyllian's lines (made at its first use), and the
+    // pictures it has shaded (the tape's clock)
+    std::mutex screen_lock;
+    int screen_shader = PORT_SCREEN_OFF;
+    PortScreenLook screen_look{};
+    VkPipeline screen_pipelines[PORT_SCREEN_COUNT] = {};
+    VkPipeline screen_lines_pipeline = VK_NULL_HANDLE;
+    Image screen_lines;
+    uint64_t screen_pictures = 0;
+    uint32_t push_bytes = 128; // (the pipelines' push constants: the GPU's most, up to 256)
     VkShaderModule draw_vert = VK_NULL_HANDLE, mesh_vert = VK_NULL_HANDLE, draw_frag = VK_NULL_HANDLE;
     std::unordered_map<std::pair<PipelineKey, VkFormat>, VkPipeline, PipelineKeyHash, PipelineKeyEq> draw_pipelines;
     Image dummy; // a 1x1 texture for draws that sample none
@@ -513,6 +533,7 @@ bool create_device() {
     vt().vkGetDeviceQueue(g->device, g->family, 0, &g->queue);
     vkGetPhysicalDeviceProperties(g->physical, &props);
     g->most_anisotropy = f2.features.samplerAnisotropy ? std::max(props.limits.maxSamplerAnisotropy, 1.0f) : 1.0f;
+    g->push_bytes = std::clamp(props.limits.maxPushConstantsSize, 128u, 256u);
     std::fprintf(stderr, "[port] scene renderer on %s, at %ux the GS's size across, %ux down\n", props.deviceName,
                  g->scale_x, g->scale_y);
     g->gpu_time = gs_gpu_time_create(&g->vt, g->physical, g->device, g->family, slot_count, calibrated, "GPU scene");
@@ -766,7 +787,7 @@ bool create_layout() {
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
     VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    VkPushConstantRange push{VK_SHADER_STAGE_ALL, 0, 128};
+    VkPushConstantRange push{VK_SHADER_STAGE_ALL, 0, g->push_bytes};
     VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
 
     for (uint32_t i = 0; i < 10; i++) {
@@ -931,6 +952,24 @@ bool create_pipelines() {
     g->copy = compute_pipeline(copy_spv, sizeof(copy_spv));
     g->fxaa = compute_pipeline(scn_fxaa_comp_spv, sizeof(scn_fxaa_comp_spv));
     g->levels = compute_pipeline(scn_levels_comp_spv, sizeof(scn_levels_comp_spv));
+    if (g->push_bytes >= sizeof(PortScreenConstants)) { // (else no screen shaders: said when one is chosen)
+        const struct {
+            int shader;
+            const uint32_t *code;
+            size_t bytes;
+        } screens[] = {
+            {PORT_SCREEN_SCANLINES, scn_screen_scanlines_comp_spv, sizeof(scn_screen_scanlines_comp_spv)},
+            {PORT_SCREEN_CRT, scn_screen_crt_comp_spv, sizeof(scn_screen_crt_comp_spv)},
+            {PORT_SCREEN_CRT_CURVED, scn_screen_crt_curved_comp_spv, sizeof(scn_screen_crt_curved_comp_spv)},
+            {PORT_SCREEN_CRT_HYLLIAN, scn_screen_hyllian_comp_spv, sizeof(scn_screen_hyllian_comp_spv)},
+            {PORT_SCREEN_RETRO, scn_screen_retro_comp_spv, sizeof(scn_screen_retro_comp_spv)},
+        };
+        for (const auto &sc : screens) {
+            g->screen_pipelines[sc.shader] = compute_pipeline(sc.code, sc.bytes);
+        }
+        g->screen_lines_pipeline =
+            compute_pipeline(scn_screen_hyllian_lines_comp_spv, sizeof(scn_screen_hyllian_lines_comp_spv));
+    }
     g->smaa_edges = compute_pipeline(scn_smaa_edges_comp_spv, sizeof(scn_smaa_edges_comp_spv));
     g->smaa_weights = compute_pipeline(scn_smaa_weights_comp_spv, sizeof(scn_smaa_weights_comp_spv));
     g->smaa_blend = compute_pipeline(scn_smaa_blend_comp_spv, sizeof(scn_smaa_blend_comp_spv));
@@ -2217,22 +2256,112 @@ void record_smaa(const Image &drawn, const Image &into, uint32_t w, uint32_t h) 
     record_smaa_pass(g->smaa_blend, blend_set, w, h);
 }
 
-// The picture as the PCRTC reads it out into the slot's picture image, anti-aliased by the method set (set_antialias)
-// on its way: false when there is none
+static_assert(sizeof(PortScreenConstants) == 132, "screen.glsl's ScreenConstants");
+
+// One screen shader pass: pipeline from the picture in from (its size said in c) into into, c's rect
+void record_screen_pass(VkPipeline pipeline, const Image &from, const Image &into, const PortScreenConstants &c) {
+    const uint32_t w = static_cast<uint32_t>(c.rect[2]), h = static_cast<uint32_t>(c.rect[3]);
+    SetWrites wr;
+
+    image_barrier(cmd(), from.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    // (its last readers done first: the window's draws, a read-back, the next pass)
+    image_barrier(cmd(), into.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+                      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                  0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+    wr.sampled(6, from.view, g->samplers[3]); // (read by texel)
+    wr.storage(into.view);
+    vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(wr));
+    vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(c), &c);
+    vt().vkCmdDispatch(cmd(), (w + 1 + 7) / 8, (h + 1 + 7) / 8, 1);
+}
+
+// The picture in from (w by h pixels) drawn by the screen shader into the picture image: one pass, or Hyllian's two
+// (the game's lines filtered along into screen_lines first). The grid as Holyland's, the picture's height standing
+// for the window's letterbox.
+void record_screen(const Image &from, const Image &into, uint32_t w, uint32_t h, int shader,
+                   const PortScreenLook &look) {
+    const int iw = static_cast<int>(w), ih = static_cast<int>(h);
+    const PortScreenGrid grid = port_screen_grid(iw, ih, static_cast<int>(g->scale_x), static_cast<int>(g->scale_y),
+                                                 ih);
+    const float time_s = static_cast<float>(g->screen_pictures++) / 60.0f; // (the tape's clock: pictures, not the wall)
+
+    if (shader != PORT_SCREEN_CRT_HYLLIAN) {
+        record_screen_pass(g->screen_pipelines[shader], from, into,
+                           port_screen_constants(&look, grid, iw, ih, iw, ih, time_s));
+        return;
+    }
+    const int beams = static_cast<int>(grid.lines);
+    record_screen_pass(g->screen_lines_pipeline, from, g->screen_lines,
+                       port_screen_constants(&look, grid, iw, beams, iw, ih, time_s));
+    record_screen_pass(g->screen_pipelines[shader], g->screen_lines, into,
+                       port_screen_constants(&look, grid, iw, ih, iw, beams, time_s));
+}
+
+// The screen shader to draw now, its settings into look; PORT_SCREEN_OFF where there is none, or it cannot be (said
+// once)
+int screen_now(PortScreenLook &look) {
+    static bool said_none = false;
+    int shader;
+    {
+        std::lock_guard<std::mutex> hold(g->screen_lock);
+        shader = g->screen_shader;
+        look = g->screen_look;
+    }
+    if (shader <= PORT_SCREEN_OFF || shader >= PORT_SCREEN_COUNT) {
+        return PORT_SCREEN_OFF;
+    }
+    bool ready = g->screen_pipelines[shader] != VK_NULL_HANDLE;
+    if (ready && shader == PORT_SCREEN_CRT_HYLLIAN && g->screen_lines.image == VK_NULL_HANDLE) {
+        ready = g->screen_lines_pipeline != VK_NULL_HANDLE &&
+                create_image(g->screen_lines, picture_side, picture_side, VK_FORMAT_R16G16B16A16_SFLOAT,
+                             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        if (!ready) {
+            destroy_image(g->screen_lines);
+        }
+    }
+    if (!ready && !said_none) {
+        std::fprintf(stderr, "[port] scene renderer: no screen shader %s here: the picture as drawn\n",
+                     port_screen_shader(shader)->name);
+        said_none = true;
+    }
+    return ready ? shader : PORT_SCREEN_OFF;
+}
+
+// An image a slot's picture passes through on its way (made at its first use): false when it could not be
+bool pass_image_ready(Image &im) {
+    if (im.image != VK_NULL_HANDLE) {
+        return true;
+    }
+    if (create_image(im, picture_side, picture_side, colour_format,
+                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
+        return true;
+    }
+    destroy_image(im);
+    return false;
+}
+
+// The picture as the PCRTC reads it out into the slot's picture image, on its way anti-aliased by the method set
+// (set_antialias) and drawn by the screen shader set (set_screen): false when there is none
 bool record_shown(Recorder &r, Slot &slot, const Scanout &scan) {
     static bool said_no_image = false;
-    const int method = g->antialias.load(std::memory_order_relaxed);
+    int method = g->antialias.load(std::memory_order_relaxed);
+    PortScreenLook look;
+    const int shader = screen_now(look);
 
-    if (method == PORT_AA_OFF) {
+    if (method == PORT_AA_SMAA && !smaa_ready()) {
+        method = PORT_AA_OFF;
+    }
+    const bool anti = method != PORT_AA_OFF, screened = shader != PORT_SCREEN_OFF;
+    if (!anti && !screened) {
         return record_scanout(r, slot.picture, scan);
     }
-    if ((slot.drawn.image == VK_NULL_HANDLE &&
-         !create_image(slot.drawn, picture_side, picture_side, colour_format,
-                       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) ||
-        (method == PORT_AA_SMAA && !smaa_ready())) {
-        destroy_image(slot.drawn);
+    if (!pass_image_ready(slot.drawn) || (anti && screened && !pass_image_ready(slot.between))) {
         if (!said_no_image) {
-            std::fprintf(stderr, "[port] scene renderer: no image for the anti-aliasing: the picture as drawn\n");
+            std::fprintf(stderr, "[port] scene renderer: no image for the picture's passes: the picture as drawn\n");
             said_no_image = true;
         }
         return record_scanout(r, slot.picture, scan);
@@ -2241,10 +2370,14 @@ bool record_shown(Recorder &r, Slot &slot, const Scanout &scan) {
         return false;
     }
     const uint32_t w = scan.width * g->scale_x, h = scan.height * g->scale_y;
+    const Image &smoothed = screened ? slot.between : slot.picture;
     if (method == PORT_AA_SMAA) {
-        record_smaa(slot.drawn, slot.picture, w, h);
-    } else {
-        record_fxaa(slot.drawn, slot.picture, w, h);
+        record_smaa(slot.drawn, smoothed, w, h);
+    } else if (method == PORT_AA_FXAA) {
+        record_fxaa(slot.drawn, smoothed, w, h);
+    }
+    if (screened) {
+        record_screen(anti ? slot.between : slot.drawn, slot.picture, w, h, shader, look);
     }
     return true;
 }
@@ -2587,6 +2720,7 @@ void destroy_slot(Slot &slot) {
     destroy_buffer(slot.arena);
     destroy_image(slot.picture);
     destroy_image(slot.drawn);
+    destroy_image(slot.between);
     destroy_image(slot.small);
     destroy_buffer(slot.pixels);
     if (slot.stamps != VK_NULL_HANDLE) {
@@ -2943,6 +3077,12 @@ void scene_close() {
             destroy_image(*im);
         }
         destroy_buffer(g->smaa_lookup);
+        for (VkPipeline p : g->screen_pipelines) {
+            if (p != VK_NULL_HANDLE) {
+                vt().vkDestroyPipeline(g->device, p, nullptr);
+            }
+        }
+        destroy_image(g->screen_lines);
         for (auto &[taps, samplers] : g->grazing_samplers) {
             for (VkSampler sm : samplers) {
                 vt().vkDestroySampler(g->device, sm, nullptr);
@@ -2968,7 +3108,7 @@ void scene_close() {
         }
         for (VkPipeline p :
              {g->fill_colour, g->fill_d16, g->fill_d32, g->spill, g->decode, g->scan, g->upload, g->copy, g->fxaa,
-              g->smaa_edges, g->smaa_weights, g->smaa_blend, g->levels}) {
+              g->smaa_edges, g->smaa_weights, g->smaa_blend, g->levels, g->screen_lines_pipeline}) {
             if (p != VK_NULL_HANDLE) {
                 vt().vkDestroyPipeline(g->device, p, nullptr);
             }
@@ -4103,6 +4243,20 @@ void scene_set_anisotropy(int taps) {
     }
 }
 
+void scene_set_screen(int shader, const PortScreenLook *look) {
+    const PortScreenShader *chosen = port_screen_shader(shader);
+
+    if (g == nullptr || chosen == nullptr || look == nullptr) {
+        return;
+    }
+    std::lock_guard<std::mutex> hold(g->screen_lock);
+    if (shader != g->screen_shader) {
+        std::fprintf(stderr, "[port] scene renderer: screen shader %s\n", chosen->name);
+    }
+    g->screen_shader = shader;
+    g->screen_look = *look;
+}
+
 void scene_set_frame_rate(int pictures_a_second) {
     int rate = pictures_a_second < 60 ? 30 : std::clamp(pictures_a_second / 60, 1, 4) * 60;
     if (rate != th->frame_rate.load(std::memory_order_relaxed)) {
@@ -4158,4 +4312,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_frame_piece,
                                                  scn::scene_state,
                                                  scn::scene_set_antialias,
-                                                 scn::scene_set_anisotropy};
+                                                 scn::scene_set_anisotropy,
+                                                 scn::scene_set_screen};

@@ -347,3 +347,24 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   build's option parsing; clang-tidy on the changed lines (none). Not unit-tested: the levels rule is a shader (the
   option's validation is, in the settings test).
 - Next: 9, screen shaders.
+
+### Round 18 (2026-12-09 06:37): screen shaders (backlog 9)
+
+- `--screen-shader off|scanlines|crt|crt_curved|crt_hyllian|retro` and settings.json `"screen_shader"` with its 23
+  settings (`port/include/port/screen_shader.h`, `port/platform/screen_shader.c`: one table of names, ranges,
+  defaults and units drives settings.json, the defaults and the shader's constants). A new optional renderer call
+  `set_screen`.
+- Holyland's shaders copied and turned into compute (gl_FragCoord to frag_coord, the picture's size said, a shared
+  compute entry), run as the scene renderer's last pass: scanout, then anti-aliasing, then the screen shader (a
+  second per-slot image where both are on; Hyllian's lines in a shared RGBA16F image).
+- Deviations (forced): Citadel's window is SDL's renderer, which takes no shaders, so the shaders run on the picture
+  at its own size, not the window's (scanlines want --scale 2 or more); the tape's clock counts pictures. The push
+  constants grew to 132 bytes, so the layout's range is now the GPU's most up to 256 (128 before); with a GPU of
+  128 the shaders are not made and that is said.
+- Not yet: a menu for them (backlog 13), and the retro presets Holyland's menu has.
+- Checked: the 8 default dumps byte-identical to a stash-built base; every shader's pictures at --scale 3 looked at
+  (scanlines, both Lottes CRTs' masks, Hyllian's beams and mask, retro's 5-bit dither); Vulkan validation with sync
+  on SMAA + Hyllian at --scale 2 (only the old ShaderOutputNotConsumed); ctest 34/34 with the new
+  screen_shader_test (grid, table, constants, the struct's size) and the settings test's new keys; ASan 34/34;
+  clang-tidy on the changed lines and the new files (one finding, an integer division made explicit).
+- Next: 10, pacing.

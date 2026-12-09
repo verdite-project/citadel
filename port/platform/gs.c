@@ -171,6 +171,11 @@ const PortGsDevice *port_gs_init(void) {
     } else if (port_options.anisotropy != PORT_ANISO_OFF) {
         port_log("the %s renderer has no anisotropic filtering: the PS2's bilinear", renderer->name);
     }
+    if (renderer->set_screen != NULL) {
+        renderer->set_screen(port_options.screen_shader, &port_options.screen_look);
+    } else if (port_options.screen_shader != PORT_SCREEN_OFF) {
+        port_log("the %s renderer has no screen shaders: the picture as drawn", renderer->name);
+    }
     frame_pixels = alloc_picture();
     if (reference != NULL) {
         reference_pixels = alloc_picture();

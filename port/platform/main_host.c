@@ -32,6 +32,7 @@
 #include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/fov.h"
+#include "port/screen_shader.h"
 #include "port/widescreen.h"
 
 #if PORT_ASAN
@@ -118,6 +119,9 @@ static void usage(void) {
           "  --anisotropy N     anisotropic filtering with the scene renderer: up to N reads (1, off, the default:\n"
           "                     the PS2's bilinear; 2, 4, 8 or 16) along a pixel's footprint on a texture, for\n"
           "                     floors and walls at a grazing angle (docs/ANTI_ALIASING.md)\n"
+          "  --screen-shader NAME  the picture drawn like a CRT or a tape shows it, with the scene renderer: off\n"
+          "                     (the default), scanlines, crt, crt_curved, crt_hyllian or retro; their settings in\n"
+          "                     settings.json (docs/SCREEN_SHADERS.md)\n"
           "In the window, F1 opens the developer menu (docs/DEV_MENU.md), Pause pauses the game, Shift+P shows the\n"
           "profiler (docs/PROFILING.md), F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md), F5 saves\n"
           "a state and F7 loads it (docs/SAVE_STATES.md), F2 quick saves and F4 loads (docs/QUICK_SAVES.md); the\n"
@@ -172,6 +176,7 @@ static void set_defaults(void) {
     port_options.scale = 1;
     port_options.fov = PORT_FOV_GAME;
     port_options.anisotropy = PORT_ANISO_OFF;
+    port_options.screen_look = port_screen_look_defaults();
     port_options.native_draw = 1;
     port_options.frame_rate = 60;
     port_options.dump_every = 1;
@@ -230,6 +235,15 @@ static void parse_options(int argc, char **argv) {
                 exit(2);
             }
             port_options.fov = (int)fov;
+        } else if (strcmp(arg, "--screen-shader") == 0 && i + 1 < argc) {
+            int shader = port_screen_shader_from_name(argv[++i]);
+
+            if (shader < 0) {
+                fprintf(stderr, "--screen-shader wants off, scanlines, crt, crt_curved, crt_hyllian or retro, not %s\n",
+                        argv[i]);
+                exit(2);
+            }
+            port_options.screen_shader = shader;
         } else if (strcmp(arg, "--anisotropy") == 0 && i + 1 < argc) {
             char *end = NULL;
             long taps = strtol(argv[++i], &end, 10);

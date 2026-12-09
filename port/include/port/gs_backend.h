@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 struct PortStateIo;
+struct PortScreenLook; /* port/include/port/screen_shader.h */
 
 #define PORT_GS_FRAME_PIXELS (2048u * 2048u)
 #define PORT_GS_SCALE_MOST 3 /* the most a renderer draws a GS pixel across or down (a 640-wide picture: 1920) */
@@ -150,6 +151,9 @@ typedef struct {
     /* Anisotropic filtering from the next scene on: up to taps reads along a pixel's footprint (port/anisotropy.h;
        1 off). NULL: the renderer has none. */
     void (*set_anisotropy)(int taps);
+    /* The screen shader from the next picture on: PORT_SCREEN_* and its settings (port/include/port/screen_shader.h),
+       copied. NULL: the renderer has none (its picture as drawn). */
+    void (*set_screen)(int shader, const struct PortScreenLook *look);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

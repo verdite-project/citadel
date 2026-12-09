@@ -40,6 +40,8 @@ static PortSettings now(void) {
     s.fov = port_options.fov;
     s.antialias = port_options.antialias;
     s.anisotropy = port_options.anisotropy;
+    s.screen_shader = port_options.screen_shader;
+    s.screen_look = port_options.screen_look;
     s.controls = settings.kept.controls; /* (no menu changes them yet) */
     return s;
 }
@@ -164,7 +166,8 @@ void port_settings_load(void) {
     PortSettings defaults = {port_options.renderer, port_options.scale,       port_options.frame_rate,
                              port_options.native_draw, port_options.ps2_scanout, 0, 0, port_options.widescreen,
                              port_options.widescreen_hud, port_options.fov, port_options.antialias,
-                             port_options.anisotropy, port_controls_defaults()};
+                             port_options.anisotropy, port_options.screen_shader, port_options.screen_look,
+                             port_controls_defaults()};
     char *text = read_file();
 
     settings.kept = port_settings_parse(text, defaults);
@@ -180,6 +183,8 @@ void port_settings_load(void) {
     port_options.fov = settings.kept.fov;
     port_options.antialias = settings.kept.antialias;
     port_options.anisotropy = settings.kept.anisotropy;
+    port_options.screen_shader = settings.kept.screen_shader;
+    port_options.screen_look = settings.kept.screen_look;
     port_controls_set(&settings.kept.controls);
     log_controls(&settings.kept.controls);
 }
@@ -215,6 +220,10 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.fov, was->fov, is->fov);
     changed |= take(&settings.kept.antialias, was->antialias, is->antialias);
     changed |= take(&settings.kept.anisotropy, was->anisotropy, is->anisotropy);
+    changed |= take(&settings.kept.screen_shader, was->screen_shader, is->screen_shader);
+    for (int i = 0; i < PORT_LOOK_COUNT; i++) {
+        changed |= take(&settings.kept.screen_look.value[i], was->screen_look.value[i], is->screen_look.value[i]);
+    }
     return changed;
 }
 
