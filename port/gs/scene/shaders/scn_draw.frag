@@ -33,6 +33,33 @@ bool compare(uint test, uint a, uint ref) {
     }
 }
 
+// A texel's alpha as TEXA makes it (GS User's Manual 3.4.6): a surface sampled as a 24- or 16-bit texture keeps no
+// alpha of its own, only (16-bit) the stored bit
+uvec4 texa_alpha(uvec4 t) {
+    uint ta0 = bits(pc.texa, 0u, 8u), ta1 = bits(pc.texa, 8u, 8u);
+    bool aem = bits(pc.texa, 16u, 1u) != 0u;
+    if ((pc.flags & DRAW_TEX_ALPHA24) != 0u) {
+        t.a = (aem && t.rgb == uvec3(0u)) ? 0u : ta0;
+    } else if ((pc.flags & DRAW_TEX_ALPHA16) != 0u) {
+        t.a = t.a >= 0x80u ? ta1 : ((aem && t.rgb == uvec3(0u)) ? 0u : ta0);
+    }
+    return t;
+}
+
+// The GS's bilinear of a texture whose alpha TEXA makes: each texel's alpha made before the four are weighed, as the
+// GS does (the stored bit weighed and then tested made every edge of a filtered mask a hard step: the game's shadows,
+// a 256x256 mask stretched over the picture). gs_bilinear_fetch4's weighing.
+uvec4 bilinear_texa(vec2 p, bool clamp_u, bool clamp_v) {
+    ivec2 size = textureSize(tex, 0);
+    ivec2 i = ivec2(floor(p));
+    vec2 f = floor(fract(p) * 16.0) / 16.0;
+    vec4 a = vec4(texa_alpha(gs_image_texel(tex, i, size, clamp_u, clamp_v)));
+    vec4 b = vec4(texa_alpha(gs_image_texel(tex, i + ivec2(1, 0), size, clamp_u, clamp_v)));
+    vec4 c = vec4(texa_alpha(gs_image_texel(tex, i + ivec2(0, 1), size, clamp_u, clamp_v)));
+    vec4 d = vec4(texa_alpha(gs_image_texel(tex, i + ivec2(1, 1), size, clamp_u, clamp_v)));
+    return uvec4(floor(mix(mix(a, b, f.x), mix(c, d, f.x), f.y)));
+}
+
 uvec4 sample_texture() {
     vec2 uv;
     if ((pc.flags & DRAW_UV) != 0u) {
@@ -46,23 +73,16 @@ uvec4 sample_texture() {
     if ((pc.flags & DRAW_REPEAT_V) != 0u) {
         uv.y = mod(uv.y, pc.tex_size.y);
     }
-    uvec4 t;
-    if ((pc.flags & DRAW_LINEAR) != 0u) {
-        vec2 p = uv * pc.image_inv * vec2(textureSize(tex, 0)) - 0.5; // (in the image's texels)
-        bool clamp_u = (pc.flags & DRAW_CLAMP_U) != 0u, clamp_v = (pc.flags & DRAW_CLAMP_V) != 0u;
-        t = (pc.flags & DRAW_FILTER_UNIT) != 0u ? gs_bilinear_unit(tex, p, clamp_u, clamp_v)
-                                                : gs_bilinear_fetch4(tex, p, clamp_u, clamp_v);
-    } else {
-        t = uvec4(texture(tex, uv * pc.image_inv) * 255.0 + 0.5);
+    if ((pc.flags & DRAW_LINEAR) == 0u) {
+        return texa_alpha(uvec4(texture(tex, uv * pc.image_inv) * 255.0 + 0.5));
     }
-    uint ta0 = bits(pc.texa, 0u, 8u), ta1 = bits(pc.texa, 8u, 8u);
-    bool aem = bits(pc.texa, 16u, 1u) != 0u;
-    if ((pc.flags & DRAW_TEX_ALPHA24) != 0u) {
-        t.a = (aem && t.rgb == uvec3(0u)) ? 0u : ta0;
-    } else if ((pc.flags & DRAW_TEX_ALPHA16) != 0u) {
-        t.a = t.a >= 0x80u ? ta1 : ((aem && t.rgb == uvec3(0u)) ? 0u : ta0);
+    vec2 p = uv * pc.image_inv * vec2(textureSize(tex, 0)) - 0.5; // (in the image's texels)
+    bool clamp_u = (pc.flags & DRAW_CLAMP_U) != 0u, clamp_v = (pc.flags & DRAW_CLAMP_V) != 0u;
+    if ((pc.flags & (DRAW_TEX_ALPHA24 | DRAW_TEX_ALPHA16)) != 0u) {
+        return bilinear_texa(p, clamp_u, clamp_v);
     }
-    return t;
+    return (pc.flags & DRAW_FILTER_UNIT) != 0u ? gs_bilinear_unit(tex, p, clamp_u, clamp_v)
+                                               : gs_bilinear_fetch4(tex, p, clamp_u, clamp_v);
 }
 
 void main() {

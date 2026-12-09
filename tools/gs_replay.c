@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
     uint32_t scale = 1;
     GsStreamReader *in;
     GsStreamRecord rec;
-    PortGsFrame f = {0, 0, NULL}, g = {0, 0, NULL};
+    PortGsFrame f = {0}, g = {0};
     int got;
     double start;
 
@@ -93,6 +93,7 @@ int main(int argc, char **argv) {
     in = gs_stream_open(argv[1]);
     f.rgba = malloc((size_t)PORT_GS_FRAME_PIXELS * 4);
     g.rgba = malloc((size_t)PORT_GS_FRAME_PIXELS * 4);
+    f.want = g.want = PORT_GS_PIXELS; /* the scene renderer reads a picture back only when asked */
     if (in == NULL || f.rgba == NULL || g.rgba == NULL || !r->open(PORT_GS_PICTURE_SAME_VBLANK, scale) ||
         (other != NULL && !other->open(PORT_GS_PICTURE_SAME_VBLANK, scale))) {
         free(f.rgba);
