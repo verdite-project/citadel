@@ -16,22 +16,23 @@
 #include <string.h>
 
 #include "port/audio_out.h"
+#include "port/automap.h"
 #include "port/captures.h"
 #include "port/controls.h"
 #include "port/dev_menu.h"
 #include "port/flash_recorder.h"
-#include "port/overlay.h"
 #include "port/host.h"
 #include "port/input.h"
 #include "port/mouse_look.h"
+#include "port/overlay.h"
 #include "port/platform.h"
 #include "port/png.h"
 #include "port/quicksave.h"
 #include "port/refresh_clock.h"
 #include "port/savestate.h"
-#include "port/widescreen.h"
-#include "port/automap.h"
+#include "port/se_player.h"
 #include "port/stats.h"
+#include "port/widescreen.h"
 #include "port/window.h"
 
 #define WINDOW_WIDTH 1280
@@ -644,6 +645,7 @@ static void hold_game(void) {
         if (window == NULL) {
             return;
         }
+        se_player_menu_mix(); /* (the menu's sounds play on: AUDIO_LINE_MENU) */
         show();
         port_sleep(1.0 / 60.0);
     } while (game_held());

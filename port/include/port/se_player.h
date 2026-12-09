@@ -42,8 +42,20 @@ void se_player_set_channel_volume(int channel, int volume);
 /* The channel's slots that are playing, a bit each. */
 uint32_t se_player_playing(int channel);
 
-/* Once a vblank: mixes one vblank of sound and queues it. */
+/* Once a vblank: mixes one vblank of sound and queues it (and the menu's sounds: se_player_menu_mix). */
 void se_player_vblank(void);
+
+/* ---- The player menu's sounds (port/include/port/menu_sounds.h)
+   ------------------------------------------------------ A sound of the game's banks played for the port's menu, on
+   slots of its own (the game never sees them) mixed into AUDIO_LINE_MENU, which plays on while the menu holds the game.
+   Not kept in save states. */
+#define SE_PLAYER_MENU_SLOTS 4
+/* Starts sequence `seq` of set `set` of the channel's bank at these volumes (0 to 0x3FFF a side); the oldest menu
+   sound gives its slot up when all are busy. 1 when it plays. */
+int se_player_start_menu(int channel, uint32_t set, uint32_t seq, int volume_l, int volume_r);
+/* Mixes one 60th of a second of the menu's sounds and queues it: from se_player_vblank in play, and from the
+   window's loop while a menu holds the game (no vblanks then). */
+void se_player_menu_mix(void);
 
 struct PortStateIo;
 /* (a save state, port/platform/savestate.c) */

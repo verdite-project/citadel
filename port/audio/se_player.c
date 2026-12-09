@@ -53,6 +53,17 @@ static int master_volume = FULL_VOLUME;
 static int volumes_set; /* the channel volumes start full */
 static uint32_t vblank_remainder; /* of AUDIO_OUT_RATE_HZ * 100 / VBLANK_HZ_X100 */
 
+/* The player menu's sounds: slots of their own, each with its channel (whose bank and volume it plays at) */
+typedef struct {
+    Slot slot;
+    int channel;
+    uint32_t started; /* a count of starts: the oldest gives its slot up */
+} MenuSlot;
+
+static MenuSlot menu_slots[SE_PLAYER_MENU_SLOTS];
+static uint32_t menu_starts;
+static uint32_t menu_remainder; /* of AUDIO_OUT_RATE_HZ / 60 */
+
 static int valid_channel(int channel) {
     return channel >= 0 && channel < SE_PLAYER_CHANNELS;
 }
@@ -125,38 +136,47 @@ static void slot_restart(Slot *slot) {
     }
 }
 
-int se_player_start(int channel, uint32_t set, uint32_t seq, int repeat) {
-    SeNote notes[SE_BANK_MAX_NOTES];
-    Channel *ch;
-    size_t count;
+/* The notes of a sound of the channel's bank: how many (0: no such sound, or the bank is not there) */
+static size_t channel_notes(int channel, uint32_t set, uint32_t seq, SeNote *notes) {
+    const Channel *ch;
 
     if (!valid_channel(channel) || !channels[channel].has_samples || !channels[channel].has_sequences) {
-        return SE_PLAYER_NO_SLOT;
+        return 0;
     }
     ch = &channels[channel];
-    count = se_bank_notes(iop_file(ch->sq_iop), iop_file(ch->hd_iop), set, seq, notes, SE_BANK_MAX_NOTES);
+    return se_bank_notes(iop_file(ch->sq_iop), iop_file(ch->hd_iop), set, seq, notes, SE_BANK_MAX_NOTES);
+}
+
+/* A slot set to play the notes from their start */
+static void slot_fill(Slot *slot, uint32_t set, uint32_t seq, int repeat, const SeNote *notes, size_t count) {
+    memset(slot, 0, sizeof(*slot));
+    slot->active = 1;
+    slot->repeat = repeat;
+    slot->set = set;
+    slot->seq = seq;
+    slot->volume_l = slot->volume_r = FULL_VOLUME;
+    slot->pitch = PITCH_ONE;
+    slot->line_count = count;
+    for (size_t n = 0; n < count; n++) {
+        slot->lines[n].note = notes[n];
+        slot->lines[n].start_frame = (uint32_t)((uint64_t)notes[n].start_ms * AUDIO_OUT_RATE_HZ / 1000);
+    }
+}
+
+int se_player_start(int channel, uint32_t set, uint32_t seq, int repeat) {
+    SeNote notes[SE_BANK_MAX_NOTES];
+    size_t count = channel_notes(channel, set, seq, notes);
+
     if (count == 0) {
         return SE_PLAYER_NO_SLOT;
     }
     for (int i = 0; i < SE_PLAYER_SLOTS; i++) {
-        Slot *slot = &ch->slots[i];
+        Slot *slot = &channels[channel].slots[i];
 
-        if (slot->active) {
-            continue;
+        if (!slot->active) {
+            slot_fill(slot, set, seq, repeat, notes, count);
+            return i;
         }
-        memset(slot, 0, sizeof(*slot));
-        slot->active = 1;
-        slot->repeat = repeat;
-        slot->set = set;
-        slot->seq = seq;
-        slot->volume_l = slot->volume_r = FULL_VOLUME;
-        slot->pitch = PITCH_ONE;
-        slot->line_count = count;
-        for (size_t n = 0; n < count; n++) {
-            slot->lines[n].note = notes[n];
-            slot->lines[n].start_frame = (uint32_t)((uint64_t)notes[n].start_ms * AUDIO_OUT_RATE_HZ / 1000);
-        }
-        return i;
     }
     return SE_PLAYER_NO_SLOT;
 }
@@ -312,6 +332,7 @@ void se_player_vblank(void) {
             }
         }
     }
+    se_player_menu_mix();
     if (!any || !port_audio_out_is_open() || port_audio_out_queued_frames(AUDIO_LINE_EFFECTS) > LEAD_FRAMES) {
         return;
     }
@@ -325,6 +346,63 @@ void se_player_vblank(void) {
         out[i] = (int16_t)clamp(mix[i], -32768, 32767);
     }
     port_audio_out_put(AUDIO_LINE_EFFECTS, out, frames);
+}
+
+/* ---- The player menu's sounds ------------------------------------------------------------------------------------ */
+int se_player_start_menu(int channel, uint32_t set, uint32_t seq, int volume_l, int volume_r) {
+    SeNote notes[SE_BANK_MAX_NOTES];
+    size_t count = channel_notes(channel, set, seq, notes);
+    MenuSlot *chosen = &menu_slots[0];
+
+    if (count == 0) {
+        return 0;
+    }
+    for (int i = 0; i < SE_PLAYER_MENU_SLOTS; i++) {
+        MenuSlot *m = &menu_slots[i];
+
+        if (!m->slot.active) {
+            chosen = m;
+            break;
+        }
+        if (m->started < chosen->started) {
+            chosen = m; /* (all busy: the oldest) */
+        }
+    }
+    slot_fill(&chosen->slot, set, seq, 0, notes, count);
+    chosen->slot.volume_l = clamp(volume_l, 0, FULL_VOLUME);
+    chosen->slot.volume_r = clamp(volume_r, 0, FULL_VOLUME);
+    chosen->channel = channel;
+    chosen->started = ++menu_starts;
+    return 1;
+}
+
+void se_player_menu_mix(void) {
+    enum { MAX_FRAMES = AUDIO_OUT_RATE_HZ / 60 + 1 };
+    static int32_t mix[2 * MAX_FRAMES];
+    static int16_t out[2 * MAX_FRAMES];
+    size_t frames;
+    int any = 0;
+
+    start_volumes(); /* (as the vblank's mix: a menu may sound before the game's first) */
+    menu_remainder += AUDIO_OUT_RATE_HZ;
+    frames = menu_remainder / 60;
+    menu_remainder %= 60;
+    memset(mix, 0, frames * 2 * sizeof(mix[0]));
+    for (int i = 0; i < SE_PLAYER_MENU_SLOTS; i++) {
+        MenuSlot *m = &menu_slots[i];
+
+        if (m->slot.active && valid_channel(m->channel)) {
+            any = 1;
+            mix_slot(&channels[m->channel], &m->slot, frames, mix);
+        }
+    }
+    if (!any || !port_audio_out_is_open() || port_audio_out_queued_frames(AUDIO_LINE_MENU) > LEAD_FRAMES) {
+        return;
+    }
+    for (size_t i = 0; i < frames * 2; i++) {
+        out[i] = (int16_t)clamp(mix[i], -32768, 32767);
+    }
+    port_audio_out_put(AUDIO_LINE_MENU, out, frames);
 }
 
 /* (a save state, port_sound_state) the sound RAM, the channels and where each plays */

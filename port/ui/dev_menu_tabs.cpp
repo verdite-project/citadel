@@ -287,11 +287,12 @@ void input_tab(Session &) {
 }
 
 // ---- Audio: the output's lines -----------------------------------------------------------------------------------
-const char *const line_names[AUDIO_LINES] = {"Music and Movies", "Sound Effects", "Area Music"};
+const char *const line_names[AUDIO_LINES] = {"Music and Movies", "Sound Effects", "Area Music", "Menu Sounds"};
 const char *const line_helps[AUDIO_LINES] = {
     "The streamed music and the movies' sound (port/audio/music_stream.c).",
     "The sound effects (port/audio/se_player.c).",
     "The areas' music (port/audio/bgm_player.c).",
+    "The player menu's sounds (se_player_start_menu), heard while the menu holds the game.",
 };
 
 void audio_tab(Session &) {

@@ -690,3 +690,34 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   the settings initialisers it touched. No Vulkan validation (no renderer change).
 - Next: backlog 15's remaining parts are the first-start setup and the mods page (Holyland's; Citadel has no mods);
   look at the plan's backlog for the next item.
+
+### Round 32 (2026-12-09 10:04): the player menu's sounds (backlog 15, done)
+
+- The menu makes STA's own menu sounds, as Holyland's makes King's Field IV's: the cursor's for a move, the choice's
+  for opening and choosing, backing out's for closing a list or emptying a slot, the pause menu's close for closing
+  the menu, the refusal for something that cannot be done; heard while the menu holds the game. docs/PLAYER_MENU.md.
+- How (Citadel forces a different path from Holyland's): Citadel's sound driver runs only in game frames, and a held
+  game has none, so the sound is played by the port's effects mixer from the game's bank directly:
+  `work/src/game/ui/menu_sounds.c` (PC-only) finds the voice as `Snd_StartRequest` and `Se_SetVoiceParams` do (the
+  sound's `snd_se_defs` entry, its group's port, the port's driver channel, set and sequence) at the volume
+  `Snd_Update` and `Se_CalcVoiceParam` give a centred full-volume sound at the game's option; the mixer plays it on
+  4 slots of its own into a new audio line, `AUDIO_LINE_MENU`, which `port_audio_out_pause` leaves playing (the other
+  lines are unbound from the device, their queues kept, where before the device was paused); the window's hold loop
+  mixes it while the game is held, the vblank otherwise.
+- Interface added: port/include/port/menu_sounds.h (`PortMenuSound`, `port_menu_sound`, Holyland's names, STA's
+  sounds, two kinds more: OPEN, CLOSE); port/include/port/se_player.h `SE_PLAYER_MENU_SLOTS`,
+  `se_player_start_menu`, `se_player_menu_mix`; `AUDIO_LINE_MENU` (and its row in the developer menu's mixer);
+  `--debug-at menu-sound`. Changed while implementing: `port_menu_sound` returns whether it played (for the debug
+  action's log).
+- Found while testing: the menu mix used the channel volumes before the mixer's first vblank had set them (silent);
+  it sets them first now, as the vblank does.
+- Checked: the 8 default dumps byte-identical to a stash-built base; in a window, a menu sound found and played at
+  the title, in the game's options menus and in play (logged; not listened to here). Not checked in a run: the
+  sound heard while the menu holds the game (only the player's F1 holds it; the test runs' menus never do), and the
+  game's lines resuming after a hold (the unbind and bind are SDL's, their results checked). ctest 49/49 (new
+  se_player_menu: a made-up bank's sound mixed onto the menu's line at its volumes, the game's slots and line
+  untouched, the sound ending, more starts than slots, starts that find nothing); ASan+UBSan 49/49 and a game run
+  playing nine menu sounds over the game's own: nothing; clang-tidy on the changed lines and the new game file: two
+  findings fixed. No Vulkan validation (no renderer change).
+- Backlog 15 is done; the backlog is done. Next: the parts left for later in earlier rounds (the automap's ways
+  between areas first), chosen in the order they'd matter to a player.

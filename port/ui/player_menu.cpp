@@ -19,6 +19,7 @@
 extern "C" {
 #include "port/controls.h"
 #include "port/input.h"
+#include "port/menu_sounds.h"
 #include "port/platform.h"
 #include "port/version.h"
 }
@@ -156,6 +157,8 @@ struct PlayerMenu::State final : Rml::EventListener {
     void ProcessEvent(Rml::Event &event) override;
     void press(MenuInput input);
     void set_open(bool now);
+    void open_by_player(bool now);
+    MenuCue step(MenuInput input);
     void hold(int input);
     bool chord(const SDL_Event &event);
     void stick_moved(const SDL_Event &event);
@@ -168,11 +171,53 @@ struct PlayerMenu::State final : Rml::EventListener {
     void part(const char *id, std::string &shown, std::string now);
 };
 
-void PlayerMenu::State::press(MenuInput input) {
-    if (model.press(input) == MenuResult::close) {
-        set_open(false);
+namespace {
+
+// The game's menu sound for what an input did (port/include/port/menu_sounds.h)
+void play(MenuCue cue) {
+    switch (cue) {
+    case MenuCue::move:
+        port_menu_sound(PORT_MENU_SOUND_MOVE);
+        break;
+    case MenuCue::confirm:
+        port_menu_sound(PORT_MENU_SOUND_CONFIRM);
+        break;
+    case MenuCue::back:
+        port_menu_sound(PORT_MENU_SOUND_BACK);
+        break;
+    case MenuCue::refused:
+        port_menu_sound(PORT_MENU_SOUND_REFUSED);
+        break;
+    case MenuCue::none:
+        break;
     }
-    (void)model.take_cue(); // (no menu sounds in Citadel yet)
+}
+
+} // namespace
+
+// An input into the model, the menu closed when it asks; the sound it calls for (none when it closed the menu, which
+// makes its own)
+MenuCue PlayerMenu::State::step(MenuInput input) {
+    if (model.press(input) == MenuResult::close) {
+        (void)model.take_cue();
+        open_by_player(false);
+        return MenuCue::none;
+    }
+    return model.take_cue();
+}
+
+// The player's input: with its sound (--debug-at's presses step, without)
+void PlayerMenu::State::press(MenuInput input) { play(step(input)); }
+
+// Opened or closed by the player (F1, L3 + R3, Start, Back at the top): with the sound (--debug-at's: set_open)
+void PlayerMenu::State::open_by_player(bool now) {
+    if (now == open) {
+        return;
+    }
+    set_open(now);
+    if (open == now) {
+        port_menu_sound(now ? PORT_MENU_SOUND_OPEN : PORT_MENU_SOUND_CLOSE);
+    }
 }
 
 // A controller was used: the prompts show its buttons, in its family's pictures
@@ -254,7 +299,7 @@ bool PlayerMenu::State::chord(const SDL_Event &event) {
     }
     if (down && l3 && r3) {
         use_pad(event.gbutton.which);
-        set_open(!open);
+        open_by_player(!open);
         return true;
     }
     return open;
@@ -318,7 +363,7 @@ void PlayerMenu::State::ProcessEvent(Rml::Event &event) {
     } else {
         model.click_row(-1); // outside the rows: closes an open list
     }
-    (void)model.take_cue();
+    play(model.take_cue());
 }
 
 // One part of the page written again, if it changed
@@ -443,7 +488,7 @@ bool PlayerMenu::event(const SDL_Event &event) {
         (event.key.mod & SDL_KMOD_SHIFT) == 0) {
         if (!event.key.repeat) {
             s.pad_used = false;
-            s.set_open(!s.open);
+            s.open_by_player(!s.open);
         }
         return true;
     }
@@ -469,7 +514,7 @@ bool PlayerMenu::event(const SDL_Event &event) {
         s.use_pad(event.gbutton.which);
 
         if (event.gbutton.button == SDL_GAMEPAD_BUTTON_START) {
-            s.set_open(false);
+            s.open_by_player(false);
             break;
         }
         const int input = pad_input(event.gbutton.button);
@@ -559,7 +604,7 @@ bool PlayerMenu::press(std::string_view input) {
     }
     for (const auto &named : inputs) {
         if (named.name == input && s.open) {
-            s.press(named.input);
+            (void)s.step(named.input); // (the test pictures' presses make no sound)
             return true;
         }
     }

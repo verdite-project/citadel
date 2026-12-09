@@ -1009,6 +1009,63 @@ index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..64e86c8a137fffc3a88d6a047eda3991
  
      memcpy(dst + strlen(dst), src, len + 1);
  }
+diff --git a/src/game/ui/menu_sounds.c b/src/game/ui/menu_sounds.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..221012fdf03aacff36182e9541402e69f59c3e99
+--- /dev/null
++++ b/src/game/ui/menu_sounds.c
+@@ -0,0 +1,51 @@
++/* menu_sounds.c: PC-only. The game's menu sounds for the port's player menu (port/include/port/menu_sounds.h), as
++   Holyland's game/menu_sounds.c: a menu sound found as the game's own Snd_PlaySe finds it (Snd_StartRequest: the
++   sound's entry in snd_se_defs, its group's port; Se_SetVoiceParams: the port's driver channel) and played on the
++   effects mixer's menu slots (se_player_start_menu), at the volume Snd_Update gives a full-volume sound at the game's
++   sound effects option, centred (Se_CalcVoiceParam's pan for SND_OUTPUT_MONO). The game's own voices and channels
++   are not touched, so it can be called while the menu holds the game. Game thread only. */
++#include "game/sound.h"
++#include "port/menu_sounds.h"
++#include "port/se_player.h"
++
++#define CENTRE_PAN 0x100 /* Se_CalcVoiceParam's angle for a centred sound (Snd_Update's -0x100, negated) */
++
++static u32 MenuSound_Id(PortMenuSound sound) {
++    switch (sound) {
++    case PORT_MENU_SOUND_MOVE:
++        return SE_MENU_CURSOR;
++    case PORT_MENU_SOUND_BACK:
++        return SE_MENU_SWITCH;
++    case PORT_MENU_SOUND_REFUSED:
++        return SE_MENU_ERROR;
++    case PORT_MENU_SOUND_CLOSE:
++        return SE_MENU_CLOSE;
++    case PORT_MENU_SOUND_CONFIRM:
++    case PORT_MENU_SOUND_OPEN:
++    default:
++        return SE_MENU_SELECT;
++    }
++}
++
++int port_menu_sound(PortMenuSound sound) {
++    u32 id = MenuSound_Id(sound);
++    SndSeDef def;
++    s32 port;
++    s32 volume;
++
++    if (se_output.enabled == 0 || id >= SND_SE_MAX) {
++        return 0;
++    }
++    def = snd_se_defs[id];
++    if (def.word == -1 || !Snd_IsBankLoaded(def.group)) {
++        return 0; /* (not loaded yet, or being loaded again) */
++    }
++    /* (the group is 0 to 3: Snd_IsBankLoaded said so; the port is -1 when the group has none) */
++    port = snd_state.port[def.group] < 0 ? -1 : (s32)(u8)snd_state.port[def.group];
++    if (port < 0 || port >= 8 || se_state.ports[port].iop_addr == 0) {
++        return 0;
++    }
++    volume = SE_VOLUME_MAX * snd_state.se_volume / 127;
++    return se_player_start_menu(se_state.ports[port].channel & 0xF, (u8)def.unk_00, (u8)def.unk_01,
++                         volume * Se_Cos(CENTRE_PAN) / 127, volume * Se_Sin(CENTRE_PAN) / 127);
++}
 diff --git a/src/game/ui/merchant.c b/src/game/ui/merchant.c
 index 76289fc8fdfe48c1d40b3efde6ae101c73e03caf..83509c01275f69c5c2b1e7ba74a4060276a72c60 100644
 --- a/src/game/ui/merchant.c

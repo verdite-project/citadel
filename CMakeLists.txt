@@ -613,6 +613,11 @@ add_test(NAME data_dir COMMAND data_dir_test)
 add_executable(se_bank_test tests/se_bank_test.c port/audio/se_bank.c port/audio/spu_adpcm.c)
 target_include_directories(se_bank_test PRIVATE port/include)
 add_test(NAME se_bank COMMAND se_bank_test)
+add_executable(se_player_menu_test tests/se_player_menu_test.c port/audio/se_player.c port/audio/se_bank.c
+    port/audio/spu_adpcm.c port/platform/game_speed.c tests/game_speed_stubs.c)
+target_include_directories(se_player_menu_test PRIVATE port/include)
+target_link_libraries(se_player_menu_test PRIVATE m)
+add_test(NAME se_player_menu COMMAND se_player_menu_test)
 add_executable(bgm_player_test tests/bgm_player_test.c port/audio/bgm_player.c port/audio/spu_adpcm.c
     port/audio/audio_out_none.c port/platform/game_speed.c tests/game_speed_stubs.c)
 target_include_directories(bgm_player_test PRIVATE port/include)

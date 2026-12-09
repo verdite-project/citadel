@@ -3,13 +3,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "port/problem_report.h"
+#include "port/automap.h"
 #include "port/debug_at.h"
 #include "port/flash_recorder.h"
+#include "port/menu_sounds.h"
 #include "port/overlay.h"
-#include "port/automap.h"
-#include "port/stats.h"
 #include "port/platform.h"
+#include "port/problem_report.h"
+#include "port/stats.h"
 #include "port/window.h"
 
 static void do_flash(void) {
@@ -68,6 +69,10 @@ static void do_menu_confirm(void) {
     port_overlay_menu_press("confirm");
 }
 
+static void do_menu_sound(void) {
+    port_log("menu sound: %s", port_menu_sound(PORT_MENU_SOUND_CONFIRM) ? "played" : "not played");
+}
+
 static void do_menu_playstation(void) {
     port_overlay_menu_press("pad-playstation"); /* (as if a PlayStation controller were used: its pictures) */
 }
@@ -91,6 +96,7 @@ static const struct {
     {"menu-next", do_menu_next},
     {"menu-confirm", do_menu_confirm},
     {"menu-playstation", do_menu_playstation},
+    {"menu-sound", do_menu_sound},
 };
 
 static struct {

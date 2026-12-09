@@ -39,6 +39,16 @@ family comes from SDL's type of the controller; the pictures are Kenney's Input 
 `third_party/kenney_input_prompts`), and `port/ui/pad_glyphs.hpp` holds each family's table. Keyboard keys keep
 their boxes.
 
+**Sounds**, as Holyland's, in Shadow Tower Abyss's own menu sounds and at its sound effects volume: the cursor's
+(`SE_MENU_CURSOR`) for a move, a list's highlight, a section or a value that changed; the choice's (`SE_MENU_SELECT`)
+for opening the menu or a list, a choice, a toggle, an action, a slot listened for; backing out's (`SE_MENU_SWITCH`)
+for closing a list and emptying a slot; the pause menu's close (`SE_MENU_CLOSE`) for closing the menu; the refusal
+(`SE_MENU_ERROR`) for Enter on a row with nothing to do and a click on a dimmed row. Nothing when nothing changed.
+`work/src/game/ui/menu_sounds.c` finds the sound as the game's `Snd_PlaySe` does and plays it on the effects mixer's
+own menu slots (`se_player_start_menu`), mixed into an audio line of its own that plays on while the menu holds the
+game (the other lines are taken off the device, keeping what they queued). Nothing plays before the game has loaded
+the bank that holds it. The test pictures' presses make no sound; `--debug-at menu-sound` plays one and logs it.
+
 **The hint**, as Holyland's: at each start, until the player opens the menu, a small plate in the top right corner
 shows its keys and "Settings", on a soft dark box: F1 for the keyboard, or L3 + R3 as the controller's own pictures.
 It follows the input in use while it shows (a key: F1; a controller's button: that controller's). It shows for 8 s
@@ -107,9 +117,9 @@ controller were used.
 - Key Bindings: every action is shown (Holyland shows those in use), the help stays in its column (Holyland's page
   has no help column and the intro under the title), a button with no picture (the guide, a paddle) says "Pad button 12" and the like, and a
   right click is still Back (Holyland's empties the slot).
-- Menu sounds: not yet. Citadel stops the sound driver whole while a menu holds the game (`hold_game` in
-  `port/platform/window_sdl.c` pauses the audio out), so a sound asked for then would not be heard; Holyland's sends
-  its sound to the driver at once. Playing them needs the hold to let the menu's sounds through.
+- Sounds: STA's own (Holyland's are King's Field IV's se_com programs); played by the port's mixer from the game's
+  bank rather than through the game's sound driver (Citadel's driver is the game's, and runs only in game frames).
+  A key that fills a binding's slot makes no sound of its own (its event is the controls', not the menu's).
 - Opened by `--debug-at menu`, the menu never holds the game, whatever Pause While Open says (test runs go on).
 - Citadel's own look in Holyland's layout: no King's Field art or Mincho face (Citadel has one face, Barlow Semi
   Condensed), "CITADEL" in place of the logo.
