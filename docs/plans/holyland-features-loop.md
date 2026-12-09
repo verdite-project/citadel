@@ -1,0 +1,50 @@
+# Holyland's features in Citadel: the loop (2026-12-09 evening to 2026-12-10 13:00)
+
+The owner's goal: port Holyland's features to Citadel as they exist in Holyland, adapted to Shadow Tower Abyss.
+Branch `holyland-features` off `main` (7f88732). One loop, worked by one session, one item at a time.
+
+## Rules (each round)
+
+1. Read this file. Take the first backlog item not done (blocked on the owner: skip it, note why under "For the owner").
+   An item too big for one round continues next round; write where it stands in the log.
+2. Read Holyland's final version first (`../holyland`: the files, `git log` on them, docs/port/*.md, docs/plans/*.md);
+   match its design and names, deviate only where Citadel forces it, and write the deviation in the log.
+3. Do the item whole: header first for a new module; code; a unit test for logic testable alone; docs and `--help`.
+   New options are off (or the game's look) by default, and then the pictures do not change: the walk's
+   `--dump-at` frames byte for byte against the branch's base.
+4. Checks: build without warnings, ctest, ASan + UBSan (out/linux-clang-asan) on changed code touching memory,
+   parsing, input or threads, Vulkan synchronisation validation for renderer changes, clang-tidy (bugprone-*,
+   clang-analyzer-*) on the changed lines. Write which ran and which did not.
+5. Commit on `holyland-features` (no Co-Authored-By, no AI credit, no session URL). Do not push, never touch `main`
+   or other branches, never rewrite history. Pushing and a PR wait for the owner.
+6. Write the result in the log below and the next round's starting point.
+7. After 12:15 on 2026-12-10 start no new item; the last round writes the summary at the top of the log and stops the loop.
+
+Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch folder (never the owner's saves/ or
+~/.local/share); dumps under out/ (the /tmp quota is small). The scripted walk into the first area:
+`--headless --fast --frames 7000 --press 600:circle --press 1500:start --press 1800:circle --press 2400:circle
+--press 3000:circle --press 3300:cross --press 3600:cross --press 4300:start --press 5400:lup:700
+--press 6200:lleft:240 --press 6600:lup:1500`; `--start-area N` for other areas (tools/sta_runs.py AREAS).
+
+## Backlog (in order)
+
+1. Data folder (per OS, `citadel`), version string from git, crash note (Holyland data_dir.c, version.c.in, crash_note.c).
+2. Save states, quick save and quick load anywhere, their history (savestate.c, quicksave.c, quick_history*.c,
+   quick_info.c, game/quicksave.c); game restart (game_restart.c).
+3. Key bindings in settings.json, four slots an action, controller layouts, extra buttons, invert right stick,
+   trigger press point (port/sdk/controls.c, controller_layouts.c, walk_keys.c).
+4. Keyboard and mouse look (mouse_lead.c), twin-stick controls, stick turn speed (twin_stick.c): STA's own turn/look.
+5. Widescreen with the HUD placed as Holyland does (game/widescreen.c and the renderer's side).
+6. Field of view (game/fov.c).
+7. Draw distance (game/draw_distance.c).
+8. Anti-aliasing FXAA / SMAA / SMAA T2x, anisotropic filtering (present_vk_screen.cpp, the scene renderer).
+9. Screen shaders: the retro look and the tape's faults (screen_shader.c, shaders).
+10. Pacing: refresh clock, adaptive sync, unlocked rate, drawn when ready (refresh_clock.c, adaptive_sync.c, 80a067a8).
+11. Game speed.
+12. Problem reports (port/report/, docs/port/PROBLEM_REPORTS.md).
+13. The player menu (F1, RmlUi, port/ui/settings_rows.cpp, docs/port/PLAYER_UI.md) over the settings above.
+14. Game-side extras where STA allows: HUD fade when idle, extended stats, automap.
+
+## For the owner
+
+## Log
