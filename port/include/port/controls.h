@@ -8,10 +8,12 @@
    with port_controls_set before the window opens; read-only after that, from any thread.
 
    settings.json: "controls": {"trigger_press": 50, "invert_stick_x": false, "invert_stick_y": false,
+                               "mouse_look": true, "mouse_sensitivity": 1.0, "invert_y": false,
                                "bindings": {"cross": ["key:Backspace", "none", "pad:a", "none"], ...}}
    "bindings" holds only the actions that differ from their defaults, each as its four slots.
 
-   Not here (Holyland's, later or not for STA): mouse look and twin-stick (backlog 4), rebinding in a menu (the
+   Not here (Holyland's, later or not for STA): instant mouse look and twin-stick (STA's Control Type 4 is twin-stick
+   already), rebinding in a menu (the
    player menu), the controller layouts (STA's own options have Control Type), the mods' keys. */
 #ifndef PORT_CONTROLS_H
 #define PORT_CONTROLS_H
@@ -85,6 +87,9 @@ typedef struct {
     int trigger_press;  /* PORT_TRIGGER_PRESS_MIN to _MAX */
     int invert_stick_x; /* the controller's right stick turned around, left for right (0 or 1) */
     int invert_stick_y; /* up for down */
+    int mouse_look;     /* port/include/port/mouse_look.h: 0 or 1 */
+    double mouse_sensitivity; /* PORT_MOUSE_SENSITIVITY_MIN to _MAX: 1.0 is 0.15 degrees a pixel */
+    int invert_y;       /* the mouse's tilt turned around (0 or 1) */
 } PortControls;
 
 /* The defaults: the keys Citadel had before (arrows, Return, Backspace, W A S D, I J K L, F2 ...) and a controller's

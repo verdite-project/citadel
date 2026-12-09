@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "port/controls.h"
+#include "port/mouse_look.h"
 
 #define KEY(name) (BINDING_KEY | SDL_SCANCODE_##name)
 #define PAD(name) (BINDING_PAD | SDL_GAMEPAD_BUTTON_##name)
@@ -64,6 +65,9 @@ PortControls port_controls_defaults(void) {
     controls.trigger_press = PORT_TRIGGER_PRESS_DEFAULT;
     controls.invert_stick_x = 0;
     controls.invert_stick_y = 0;
+    controls.mouse_look = 1;
+    controls.mouse_sensitivity = 1.0;
+    controls.invert_y = 0;
     return controls;
 }
 
@@ -77,6 +81,12 @@ void port_controls_set(const PortControls *controls) {
     }
     table.invert_stick_x = table.invert_stick_x != 0;
     table.invert_stick_y = table.invert_stick_y != 0;
+    table.mouse_look = table.mouse_look != 0;
+    table.invert_y = table.invert_y != 0;
+    if (!(table.mouse_sensitivity >= PORT_MOUSE_SENSITIVITY_MIN &&
+          table.mouse_sensitivity <= PORT_MOUSE_SENSITIVITY_MAX)) {
+        table.mouse_sensitivity = 1.0;
+    }
     table_set = 1;
 }
 

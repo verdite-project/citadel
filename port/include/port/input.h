@@ -36,6 +36,8 @@ typedef struct {
    r1 triangle circle cross square; and the sticks pushed all the way: lup ldown lleft lright (the left stick),
    rup rdown rleft rright (the right). Returns 1 when it was understood (at most 1024 presses). */
 int port_input_script_add(const char *spec);
+/* 1 when the run presses buttons by script (--press given) */
+int port_input_scripted(void);
 
 /* The pad as it is at a vblank: the script's presses and the host's devices together. */
 PortPadState port_input_state(long long vblank);

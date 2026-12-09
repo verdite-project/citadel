@@ -57,6 +57,9 @@ static void controls(void) {
     chosen.controls.bindings[ACTION_GAME_SAVE][0] = BINDING_NONE;
     chosen.controls.trigger_press = 20;
     chosen.controls.invert_stick_y = 1;
+    chosen.controls.mouse_look = 0;
+    chosen.controls.mouse_sensitivity = 2.5;
+    chosen.controls.invert_y = 1;
     char *text = port_settings_text(&chosen);
     CHECK(text != NULL && strstr(text, "\"cross\"") != NULL && strstr(text, "\"circle\"") == NULL);
     CHECK(same(port_settings_parse(text, defaults), chosen));
@@ -74,6 +77,10 @@ static void controls(void) {
     CHECK(port_controls_binding_parse("key:H", &binding) && s.controls.bindings[ACTION_TRIANGLE][1] == binding);
     CHECK(memcmp(s.controls.bindings[ACTION_CROSS], defaults.controls.bindings[ACTION_CROSS],
                  sizeof(defaults.controls.bindings[ACTION_CROSS])) == 0);
+    s = port_settings_parse("{\"controls\": {\"mouse_sensitivity\": 50, \"mouse_look\": 1}}", defaults);
+    CHECK(s.controls.mouse_sensitivity == 1.0 && s.controls.mouse_look == 1); /* (out of range; not a bool) */
+    s = port_settings_parse("{\"controls\": {\"mouse_sensitivity\": 0.5, \"mouse_look\": false}}", defaults);
+    CHECK(s.controls.mouse_sensitivity == 0.5 && s.controls.mouse_look == 0);
 }
 #endif
 

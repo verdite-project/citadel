@@ -113,10 +113,18 @@ index e2d88babab1647070267b47f8571d552aeeece2e..50cfb9ba0587c3d5637808a4e300b811
          list.place = EquipProc_Place;
          list.elem_of = 0;
 diff --git a/src/game/player/player.c b/src/game/player/player.c
-index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..b9f7958ca762656d1502426ecf1aed41a3fc03b7 100644
+index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..716df62ea59a22b4b860fd1d04e9a226e6adac0e 100644
 --- a/src/game/player/player.c
 +++ b/src/game/player/player.c
-@@ -323,7 +323,11 @@ void Player_DrawArms(Actor *actor) {
+@@ -15,6 +15,7 @@
+ #include "game/item_id.h"
+ #include "game/file_hash.h"
+ #include "game/math.h"
++#include "port/mouse_look.h"
+ 
+ PlayerData player_data_storage;
+ Vec player_climb_normal;
+@@ -323,7 +324,11 @@ void Player_DrawArms(Actor *actor) {
      Fog_ApplyDefault();
      for (i = 0; i < actor->mesh_count; i++) {
          def_idx = actor->bone_draw_parts[i];
@@ -128,7 +136,25 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..b9f7958ca762656d1502426ecf1aed41
          if ((u32)i <= 1 || i == 15 || i == 29) {
              continue;
          }
-@@ -3724,7 +3728,11 @@ void Player_OnHitEnemy(Actor *target, u32 damage, s32 part, u8 flag) {
+@@ -998,6 +1003,17 @@ void PlayerProc_Update(Actor *actor, f32 dt) {
+         }
+ 
+         Player_UpdatePitch(actor, &input);
++        {
++            /* the port's mouse look (port/include/port/mouse_look.h): onto the pad's turn and tilt, the tilt then
++               held within the game's limits below */
++            f32 mouse_yaw;
++            f32 mouse_pitch;
++
++            if (port_mouse_look(&mouse_yaw, &mouse_pitch)) {
++                ctl->body->rot.y += mouse_yaw;
++                ctl->body->rot.x += mouse_pitch;
++            }
++        }
+         Player_UpdateWeaponInput(actor, &input);
+     } else {
+         sceVu0CopyVector(&ctl->velocity, &vec_zero);
+@@ -3724,7 +3740,11 @@ void Player_OnHitEnemy(Actor *target, u32 damage, s32 part, u8 flag) {
              wear = 8;
          }
  
@@ -140,7 +166,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..b9f7958ca762656d1502426ecf1aed41
          Equip_WearWeaponOnHit(wear, (*part_def)->material);
          Player_PlayHitEnemySe(ctl->attack_kind, (*part_def)->material);
      }
-@@ -4669,6 +4677,33 @@ void Player_Destroy(void) {
+@@ -4669,6 +4689,33 @@ void Player_Destroy(void) {
      Player_ReleaseHeldItem();
  }
  
@@ -174,7 +200,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..b9f7958ca762656d1502426ecf1aed41
  void Player_InitActor(Actor *actor, f32 dt) {
      ActorCtl *ctl;
      s32 size;
-@@ -4677,10 +4712,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
+@@ -4677,10 +4724,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
      player_actor = actor;
      Enemy_UpdateModelMatrix(actor);
      actor->animate = PlayerProc_Animate;

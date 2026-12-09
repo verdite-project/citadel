@@ -21,6 +21,7 @@
 #include "port/overlay.h"
 #include "port/host.h"
 #include "port/input.h"
+#include "port/mouse_look.h"
 #include "port/platform.h"
 #include "port/png.h"
 #include "port/quicksave.h"
@@ -231,6 +232,27 @@ static void (*const host_actions[ACTION_COUNT - PORT_ACTION_HOST_FIRST])(void) =
     [ACTION_FULLSCREEN - PORT_ACTION_HOST_FIRST] = toggle_fullscreen,
 };
 
+/* The window holds the mouse for mouse look while the game is in play, the window has the keyboard and the developer
+   menu is shut (port/include/port/mouse_look.h) */
+static int mouse_held;
+
+static void hold_mouse_for_look(void) {
+    int want = port_mouse_look_wanted() && SDL_GetKeyboardFocus() == window && !dev_menu_holds_input() &&
+               !dev_menu_holds_game();
+
+    if (want == mouse_held) {
+        return;
+    }
+    if (!SDL_SetWindowRelativeMouseMode(window, want)) {
+        port_log("window: the mouse not %s: %s", want ? "held" : "let go", SDL_GetError());
+        return;
+    }
+    mouse_held = want;
+    if (!want) {
+        port_mouse_look_released();
+    }
+}
+
 static void handle_events(void) {
     SDL_Event event;
 
@@ -245,6 +267,11 @@ static void handle_events(void) {
             host_actions[action - PORT_ACTION_HOST_FIRST]();
         }
         switch (event.type) {
+        case SDL_EVENT_MOUSE_MOTION:
+            if (mouse_held) {
+                port_mouse_look_motion(event.motion.xrel, event.motion.yrel);
+            }
+            break;
         case SDL_EVENT_QUIT:
             port_log("window closed");
             port_gs_shutdown(); /* (the window with it) */
@@ -267,6 +294,7 @@ static void handle_events(void) {
             break;
         }
     }
+    hold_mouse_for_look();
 }
 
 /* the largest 4:3 rectangle in the window, centred */

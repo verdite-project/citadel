@@ -1,0 +1,40 @@
+/* Mouse look (Holyland's port_mouse_look, port/include/port/controls.h): in play the window holds the mouse and its
+   motion turns and tilts the view; in the menus, out of the window, with the developer menu open or the game paused
+   it is let go. Settings: "controls": {"mouse_look": true, "mouse_sensitivity": 1.0, "invert_y": false}
+   (port/include/port/controls.h), 0.15 degrees a pixel at 1.0.
+
+   The game calls port_mouse_look where the player's frame turns the view (Player_Update, after the pad's turn and
+   tilt, before the game holds the tilt within its limits). A run that presses buttons by script (--press) gets no
+   mouse look, so its runs stay the same. */
+#ifndef PORT_MOUSE_LOOK_H
+#define PORT_MOUSE_LOOK_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PORT_MOUSE_SENSITIVITY_MIN 0.05
+#define PORT_MOUSE_SENSITIVITY_MAX 10.0
+#define PORT_MOUSE_DEGREES_PER_PIXEL 0.15
+
+/* (the game's thread, with the player in control) The mouse's turn (yaw: positive to the right) and tilt (pitch:
+   STA's, negative up) since the last call, in radians: 1, or 0 (and both 0) with mouse look off or a script
+   pressing */
+int port_mouse_look(float *yaw, float *pitch);
+
+/* (the window's thread) Whether the window should hold the mouse now: mouse look on, no script, and the game in
+   play within the last quarter second */
+int port_mouse_look_wanted(void);
+/* (the window's thread) Motion while the window holds the mouse, in pixels */
+void port_mouse_look_motion(float dx, float dy);
+/* (the window's thread) The mouse let go: motion not yet spent is dropped */
+void port_mouse_look_released(void);
+
+/* The turn for a motion in pixels at a sensitivity, in radians (yaw, pitch); invert_y turns the tilt around */
+void port_mouse_look_turn(double dx, double dy, double sensitivity, int invert_y, float *yaw, float *pitch);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

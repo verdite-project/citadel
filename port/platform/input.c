@@ -78,6 +78,10 @@ static long long number_of(const char **text) {
     return value;
 }
 
+int port_input_scripted(void) {
+    return press_count > 0;
+}
+
 int port_input_script_add(const char *spec) {
     Press press = {0, DEFAULT_HOLD_VBLANKS, 0, {PUSH_NONE, PUSH_NONE, PUSH_NONE, PUSH_NONE}};
     const char *at = spec;

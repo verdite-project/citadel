@@ -179,3 +179,21 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   left unchanged), clang-tidy on the new files and changed lines (clean; only cJSON's own header warns). Not run:
   keys or a controller pressed for real (nothing outside the program can press SDL's keys in a test), Windows.
 - Next: backlog 4, keyboard and mouse look, twin-stick, stick turn speed (needs STA's turn and look).
+
+### Round 8 (2026-12-09 05:05): mouse look (backlog 4, done)
+
+- Holyland's mouse look: `port/include/port/mouse_look.h`, `mouse_look.c` (motion from the window's thread to the
+  game's through atomics), the window holding the mouse (relative mode) while the game is in play, the keyboard is
+  the window's and the developer menu is shut, let go a quarter second out of play. The game adds the turn in
+  Player_Update after the pad's turn and tilt and before its own tilt limits (STA: yaw positive right, tilt negative
+  up, found from Camera_LookAt). Settings: mouse_look (on, as Holyland's), mouse_sensitivity, invert_y.
+- Deviations: no instant mouse look (Holyland's mouse_lead draws the turn into the pictures between frames, which
+  Citadel does not make); no twin-stick or stick turn speed of the port's: STA's own Control Type 4 is twin-stick
+  (left stick moves and strafes, right stick turns and tilts), at the game's speed; no click to take the mouse back
+  (it is held again when play comes back).
+- Checks: build clean (the decomp headers' typedef warnings are as before), ctest 30/30 (mouse_look test: pixels
+  to radians, invert, sensitivity, a jump held; settings test: the mouse settings both ways and out of range),
+  both under ASan+UBSan, `tools/quick_test.py` all passed (the walk through Player_Update, scripted so no mouse
+  look), clang-tidy on mouse_look.c and changed port lines clean. Not run: a mouse moved for real (no way to move
+  SDL's mouse from a test), clang-tidy on the five lines in player.c (decomp file), Windows.
+- Next: backlog 5, widescreen with the HUD placed as Holyland does.

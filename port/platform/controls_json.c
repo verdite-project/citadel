@@ -4,6 +4,7 @@
 
 #include "cJSON.h"
 #include "port/controls.h"
+#include "port/mouse_look.h"
 
 #define BINDING_TEXT 64
 
@@ -58,6 +59,16 @@ void port_controls_from_json(const cJSON *object, PortControls *controls) {
     }
     controls->invert_stick_x = read_flag(object, "invert_stick_x", controls->invert_stick_x);
     controls->invert_stick_y = read_flag(object, "invert_stick_y", controls->invert_stick_y);
+    controls->mouse_look = read_flag(object, "mouse_look", controls->mouse_look);
+    controls->invert_y = read_flag(object, "invert_y", controls->invert_y);
+    {
+        const cJSON *sensitivity = cJSON_GetObjectItemCaseSensitive(object, "mouse_sensitivity");
+
+        if (cJSON_IsNumber(sensitivity) && sensitivity->valuedouble >= PORT_MOUSE_SENSITIVITY_MIN &&
+            sensitivity->valuedouble <= PORT_MOUSE_SENSITIVITY_MAX) {
+            controls->mouse_sensitivity = sensitivity->valuedouble;
+        }
+    }
     if (cJSON_IsObject(bindings)) {
         read_bindings(bindings, controls);
     }
@@ -95,7 +106,10 @@ cJSON *port_controls_to_json(const PortControls *controls) {
     }
     ok = cJSON_AddNumberToObject(object, "trigger_press", controls->trigger_press) != NULL &&
          cJSON_AddBoolToObject(object, "invert_stick_x", controls->invert_stick_x) != NULL &&
-         cJSON_AddBoolToObject(object, "invert_stick_y", controls->invert_stick_y) != NULL;
+         cJSON_AddBoolToObject(object, "invert_stick_y", controls->invert_stick_y) != NULL &&
+         cJSON_AddBoolToObject(object, "mouse_look", controls->mouse_look) != NULL &&
+         cJSON_AddNumberToObject(object, "mouse_sensitivity", controls->mouse_sensitivity) != NULL &&
+         cJSON_AddBoolToObject(object, "invert_y", controls->invert_y) != NULL;
     bindings = ok ? cJSON_AddObjectToObject(object, "bindings") : NULL;
     ok = bindings != NULL;
     for (int action = 0; ok && action < ACTION_COUNT; action++) {
@@ -112,5 +126,7 @@ cJSON *port_controls_to_json(const PortControls *controls) {
 
 int port_controls_same(const PortControls *a, const PortControls *b) {
     return memcmp(a->bindings, b->bindings, sizeof(a->bindings)) == 0 && a->trigger_press == b->trigger_press &&
-           a->invert_stick_x == b->invert_stick_x && a->invert_stick_y == b->invert_stick_y;
+           a->invert_stick_x == b->invert_stick_x && a->invert_stick_y == b->invert_stick_y &&
+           a->mouse_look == b->mouse_look && a->mouse_sensitivity == b->mouse_sensitivity &&
+           a->invert_y == b->invert_y;
 }

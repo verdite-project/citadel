@@ -10,6 +10,7 @@ PortControls port_controls_defaults(void) {
 
     memset(&controls, 0, sizeof(controls));
     controls.trigger_press = PORT_TRIGGER_PRESS_DEFAULT;
+    controls.mouse_sensitivity = 1.0;
     return controls;
 }
 

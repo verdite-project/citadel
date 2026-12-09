@@ -23,6 +23,16 @@ binding table (`port/include/port/controls.h`, `port/platform/controls_sdl.c`), 
 
 F1 (the developer menu), Pause and Shift+P (the profiler) are the developer's and are not rebound.
 
+## Mouse look
+
+In play the window holds the mouse, and moving it turns and tilts the view, on top of the pad's turning (Holyland's
+mouse look, `port/include/port/mouse_look.h`). It is let go in the menus, with the developer menu open, when the
+game is paused and when the window loses the keyboard. Settings: `mouse_look` (on), `mouse_sensitivity` (1.0 is
+0.15 degrees a pixel, 0.05 to 10), `invert_y`. Runs that press buttons by script get none.
+
+For two sticks on a controller, STA's own options have it: Control Type 4 moves with the left stick and turns and
+tilts with the right.
+
 ## Changing them
 
 In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\citadel`, or `STA_DATA_DIR`):
@@ -32,6 +42,9 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
     "trigger_press": 50,
     "invert_stick_x": false,
     "invert_stick_y": false,
+    "mouse_look": true,
+    "mouse_sensitivity": 1.0,
+    "invert_y": false,
     "bindings": {
         "cross": ["key:Space", "mouse:left", "pad:a", "joy:11"],
         "game_save": ["key:F6", "none", "pad:misc1", "none"]
@@ -55,6 +68,7 @@ Runs that are tests (`--headless`, `--press` and the like) keep no settings, so 
 
 ## Not here yet
 
-Holyland's mouse look and twin-stick (backlog 4), rebinding in a menu (the player menu), and its controller layouts:
+Holyland's instant mouse look (it needs the pictures between frames, which Citadel does not draw), its twin-stick
+and stick turn speed (STA's Control Type 4 is twin-stick, with the game's own turn speed), rebinding in a menu (the player menu), and its controller layouts:
 Shadow Tower Abyss has its own Control Type in its options, which moves the game's actions; a layout of the port's
 would need STA's actions under each type.
