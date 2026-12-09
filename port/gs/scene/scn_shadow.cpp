@@ -1,0 +1,151 @@
+// The game's shadow parts found among the primitives (scn_shadow.h)
+#include "scn_shadow.h"
+
+#include <algorithm>
+
+extern "C" {
+#include "gs_swizzle.h"
+}
+
+namespace scn {
+
+namespace {
+
+uint32_t field(uint64_t v, int lo, int bits) {
+    return static_cast<uint32_t>((v >> lo) & ((1ull << bits) - 1));
+}
+
+bool is_depth_format(uint32_t psm) {
+    return psm == GS_PSMZ32 || psm == GS_PSMZ24 || psm == GS_PSMZ16 || psm == GS_PSMZ16S;
+}
+
+bool is_16bit_colour(uint32_t psm) {
+    return psm == GS_PSMCT16 || psm == GS_PSMCT16S;
+}
+
+// ALPHA's A, B, C and D (FIX aside)
+constexpr uint32_t blend_add = 0x68u;      // Cs * FIX + Cd
+constexpr uint32_t blend_subtract = 0xA1u; // (Cd - Cs) * FIX
+constexpr uint32_t blend_darken = 0x44u;   // (Cs - Cd) * As + Cd
+
+float texel(uint32_t uv, int shift) {
+    return static_cast<float>((uv >> shift) & 0x3FFFu) / 16.0f;
+}
+
+} // namespace
+
+ShadowWatch::Part ShadowWatch::see(const GsPrim &p) {
+    if (depth_copy(p)) {
+        return Part::depth_copy;
+    }
+    if (volume(p)) {
+        return Part::volume;
+    }
+    if (stretch(p)) {
+        return Part::stretch;
+    }
+    return Part::none;
+}
+
+// A sprite reading a depth buffer as its texture into a buffer of another place: the frame's depth copied down
+bool ShadowWatch::depth_copy(const GsPrim &p) {
+    if (p.type != GS_SPRITE || (p.flags & (GS_PRIM_TME | GS_PRIM_FST)) != (GS_PRIM_TME | GS_PRIM_FST)) {
+        return false;
+    }
+    const uint64_t tex0 = p.ctx.tex0;
+    const uint32_t tbp = field(tex0, 0, 14), tpsm = field(tex0, 20, 6);
+    const uint32_t fbp = field(p.ctx.frame, 0, 9) * 32;
+    if (!is_depth_format(tpsm) || fbp == tbp) {
+        return false;
+    }
+    DepthCopy c;
+    c.valid = true;
+    c.target_base = fbp;
+    c.depth_base = tbp;
+    c.depth_width_64 = field(tex0, 14, 6);
+    c.depth_psm = tpsm;
+    c.x0 = static_cast<float>(p.v[0].x) / 16.0f;
+    c.y0 = static_cast<float>(p.v[0].y) / 16.0f;
+    c.x1 = static_cast<float>(p.v[1].x) / 16.0f;
+    c.y1 = static_cast<float>(p.v[1].y) / 16.0f;
+    c.u0 = texel(p.v[0].uv, 0);
+    c.v0 = texel(p.v[0].uv, 16);
+    c.u1 = texel(p.v[1].uv, 0);
+    c.v1 = texel(p.v[1].uv, 16);
+    if (c.x1 == c.x0 || c.y1 == c.y0) {
+        return false;
+    }
+    copy_ = c;
+    volumes_.clear();
+    count_base_ = 0;
+    return true;
+}
+
+// A triangle counted into a 16-bit buffer against the copy (ZTST greater or equal, or greater), adding or subtracting
+bool ShadowWatch::volume(const GsPrim &p) {
+    if (!copy_.valid || p.type != GS_TRIANGLE || (p.flags & GS_PRIM_ABE) == 0 || (p.flags & GS_PRIM_TME) != 0) {
+        return false;
+    }
+    const uint64_t test = p.ctx.test, zbuf = p.ctx.zbuf, frame = p.ctx.frame;
+    const uint32_t ztst = field(test, 17, 2);
+    if (field(test, 16, 1) == 0 || (ztst != 2 && ztst != 3) || field(zbuf, 0, 9) * 32 != copy_.target_base ||
+        !is_16bit_colour(field(frame, 24, 6))) {
+        return false;
+    }
+    const uint32_t blend = field(p.ctx.alpha, 0, 8);
+    if (blend != blend_add && blend != blend_subtract) {
+        return false;
+    }
+    const uint32_t fbp = field(frame, 0, 9) * 32;
+    if (count_base_ != fbp) {
+        count_base_ = fbp;
+        volumes_.clear();
+    }
+    // the copy's pixel (x, y) holds the depth at its sprite's texel: the volume placed on the frame there
+    const float sx = (copy_.u1 - copy_.u0) / (copy_.x1 - copy_.x0);
+    const float sy = (copy_.v1 - copy_.v0) / (copy_.y1 - copy_.y0);
+    const float sign = blend == blend_add ? 1.0f : -1.0f;
+    for (int i = 0; i < 3; i++) {
+        Vertex v{};
+        v.x = copy_.u0 + (static_cast<float>(p.v[i].x) / 16.0f - copy_.x0) * sx;
+        v.y = copy_.v0 + (static_cast<float>(p.v[i].y) / 16.0f - copy_.y0) * sy;
+        v.z = static_cast<float>(p.v[i].z);
+        v.s = sign;
+        volumes_.push_back(v);
+    }
+    return true;
+}
+
+// The count buffer, a 16-bit texture, darkening another buffer by its stored alpha bit
+bool ShadowWatch::stretch(const GsPrim &p) {
+    if (count_base_ == 0 || p.type != GS_SPRITE || (p.flags & (GS_PRIM_TME | GS_PRIM_ABE)) != (GS_PRIM_TME | GS_PRIM_ABE)) {
+        return false;
+    }
+    const uint64_t tex0 = p.ctx.tex0;
+    const uint32_t fbp = field(p.ctx.frame, 0, 9) * 32;
+    if (field(tex0, 0, 14) != count_base_ || !is_16bit_colour(field(tex0, 20, 6)) || fbp == count_base_ ||
+        field(p.ctx.alpha, 0, 8) != blend_darken) {
+        return false;
+    }
+    // modulated by a black vertex, the texture's alpha used: As is TA1 * the vertex's alpha where the bit is set and
+    // TA0's where not; only a mask that leaves the unshadowed alone (TA0 0, AEM off) is the PC's to draw
+    const uint32_t rgba = p.v[1].rgba;
+    const uint32_t ta0 = field(p.texa, 0, 8), aem = field(p.texa, 15, 1), ta1 = field(p.texa, 32, 8);
+    if (field(tex0, 35, 2) != 0 || field(tex0, 34, 1) == 0 || (rgba & 0xFFFFFFu) != 0 || ta0 != 0 || aem != 0) {
+        return false;
+    }
+    const uint32_t as = (ta1 * (rgba >> 24)) >> 7;
+    found_.frame = p.ctx.frame;
+    found_.scissor = p.ctx.scissor;
+    found_.depth_base = copy_.depth_base;
+    found_.depth_width_64 = copy_.depth_width_64;
+    found_.depth_psm = copy_.depth_psm;
+    found_.volumes = volumes_;
+    found_.darken = std::min(static_cast<float>(as) / 128.0f, 1.0f);
+    copy_ = DepthCopy();
+    count_base_ = 0;
+    volumes_.clear();
+    return true;
+}
+
+} // namespace scn
