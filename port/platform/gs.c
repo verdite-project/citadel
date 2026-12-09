@@ -251,6 +251,7 @@ static const void *squeezed(int path, const void *data, size_t bytes) {
         squeeze_ready = 1;
     }
     squeeze.shape = port_picture_shape();
+    squeeze.hud_inset = port_widescreen_hud_inset();
     squeeze.squeezed_paths = 1 << 2 | 1 << 3 | (kicks_2d ? 1 << 1 : 0);
     if (!port_widescreen()) {
         uint64_t scratch[2 * 64];

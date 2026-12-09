@@ -107,6 +107,7 @@ static void usage(void) {
           "                     game can (on the title screen or in play)\n"
           "  --widescreen[=SHAPE]  a wider picture: 16:9 (bare), off, 16:10, 21:9, 32:9 or fill (the window's\n"
           "                     shape); the 3D world seen wider, as Holyland's (docs/WIDESCREEN.md)\n"
+          "  --widescreen-hud-centred  with --widescreen, the HUD in the 4:3 middle, not at the picture's edges\n"
           "In the window, F1 opens the developer menu (docs/DEV_MENU.md), Pause pauses the game, Shift+P shows the\n"
           "profiler (docs/PROFILING.md), F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md), F5 saves\n"
           "a state and F7 loads it (docs/SAVE_STATES.md), F2 quick saves and F4 loads (docs/QUICK_SAVES.md); the\n"
@@ -208,6 +209,8 @@ static void parse_options(int argc, char **argv) {
             }
         } else if (strcmp(arg, "--widescreen") == 0) {
             port_options.widescreen = PORT_SHAPE_16_9;
+        } else if (strcmp(arg, "--widescreen-hud-centred") == 0) {
+            port_options.widescreen_hud = PORT_HUD_CENTRED;
         } else if (strncmp(arg, "--widescreen=", 13) == 0) {
             port_options.widescreen = port_shape_from_name(arg + 13);
             if (port_options.widescreen < 0) {

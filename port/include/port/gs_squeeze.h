@@ -21,6 +21,11 @@
    - a primitive textured with a picture of a frame (a TBP0 that a FRAME_1 or FRAME_2 has drawn to): the dimmed
      world behind the menus, the screen effects.
 
+   The game's marks (PORT_GS_REG_WIDESCREEN, port/include/port/widescreen.h) place the HUD: after
+   PORT_WIDESCREEN_HUD_SIDES, each piece (a sprite, or a run of other primitives) is squeezed about the frame's
+   edge on its side of the middle and moved in by hud_inset, against the HUD area's edge; after PORT_WIDESCREEN_2D,
+   about the middle again.
+
    No state of its own beyond the GsSqueeze it is given; the caller's thread. */
 #ifndef PORT_GS_SQUEEZE_H
 #define PORT_GS_SQUEEZE_H
@@ -63,6 +68,9 @@ typedef struct {
     PortShape shape;          /* the picture's (4:3: nothing squeezed) */
     uint32_t frame_offset_x;  /* the frame's draw offset X (12.4): the frame's left edge */
     uint32_t frame_width;     /* in pixels (640) */
+    int hud_inset;            /* the HUD area's edges in from the frame's, 12.4 (port_widescreen_hud_inset) */
+    int mark;                 /* the game's last mark: PORT_WIDESCREEN_2D or _HUD_SIDES (one for all paths: the
+                                 port runs VIF1's chain in order, VU1's kicks within it) */
     int squeezed_paths;       /* bit n: PATHn is 2D */
     GsSqueezePath paths[4];
     uint32_t draw_offset_x[2]; /* XYOFFSET_1's and _2's X (the GS's registers: one set, whichever path writes) */

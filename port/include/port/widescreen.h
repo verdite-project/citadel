@@ -171,6 +171,17 @@ static inline double port_shape_hud_fraction(PortShape picture, int area) {
     return fraction < 1.0 ? fraction : 1.0;
 }
 
+/* ---- The game's marks (Holyland's PORT_GS_REG_WIDESCREEN) ---------------------------------------------------------
+   With widescreen on, the game's patches say what 2D follows with an A+D write to PORT_GS_REG_WIDESCREEN, a GS
+   register address the GS does not have (the renderers ignore it; with widescreen off it is never sent), in its
+   packet chain where it draws (Hud_DrawMain, work/src/game/ui/hud_draw.c). The squeeze
+   (port/include/port/gs_squeeze.h) places what follows by it: */
+#define PORT_GS_REG_WIDESCREEN 0x7E
+#define PORT_WIDESCREEN_2D 1        /* 2D at 4:3, squeezed into the middle of the picture (as unmarked) */
+#define PORT_WIDESCREEN_HUD_SIDES 4 /* (STA's) the HUD: each piece against the HUD area's edge on its own side of the
+                                       frame's middle (STA draws its gauges and its stance figure in one batch;
+                                       Holyland marks each side, _HUD_LEFT 2 and _HUD_RIGHT 3) */
+
 /* ---- The shape in use (port/platform/widescreen.c) ------------------------------------------------------------- */
 /* (the window's thread) The window's size in pixels, as it shows the picture: Fill follows it */
 void port_widescreen_window_size(int width, int height);
@@ -180,6 +191,9 @@ PortShape port_picture_shape(void);
 int port_widescreen(void);
 /* (the game's thread) A 4:3 width's in the picture's: the projection's across (0.75 at 16:9, 1 when off) */
 float port_widescreen_squeeze(void);
+/* (the game's thread) How far the HUD area's edges are in from the picture's, in the frame's 12.4 units as the
+   squeezed 2D is laid out (0 for the screen edges; 16:9's 4:3 middle: 0x500): port_options.widescreen_hud's */
+int port_widescreen_hud_inset(void);
 
 #ifdef __cplusplus
 }

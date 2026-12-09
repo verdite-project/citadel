@@ -31,6 +31,19 @@ run of vertices wholly off the frame is left off it. And STA's menu art crosses 
 scissor cut it: a textured strip's or sprite's vertex past the edge is moved onto it first, its texture coordinate
 and its height cut in proportion, so the art is cut where the PS2 cut it rather than reaching into the sides.
 
+## The HUD
+
+As Holyland's, the HUD lays out against the edges of a HUD area: the picture's edges by default, or
+`--widescreen-hud-centred` (the 4:3 middle, where the menus are), or `"widescreen_hud"` in settings.json: `corner`,
+`centred`, `16:9`, `21:9` (an area at most so wide, centred). The health and magic gauges go to its top left, the
+stance figure to its bottom right.
+
+The game says where the HUD is drawn, as Holyland's does: Hud_DrawMain (patched) writes a mark into its packet
+chain before and after the HUD (an A+D write to `PORT_GS_REG_WIDESCREEN`, 0x7E, a register the GS does not have),
+only while widescreen is on. STA draws its gauges and its stance figure in one batch, so where Holyland marks each
+side, STA's mark (`PORT_WIDESCREEN_HUD_SIDES`) sends each piece to the edge on its own side of the middle. The
+message box and its text are drawn before the mark, and stay in the middle.
+
 ## Drawn finer across
 
 The scene renderer (the default) draws the wide picture with more pixels across than down, as Holyland's PC renderer
@@ -44,7 +57,6 @@ resized) draws finer only from the next start. `--dump-frames` pictures are the 
 
 ## Not done yet
 
-- Holyland also places its HUD against the wide picture's edges (its HUD areas); STA's HUD stays in the middle 4:3
-  for now, its health at the 4:3 picture's left.
 - At 21:9 and wider, in a corridor with a wall close on the left, a darker band with a straight edge shows at the
-  far left. paraLLEl-GS draws it too, so it is the game's; to find with the 2D.
+  far left (about the picture's left eighth). paraLLEl-GS draws it too, so it is the game's; it is not 2D (the
+  squeeze leaves it as it was). Left to look at on its own: the 3D's culling or lighting at the widened edge.

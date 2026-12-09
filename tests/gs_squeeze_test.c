@@ -1,13 +1,15 @@
 /* The widescreen's 2D squeeze (port/include/port/gs_squeeze.h): the frame's 2D squeezed about its middle at 16:9,
    and left alone where Holyland and STA leave it: fills reaching an edge, other draw offsets, pictures of a frame,
    paths not 2D, runs parked off the frame, 4:3; a textured sprite or strip past an edge cut at it first, its UV
-   with it, in PACKED's layout and in REGLIST's.
+   with it, in PACKED's layout and in REGLIST's; after the game's HUD mark, each piece against the HUD area's edge
+   on its own side, and after its 2D mark in the middle again.
 
      gs_squeeze_test */
 #include <stdint.h>
 #include <stdio.h>
 
 #include "port/gs_squeeze.h"
+#include "port/widescreen.h"
 
 enum {
     LEFT = 0x6C00,           /* the frame's draw offset X: its left edge (12.4) */
@@ -153,8 +155,38 @@ static void cut_at_the_edge(void) {
     }
 }
 
+static int squeezed_about(int x, int anchor) {
+    return anchor + (x - anchor) * 3 / 4;
+}
+
+static void the_hud_by_side(void) {
+    GsSqueeze s = setup();
+    const int at_left[2] = {0x6E00, 0x7400}, at_right[2] = {0x9000, 0x9300}, u[2] = {0, 0x800};
+    Corners c;
+
+    write_register(&s, 2, PORT_GS_REG_WIDESCREEN, PORT_WIDESCREEN_HUD_SIDES); /* (on PATH2, for PATH1 too) */
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, at_left, u);
+    check(c.x[0] == squeezed_about(0x6E00, LEFT) && c.x[1] == squeezed_about(0x7400, LEFT),
+          "the HUD on the left not against the left edge");
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, at_right, u);
+    check(c.x[0] == squeezed_about(0x9000, RIGHT) && c.x[1] == squeezed_about(0x9300, RIGHT),
+          "the HUD on the right not against the right edge");
+
+    s.hud_inset = 0x500; /* (16:9's 4:3 middle: the same as squeezed about the middle) */
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, at_left, u);
+    check(c.x[0] == squeezed(0x6E00) && c.x[1] == squeezed(0x7400), "the HUD in a centred area not in the middle");
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, at_right, u);
+    check(c.x[0] == squeezed(0x9000) && c.x[1] == squeezed(0x9300), "the HUD in a centred area not in the middle");
+
+    s.hud_inset = 0;
+    write_register(&s, 2, PORT_GS_REG_WIDESCREEN, PORT_WIDESCREEN_2D);
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, at_left, u);
+    check(c.x[0] == squeezed(0x6E00), "the 2D after the HUD not in the middle");
+}
+
 int main(void) {
     the_frames_2d();
+    the_hud_by_side();
     left_alone();
     cut_at_the_edge();
     if (failures != 0) {

@@ -36,6 +36,7 @@ typedef struct {
     int clock_fields[6];     /* year, month (1-12), day, hour, minute, second */
     const char *dump_at;     /* --dump-at V,V,...: only these vblanks' pictures dumped (with --dump-frames) */
     int widescreen;          /* --widescreen[=SHAPE]: PORT_SHAPE_* (port/include/port/widescreen.h); 0 off */
+    int widescreen_hud;      /* --widescreen-hud-centred: PORT_HUD_* (port/include/port/widescreen.h); 0 the edges */
 } PortOptions;
 enum {
     PORT_VU1_C,      /* the game's programs in C (port/platform/vu1_programs.c) */

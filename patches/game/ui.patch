@@ -307,6 +307,48 @@ index e24369c00ad5d04512db55fcb49c9e10f3303ad4..1b01066d159db8cbe5ff518a2ed440fc
      }
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
+diff --git a/src/game/ui/hud_draw.c b/src/game/ui/hud_draw.c
+index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..8e24bdeaeb6c27cc3c45c2eab16b412fc4a88bc1 100644
+--- a/src/game/ui/hud_draw.c
++++ b/src/game/ui/hud_draw.c
+@@ -9,6 +9,7 @@
+ #include "sdk/stdio.h"
+ #include "game/gfx.h"
+ #include "game/item_id.h"
++#include "port/widescreen.h"
+ /* Layout element ids of the HUD's equipment slots (frontend.mnu, list 0; Hud_DrawEquipSlot
+    matches them against the elements it draws). Each is one sprite of the HUD texture; the
+    two-letter suffixes are the hand a sprite belongs to, the plain names the weapon slot's
+@@ -106,15 +107,29 @@ void Hud_ClearPipFades(void) {
+     }
+ }
+ 
++/* PC: with widescreen on, what 2D follows told to the GS front end (port/include/port/widescreen.h's marks, as
++   Holyland's Widescreen_Mark): an A+D write of its own in the chain, as the game's own register writes are. With
++   widescreen off nothing is written, and the chain is the PS2's. */
++static void Hud_MarkWidescreen(s32 what) {
++    if (!port_widescreen()) {
++        return;
++    }
++    GsPkt_BeginAD();
++    GsPkt_SetReg(PORT_GS_REG_WIDESCREEN, what);
++    GsPkt_Flush();
++}
++
+ void Hud_DrawMain(MenuEvent *ev) {
+     UiList *list = MenuLayout_Get(LAYOUT_FRONTEND)->lists[0];
+     UiSpriteGroup *groups = MenuLayout_GetGroups(LAYOUT_FRONTEND);
+ 
+     Msg_Draw();
+     Ui_FlushSprites();
++    Hud_MarkWidescreen(PORT_WIDESCREEN_HUD_SIDES); /* PC: the gauges and the stance figure against the edges */
+     Hud_DrawStatus(list, groups);
+     Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
+     Ui_FlushSprites();
++    Hud_MarkWidescreen(PORT_WIDESCREEN_2D);
+ }
+ 
+ static void Hud_DrawStatus(UiList *list, UiSpriteGroup *groups) {
 diff --git a/src/game/ui/item_menu_draw.c b/src/game/ui/item_menu_draw.c
 index ae19c918ca14806f15b82d5b33756035bf8f9905..19366d4e2748e3ad4b396c67f86477f13fed0e81 100644
 --- a/src/game/ui/item_menu_draw.c

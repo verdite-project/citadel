@@ -34,6 +34,7 @@ void gs_squeeze_init(GsSqueeze *squeeze, uint32_t frame_offset_x, uint32_t frame
     squeeze->frame_offset_x = frame_offset_x;
     squeeze->frame_width = frame_width;
     squeeze->squeezed_paths = paths;
+    squeeze->mark = PORT_WIDESCREEN_2D;
     for (int path = 0; path < 4; path++) {
         squeeze->paths[path].nreg = 16;
     }
@@ -145,6 +146,43 @@ static void cut_at_edge(GsSqueezePath *p, unsigned i, int left, int right) {
     set_field(v->xyz, 0, edge);
 }
 
+/* The middle of the piece vertex `i` is in: a sprite's two corners, else the whole run */
+static int piece_middle(const GsSqueezePath *p, unsigned i) {
+    unsigned first = 0, count = p->run_count;
+    long long sum = 0;
+
+    if ((p->prim & PRIM_TYPE) == PRIM_SPRITE && (i | 1u) < p->run_count) {
+        first = i & ~1u;
+        count = 2;
+    }
+    if (count == 0) {
+        return 0;
+    }
+    for (unsigned n = first; n < first + count; n++) {
+        sum += get_field(p->run[n].xyz, 0);
+    }
+    return (int)(sum / (long long)count);
+}
+
+/* Where vertex `i` is squeezed about, and how far it is moved after: the frame's middle; or, for the HUD
+   (PORT_WIDESCREEN_HUD_SIDES), the frame's edge on its piece's side, moved in to the HUD area's */
+static int anchor_of(const GsSqueeze *squeeze, const GsSqueezePath *p, unsigned i, int *moved) {
+    int left = (int)squeeze->frame_offset_x;
+    int right = left + (int)squeeze->frame_width * 16;
+    int middle = (left + right) / 2;
+
+    *moved = 0;
+    if (squeeze->mark != PORT_WIDESCREEN_HUD_SIDES) {
+        return middle;
+    }
+    if (piece_middle(p, i) < middle) {
+        *moved = squeeze->hud_inset;
+        return left;
+    }
+    *moved = -squeeze->hud_inset;
+    return right;
+}
+
 /* The run ended: its vertices squeezed. Left alone: a run wholly off the frame (what the game parks off the
    screen); an untextured vertex at or past an edge (a fill reaching the edge). Cut at the edge first: a textured
    strip's or sprite's vertex past it. */
@@ -173,11 +211,13 @@ static void squeeze_run(GsSqueeze *squeeze, int path) {
     for (unsigned i = 0; i < p->run_count; i++) {
         uint8_t *xyz = p->run[i].xyz;
         int x = get_field(xyz, 0);
+        int moved = 0;
+        int anchor = anchor_of(squeeze, p, i, &moved);
 
         if (!textured && (x <= left || x >= right)) {
             continue;
         }
-        set_field(xyz, 0, port_shape_squeeze_x(squeeze->shape, x, (left + right) / 2));
+        set_field(xyz, 0, port_shape_squeeze_x(squeeze->shape, x, anchor) + moved);
     }
     p->run_count = 0;
 }
@@ -232,6 +272,11 @@ static void take_register(GsSqueeze *squeeze, int path, uint32_t reg, uint8_t *d
     case REG_XYOFFSET_2:
         if (!packed) {
             squeeze->draw_offset_x[reg - REG_XYOFFSET_1] = (uint32_t)value & 0xFFFF;
+        }
+        break;
+    case PORT_GS_REG_WIDESCREEN:
+        if (!packed) {
+            squeeze->mark = (int)(value & 0xFF);
         }
         break;
     case REG_FRAME_1:

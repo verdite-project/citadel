@@ -80,6 +80,12 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
 
         s.widescreen = choice >= 0 ? choice : fallback.widescreen;
     }
+    {
+        const cJSON *hud = cJSON_GetObjectItemCaseSensitive(root, "widescreen_hud");
+        int area = cJSON_IsString(hud) ? port_hud_area_from_name(hud->valuestring) : -1;
+
+        s.widescreen_hud = area >= 0 ? area : fallback.widescreen_hud;
+    }
     port_controls_from_json(cJSON_GetObjectItemCaseSensitive(root, "controls"), &s.controls);
     cJSON_Delete(root);
     return s;
@@ -102,7 +108,10 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddBoolToObject(root, "sharp", settings->sharp) == NULL ||
         cJSON_AddStringToObject(root, "widescreen", port_shape_choice(settings->widescreen) != NULL
                                                         ? port_shape_choice(settings->widescreen)->name
-                                                        : "off") == NULL) {
+                                                        : "off") == NULL ||
+        cJSON_AddStringToObject(root, "widescreen_hud", port_hud_area(settings->widescreen_hud) != NULL
+                                                            ? port_hud_area(settings->widescreen_hud)->name
+                                                            : "corner") == NULL) {
         cJSON_Delete(root);
         return NULL;
     }

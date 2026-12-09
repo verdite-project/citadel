@@ -253,3 +253,21 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   and a clamp). Not run: a window, Windows.
 - Next: widescreen's last part, the HUD against the wide picture's edges as Holyland's HUD areas, if STA's HUD
   can be told apart in the 2D; else close item 5 and go on to 6 (field of view).
+
+### Round 12 (2026-12-09 06:20): widescreen, part 4: the HUD against the edges (backlog 5, done)
+
+- Holyland's HUD areas (already in widescreen.h) put to use: `--widescreen-hud-centred`, settings.json
+  "widescreen_hud" (corner, centred, 16:9, 21:9; corner by default, as Holyland's), `port_widescreen_hud_inset`.
+- Holyland's marks: Hud_DrawMain (game/ui patch) writes `PORT_GS_REG_WIDESCREEN` (0x7E) by A+D into its chain around
+  the HUD, only with widescreen on, as STA's own register writes are (GsPkt_BeginAD, SetReg, Flush). Deviation:
+  STA draws its gauges and stance figure in one batch, so one mark of its own (`PORT_WIDESCREEN_HUD_SIDES`) sends
+  each piece (a sprite, or a run) to the edge on its side of the middle; Holyland marks _HUD_LEFT and _HUD_RIGHT.
+  The message box is flushed before the mark (Msg_Draw draws its own text), so it stays centred.
+- Seen: 16:9 walk: gauges at the top left corner, the stance figure at the bottom right; centred: as part 2; the
+  opening text centred. 21:9: the far-left band is still there and is not 2D (written in docs/WIDESCREEN.md as left).
+- Checks: build clean; ctest 32/32 (gs_squeeze: the HUD by side, a centred area, back to 2D after; settings:
+  widescreen_hud read, written, a bad name), under ASan+UBSan too; the ASan game at 16:9 through the walk, no
+  reports; clang-tidy on changed lines clean after a guard (an analyzer division by zero it could not rule out).
+  Widescreen off: the walk's 8 dumps byte-identical to the round's base. Not run: a window, Windows; Vulkan
+  validation (no renderer change).
+- Item 5 done but the far-left band. Next: 6, field of view (Holyland's game/fov.c).
