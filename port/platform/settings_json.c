@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "port/platform.h"
 #include "port/settings.h"
+#include "port/widescreen.h"
 
 static const struct {
     const char *name;
@@ -73,6 +74,12 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     s.ps2_scanout = read_bool(root, "ps2_scanout", fallback.ps2_scanout);
     s.fullscreen = read_bool(root, "fullscreen", fallback.fullscreen);
     s.sharp = read_bool(root, "sharp", fallback.sharp);
+    {
+        const cJSON *shape = cJSON_GetObjectItemCaseSensitive(root, "widescreen");
+        int choice = cJSON_IsString(shape) ? port_shape_from_name(shape->valuestring) : -1;
+
+        s.widescreen = choice >= 0 ? choice : fallback.widescreen;
+    }
     port_controls_from_json(cJSON_GetObjectItemCaseSensitive(root, "controls"), &s.controls);
     cJSON_Delete(root);
     return s;
@@ -92,7 +99,10 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddBoolToObject(root, "native_draw", settings->native_draw) == NULL ||
         cJSON_AddBoolToObject(root, "ps2_scanout", settings->ps2_scanout) == NULL ||
         cJSON_AddBoolToObject(root, "fullscreen", settings->fullscreen) == NULL ||
-        cJSON_AddBoolToObject(root, "sharp", settings->sharp) == NULL) {
+        cJSON_AddBoolToObject(root, "sharp", settings->sharp) == NULL ||
+        cJSON_AddStringToObject(root, "widescreen", port_shape_choice(settings->widescreen) != NULL
+                                                        ? port_shape_choice(settings->widescreen)->name
+                                                        : "off") == NULL) {
         cJSON_Delete(root);
         return NULL;
     }

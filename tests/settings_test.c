@@ -5,6 +5,7 @@
 
 #include "port/platform.h"
 #include "port/settings.h"
+#include "port/widescreen.h"
 
 static int failures;
 
@@ -21,7 +22,7 @@ static PortSettings defaults;
 static int same(PortSettings a, PortSettings b) {
     return a.renderer == b.renderer && a.scale == b.scale && a.frame_rate == b.frame_rate &&
            a.native_draw == b.native_draw && a.ps2_scanout == b.ps2_scanout && a.fullscreen == b.fullscreen &&
-           a.sharp == b.sharp && port_controls_same(&a.controls, &b.controls);
+           a.sharp == b.sharp && a.widescreen == b.widescreen && port_controls_same(&a.controls, &b.controls);
 }
 
 #ifdef CITADEL_TEST_CONTROLS
@@ -85,8 +86,8 @@ static void controls(void) {
 #endif
 
 int main(void) {
-    defaults = (PortSettings){PORT_RENDERER_SCENE, 1, 60, 1, 0, 0, 0, port_controls_defaults()};
-    PortSettings chosen = {PORT_RENDERER_NATIVE, 3, 240, 0, 1, 1, 1, port_controls_defaults()};
+    defaults = (PortSettings){PORT_RENDERER_SCENE, 1, 60, 1, 0, 0, 0, PORT_SHAPE_4_3, port_controls_defaults()};
+    PortSettings chosen = {PORT_RENDERER_NATIVE, 3, 240, 0, 1, 1, 1, PORT_SHAPE_21_9, port_controls_defaults()};
     char *text = port_settings_text(&chosen);
 
     /* written and read back the same */
@@ -109,6 +110,10 @@ int main(void) {
     CHECK(same(s, defaults));
     s = port_settings_parse("{\"renderer\": \"gs\", \"frame_rate\": 30}", defaults);
     CHECK(s.renderer == PORT_RENDERER_GS && s.frame_rate == 30);
+    s = port_settings_parse("{\"widescreen\": \"fill\"}", defaults);
+    CHECK(s.widescreen == PORT_SHAPE_FILL);
+    s = port_settings_parse("{\"widescreen\": \"16x9\"}", defaults);
+    CHECK(s.widescreen == PORT_SHAPE_4_3);
 
     /* a test's options keep none */
     char *player[] = {"citadel", "--disc", "x.iso", "--frame-rate", "120"};

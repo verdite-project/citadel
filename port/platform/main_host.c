@@ -29,6 +29,7 @@
 #include "port/quicksave.h"
 #include "port/savestate.h"
 #include "port/sound_driver.h"
+#include "port/widescreen.h"
 
 #if PORT_ASAN
 /* ASan's defaults for this program (ASAN_OPTIONS overrides them): no fake stacks, which would keep
@@ -104,6 +105,8 @@ static void usage(void) {
           "                     default; docs/QUICK_SAVES.md)\n"
           "  --quick-load [V:]SLOT|FILE,...  a quick load (a slot, or a file such as the history's), as soon as the\n"
           "                     game can (on the title screen or in play)\n"
+          "  --widescreen[=SHAPE]  a wider picture: 16:9 (bare), off, 16:10, 21:9, 32:9 or fill (the window's\n"
+          "                     shape); the 3D world seen wider, as Holyland's (docs/WIDESCREEN.md)\n"
           "In the window, F1 opens the developer menu (docs/DEV_MENU.md), Pause pauses the game, Shift+P shows the\n"
           "profiler (docs/PROFILING.md), F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md), F5 saves\n"
           "a state and F7 loads it (docs/SAVE_STATES.md), F2 quick saves and F4 loads (docs/QUICK_SAVES.md); the\n"
@@ -200,6 +203,14 @@ static void parse_options(int argc, char **argv) {
             } else if (strcmp(name, "check") == 0) {
                 port_options.vu1 = PORT_VU1_CHECK;
             } else {
+                usage();
+                exit(2);
+            }
+        } else if (strcmp(arg, "--widescreen") == 0) {
+            port_options.widescreen = PORT_SHAPE_16_9;
+        } else if (strncmp(arg, "--widescreen=", 13) == 0) {
+            port_options.widescreen = port_shape_from_name(arg + 13);
+            if (port_options.widescreen < 0) {
                 usage();
                 exit(2);
             }

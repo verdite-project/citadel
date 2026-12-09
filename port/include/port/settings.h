@@ -22,6 +22,7 @@ typedef struct {
     int ps2_scanout; /* 0 or 1 */
     int fullscreen;  /* 0 or 1 */
     int sharp;       /* the picture scaled with each pixel a block: 0 or 1 */
+    int widescreen;  /* PORT_SHAPE_* (port/include/port/widescreen.h): "off", "16:9", ... */
     PortControls controls; /* "controls" (port/include/port/controls.h): from the start */
 } PortSettings;
 

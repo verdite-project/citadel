@@ -197,3 +197,20 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   look), clang-tidy on mouse_look.c and changed port lines clean. Not run: a mouse moved for real (no way to move
   SDL's mouse from a test), clang-tidy on the five lines in player.c (decomp file), Windows.
 - Next: backlog 5, widescreen with the HUD placed as Holyland does.
+
+### Round 9 (2026-12-09 05:20): widescreen, part 1: the wider world (backlog 5, under way)
+
+- Holyland's shapes header and test ported (`port/include/port/widescreen.h`, `tests/widescreen_test.c`), the shape in
+  use (`port/platform/widescreen.c`: the window's size for Fill), `--widescreen[=SHAPE]`, settings.json
+  "widescreen", the window showing the frame at the shape. docs/WIDESCREEN.md.
+- STA's side: Camera_UpdateView's two projections squeezed across (scale_x = the squeeze, clip_w / the squeeze), the
+  model frustum's sides widened; Gfx_SphereInFrustum follows the projection already. STA has a Screen Ratio of its
+  own (16:9 anamorphic, letterboxed): held at 4:3 while the port's widescreen is on.
+- Seen: 16:9, 21:9, 32:9 dumps of the walk's last corridor at vblank 6500 against 4:3: the same height, more on
+  each side. Known: the HUD stretched (part 2: Holyland's 2D squeeze); at 21:9 and 32:9 a darker band at the far
+  left (the same in paraLLEl-GS: the game's), to look at with the 2D.
+- Checks: build clean, ctest 31/31 (widescreen test as Holyland's; settings: widescreen both ways, a bad name),
+  both under ASan+UBSan, clang-tidy on new and changed port lines clean. With widescreen off the game's numbers are
+  unchanged (x / 1.0f, scale 1.0f). Not run: the window at a shape for real (headless dumps only), Windows.
+- Next: widescreen part 2, the 2D squeezed (Holyland's gs.c marks and PORT_GS_REG_WIDESCREEN), then the renderer's
+  scale across.

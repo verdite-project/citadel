@@ -240,6 +240,7 @@ add_library(sta_port STATIC
     port/platform/settings_json.c
     port/platform/controls_json.c
     port/platform/mouse_look.c
+    port/platform/widescreen.c
     port/platform/data_dir.c
     port/platform/crash_note.c
     port/platform/file_replace.c
@@ -477,6 +478,9 @@ add_test(NAME ads COMMAND ads_test)
 add_executable(file_replace_test tests/file_replace_test.c port/platform/file_replace.c)
 target_include_directories(file_replace_test PRIVATE port/include)
 add_test(NAME file_replace COMMAND file_replace_test)
+add_executable(widescreen_test tests/widescreen_test.c)
+target_include_directories(widescreen_test PRIVATE port/include)
+add_test(NAME widescreen COMMAND widescreen_test)
 add_executable(mouse_look_test tests/mouse_look_test.c port/platform/mouse_look.c)
 target_include_directories(mouse_look_test PRIVATE port/include)
 target_link_libraries(mouse_look_test PRIVATE m)

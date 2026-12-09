@@ -26,6 +26,7 @@
 #include "port/png.h"
 #include "port/quicksave.h"
 #include "port/savestate.h"
+#include "port/widescreen.h"
 #include "port/window.h"
 
 #define WINDOW_WIDTH 1280
@@ -297,19 +298,23 @@ static void handle_events(void) {
     hold_mouse_for_look();
 }
 
-/* the largest 4:3 rectangle in the window, centred */
+/* the largest rectangle of the picture's shape (4:3, or the widescreen's: port/include/port/widescreen.h) in the
+   window, centred */
 static SDL_FRect picture_rect(void) {
     int width = WINDOW_WIDTH, height = WINDOW_HEIGHT;
+    PortShape shape;
     SDL_FRect rect;
 
     if (!SDL_GetRenderOutputSize(renderer, &width, &height)) {
         port_log("window: %s", SDL_GetError());
     }
+    port_widescreen_window_size(width, height);
+    shape = port_picture_shape();
     rect.w = (float)width;
-    rect.h = (float)width * 3.0f / 4.0f;
+    rect.h = (float)width * (float)shape.down / (float)shape.across;
     if (rect.h > (float)height) {
         rect.h = (float)height;
-        rect.w = (float)height * 4.0f / 3.0f;
+        rect.w = (float)height * (float)shape.across / (float)shape.down;
     }
     rect.x = ((float)width - rect.w) / 2.0f;
     rect.y = ((float)height - rect.h) / 2.0f;

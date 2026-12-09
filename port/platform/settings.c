@@ -35,6 +35,7 @@ static PortSettings now(void) {
     s.ps2_scanout = port_options.ps2_scanout;
     s.fullscreen = port_window_is_open() ? port_window_fullscreen() : settings.kept.fullscreen;
     s.sharp = port_window_is_open() ? port_window_sharp() : settings.kept.sharp;
+    s.widescreen = port_options.widescreen;
     s.controls = settings.kept.controls; /* (no menu changes them yet) */
     return s;
 }
@@ -157,7 +158,8 @@ static void log_controls(const PortControls *controls) {
 
 void port_settings_load(void) {
     PortSettings defaults = {port_options.renderer, port_options.scale,       port_options.frame_rate,
-                             port_options.native_draw, port_options.ps2_scanout, 0, 0, port_controls_defaults()};
+                             port_options.native_draw, port_options.ps2_scanout, 0, 0, port_options.widescreen,
+                             port_controls_defaults()};
     char *text = read_file();
 
     settings.kept = port_settings_parse(text, defaults);
@@ -168,6 +170,7 @@ void port_settings_load(void) {
     port_options.frame_rate = settings.kept.frame_rate;
     port_options.native_draw = settings.kept.native_draw;
     port_options.ps2_scanout = settings.kept.ps2_scanout;
+    port_options.widescreen = settings.kept.widescreen;
     port_controls_set(&settings.kept.controls);
     log_controls(&settings.kept.controls);
 }
@@ -198,6 +201,7 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.ps2_scanout, was->ps2_scanout, is->ps2_scanout);
     changed |= take(&settings.kept.fullscreen, was->fullscreen, is->fullscreen);
     changed |= take(&settings.kept.sharp, was->sharp, is->sharp);
+    changed |= take(&settings.kept.widescreen, was->widescreen, is->widescreen);
     return changed;
 }
 
