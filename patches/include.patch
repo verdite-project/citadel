@@ -253,7 +253,7 @@ index a39d4183b5b8c32c37a9127d75415d26eb1ace27..b4d37969d5e6772f5e8d7a77fe79f16d
      s32 track_size;
      u16 vol_r;
 diff --git a/include/game/ui.h b/include/game/ui.h
-index be8ad95da629ed0d0cb245618238a1b34b7c9019..6131a09cc79adf204deae0308e067894267cec9a 100644
+index be8ad95da629ed0d0cb245618238a1b34b7c9019..accd4a21d04eb7511de5e20e63a28eb74693d5d8 100644
 --- a/include/game/ui.h
 +++ b/include/game/ui.h
 @@ -243,7 +243,11 @@ extern s32 option_key_assign_id;
@@ -277,15 +277,16 @@ index be8ad95da629ed0d0cb245618238a1b34b7c9019..6131a09cc79adf204deae0308e067894
  void DbCharProc_Place(s32 row, UiAnimDraw *draw, UiAnimList *list);
  void DbChar_CalcStatBars(
          u16 *stats, u16 *damage, u16 *stats_diff, u16 *damage_diff, DbCharEntry *entry);
-@@ -439,6 +443,7 @@ void GameOver_Update(MenuEvent *ev);
+@@ -439,6 +443,8 @@ void GameOver_Update(MenuEvent *ev);
  void Hud_AddSplatter(Vec *pos, s32 kind);
  void Hud_ClearPipFades(void);
  void Hud_DrawMain(MenuEvent *ev);
 +s32 HudFade_Update(void); /* PC: hud_fade.c */
++void Automap_Poll(void); /* PC: the automap's game side (port/include/port/automap.h), each HUD frame */
  void Hud_DrawOverlay(void);
  void Hud_DrawQuad(s32 x0, s32 y0, s32 x1, s32 y1, u32 color, s32 blend, Texture *tex);
  void Hud_DrawSplatter(void);
-@@ -551,7 +556,7 @@ void SaveMenu_CloseNotice(MenuEvent *ev);
+@@ -551,7 +557,7 @@ void SaveMenu_CloseNotice(MenuEvent *ev);
  void SaveMenu_ConfirmQuit(MenuEvent *ev);
  void SaveMenu_DrawCardSelect(MenuEvent *ev);
  void SaveMenu_DrawSlotList(MenuEvent *ev);

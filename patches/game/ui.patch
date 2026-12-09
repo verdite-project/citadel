@@ -1,3 +1,171 @@
+diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..553f789c59756a03194701151b84847b85e80f1a
+--- /dev/null
++++ b/src/game/ui/automap.c
+@@ -0,0 +1,162 @@
++/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
++   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
++   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
++   game's state; it changes nothing. */
++#include "actor.h"
++#include "game/collision_mesh.h"
++#include "game/gfx.h"
++#include "game/map.h"
++#include "game/mdl.h"
++#include "game/player.h"
++#include "game/ui.h"
++#include "sdk/math.h"
++#include "port/automap.h"
++#include "port/platform.h"
++
++#define COLL_GROUPS 8
++
++typedef void (*Automap_TriangleFn)(const float corners[3][3], s32 floor);
++
++/* The area's hit groups: where Coll_QueryMapCells finds them (PC: after the meshes, motions and tracks) */
++static MdlHitGroup *Automap_HitGroups(MdlRes *model) {
++    return (MdlHitGroup *)((u8 *)model->meshes + model->mesh_count * sizeof(MdlMesh) +
++                           model->motion_count * sizeof(MdlMotion) + model->track_count * sizeof(s32));
++}
++
++/* Each floor and wall triangle of the area's own mesh, in its frame (the world less its offset), to fn */
++static void Automap_EachTriangle(MapObjArea *area, Automap_TriangleFn fn) {
++    MdlInst *inst = *area->part_states->model;
++    MdlRes *model = *inst->res;
++    u8 *file = model->file->addr;
++    MdlHitGroup *groups = Automap_HitGroups(model);
++    MdlFrame *frame = MDL_FRAME(inst, gs_dbuff_index);
++    s32 layer, part, i, t;
++
++    for (layer = 0; layer < COLL_GROUPS; layer++) {
++        for (part = 0; part < inst->bone_count; part++) {
++            MapPartState *state = &area->part_states[part];
++            u32 mesh = (frame->bones + 1)[part].coll_mesh;
++            MdlHitGroup *group;
++            CollMeshGroups *group_data;
++            CollMeshStrip *strip;
++            Mtx *m;
++
++            if (!state->flags.f.collidable || state->flags.f.no_collision || mesh == 0xFF ||
++                    mesh >= model->hitg_count) {
++                continue;
++            }
++            group = &groups[mesh];
++            if (group->hitg_offset == 0 || group->hitg_offsets[layer] == 0) {
++                continue;
++            }
++            m = &frame->bones[part + 1].m;
++            group_data = (CollMeshGroups *)(file + group->hitg_offset);
++            strip = (CollMeshStrip *)(file + group->hitg_offsets[layer]);
++            for (i = 0; i < group_data->strip_counts[layer]; i++, strip++) {
++                CollStripVertices *data = (CollStripVertices *)(file + group->verts_offset + strip->vertex_offset);
++                CollMeshVertex *vertex = data->vertices;
++                Vec tri[3];
++
++                sceVu0CopyVector(&tri[0], (Vec *)&data->corners[0].x);
++                sceVu0CopyVector(&tri[1], (Vec *)&data->corners[1].x);
++                tri[0].w = tri[1].w = 1.0f;
++                sceVu0ApplyMatrix(&tri[0], m, &tri[0]);
++                sceVu0ApplyMatrix(&tri[1], m, &tri[1]);
++                for (t = 0; t < strip->vertex_count - 2; t++, vertex++) {
++                    Vec *corner = &tri[(t + 2) % 3];
++                    float corners[3][3];
++                    s32 c;
++
++                    sceVu0CopyVector(corner, (Vec *)&vertex->x);
++                    corner->w = 1.0f;
++                    sceVu0ApplyMatrix(corner, m, corner);
++                    if (vertex->kind != COLL_VERTEX_FLOOR && vertex->kind != COLL_VERTEX_WALL) {
++                        continue;
++                    }
++                    for (c = 0; c < 3; c++) {
++                        corners[c][0] = tri[c].x - area->offset.x;
++                        corners[c][1] = tri[c].y - area->offset.y;
++                        corners[c][2] = tri[c].z - area->offset.z;
++                    }
++                    fn(corners, vertex->kind == COLL_VERTEX_FLOOR);
++                }
++            }
++        }
++    }
++}
++
++static struct {
++    float x_min, z_min, x_max, z_max;
++    s32 floors;
++} automap_extent;
++
++static void Automap_Extend(const float corners[3][3], s32 floor) {
++    s32 c;
++
++    if (!floor) {
++        return;
++    }
++    for (c = 0; c < 3; c++) {
++        if (automap_extent.floors == 0 || corners[c][0] < automap_extent.x_min) {
++            automap_extent.x_min = corners[c][0];
++        }
++        if (automap_extent.floors == 0 || corners[c][0] > automap_extent.x_max) {
++            automap_extent.x_max = corners[c][0];
++        }
++        if (automap_extent.floors == 0 || corners[c][2] < automap_extent.z_min) {
++            automap_extent.z_min = corners[c][2];
++        }
++        if (automap_extent.floors == 0 || corners[c][2] > automap_extent.z_max) {
++            automap_extent.z_max = corners[c][2];
++        }
++        automap_extent.floors++;
++    }
++}
++
++static void Automap_Add(const float corners[3][3], s32 floor) {
++    if (floor) {
++        port_automap_build_floor(corners);
++    } else {
++        port_automap_build_wall(corners);
++    }
++}
++
++static void Automap_Build(MapObjArea *area) {
++    automap_extent.floors = 0;
++    Automap_EachTriangle(area, Automap_Extend);
++    if (automap_extent.floors == 0) {
++        return;
++    }
++    port_automap_build_begin(area->id, automap_extent.x_min, automap_extent.z_min, automap_extent.x_max,
++            automap_extent.z_max);
++    Automap_EachTriangle(area, Automap_Add);
++    port_automap_build_end();
++    port_log("[automap] area %d: %d floor corners, x %.0f to %.0f, z %.0f to %.0f", area->id,
++            automap_extent.floors, automap_extent.x_min, automap_extent.x_max, automap_extent.z_min,
++            automap_extent.z_max);
++}
++
++void Automap_Poll(void) {
++    PortAutomapPlayer player;
++    MapObjArea *area;
++    ActorCtl *ctl;
++
++    if (!port_automap.enabled || !Player_Exists() || player_map_area == NULL || *player_map_area == NULL) {
++        return;
++    }
++    area = *player_map_area;
++    if (!area->flags.f.active || area->moved_frames != 0 || area->part_states == NULL) {
++        return; /* (not placed yet, or moving: the next frame) */
++    }
++    if (!port_automap_show(area->id)) {
++        Automap_Build(area);
++    }
++    ctl = &player_actor->body->ctl;
++    player.x = ctl->pos.x - area->offset.x;
++    player.y = ctl->pos.y - area->offset.y;
++    player.z = ctl->pos.z - area->offset.z;
++    player.heading = player_actor->body->rot.y;
++    player.map = area->id;
++    player.in_play = 1;
++    port_automap_set_player(&player);
++}
 diff --git a/src/game/ui/databook.c b/src/game/ui/databook.c
 index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..9da5d09c4550d4e1d0a6501c01616b6c01792a25 100644
 --- a/src/game/ui/databook.c
@@ -308,7 +476,7 @@ index e24369c00ad5d04512db55fcb49c9e10f3303ad4..1b01066d159db8cbe5ff518a2ed440fc
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
 diff --git a/src/game/ui/hud_draw.c b/src/game/ui/hud_draw.c
-index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..d71d1768c802abcc67c4bb3ba1de04e4026382f6 100644
+index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..f4ee3907bfcfa34472e3162e6e0c7b4db80203c3 100644
 --- a/src/game/ui/hud_draw.c
 +++ b/src/game/ui/hud_draw.c
 @@ -9,6 +9,8 @@
@@ -320,7 +488,7 @@ index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..d71d1768c802abcc67c4bb3ba1de04e4
  /* Layout element ids of the HUD's equipment slots (frontend.mnu, list 0; Hud_DrawEquipSlot
     matches them against the elements it draws). Each is one sprite of the HUD texture; the
     two-letter suffixes are the hand a sprite belongs to, the plain names the weapon slot's
-@@ -106,15 +108,41 @@ void Hud_ClearPipFades(void) {
+@@ -106,15 +108,42 @@ void Hud_ClearPipFades(void) {
      }
  }
  
@@ -342,6 +510,7 @@ index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..d71d1768c802abcc67c4bb3ba1de04e4
 +    s32 fade = HudFade_Update(); /* PC: the HUD's fade when idle (port/include/port/hud_fade.h); 0x80 when off */
 +
 +    port_stats_track(); /* PC: extended stats' hits (port/include/port/stats.h); nothing while they are off */
++    Automap_Poll();     /* PC: the automap (port/include/port/automap.h); nothing while it is off */
  
      Msg_Draw();
 +    if (fade != 0x80) {

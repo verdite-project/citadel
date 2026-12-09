@@ -21,11 +21,13 @@
 #include "player_menu.hpp"
 #include "profiler_overlay.hpp"
 #include "stats_overlay.hpp"
+#include "automap_view.hpp"
 #include "ui_frame.hpp"
 #include "ui_render.hpp"
 #include "ui_ties.hpp"
 
 extern "C" {
+#include "port/automap.h"
 #include "port/overlay.h"
 #include "port/platform.h"
 }
@@ -79,7 +81,7 @@ public:
         menu_for_tools_ = true;
     }
     bool holds_game() const {
-        return menu_.shown() && !menu_for_tools_;
+        return (menu_.shown() && !menu_for_tools_) || port_automap_holds_game();
     }
     bool press(char key) {
         return profiler_.press(key);
@@ -106,6 +108,7 @@ private:
     ui::ProfilerOverlay profiler_;
     ui::PlayerMenu menu_;
     ui::StatsOverlay stats_;
+    ui::AutomapView automap_;
     bool menu_for_tools_ = false;
     Rml::ElementDocument *notice_document_ = nullptr;
     std::string notice_text_;
@@ -129,6 +132,7 @@ bool Overlays::start(SDL_Window *window, SDL_Renderer *renderer) {
     }
     rml_started_ = true;
     ui::register_profiler_charts();
+    ui::register_automap_element();
     context_ = Rml::CreateContext("overlays", Rml::Vector2i(1280, 720));
     if (context_ == nullptr || !ui::load_fonts()) {
         std::fprintf(stderr, "[ui] RmlUi's context or font did not load: no overlays\n");
@@ -136,6 +140,9 @@ bool Overlays::start(SDL_Window *window, SDL_Renderer *renderer) {
     }
     if (!menu_.load(*context_)) {
         std::fprintf(stderr, "[ui] no player menu (F1)\n");
+    }
+    if (!automap_.load(*context_)) {
+        std::fprintf(stderr, "[ui] no automap\n");
     }
     if (!stats_.load(*context_)) {
         std::fprintf(stderr, "[ui] no extended stats' panel\n");
@@ -186,7 +193,8 @@ void Overlays::draw() {
     bool notice_now = notice_showing();
     drew_ = false;
     stats_.update(); // (whether it shows: read before the context is laid out)
-    if (!profiler_.shown() && !menu_.shown() && !stats_.shown() && !notice_now) {
+    automap_.update();
+    if (!profiler_.shown() && !menu_.shown() && !stats_.shown() && !automap_.shown() && !notice_now) {
         return;
     }
     int width = 0, height = 0;

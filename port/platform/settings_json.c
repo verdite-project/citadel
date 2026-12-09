@@ -78,6 +78,33 @@ static const char *renderer_name(int renderer) {
     return "scene";
 }
 
+/* "automap": its own object, each key in its range (port_automap_clamped's), the others the fallback's */
+static PortAutomapSettings read_automap(const cJSON *object, PortAutomapSettings fallback) {
+    PortAutomapSettings s = fallback;
+
+    if (!cJSON_IsObject(object)) {
+        return fallback;
+    }
+    s.enabled = read_bool(object, "enabled", fallback.enabled);
+    s.minimap = read_bool(object, "minimap", fallback.minimap);
+    s.minimap_corner = read_int(object, "corner", (Range){0, 3}, fallback.minimap_corner);
+    s.minimap_size = read_int(object, "size", (Range){10, 45}, fallback.minimap_size);
+    s.minimap_zoom = read_int(object, "zoom", (Range){20, 120}, fallback.minimap_zoom);
+    s.opacity = read_int(object, "opacity", (Range){20, 100}, fallback.opacity);
+    return s;
+}
+
+static int write_automap(cJSON *root, const PortAutomapSettings *automap) {
+    cJSON *object = cJSON_AddObjectToObject(root, "automap");
+
+    return object != NULL && cJSON_AddBoolToObject(object, "enabled", automap->enabled) != NULL &&
+           cJSON_AddBoolToObject(object, "minimap", automap->minimap) != NULL &&
+           cJSON_AddNumberToObject(object, "corner", automap->minimap_corner) != NULL &&
+           cJSON_AddNumberToObject(object, "size", automap->minimap_size) != NULL &&
+           cJSON_AddNumberToObject(object, "zoom", automap->minimap_zoom) != NULL &&
+           cJSON_AddNumberToObject(object, "opacity", automap->opacity) != NULL;
+}
+
 PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     cJSON *root = json != NULL ? cJSON_Parse(json) : NULL;
     PortSettings s = fallback;
@@ -103,6 +130,7 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     s.fullscreen = read_bool(root, "fullscreen", fallback.fullscreen);
     s.sharp = read_bool(root, "sharp", fallback.sharp);
     s.extended_stats = read_bool(root, "extended_stats", fallback.extended_stats);
+    s.automap = read_automap(cJSON_GetObjectItemCaseSensitive(root, "automap"), fallback.automap);
     {
         const cJSON *shape = cJSON_GetObjectItemCaseSensitive(root, "widescreen");
         int choice = cJSON_IsString(shape) ? port_shape_from_name(shape->valuestring) : -1;
@@ -191,6 +219,10 @@ char *port_settings_text(const PortSettings *settings) {
             cJSON_Delete(root);
             return NULL;
         }
+    }
+    if (!write_automap(root, &settings->automap)) {
+        cJSON_Delete(root);
+        return NULL;
     }
     controls = port_controls_to_json(&settings->controls);
     if (controls == NULL || !cJSON_AddItemToObject(root, "controls", controls)) {

@@ -30,6 +30,7 @@
 #include "port/refresh_clock.h"
 #include "port/savestate.h"
 #include "port/widescreen.h"
+#include "port/automap.h"
 #include "port/stats.h"
 #include "port/window.h"
 
@@ -395,6 +396,7 @@ static void (*const host_actions[ACTION_COUNT - PORT_ACTION_HOST_FIRST])(void) =
     [ACTION_FLASH_RECORD - PORT_ACTION_HOST_FIRST] = port_flash_record,
     [ACTION_FULLSCREEN - PORT_ACTION_HOST_FIRST] = toggle_fullscreen,
     [ACTION_STATS_PANEL - PORT_ACTION_HOST_FIRST] = port_stats_toggle_panel,
+    [ACTION_AUTOMAP - PORT_ACTION_HOST_FIRST] = port_automap_toggle_full,
 };
 
 /* The window holds the mouse for mouse look while the game is in play, the window has the keyboard and the developer

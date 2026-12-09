@@ -21,6 +21,7 @@ binding table (`port/include/port/controls.h`, `port/platform/controls_sdl.c`), 
 | Flash recorder | F8 | |
 | Fullscreen | F11 | |
 | Stats panel (`stats_panel`) | F6 | with extended stats on (docs/EXTENDED_STATS.md) |
+| Map (`automap`) | M | with the automap on (docs/AUTOMAP.md) |
 
 F1 and L3 + R3 (the player menu, docs/PLAYER_MENU.md), Shift+F1 (the developer menu), Pause and Shift+P (the
 profiler) are not rebound.

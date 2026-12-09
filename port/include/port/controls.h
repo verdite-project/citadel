@@ -59,6 +59,7 @@ typedef enum {
     ACTION_FLASH_RECORD, /* the flash recorder (port/include/port/flash_recorder.h): F8 */
     ACTION_FULLSCREEN,   /* F11 */
     ACTION_STATS_PANEL,  /* extended stats' panel (port/include/port/stats.h): F6 */
+    ACTION_AUTOMAP,      /* the automap's full map (port/include/port/automap.h): M */
     ACTION_COUNT
 } PortAction;
 

@@ -517,3 +517,36 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   sfx_draw.c, as before); clang-tidy on the changed port lines: clean; on the game file: four signed-char reads
   fixed. No Vulkan validation (no renderer change).
 - Next: 14 goes on: the automap where STA allows.
+
+### Round 25 (2026-12-09 08:29): the automap, its map (backlog 14, under way)
+
+- `--automap` (settings.json `"automap"` object, Interface > Automap and five minimap rows): a floor plan of the
+  player's area, built from the area's own collision mesh, that fills in as the player explores; a minimap in a
+  corner while in play, the full map on M (`automap`, a new host action) with the game held. Off by default.
+  docs/AUTOMAP.md. `--debug-at automap@V` opens it without holding the game, for scripted pictures.
+- Holyland's design: its three parts (game side reading the meshes and the player each frame; host side with the
+  plan, fog and settings; the view), its plan (cells, up to four floors one over another, a seen bit a floor), its
+  names. Its minimap settings (corner, size, zoom, opacity), its full map holding the game.
+- Interface added: `port/include/port/automap.h` (`PortAutomapSettings`, `port_automap`, `port_automap_defaults`,
+  `port_automap_set_on`; `port_automap_full_open`, `_set_full_open`, `_toggle_full`, `_toggle_full_for_tools`,
+  `_holds_game`; `PortAutomapLayer`, `PortAutomapPlan`, `port_automap_plan`; `port_automap_build_begin` / `_floor` /
+  `_wall` / `_end`, `port_automap_show`, `port_automap_forget`; `PortAutomapPlayer`, `port_automap_set_player`,
+  `port_automap_player`); `port/ui/automap_draw.hpp` (`MapView`, `MapRect`, `MapArrow`, `automap_full_view`,
+  `automap_mini_view`, `automap_rects`, `automap_arrow`); `port/ui/automap_view.hpp` (`register_automap_element`,
+  `ui::AutomapView`); the game's `Automap_Poll` (ui.h); `PortSettings.automap`; `ACTION_AUTOMAP`. Changed while
+  implementing: `port_automap_clamped` dropped (settings.json clamps each key); `_toggle_full_for_tools` added (the
+  held game stopped a scripted run); the player's "in play" goes stale on the host side after 10 vblanks.
+- Deviations: the game side hands triangles to the host, which rasterises them (Holyland builds in game/automap.c),
+  so the plan is unit-tested alone; the plan is in each area's own frame (STA shifts its world between areas); the
+  cell is 100 units (STA's areas are up to ~15,000 across); RmlUi rectangles, north up, no rotating minimap; "Area N"
+  titles (the names are Japanese); no hazard kinds (STA's floor types not named yet).
+- Not yet (next rounds): markers (doors, items, enemies, ways out), the fog kept with the saves and forgotten on a new
+  game (now it lasts the run: a new game or another save in the same run keeps what was seen), cheats.
+- Checked: the 8 default dumps byte-identical to a stash-built base; a temporary dump of area 10's and 12's plans
+  matched their caves with the player in place; in a window, the minimap (edges, arrow) and the full map in area 12.
+  ctest 46/46 (new `automap`, `ui_automap`; settings_test reads, clamps and round-trips the "automap" object);
+  ASan+UBSan 46/46, and game runs with the automap in areas 10 and 12: nothing in the new code (area 12 shows
+  findings in the original actor.c:929 and enemy_list.c:216, the same without the automap); clang-tidy on the
+  changed lines: a null check, two widening casts, a narrowing and two static colours fixed (RmlUi's own headers
+  not linted). No Vulkan validation (no renderer change).
+- Next: 14 goes on: the automap's markers and the fog kept with the saves.

@@ -30,7 +30,7 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | --- | --- | --- |
 | Display | Fullscreen, Widescreen, HUD Placement, Field of View, Sharp Pixels | `docs/WIDESCREEN.md`, `docs/FIELD_OF_VIEW.md` |
 | Graphics | Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, Screen Shader | `docs/PACING.md`, `docs/SCENE_RENDERER.md` |
-| Interface | HUD Fade, Extended Stats | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md` |
+| Interface | HUD Fade, Extended Stats, Automap and the minimap's rows | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md`, `docs/AUTOMAP.md` |
 | Gameplay | Game Speed | `docs/PACING.md` |
 | Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |
 

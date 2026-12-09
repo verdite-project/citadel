@@ -13,6 +13,7 @@ extern "C" {
 #include "port/game_speed.h"
 #include "port/hud_fade.h"
 #include "port/stats.h"
+#include "port/automap.h"
 #include "port/pacing.h"
 #include "port/platform.h"
 #include "port/problem_report.h"
@@ -252,6 +253,22 @@ int get_hud_fade() { return port_options.hud_fade; }
 void set_hud_fade(int fade) { port_hud_fade_set(fade); }
 int get_extended_stats() { return port_options.extended_stats; }
 void set_extended_stats(int on) { port_stats_set_on(on); }
+int get_automap() { return port_automap.enabled; }
+void set_automap(int on) { port_automap_set_on(on); }
+bool automap_on() { return port_automap.enabled != 0; }
+int get_minimap() { return port_automap.minimap; }
+void set_minimap(int on) { port_automap.minimap = on != 0; }
+int get_minimap_corner() { return port_automap.minimap_corner; }
+void set_minimap_corner(int corner) { port_automap.minimap_corner = corner; }
+int get_minimap_size() { return port_automap.minimap_size; }
+void set_minimap_size(int size) { port_automap.minimap_size = size; }
+int get_minimap_zoom() { return port_automap.minimap_zoom; }
+void set_minimap_zoom(int zoom) { port_automap.minimap_zoom = zoom; }
+int get_minimap_opacity() { return port_automap.opacity; }
+void set_minimap_opacity(int percent) { port_automap.opacity = percent; }
+void describe_percent(int percent, char *out, size_t size) { std::snprintf(out, size, "%d%%", percent); }
+void describe_reach(int hundreds, char *out, size_t size) { std::snprintf(out, size, "%d00", hundreds); }
+constexpr Choice corners[] = {{"Top right", 0}, {"Bottom right", 1}, {"Top left", 2}, {"Bottom left", 3}};
 
 const SettingRow interface_rows[] = {
     {"HUD Fade",
@@ -264,6 +281,22 @@ const SettingRow interface_rows[] = {
      "values, the ailments' time left and resistance, and the equipment's wear.\nThe hits dealt and taken show low "
      "on the left, and the health of the creature last hit at the top.",
      RowKind::toggle, off_on, {}, get_extended_stats, set_extended_stats},
+    {"Automap",
+     "A map of the area you are in, drawn from the area's own floors, that fills in as you explore. M shows the "
+     "whole of what you have seen, the game held under it; a minimap shows the part about you.\nFloors at about "
+     "your height are bright, with their edges; those above and below are dim.",
+     RowKind::toggle, off_on, {}, get_automap, set_automap},
+    {"Minimap", "The part of the map about you, in a corner, while you play.", RowKind::toggle, off_on, {},
+     get_minimap, set_minimap, nullptr, nullptr, nullptr, automap_on},
+    {"Minimap Corner", "Where the minimap sits.", RowKind::choice, corners, {}, get_minimap_corner,
+     set_minimap_corner, nullptr, nullptr, nullptr, automap_on},
+    {"Minimap Size", "The minimap's side, a share of the picture's height.", RowKind::number, {}, {10, 45, 5},
+     get_minimap_size, set_minimap_size, nullptr, describe_percent, nullptr, automap_on},
+    {"Minimap Reach", "How far from you to the minimap's edge, in the game's units.",
+     RowKind::number, {}, {20, 120, 10}, get_minimap_zoom, set_minimap_zoom, nullptr, describe_reach, nullptr,
+     automap_on},
+    {"Minimap Opacity", "How much of the game shows through the minimap.", RowKind::number, {}, {20, 100, 10},
+     get_minimap_opacity, set_minimap_opacity, nullptr, describe_percent, nullptr, automap_on},
 };
 
 const SettingTab tabs[] = {

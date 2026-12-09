@@ -246,6 +246,7 @@ add_library(sta_port STATIC
     port/platform/game_speed.c
     port/platform/hud_fade.c
     port/platform/stats.c
+    port/platform/automap.c
     port/platform/adaptive_sync.c
     port/platform/refresh_clock.c
     port/platform/gs_squeeze.c
@@ -466,6 +467,7 @@ if(SDL3_FOUND)
         port/ui/profiler_overlay.cpp port/ui/profiler_charts.cpp port/ui/frame_snapshot.cpp port/ui/run_snapshot.cpp
         port/ui/player_menu.cpp port/ui/menu_model.cpp port/ui/settings_rows.cpp port/ui/setting_row.cpp
         port/ui/rows_rml.cpp port/ui/stats_overlay.cpp port/ui/stats_text.cpp
+        port/ui/automap_view.cpp port/ui/automap_draw.cpp
         ${CMAKE_BINARY_DIR}/ui_assets.cpp)
     target_include_directories(sta_overlay PRIVATE port/include port/ui)
     # (it calls back into the port: the host's load, the profile run, the log; CMake repeats the two static libraries)
@@ -542,6 +544,10 @@ add_test(NAME hud_fade COMMAND hud_fade_test)
 add_executable(stats_test tests/stats_test.c port/platform/stats.c)
 target_include_directories(stats_test PRIVATE port/include)
 add_test(NAME stats COMMAND stats_test)
+add_executable(automap_test tests/automap_test.c port/platform/automap.c)
+target_include_directories(automap_test PRIVATE port/include)
+target_link_libraries(automap_test PRIVATE m)
+add_test(NAME automap COMMAND automap_test)
 # the problem report's parts (port/report/report_text.hpp, zip_archive.hpp, report_bundle.hpp): redaction, the issue
 # link and its cutting, a log's start and end, a zip read back, a bundle's redaction and saves budget
 add_executable(report_test tests/report_test.cpp port/report/report_text.cpp port/report/zip_archive.cpp
@@ -567,6 +573,11 @@ target_include_directories(ui_stats_test PRIVATE port/ui port/include)
 set_target_properties(ui_stats_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(ui_stats_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME ui_stats COMMAND ui_stats_test)
+add_executable(ui_automap_test tests/ui_automap_test.cpp port/ui/automap_draw.cpp)
+target_include_directories(ui_automap_test PRIVATE port/ui port/include)
+set_target_properties(ui_automap_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(ui_automap_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME ui_automap COMMAND ui_automap_test)
 add_executable(adaptive_sync_test tests/adaptive_sync_test.c port/platform/adaptive_sync.c)
 target_include_directories(adaptive_sync_test PRIVATE port/include)
 add_test(NAME adaptive_sync COMMAND adaptive_sync_test)

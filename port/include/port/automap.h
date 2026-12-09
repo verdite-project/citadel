@@ -1,0 +1,114 @@
+/* The automap (docs/AUTOMAP.md), as Holyland's (its port/include/port/automap.h): a floor plan of the area the player
+   is in, made from the area's own collision meshes, that fills in as the player explores (the fog of war), drawn over
+   the game by the overlay as a full map (M) and as a corner minimap. Off by default.
+
+   Three parts:
+   - work/src/game/ui/automap.c, the game's side: reads the player's area's collision meshes (its floors and walls)
+     once, as the player comes into it, and the player once a game frame (Automap_Poll, from Hud_DrawMain), and
+     hands them to the plan;
+   - port/platform/automap.c: the settings and the switch; the plan, built from the triangles (each area's kept
+     while the game runs, with what of it was seen); whether the full map is open;
+   - port/ui/automap_view.cpp: the drawing (an RmlUi element that makes its own rectangles).
+   Everything runs on the game's thread (the overlay draws at the vblank), so nothing is locked.
+
+   STA streams its areas into one world, shifted as the player goes (recenter_offset); the plan and the player here
+   are in the area's own frame (the world less MapObjArea.offset), which does not move. */
+#ifndef PORT_AUTOMAP_H
+#define PORT_AUTOMAP_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- Settings (settings.json, the player menu's Interface tab) ------------------------------------------------- */
+typedef struct {
+    int enabled;        /* off by default */
+    int minimap;        /* the corner minimap while playing */
+    int minimap_corner; /* 0 top right, 1 bottom right, 2 top left, 3 bottom left */
+    int minimap_size;   /* its side, percent of the picture's height (10 to 45) */
+    int minimap_zoom;   /* world units from its centre to its edge, in hundreds (20 to 120) */
+    int opacity;        /* the minimap's opacity, percent (20 to 100) */
+} PortAutomapSettings;
+extern PortAutomapSettings port_automap;
+
+/* the settings' defaults (enabled off) */
+PortAutomapSettings port_automap_defaults(void);
+/* turned on or off (the menu, the command line): off closes the full map */
+void port_automap_set_on(int on);
+
+/* ---- The full map ------------------------------------------------------------------------------------------------ */
+int port_automap_full_open(void);
+/* opens only with the automap on and a plan built */
+void port_automap_set_full_open(int open);
+void port_automap_toggle_full(void); /* M (ACTION_AUTOMAP) */
+/* (--debug-at automap) shown or hidden as M does, but the game runs on under it, for scripted pictures */
+void port_automap_toggle_full_for_tools(void);
+/* the game is held while the full map is open (not when opened for tools) */
+int port_automap_holds_game(void);
+
+/* ---- The plan (port/platform/automap.c) -------------------------------------------------------------------------- */
+#define PORT_AUTOMAP_CELL 100.0f  /* world units a cell of the floor plan */
+#define PORT_AUTOMAP_LAYERS 4     /* floors one above the other in a cell, at most */
+#define PORT_AUTOMAP_NO_Y 0x7FFF
+#define PORT_AUTOMAP_MAX_CELLS 640 /* cells a side, at most: an area wider is cut to its middle */
+#define PORT_AUTOMAP_SAME_FLOOR 150 /* floors in a cell closer than this in height are one */
+
+/* what a layer is */
+enum {
+    PORT_AUTOMAP_NONE,
+    PORT_AUTOMAP_FLOOR,
+};
+#define PORT_AUTOMAP_WALL 1   /* layer flag: a wall rises from this floor here */
+#define PORT_AUTOMAP_WALKED 2 /* layer flag: the player has stood here */
+
+typedef struct {
+    int16_t y;    /* the floor's height (y grows downward); PORT_AUTOMAP_NO_Y: no layer */
+    uint8_t kind; /* PORT_AUTOMAP_FLOOR ... */
+    uint8_t flags;
+} PortAutomapLayer;
+
+typedef struct {
+    int map;                        /* the area's number (MapObjArea.id), -1: none */
+    float x0, z0;                   /* the corner of cell (0, 0): cell (i, j) covers x0 + i * CELL ... */
+    int width, height;              /* cells */
+    const PortAutomapLayer *layers; /* width * height * PORT_AUTOMAP_LAYERS, the layers of each cell from the highest
+                                       (the least y) */
+    const uint8_t *seen;            /* width * height: a bit per layer seen */
+    unsigned version;               /* changes whenever any of it does */
+} PortAutomapPlan;
+
+/* NULL until a plan is built (off, or not in play yet) */
+const PortAutomapPlan *port_automap_plan(void);
+
+/* The build, by the game's side, as the player comes into an area not built yet: begin with the area and its floors'
+   extent (x, z in its frame), each floor and wall triangle (x, y, z corners), then end, which makes it the shown plan.
+   An area built before is shown again by port_automap_show, with what of it was seen. */
+void port_automap_build_begin(int map, float x_min, float z_min, float x_max, float z_max);
+void port_automap_build_floor(const float corners[3][3]);
+void port_automap_build_wall(const float corners[3][3]);
+void port_automap_build_end(void);
+/* 1: `map` was built and is now the shown plan; 0: not built yet */
+int port_automap_show(int map);
+/* every plan forgotten (a new game, the title) */
+void port_automap_forget(void);
+
+/* ---- The player -------------------------------------------------------------------------------------------------- */
+/* the player, in the area's frame; heading: the yaw (ActorCtl.rot.y, radians) */
+typedef struct {
+    float x, y, z, heading;
+    int map;
+    int in_play; /* handed over a moment ago (port_automap_player: 0 after 10 vblanks without) */
+} PortAutomapPlayer;
+/* from the game's side each game frame: the cells about the player are seen, where it stands walked */
+void port_automap_set_player(const PortAutomapPlayer *player);
+void port_automap_player(PortAutomapPlayer *out);
+#define PORT_AUTOMAP_SIGHT 1500.0f /* how far about the player is seen, world units */
+#define PORT_AUTOMAP_SIGHT_UP 600  /* how far above or below the player's floor a layer is seen */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

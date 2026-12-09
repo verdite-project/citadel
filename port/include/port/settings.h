@@ -8,6 +8,7 @@
 
 #include <stddef.h>
 
+#include "port/automap.h"
 #include "port/controls.h"
 #include "port/screen_shader.h"
 
@@ -35,6 +36,8 @@ typedef struct {
     int extended_stats; /* "extended_stats": the panel (F6), the hit log, the creature's bar (port/include/port/stats.h) */
     int hud_fade;       /* PORT_HUD_FADE_* (port/include/port/hud_fade.h): "hud_fade" "off", "dim", "hide" */
     int game_speed_q;   /* the game's clock in play, in quarters: "game_speed" 1 to 2 (port/include/port/game_speed.h) */
+    PortAutomapSettings automap; /* "automap": {"enabled", "minimap", "corner", "size", "zoom", "opacity"}
+                                    (port/include/port/automap.h) */
     PortControls controls; /* "controls" (port/include/port/controls.h): from the start */
 } PortSettings;
 
