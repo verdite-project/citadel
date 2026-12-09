@@ -73,6 +73,9 @@ extern "C" {
 #include "scn_draw_vert_spv.h"
 #include "scn_mesh_vert_spv.h"
 #include "scn_fill_frag_spv.h"
+#include "scn_shadow_apply_frag_spv.h"
+#include "scn_shadow_count_frag_spv.h"
+#include "scn_shadow_count_vert_spv.h"
 #include "scn_fill_vert_spv.h"
 #include "scn_filter_check_comp_spv.h"
 #include "scn_fxaa_comp_spv.h"
@@ -271,6 +274,11 @@ struct VkState {
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkSampler samplers[8] = {}; // linear 4, clamp U 2, clamp V 1
     VkPipeline fill_colour = VK_NULL_HANDLE, fill_d16 = VK_NULL_HANDLE, fill_d32 = VK_NULL_HANDLE;
+    // The game's shadow the PC's way (Step::Kind::shadow): the volumes counted against a D16 or D32 depth, the frame
+    // darkened by the count; the count's image (R16 float, made at its first use and made again bigger), written and
+    // read within one step, between barriers
+    VkPipeline shadow_count_d16 = VK_NULL_HANDLE, shadow_count_d32 = VK_NULL_HANDLE, shadow_apply = VK_NULL_HANDLE;
+    Image shadow_count;
     VkPipeline spill = VK_NULL_HANDLE, decode = VK_NULL_HANDLE, scan = VK_NULL_HANDLE, upload = VK_NULL_HANDLE,
                copy = VK_NULL_HANDLE, fxaa = VK_NULL_HANDLE;
     VkPipeline smaa_edges = VK_NULL_HANDLE, smaa_weights = VK_NULL_HANDLE, smaa_blend = VK_NULL_HANDLE;
@@ -941,6 +949,108 @@ VkPipeline draw_pipeline(const PipelineKey &key, VkFormat depth_format) {
     return p;
 }
 
+constexpr VkFormat shadow_count_format = VK_FORMAT_R16_SFLOAT;
+
+// A shadow step's pipeline (Step::Kind::shadow): counting the volumes (count_against: the depth's format) into the
+// count's image, one plus one; or, with no depth (VK_FORMAT_UNDEFINED), darkening the frame by the count (no vertices:
+// scn_fill.vert's rectangle; the colour times 1 - alpha, its alpha kept)
+VkPipeline shadow_pipeline(VkShaderModule vert, VkShaderModule frag, VkFormat count_against) {
+    const bool counting = count_against != VK_FORMAT_UNDEFINED;
+    VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
+                                                 {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
+    VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
+    VkVertexInputAttributeDescription attrs[2] = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
+                                                  {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16}};
+    VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState att{};
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    VkFormat colour = counting ? shadow_count_format : colour_format;
+    VkPipeline p = VK_NULL_HANDLE;
+
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = vert;
+    stages[0].pName = "main";
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = frag;
+    stages[1].pName = "main";
+    if (counting) {
+        vi.vertexBindingDescriptionCount = 1;
+        vi.pVertexBindingDescriptions = &binding;
+        vi.vertexAttributeDescriptionCount = 2;
+        vi.pVertexAttributeDescriptions = attrs;
+    }
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    vp.viewportCount = 1;
+    vp.scissorCount = 1;
+    rs.depthClampEnable = VK_TRUE;
+    rs.polygonMode = VK_POLYGON_MODE_FILL;
+    rs.cullMode = VK_CULL_MODE_NONE;
+    rs.lineWidth = 1.0f;
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    ds.depthTestEnable = counting ? VK_TRUE : VK_FALSE;
+    ds.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
+    att.blendEnable = VK_TRUE;
+    if (counting) {
+        att.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        att.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        att.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
+    } else {
+        att.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+        att.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        att.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+    }
+    att.colorBlendOp = VK_BLEND_OP_ADD;
+    att.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+    att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    att.alphaBlendOp = VK_BLEND_OP_ADD;
+    cb.attachmentCount = 1;
+    cb.pAttachments = &att;
+    dy.dynamicStateCount = 2;
+    dy.pDynamicStates = dyn;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachmentFormats = &colour;
+    rendering.depthAttachmentFormat = count_against;
+    info.pNext = &rendering;
+    info.stageCount = 2;
+    info.pStages = stages;
+    info.pVertexInputState = &vi;
+    info.pInputAssemblyState = &ia;
+    info.pViewportState = &vp;
+    info.pRasterizationState = &rs;
+    info.pMultisampleState = &ms;
+    info.pDepthStencilState = &ds;
+    info.pColorBlendState = &cb;
+    info.pDynamicState = &dy;
+    info.layout = g->layout;
+    check(vt().vkCreateGraphicsPipelines(g->device, VK_NULL_HANDLE, 1, &info, nullptr, &p),
+          "vkCreateGraphicsPipelines (shadow)");
+    return p;
+}
+
+bool create_shadow_pipelines() {
+    VkShaderModule count_vert = module(scn_shadow_count_vert_spv, sizeof(scn_shadow_count_vert_spv));
+    VkShaderModule count_frag = module(scn_shadow_count_frag_spv, sizeof(scn_shadow_count_frag_spv));
+    VkShaderModule fill_vert = module(scn_fill_vert_spv, sizeof(scn_fill_vert_spv));
+    VkShaderModule apply_frag = module(scn_shadow_apply_frag_spv, sizeof(scn_shadow_apply_frag_spv));
+
+    g->shadow_count_d16 = shadow_pipeline(count_vert, count_frag, VK_FORMAT_D16_UNORM);
+    g->shadow_count_d32 = shadow_pipeline(count_vert, count_frag, VK_FORMAT_D32_SFLOAT);
+    g->shadow_apply = shadow_pipeline(fill_vert, apply_frag, VK_FORMAT_UNDEFINED);
+    for (VkShaderModule m : {count_vert, count_frag, fill_vert, apply_frag}) {
+        vt().vkDestroyShaderModule(g->device, m, nullptr);
+    }
+    return g->shadow_count_d16 && g->shadow_count_d32 && g->shadow_apply;
+}
+
 bool create_pipelines() {
     VkShaderModule fill_vert = module(scn_fill_vert_spv, sizeof(scn_fill_vert_spv));
     VkShaderModule fill_frag = module(scn_fill_frag_spv, sizeof(scn_fill_frag_spv));
@@ -986,6 +1096,9 @@ bool create_pipelines() {
     g->smaa_edges = compute_pipeline(scn_smaa_edges_comp_spv, sizeof(scn_smaa_edges_comp_spv));
     g->smaa_weights = compute_pipeline(scn_smaa_weights_comp_spv, sizeof(scn_smaa_weights_comp_spv));
     g->smaa_blend = compute_pipeline(scn_smaa_blend_comp_spv, sizeof(scn_smaa_blend_comp_spv));
+    if (!create_shadow_pipelines()) {
+        return false;
+    }
     return g->fill_colour && g->fill_d16 && g->fill_d32 && g->spill && g->decode && g->scan && g->upload && g->copy &&
            g->fxaa && g->levels && g->smaa_edges && g->smaa_weights && g->smaa_blend &&
            g->draw_vert && g->mesh_vert && g->draw_frag;
@@ -1426,6 +1539,8 @@ bool make_stand_ins(StandIns &s, const Scene &frame) {
             written.push_back(frame.draws[step.index].depth);
         } else if (step.kind == Step::Kind::fill) {
             written.push_back(step.surface);
+        } else if (step.kind == Step::Kind::shadow) {
+            written.push_back(frame.shadows[step.index].colour);
         }
     }
     if (s.vram.buffer == VK_NULL_HANDLE) {
@@ -1911,6 +2026,120 @@ struct Recorder {
         vt().vkCmdDispatch(cmd(), (r.width + 7) / 8, (r.height + 7) / 8, 1);
         barrier();
         make_levels(*target);
+    }
+
+    // The count's image, at least width x height (made again bigger: the old one let go of with this slot's work)
+    const Image *shadow_count_image(uint32_t width, uint32_t height) {
+        Image &im = g->shadow_count;
+        if (im.image != VK_NULL_HANDLE && im.width >= width && im.height >= height) {
+            return &im;
+        }
+        if (im.image != VK_NULL_HANDLE) {
+            width = std::max(width, im.width);
+            height = std::max(height, im.height);
+            rec().garbage.push_back(im);
+            im = Image();
+        }
+        if (!create_image(im, width, height, shadow_count_format,
+                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
+            destroy_image(im);
+            return nullptr;
+        }
+        to_general(im, false);
+        return &im;
+    }
+
+    // The game's shadow the PC's way (scn_shadow.h): the volumes counted at the frame's size against its depth, then
+    // the frame darkened where the count says shadow
+    void shadow(const Scene &s, const Step &step) {
+        const ShadowPass &sp = s.shadows[step.index];
+        SurfaceImages *colour = surface(sp.colour), *depth = surface(sp.depth);
+        if (colour == nullptr || depth == nullptr || sp.vertex_count == 0) {
+            return;
+        }
+        const Image &frame = colour->image, &z = depth->image;
+        const Image *count = shadow_count_image(frame.width, frame.height);
+        VkPipeline counting = z.format == VK_FORMAT_D16_UNORM ? g->shadow_count_d16 : g->shadow_count_d32;
+        if (count == nullptr || counting == VK_NULL_HANDLE || g->shadow_apply == VK_NULL_HANDLE) {
+            return;
+        }
+        // the box in image pixels, inside every image
+        const uint32_t sx = g->scale_x, sy = g->scale_y;
+        const uint32_t x0 = static_cast<uint32_t>(sp.box[0]) * sx, y0 = static_cast<uint32_t>(sp.box[1]) * sy;
+        const uint32_t x1 = std::min({(static_cast<uint32_t>(sp.box[2]) + 1) * sx, frame.width, z.width});
+        const uint32_t y1 = std::min({(static_cast<uint32_t>(sp.box[3]) + 1) * sy, frame.height, z.height});
+        if (x1 <= x0 || y1 <= y0) {
+            return;
+        }
+        const VkRect2D area{{static_cast<int32_t>(x0), static_cast<int32_t>(y0)}, {x1 - x0, y1 - y0}};
+        const VkViewport vp{0, 0, static_cast<float>(frame.width), static_cast<float>(frame.height), 0.0f, 1.0f};
+        kind(GPU_WORK_DRAW);
+        barrier(); // (the count's image read by the last shadow before)
+
+        // 1. counted: cleared to 0, each volume's sign added where it is in front of the depth (moved back by the bias)
+        VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        VkRenderingAttachmentInfo c{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        VkRenderingAttachmentInfo d{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        c.imageView = count->view;
+        c.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        c.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        c.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        d.imageView = z.view;
+        d.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        d.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        d.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // (not written: kept as it is)
+        info.renderArea = area;
+        info.layerCount = 1;
+        info.colorAttachmentCount = 1;
+        info.pColorAttachments = &c;
+        info.pDepthAttachment = &d;
+        const struct {
+            float target_size[2];
+            float scale_x, scale_y;
+            float depth_scale, bias_z;
+        } counted{{static_cast<float>(frame.width / sx), static_cast<float>(frame.height / sy)},
+                  static_cast<float>(sx),
+                  static_cast<float>(sy),
+                  sp.depth_scale,
+                  sp.bias_z};
+        vt().vkCmdBeginRendering(cmd(), &info);
+        vt().vkCmdSetViewport(cmd(), 0, 1, &vp);
+        vt().vkCmdSetScissor(cmd(), 0, 1, &area);
+        vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, counting);
+        VkBuffer vb = rec().arena.buffer;
+        vt().vkCmdBindVertexBuffers(cmd(), 0, 1, &vb, &vertices_at);
+        vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(counted), &counted);
+        vt().vkCmdDraw(cmd(), sp.vertex_count, 1, sp.first_vertex, 0);
+        vt().vkCmdEndRendering(cmd());
+        barrier();
+
+        // 2. the frame darkened by the count, its edge softened over a GS pixel or so
+        VkRenderingAttachmentInfo f{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        f.imageView = frame.view;
+        f.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        f.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        f.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        info.pColorAttachments = &f;
+        info.pDepthAttachment = nullptr;
+        SetWrites w;
+        w.sampled(6, count->view, g->samplers[3]);
+        const struct {
+            int32_t box[4];
+            int32_t reach;
+            float darken;
+        } applied{{static_cast<int32_t>(x0), static_cast<int32_t>(y0), static_cast<int32_t>(x1) - 1,
+                   static_cast<int32_t>(y1) - 1},
+                  static_cast<int32_t>(std::max(1u, (std::min(sx, sy) * 5 + 2) / 4)),
+                  sp.darken};
+        vt().vkCmdBeginRendering(cmd(), &info);
+        vt().vkCmdSetViewport(cmd(), 0, 1, &vp);
+        vt().vkCmdSetScissor(cmd(), 0, 1, &area);
+        vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, g->shadow_apply);
+        bind_set(VK_PIPELINE_BIND_POINT_GRAPHICS, make_set(w));
+        vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(applied), &applied);
+        vt().vkCmdDraw(cmd(), 3, 1, 0, 0);
+        vt().vkCmdEndRendering(cmd());
+        barrier();
     }
 
     void feedback_copy(const Scene &s, const Step &step) {
@@ -2499,6 +2728,7 @@ void record_steps(Recorder &r, const Scene &s) {
         case Step::Kind::local_copy: r.local_copy(s, step); break;
         case Step::Kind::texture_decode: r.texture_decode(s, step); break;
         case Step::Kind::feedback_copy: r.feedback_copy(s, step); break;
+        case Step::Kind::shadow: r.shadow(s, step); break;
         case Step::Kind::draw: break;
         }
         stamp();
@@ -2521,7 +2751,7 @@ void print_step_times(const Scene &s, Slot &slot, bool between) {
         return;
     }
     static const char *const kinds[] = {"draw", "blocks_to_gpu", "gpu_upload", "spill", "fill", "local_copy",
-                                        "texture_decode", "feedback_copy"};
+                                        "texture_decode", "feedback_copy", "shadow"};
     const uint64_t mask = g->timestamp_bits >= 64 ? ~0ull : (1ull << g->timestamp_bits) - 1;
     std::vector<std::pair<double, size_t>> by_cost;
     double by_kind[std::size(kinds)] = {}, all = 0;
@@ -2623,7 +2853,7 @@ void drop(const Drops &drops) {
 // STA_SCENE_TRACE=V (developers): vblank V's scene's steps on stderr
 void trace(const Scene &s, const Scanout &scan) {
     static const char *const kinds[] = {"draw", "blocks_to_gpu", "gpu_upload", "spill", "fill", "local_copy",
-                                        "texture_decode", "feedback_copy"};
+                                        "texture_decode", "feedback_copy", "shadow"};
     static const char *const sources[] = {"-", "texture", "surface", "copy"};
     for (const auto &[id, si] : g->surfaces) {
         const SurfaceDesc &d = si.desc;
@@ -3102,12 +3332,17 @@ void scene_close() {
         for (Image &im : g->texture_pool.spare) {
             destroy_image(im);
         }
+        if (g->builder != nullptr && g->builder->stats().shadows_native != 0) {
+            std::fprintf(stderr, "[port] scene renderer: the game's shadow drawn the PC's way %llu times\n",
+                         static_cast<unsigned long long>(g->builder->stats().shadows_native));
+        }
         if (g->texture_pool.made != 0) {
             std::fprintf(stderr, "[port] scene renderer: texture images made %llu, reused from the pool %llu\n",
                          static_cast<unsigned long long>(g->texture_pool.made),
                          static_cast<unsigned long long>(g->texture_pool.reused));
         }
         destroy_image(g->dummy);
+        destroy_image(g->shadow_count);
         for (Image *im : {&g->smaa_edge_image, &g->smaa_weight_image, &g->smaa_area, &g->smaa_search}) {
             destroy_image(*im);
         }
@@ -3142,7 +3377,7 @@ void scene_close() {
             vt().vkDestroyPipeline(g->device, p, nullptr);
         }
         for (VkPipeline p :
-             {g->fill_colour, g->fill_d16, g->fill_d32, g->spill, g->decode, g->scan, g->upload, g->copy, g->fxaa,
+             {g->fill_colour, g->fill_d16, g->fill_d32, g->shadow_count_d16, g->shadow_count_d32, g->shadow_apply, g->spill, g->decode, g->scan, g->upload, g->copy, g->fxaa,
               g->smaa_edges, g->smaa_weights, g->smaa_blend, g->levels, g->screen_lines_pipeline}) {
             if (p != VK_NULL_HANDLE) {
                 vt().vkDestroyPipeline(g->device, p, nullptr);

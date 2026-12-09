@@ -217,6 +217,28 @@ Not done (counted in `BuildStats`, said when met): DATE, PABE, region clamp/repe
 whole bytes, C = Ad blends, lines and points by the GS's rules (drawn as thin quads), mipmapping, COLCLAMP off. The
 first area uses none of them.
 
+## Shadows
+
+The game's shadows are shadow volumes, done as a PS2 can do them (no stencil buffer): each game frame it copies the
+frame's depth down to 256x256, counts the volumes into a 16-bit buffer against that copy (faces one way add, the
+others subtract), turns the count into a mask and stretches the mask over the frame. On the PS2, and in paraLLEl-GS,
+that gives blocky shadows, and blotches over the characters where a volume meets the body that casts it (the count
+decided by a level of the copied depth). The scene renderer draws them the PC's way instead (`scn_shadow.h`,
+`Step::Kind::shadow`):
+
+- `ShadowWatch` recognises the three parts among the primitives: the depth copy (a sprite reading a Z-format texture),
+  the volumes (triangles adding or subtracting into a 16-bit buffer whose ZBUF is the copy), the stretch (that buffer
+  sampled onto the frame with `(Cs - Cd) * As + Cd`, a black vertex, TEXA's TA0 0). The volumes are placed on the
+  frame by the copy's sprite.
+- At the stretch, in its place: the volumes counted into an R16 float image at the frame's own size, against the
+  frame's own depth, Z moved back by a bias (16 levels: a volume counts only where it is clearly in front, so
+  near-ties no longer blotch the bodies; 64 began to take real shadows); then the frame darkened by As (TA1 times
+  the vertex's alpha) where more subtract than add, the edge softened by a 3x3 tent of about a GS pixel.
+- The game's own copy and volumes still draw (256x256: small); only its stretch is replaced. The step costs about 26 us
+  of GPU at 1x and 47 at 3x (RX 9070 XT), less than the stretch it replaces.
+- `STA_SHADOWS=ps2`: the game's way, byte for byte as before. `STA_SHADOW_BIAS=Z`: another bias.
+- The log at the end says how many shadows were drawn so.
+
 ## Measured (2026-12-07, RX 9070 XT, the scripted walk into the first area, vblanks 5500 to 10000)
 
 Slice 2, in the window (the flash recorder on, as it is by default):

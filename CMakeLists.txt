@@ -374,7 +374,7 @@ target_link_libraries(sta_native PRIVATE granite-volk granite-volk-headers sta_p
 # uses the native renderer's front end, memory layout, GPU timing and its upload and copy shaders.
 set(scene_shader_dir ${CMAKE_SOURCE_DIR}/port/gs/scene/shaders)
 set(scene_shader_headers)
-foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_spill.comp scn_decode.comp scn_scan.comp scn_fxaa.comp
+foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_shadow_count.vert scn_shadow_count.frag scn_shadow_apply.frag scn_spill.comp scn_decode.comp scn_scan.comp scn_fxaa.comp
                scn_smaa_edges.comp scn_smaa_weights.comp scn_smaa_blend.comp scn_levels.comp scn_filter_check.comp
                scn_screen_scanlines.comp scn_screen_crt.comp scn_screen_crt_curved.comp scn_screen_hyllian_lines.comp
                scn_screen_hyllian.comp scn_screen_retro.comp)
@@ -397,7 +397,7 @@ add_library(sta_mouse_lead STATIC port/platform/mouse_lead.c)
 target_include_directories(sta_mouse_lead PUBLIC port/include)
 target_link_libraries(sta_mouse_lead PUBLIC m Threads::Threads)
 add_library(sta_scene_core STATIC port/gs/scene/scn_memory.cpp port/gs/scene/scn_blocks.cpp
-    port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c
+    port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/scene/scn_shadow.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c
     port/platform/screen_shader.c)
 target_include_directories(sta_scene_core PUBLIC port/gs/scene port/gs/native port/include)
 target_link_libraries(sta_scene_core PUBLIC sta_mouse_lead)

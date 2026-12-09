@@ -19,6 +19,7 @@
 
 #include "scn_between.h"
 #include "scn_blocks.h"
+#include "scn_shadow.h"
 
 extern "C" {
 #include "gs_swizzle.h"
@@ -179,8 +180,19 @@ struct Builder::State {
         uint32_t colour = 0;
     } last;
     struct Sampled;
+    // The game's shadows drawn the PC's way (scn_shadow.h; STA_SHADOWS=ps2: the game's own way, to compare)
+    ShadowWatch shadows;
+    bool native_shadows = true;
+    float shadow_bias_z = 16; // (ShadowPass::bias_z: ties of a few levels left out, the shadows kept (64 began to
+                              // take them, 2026-12-09); STA_SHADOW_BIAS=Z to try others)
 
-    State(uint32_t x, uint32_t y) : scale_x(x), scale_y(y) {}
+    State(uint32_t x, uint32_t y) : scale_x(x), scale_y(y) {
+        const char *how = std::getenv("STA_SHADOWS");
+        native_shadows = how == nullptr || std::strcmp(how, "ps2") != 0;
+        if (const char *bias = std::getenv("STA_SHADOW_BIAS")) {
+            shadow_bias_z = std::strtof(bias, nullptr);
+        }
+    }
 
     // ---- Surfaces ---------------------------------------------------------------------------
     Holder holder(uint32_t index) const { return surface_holder(index); }
@@ -695,6 +707,71 @@ struct Builder::State {
         stats.feedback_copies++;
     }
 
+    // The game's shadow at its stretch, drawn the PC's way (Step::Kind::shadow) in place of the stretch; false where
+    // it cannot be (its depth buffer is no surface): the stretch is drawn as the game has it
+    bool draw_shadow(const ShadowFound &f) {
+        const uint32_t depth_psm = surface_psm(f.depth_psm);
+        if (find_surface(f.depth_base, f.depth_width_64, depth_psm, true) == no_surface) {
+            return false;
+        }
+        if (f.volumes.empty()) {
+            return true; // nothing in shadow
+        }
+        // where it darkens: the volumes, a pixel more each side for the softened edge, inside the scissor
+        float lx = f.volumes[0].x, hx = lx, ly = f.volumes[0].y, hy = ly;
+        for (const Vertex &v : f.volumes) {
+            lx = std::min(lx, v.x);
+            hx = std::max(hx, v.x);
+            ly = std::min(ly, v.y);
+            hy = std::max(hy, v.y);
+        }
+        const uint64_t sc = f.scissor;
+        Rect box{std::max(static_cast<int32_t>(std::floor(lx)) - 2, static_cast<int32_t>(field(sc, 0, 11))),
+                 std::max(static_cast<int32_t>(std::floor(ly)) - 2, static_cast<int32_t>(field(sc, 32, 11))),
+                 std::min(static_cast<int32_t>(std::ceil(hx)) + 2, static_cast<int32_t>(field(sc, 16, 11))),
+                 std::min(static_cast<int32_t>(std::ceil(hy)) + 2, static_cast<int32_t>(field(sc, 48, 11)))};
+        box.x0 = std::max(box.x0, 0);
+        box.y0 = std::max(box.y0, 0);
+        if (box.x0 > box.x1 || box.y0 > box.y1) {
+            return true;
+        }
+        const uint32_t fbp = field(f.frame, 0, 9) * 32, fbw = field(f.frame, 16, 6), fpsm = field(f.frame, 24, 6);
+        const uint32_t colour = surface(fbp, fbw, surface_psm(fpsm), false, static_cast<uint32_t>(box.y1) + 1);
+        const uint32_t depth = find_surface(f.depth_base, f.depth_width_64, depth_psm, true); // (again: surface() may
+                                                                                            // have moved it)
+        if (depth == no_surface) {
+            return false;
+        }
+        box.x1 = std::min({box.x1, static_cast<int32_t>(surfaces[colour].desc.width) - 1,
+                           static_cast<int32_t>(surfaces[depth].desc.width) - 1});
+        box.y1 = std::min({box.y1, static_cast<int32_t>(surfaces[colour].desc.height) - 1,
+                           static_cast<int32_t>(surfaces[depth].desc.height) - 1});
+        if (box.x0 > box.x1 || box.y0 > box.y1) {
+            return true;
+        }
+        claim(depth, box, false);
+        claim(colour, box, true);
+        note_written(colour, box);
+
+        ShadowPass pass;
+        pass.colour = surfaces[colour].id;
+        pass.depth = surfaces[depth].id;
+        pass.first_vertex = static_cast<uint32_t>(scene.vertices.size());
+        pass.vertex_count = static_cast<uint32_t>(f.volumes.size());
+        pass.box[0] = box.x0;
+        pass.box[1] = box.y0;
+        pass.box[2] = box.x1;
+        pass.box[3] = box.y1;
+        pass.darken = f.darken;
+        pass.bias_z = shadow_bias_z;
+        pass.depth_scale = 1.0f / static_cast<float>(depth_max(depth_psm));
+        scene.vertices.insert(scene.vertices.end(), f.volumes.begin(), f.volumes.end());
+        scene.shadows.push_back(pass);
+        add_step(Step::Kind::shadow, static_cast<uint32_t>(scene.shadows.size() - 1));
+        stats.shadows_native++;
+        return true;
+    }
+
     void note_written(uint32_t index, const Rect &r) {
         Surface &s = surfaces[index];
         if (!s.copy_made || s.written_all) {
@@ -934,6 +1011,9 @@ uint32_t place_matrices(Scene &scene, const PortGsMesh &mesh, const GsPrim &p) {
 
 void Builder::draw(const GsPrim &prim) {
     State &s = *s_;
+    if (s.native_shadows && s.shadows.see(prim) == ShadowWatch::Part::stretch && s.draw_shadow(s.shadows.found())) {
+        return;
+    }
     const PortGsMeshVertex *mesh_v[3] = {};
     bool from_mesh = mesh_triangle(s.mesh, s.mesh_first_serial, prim, mesh_v);
     GsPrim clipped;

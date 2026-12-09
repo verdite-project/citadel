@@ -17,6 +17,7 @@
 #include "scn_repeat.h"
 #include "scn_build.h"
 #include "scn_memory.h"
+#include "scn_shadow.h"
 
 extern "C" {
 #include "gs_swizzle.h"
@@ -782,7 +783,67 @@ static void test_vu_float() {
     CHECK(!std::isnan(fog) && fog == most);
 }
 
+// The game's shadow parts (scn_shadow.h) as STA draws them: the depth copy, a volume adding and one subtracting, the
+// stretch; the volumes placed on the frame by the copy's sprite, the darkening from TEXA and the vertex's alpha
+static void test_shadow_watch() {
+    GsPrim copy;
+    std::memset(&copy, 0, sizeof(copy));
+    copy.type = GS_SPRITE;
+    copy.flags = GS_PRIM_TME | GS_PRIM_FST | GS_PRIM_ABE;
+    copy.v[1].x = 256 << 4;
+    copy.v[1].y = 256 << 4;
+    copy.v[1].uv = (640u << 4) | (448u << 4) << 16;
+    copy.ctx.frame = 366ull | 4ull << 16 | static_cast<uint64_t>(GS_PSMZ16S) << 24; // 11712, as Z16S
+    copy.ctx.tex0 = 8960ull | 10ull << 14 | static_cast<uint64_t>(GS_PSMZ16S) << 20;
+
+    GsPrim vol;
+    std::memset(&vol, 0, sizeof(vol));
+    vol.type = GS_TRIANGLE;
+    vol.flags = GS_PRIM_ABE;
+    vol.ctx.frame = 350ull | 4ull << 16 | static_cast<uint64_t>(GS_PSMCT16S) << 24; // 11200
+    vol.ctx.zbuf = 366ull | 0xAull << 24;
+    vol.ctx.test = 0x51001;
+    vol.ctx.alpha = 0x80ull << 32 | 0x68;
+    const int32_t xs[3] = {10, 20, 10}, ys[3] = {100, 100, 120};
+    for (int i = 0; i < 3; i++) {
+        vol.v[i].x = xs[i] << 4;
+        vol.v[i].y = ys[i] << 4;
+        vol.v[i].z = 1800;
+    }
+    GsPrim back = vol;
+    back.ctx.alpha = 0x80ull << 32 | 0xA1;
+
+    GsPrim stretch;
+    std::memset(&stretch, 0, sizeof(stretch));
+    stretch.type = GS_SPRITE;
+    stretch.flags = GS_PRIM_TME | GS_PRIM_FST | GS_PRIM_ABE;
+    stretch.v[1].rgba = 0x50000000u;
+    stretch.ctx.frame = 140ull | 10ull << 16; // 4480, CT32
+    stretch.ctx.tex0 = 11200ull | 4ull << 14 | static_cast<uint64_t>(GS_PSMCT16S) << 20 | 1ull << 34;
+    stretch.ctx.alpha = 0x44;
+    stretch.texa = 0x80ull << 32;
+
+    ShadowWatch w;
+    CHECK(w.see(stretch) == ShadowWatch::Part::none); // (no volumes yet)
+    CHECK(w.see(copy) == ShadowWatch::Part::depth_copy);
+    CHECK(w.see(vol) == ShadowWatch::Part::volume);
+    CHECK(w.see(back) == ShadowWatch::Part::volume);
+    CHECK(w.see(stretch) == ShadowWatch::Part::stretch);
+    const ShadowFound &f = w.found();
+    CHECK(f.volumes.size() == 6 && f.volumes[0].s == 1.0f && f.volumes[3].s == -1.0f);
+    CHECK(f.volumes[1].x == 50.0f && f.volumes[2].y == 210.0f && f.volumes[0].z == 1800.0f); // 2.5 across, 1.75 down
+    CHECK(f.depth_base == 8960 && f.depth_width_64 == 10 && f.depth_psm == GS_PSMZ16S);
+    CHECK(std::fabs(f.darken - 0.625f) < 1e-6f); // 0x80 * 0x50 >> 7, of 128
+    // a mask that darkens the unshadowed too (TA0 not 0) is left to the game
+    CHECK(w.see(copy) == ShadowWatch::Part::depth_copy);
+    CHECK(w.see(vol) == ShadowWatch::Part::volume);
+    GsPrim grey = stretch;
+    grey.texa |= 0x40;
+    CHECK(w.see(grey) == ShadowWatch::Part::none);
+}
+
 int main() {
+    test_shadow_watch();
     test_upload();
     test_decode();
     test_rect_blocks();

@@ -157,10 +157,22 @@ struct Step {
         texture_decode, // textures[index] decoded on the GPU from its copy
         feedback_copy,  // feedback_rects[index] of surface `surface` copied for the draws after that read it as they
                         // draw into it
+        shadow,         // shadows[index]: the game's shadow drawn the PC's way (scn_shadow.h)
     };
     Kind kind;
     uint32_t index = 0;
     uint32_t surface = no_surface;
+};
+
+// The game's shadow drawn the PC's way (scn_shadow.h): its volumes counted at the frame's size against the frame's
+// depth, then the frame darkened where they leave a pixel in shadow, the edge softened
+struct ShadowPass {
+    uint32_t colour = no_surface, depth = no_surface; // the frame darkened, and its depth tested
+    uint32_t first_vertex = 0, vertex_count = 0;      // the volumes (Scene::vertices; s: +1 adds, -1 subtracts)
+    int32_t box[4] = {};  // x0, y0, x1, y1 inclusive, GS pixels: where it darkens (the volumes, inside the scissor)
+    float darken = 0;     // of the colour, what a pixel in shadow loses: 0 to 1
+    float bias_z = 0;     // a volume counts only where it is this much (the GS's Z) in front of the frame's depth
+    float depth_scale = 0; // 1 / the depth format's largest Z
 };
 
 struct GpuUpload {
@@ -183,6 +195,7 @@ struct Scene {
     std::vector<GpuUpload> uploads;
     std::vector<LocalCopy> copies;
     std::vector<PixelRect> feedback_rects;
+    std::vector<ShadowPass> shadows;
     std::vector<TextureMake> textures; // made this vblank (CPU ones uploaded before every step)
     std::vector<uint32_t> textures_dropped;
     // surfaces made (or remade) and dropped this vblank: made before every step, dropped after
@@ -200,6 +213,7 @@ struct Scene {
         uploads.clear();
         copies.clear();
         feedback_rects.clear();
+        shadows.clear();
         textures.clear();
         textures_dropped.clear();
         surfaces_made.clear();
