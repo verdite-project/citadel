@@ -632,3 +632,24 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   and a game run through the section: nothing; clang-tidy on the changed lines: one finding (a static that could
   throw), fixed. No Vulkan validation (no renderer change).
 - Next: backlog 15 goes on: controller pictures, the menu's sounds, the "how to open" hint, Pause While Open.
+
+### Round 29 (2026-12-09 09:48): the player menu's controller pictures (backlog 15, under way)
+
+- Once a controller is used, the menu's prompts show its buttons as pictures in its family's look (PlayStation's,
+  Xbox's, a Switch's), and the Key Bindings' controller slots show the buttons as pictures (of the controller last
+  used, or the first one open). docs/PLAYER_MENU.md.
+- Holyland's module copied whole: port/ui/pad_glyphs.hpp/.cpp and tests/ui_pad_glyphs_test.cpp (only "kf4.rcss" read
+  "menu.rcss" in comments); Kenney's three Input Prompts fonts (CC0) under port/ui/res/fonts, their license under
+  third_party/kenney_input_prompts with a README.
+- Interface added: `PadFamily`, `PadButton`, `pad_family`, `pad_button_of_binding`, `pad_glyph_rml`, `pad_fonts`
+  (Holyland's, unchanged); `RowSource::slot_rml` (a slot as a picture, default none), `SettingsRows::set_pad_family`;
+  `--debug-at menu-playstation` (the menu's input "pad-playstation", "pad-xbox", "pad-nintendo", "keyboard").
+  Changed while implementing: none.
+- Deviations: no section keys in Citadel's sidebar to draw; no first-start setup to show them in.
+- Checked: the 8 default dumps byte-identical to a stash-built base; in a window, the Key Bindings page with the
+  keyboard's prompts and then a PlayStation controller's (Cross Set, Square Empty, Circle Back, L1 R1 Section,
+  Options Close), and the slots' pictures (a PlayStation controller was connected here, so they were its own from the
+  start). ctest 47/47 (ui_pad_glyphs: Holyland's, each family's face buttons against SDL's own labels; ui_rows: a
+  slot's picture written as RML, not escaped); ASan+UBSan 47/47 and a game run through the page: nothing;
+  clang-tidy on the changed lines and the copied module: clean. No Vulkan validation (no renderer change).
+- Next: backlog 15 goes on: the "how to open" hint, Pause While Open, the menu's sounds.

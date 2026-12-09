@@ -11,6 +11,7 @@
 #include <string>
 
 #include "menu_model.hpp"
+#include "pad_glyphs.hpp"
 #include "rows_rml.hpp"
 #include "settings_rows.hpp"
 
@@ -139,6 +140,7 @@ struct PlayerMenu::State final : Rml::EventListener {
     MenuModel model{rows};
     bool open = false;
     bool pad_used = false; // the prompts: the controller's, once it was used, else the keyboard's
+    PadFamily pad_family = PadFamily::xbox; // the controller last used (or the first open): whose pictures show
     int pad_held = -1;     // a held direction (MenuInput), repeated; -1 none
     uint64_t pad_next_ms = 0;
     bool l3 = false, r3 = false;
@@ -152,6 +154,9 @@ struct PlayerMenu::State final : Rml::EventListener {
     bool chord(const SDL_Event &event);
     void stick_moved(const SDL_Event &event);
     void write();
+    void use_pad(SDL_JoystickID id);
+    std::string button(PadButton pad, const char *key) const;
+    std::string prompts_rml() const;
     void part(const char *id, std::string &shown, std::string now);
 };
 
@@ -162,6 +167,41 @@ void PlayerMenu::State::press(MenuInput input) {
     (void)model.take_cue(); // (no menu sounds in Citadel yet)
 }
 
+// A controller was used: the prompts show its buttons, in its family's pictures
+void PlayerMenu::State::use_pad(SDL_JoystickID id) {
+    pad_used = true;
+    pad_family = ui::pad_family(SDL_GetGamepadTypeForID(id));
+    rows.set_pad_family(pad_family);
+}
+
+// A prompt's button: the controller's picture once it was used, else the key in its box
+std::string PlayerMenu::State::button(PadButton pad, const char *key) const {
+    if (pad_used) {
+        return pad_glyph_rml(pad_family, pad);
+    }
+    return std::string("<key>") + key + "</key>";
+}
+
+// The keys along the bottom, for what has the focus: a list, a key binding, a slot waiting, or any other row
+std::string PlayerMenu::State::prompts_rml() const {
+    if (port_controls_listening(nullptr, nullptr) != 0) {
+        return "<p>Press the key or button <key>F1</key> Stop <key>Delete</key> Empty</p>";
+    }
+    if (model.list_open()) {
+        return "<p>" + button(PadButton::dpad_vertical, "Arrows") + " Highlight " + button(PadButton::south, "Enter") +
+               " Choose " + button(PadButton::east, "Esc") + " Close the list</p>";
+    }
+    std::string out = "<p>" + button(PadButton::dpad_vertical, "Arrows") + " Move ";
+    if (model.row() >= 0 && rows.shape(model.tab(), model.row()).kind == RowKind::binding) {
+        out += button(PadButton::south, "Enter") + " Set " + button(PadButton::west, "Delete") + " Empty ";
+    } else {
+        out += button(PadButton::south, "Enter") + " Choose ";
+    }
+    out += button(PadButton::east, "Esc") + " Back " + button(PadButton::left_shoulder, "Q") +
+           button(PadButton::right_shoulder, "E") + " Section " + button(PadButton::start, "F1") + " Close</p>";
+    return out;
+}
+
 void PlayerMenu::State::set_open(bool now) {
     if (now == open || document == nullptr) {
         return;
@@ -169,6 +209,14 @@ void PlayerMenu::State::set_open(bool now) {
     open = now;
     pad_held = -1;
     if (open) {
+        int count = 0;
+        SDL_JoystickID *pads = pad_used ? nullptr : SDL_GetGamepads(&count);
+        if (pads != nullptr && count > 0) {
+            // (the slots' buttons before any is pressed: the first controller open's; a pressed one sets its own)
+            pad_family = ui::pad_family(SDL_GetGamepadTypeForID(pads[0]));
+            rows.set_pad_family(pad_family);
+        }
+        SDL_free(pads);
         model.open_at(model.tab());
         document->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
         document->PullToFront(); // (over the profiler)
@@ -196,7 +244,7 @@ bool PlayerMenu::State::chord(const SDL_Event &event) {
         return false;
     }
     if (down && l3 && r3) {
-        pad_used = true;
+        use_pad(event.gbutton.which);
         set_open(!open);
         return true;
     }
@@ -227,7 +275,7 @@ void PlayerMenu::State::stick_moved(const SDL_Event &event) {
     }
     stick = now;
     if (now >= 0) {
-        pad_used = true;
+        use_pad(event.gaxis.which);
         press(MenuInput(now));
     }
     hold(now);
@@ -289,26 +337,7 @@ void PlayerMenu::State::write() {
     const bool rows_changed = rows_rml(rows, model) != shown_rows;
     part("rows", shown_rows, rows_rml(rows, model));
     part("help", shown_help, help_rml(rows, model));
-    std::string prompts = pad_used ? "<p><key>D-Pad</key> Move <key>Cross</key> Choose <key>Circle</key> Back "
-                                     "<key>L1</key><key>R1</key> Section <key>Start</key> Close</p>"
-                                   : "<p><key>Arrows</key> Move <key>Enter</key> Choose <key>Esc</key> Back "
-                                     "<key>Q</key><key>E</key> Section <key>F1</key> Close</p>";
-    const bool on_binding = model.row() >= 0 && rows.shape(model.tab(), model.row()).kind == RowKind::binding;
-    if (on_binding) {
-        prompts = pad_used ? "<p><key>D-Pad</key> Move <key>Cross</key> Set <key>Square</key> Empty "
-                             "<key>Circle</key> Back <key>L1</key><key>R1</key> Section</p>"
-                           : "<p><key>Arrows</key> Move <key>Enter</key> Set <key>Delete</key> Empty "
-                             "<key>Esc</key> Back <key>Q</key><key>E</key> Section</p>";
-    }
-    if (port_controls_listening(nullptr, nullptr) != 0) {
-        prompts = "<p>Press the key or button <key>F1</key> Stop <key>Delete</key> Empty</p>";
-    }
-    if (model.list_open()) {
-        prompts = pad_used
-                      ? "<p><key>D-Pad</key> Highlight <key>Cross</key> Choose <key>Circle</key> Close the list</p>"
-                      : "<p><key>Arrows</key> Highlight <key>Enter</key> Choose <key>Esc</key> Close the list</p>";
-    }
-    part("prompts", shown_prompts, prompts);
+    part("prompts", shown_prompts, prompts_rml());
     if (rows_changed && model.row() >= 0) {
         const std::string id = "row-" + std::to_string(model.row());
         if (Rml::Element *element = document->GetElementById(id)) {
@@ -372,7 +401,7 @@ bool PlayerMenu::event(const SDL_Event &event) {
         break;
     }
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
-        s.pad_used = true;
+        s.use_pad(event.gbutton.which);
         if (event.gbutton.button == SDL_GAMEPAD_BUTTON_START) {
             s.set_open(false);
             break;
@@ -442,7 +471,26 @@ bool PlayerMenu::press(std::string_view input) {
                   {"back", MenuInput::back},
                   {"next_tab", MenuInput::next_tab},
                   {"previous_tab", MenuInput::previous_tab}};
+    // (and as if that controller, or the keyboard, were used last: whose buttons the prompts show)
+    static constexpr struct {
+        std::string_view name;
+        PadFamily family;
+    } pads[] = {{"pad-xbox", PadFamily::xbox},
+                {"pad-playstation", PadFamily::playstation},
+                {"pad-nintendo", PadFamily::nintendo}};
     State &s = *state_;
+    for (const auto &pad : pads) {
+        if (pad.name == input) {
+            s.pad_used = true;
+            s.pad_family = pad.family;
+            s.rows.set_pad_family(pad.family);
+            return true;
+        }
+    }
+    if (input == "keyboard") {
+        s.pad_used = false;
+        return true;
+    }
     for (const auto &named : inputs) {
         if (named.name == input && s.open) {
             s.press(named.input);

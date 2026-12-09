@@ -194,6 +194,7 @@ class BindingRows final : public RowSource {
     float number_fraction(int, int) const override { return 0.0f; }
     std::string slot_text(int, int r, int slot) const override { return r == 0 && slot == 0 ? "Return <Enter>" : "-"; }
     bool slot_listening(int, int r, int slot) const override { return r == listened_row && slot == listened_slot; }
+    std::string slot_rml(int, int r, int slot) const override { return r == 0 && slot == 2 ? "<pad>A</pad>" : ""; }
 };
 
 void test_bindings() {
@@ -206,6 +207,7 @@ void test_bindings() {
     CHECK(contains(page, "<value class=\"slots\"><slot data-row=\"0\" data-slot=\"0\" class=\"chosen \">"
                          "Return &lt;Enter&gt;</slot>"));
     CHECK(contains(page, "<slot data-row=\"1\" data-slot=\"0\" class=\"\">-</slot>"));
+    CHECK(contains(page, "data-slot=\"2\" class=\"\"><pad>A</pad></slot>")); // a picture, not escaped
 
     model.press(MenuInput::right); // the second slot, kept on the next row as a column
     model.press(MenuInput::down);

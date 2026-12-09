@@ -468,7 +468,7 @@ if(SDL3_FOUND)
         port/ui/profiler_overlay.cpp port/ui/profiler_charts.cpp port/ui/frame_snapshot.cpp port/ui/run_snapshot.cpp
         port/ui/player_menu.cpp port/ui/menu_model.cpp port/ui/settings_rows.cpp port/ui/setting_row.cpp
         port/ui/rows_rml.cpp port/ui/stats_overlay.cpp port/ui/stats_text.cpp
-        port/ui/automap_view.cpp port/ui/automap_draw.cpp
+        port/ui/automap_view.cpp port/ui/automap_draw.cpp port/ui/pad_glyphs.cpp
         ${CMAKE_BINARY_DIR}/ui_assets.cpp)
     target_include_directories(sta_overlay PRIVATE port/include port/ui)
     # (it calls back into the port: the host's load, the profile run, the log; CMake repeats the two static libraries)
@@ -564,6 +564,14 @@ target_include_directories(ui_menu_test PRIVATE port/ui)
 set_target_properties(ui_menu_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(ui_menu_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME ui_menu COMMAND ui_menu_test)
+if(SDL3_FOUND) # (SDL's controller types and labels)
+    add_executable(ui_pad_glyphs_test tests/ui_pad_glyphs_test.cpp port/ui/pad_glyphs.cpp)
+    target_include_directories(ui_pad_glyphs_test PRIVATE port/ui port/include)
+    target_link_libraries(ui_pad_glyphs_test PRIVATE SDL3::SDL3)
+    set_target_properties(ui_pad_glyphs_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    target_compile_options(ui_pad_glyphs_test PRIVATE -Wall -Wextra -Wshadow)
+    add_test(NAME ui_pad_glyphs COMMAND ui_pad_glyphs_test)
+endif()
 add_executable(ui_rows_test tests/ui_rows_test.cpp port/ui/menu_model.cpp port/ui/setting_row.cpp port/ui/rows_rml.cpp
                port/platform/controls_none.c)
 target_include_directories(ui_rows_test PRIVATE port/ui port/include)

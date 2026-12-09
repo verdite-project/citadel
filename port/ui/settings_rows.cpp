@@ -449,6 +449,15 @@ bool SettingsRows::slot_listening(int tab, int row, int slot) const {
     return row_slot_listening(this->row(tab, row), slot);
 }
 
+std::string SettingsRows::slot_rml(int tab, int row, int slot) const {
+    const SettingRow &r = this->row(tab, row);
+    if (r.kind != RowKind::binding || r.action < 0 || r.action >= ACTION_COUNT || slot < 0 || slot >= BINDING_SLOTS) {
+        return {};
+    }
+    const std::optional<PadButton> button = pad_button_of_binding(port_controls()->bindings[r.action][slot]);
+    return button ? pad_glyph_rml(pad_family_, *button) : std::string();
+}
+
 bool SettingsRows::choice_enabled(int tab, int row, int choice) const {
     return row_choice_enabled(this->row(tab, row), choice);
 }

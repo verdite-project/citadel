@@ -68,14 +68,29 @@ static void do_menu_confirm(void) {
     port_overlay_menu_press("confirm");
 }
 
+static void do_menu_playstation(void) {
+    port_overlay_menu_press("pad-playstation"); /* (as if a PlayStation controller were used: its pictures) */
+}
+
 static const struct {
     const char *name;
     void (*act)(void);
 } actions[] = {
-    {"flash", do_flash}, {"profiler", do_profiler}, {"run", do_run},
-    {"slowest", do_slowest}, {"save", do_save},     {"shot", do_shot}, {"report", do_report}, {"stats", do_stats}, {"automap", do_automap},
-    {"menu", do_menu},   {"menu-down", do_menu_down}, {"menu-right", do_menu_right},
-    {"menu-next", do_menu_next}, {"menu-confirm", do_menu_confirm},
+    {"flash", do_flash},
+    {"profiler", do_profiler},
+    {"run", do_run},
+    {"slowest", do_slowest},
+    {"save", do_save},
+    {"shot", do_shot},
+    {"report", do_report},
+    {"stats", do_stats},
+    {"automap", do_automap},
+    {"menu", do_menu},
+    {"menu-down", do_menu_down},
+    {"menu-right", do_menu_right},
+    {"menu-next", do_menu_next},
+    {"menu-confirm", do_menu_confirm},
+    {"menu-playstation", do_menu_playstation},
 };
 
 static struct {

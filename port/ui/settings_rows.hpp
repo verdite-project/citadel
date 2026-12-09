@@ -11,6 +11,7 @@
 #include <string>
 
 #include "menu_model.hpp"
+#include "pad_glyphs.hpp"
 
 namespace ui {
 
@@ -82,6 +83,11 @@ class RowSource : public MenuRows {
         (void)tab, (void)row, (void)slot;
         return false;
     }
+    // a binding's slot as a picture (RML: a controller's button), or empty for its text
+    virtual std::string slot_rml(int tab, int row, int slot) const {
+        (void)tab, (void)row, (void)slot;
+        return {};
+    }
 };
 
 // The shown tabs' shown rows (a tab's or a row's shown() can hide it), for the model and the view; a tab's index is
@@ -103,10 +109,16 @@ class SettingsRows final : public RowSource {
     float number_fraction(int tab, int row) const override;
     std::string slot_text(int tab, int row, int slot) const override;
     bool slot_listening(int tab, int row, int slot) const override;
+    std::string slot_rml(int tab, int row, int slot) const override;
+    // whose pictures the controller's slots show (pad_glyphs.hpp)
+    void set_pad_family(PadFamily family) { pad_family_ = family; }
 
     const SettingTab &tab(int tab) const;
     // the shown tab of that id, or -1
     int tab_of(const char *id) const;
+
+  private:
+    PadFamily pad_family_ = PadFamily::xbox;
 };
 
 } // namespace ui

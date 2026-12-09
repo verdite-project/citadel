@@ -29,6 +29,14 @@ for the next key or button pressed into it, F1 or five seconds stop the waiting,
 keys along the bottom say so. Reset to Defaults puts every slot back. A change works at once and settings.json keeps
 it.
 
+**Controller pictures**, as Holyland's: once a controller is used, the keys along the bottom show its buttons as
+pictures, in its own family's look: PlayStation's (Cross, Circle, L1), Xbox's (A, B, LB; also any other controller) or
+a Switch's (B, A, L, where SDL's south, east and left shoulder sit). The Key Bindings' controller slots always show
+pictures, of the controller last used, or the first one open when the menu opens (Xbox's when there is none). The
+family comes from SDL's type of the controller; the pictures are Kenney's Input Prompts fonts (CC0,
+`third_party/kenney_input_prompts`), and `port/ui/pad_glyphs.hpp` holds each family's table. Keyboard keys keep
+their boxes.
+
 The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 
 ## The sections
@@ -61,7 +69,9 @@ between (native draws); the picture's filters without the scene renderer.
   `hold_game`); `port_overlay_menu_show`, `port_overlay_menu_press` (`--debug-at`).
 - New live setters for the rows: `port_gs_set_antialias`, `port_gs_set_anisotropy`, `port_gs_set_screen_shader`
   (`port/include/port/platform.h`), `port_window_set_vsync` (`port/include/port/window.h`).
+- `port/ui/pad_glyphs.hpp` (Holyland's): a controller type's family, a binding's button, the button's picture as RML.
 - Tests: `ui_menu` (the model, Holyland's), `ui_rows` (one row's functions and the RML, the binding slots),
+  `ui_pad_glyphs` (Holyland's: the families, each family's face buttons against SDL's own labels, the bindings),
   `settings` (the rebinding: a slot set, a slot waiting, Delete and F1).
 
 A new setting is a new `SettingRow` in its tab's table; a new section a new `SettingTab`.
@@ -74,14 +84,15 @@ under it, so later `--debug-at` entries still come. For example, in play:
 
     --debug-at menu@6000,menu-down@6002,menu-confirm@6004,shot@6006
 
-opens the Widescreen row's list and takes its picture.
+opens the Widescreen row's list and takes its picture. `menu-playstation` shows the prompts as if a PlayStation
+controller were used.
 
 ## Not yet (later rounds), and where it differs from Holyland's
 
-- No controller pictures, menu sounds, first-start setup, mods page, or "how to open" hint: Holyland's later parts,
-  for later rounds.
+- No menu sounds, first-start setup, mods page, or "how to open" hint: Holyland's later parts, for later rounds.
+  The sidebar has no section keys to draw as pictures (Holyland's shows L1 / R1 there).
 - Key Bindings: every action is shown (Holyland shows those in use), the help stays in its column (Holyland's page
-  has no help column and the intro under the title), the slots say "Pad A" and the like (no pictures yet), and a
+  has no help column and the intro under the title), a button with no picture (the guide, a paddle) says "Pad button 12" and the like, and a
   right click is still Back (Holyland's empties the slot).
 - No Pause While Open row: the menu always holds the game, opened by the player.
 - Citadel's own look in Holyland's layout: no King's Field art or Mincho face (Citadel has one face, Barlow Semi

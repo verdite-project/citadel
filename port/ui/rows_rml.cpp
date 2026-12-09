@@ -74,7 +74,14 @@ void slots_rml(std::string &out, const RowSource &rows, const MenuModel &model, 
         out += focused && slot == model.slot() ? "chosen " : "";
         out += rows.slot_listening(tab, row, slot) ? "listening" : "";
         out += "\">";
-        rml_escaped(out, rows.slot_listening(tab, row, slot) ? std::string("...") : rows.slot_text(tab, row, slot));
+        const std::string picture = rows.slot_rml(tab, row, slot);
+        if (rows.slot_listening(tab, row, slot)) {
+            out += "...";
+        } else if (!picture.empty()) {
+            out += picture;
+        } else {
+            rml_escaped(out, rows.slot_text(tab, row, slot));
+        }
         out += "</slot>";
     }
     out += "</value>";
