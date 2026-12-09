@@ -287,3 +287,17 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   lines clean. Default: the walk's 8 dumps byte-identical to the round's base. Not run: a window, Windows.
 - Next: 7, draw distance (Holyland's game/draw_distance.c). Worth a look on the way: the far-left band, now that
   it is known to follow the field.
+
+### Round 14 (2026-12-09 06:25): draw distance (backlog 7, not ported: skipped)
+
+- Holyland's draw distance pushes the game's fog out (only the far term of near + far / w, so the same fog k times
+  as far) and the far plane with it. STA's view ends in its fog and darkness too: the map's parts are cut at
+  `sys->cull_far` (3000 by default) and the fog (Light_UpdateFog: a range of 500 to 3600 in the first area) goes
+  black before that.
+- STA's fog does not scale the same way. Its VU1 programs put the fog, FTOI12 shifted left by one, into XYZF2's
+  w (vu1_mesh.c), so a large fog also sets the ADC bit and the triangle is not drawn. Tried in a throwaway build
+  (no commit) on the walk's corridor: start x4 and scale /4 darkened everything (the fog came nearer); start /4
+  and scale x4 lit the near wall and dropped the corridor behind (the ADC). Doing it right needs the fog block's
+  layout at VU1 0xBE worked out from the program, which is a round of its own, for little: STA's view ends in
+  darkness that the fog only finishes.
+- Left as it was; nothing committed but this note. Next: 8, anti-aliasing and anisotropic filtering.
