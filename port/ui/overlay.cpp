@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "profiler_charts.hpp"
+#include "player_menu.hpp"
 #include "profiler_overlay.hpp"
 #include "ui_frame.hpp"
 #include "ui_render.hpp"
@@ -56,7 +57,28 @@ public:
     ~Overlays();
 
     bool event(const SDL_Event &event) {
-        return profiler_.event(event);
+        if (profiler_.event(event)) {
+            return true;
+        }
+        if (!menu_.shown()) {
+            menu_for_tools_ = false;
+        }
+        return menu_.event(event);
+    }
+    ui::PlayerMenu &menu() {
+        return menu_;
+    }
+    // (the menu opened for --debug-at's pictures: the game goes on)
+    void show_menu_for_tools(const char *tab_id) {
+        if (menu_.shown()) {
+            menu_.close();
+            return;
+        }
+        menu_.open(tab_id);
+        menu_for_tools_ = true;
+    }
+    bool holds_game() const {
+        return menu_.shown() && !menu_for_tools_;
     }
     bool press(char key) {
         return profiler_.press(key);
@@ -81,6 +103,8 @@ private:
     bool rml_started_ = false;
     Rml::Context *context_ = nullptr;
     ui::ProfilerOverlay profiler_;
+    ui::PlayerMenu menu_;
+    bool menu_for_tools_ = false;
     Rml::ElementDocument *notice_document_ = nullptr;
     std::string notice_text_;
     double notice_until_ = 0.0; // (port_wall_seconds)
@@ -107,6 +131,9 @@ bool Overlays::start(SDL_Window *window, SDL_Renderer *renderer) {
     if (context_ == nullptr || !ui::load_fonts()) {
         std::fprintf(stderr, "[ui] RmlUi's context or font did not load: no overlays\n");
         return false;
+    }
+    if (!menu_.load(*context_)) {
+        std::fprintf(stderr, "[ui] no player menu (F1)\n");
     }
     if (!profiler_.load(*context_)) {
         std::fprintf(stderr, "[ui] no profiler (Shift+P)\n");
@@ -153,7 +180,7 @@ bool Overlays::notice_showing() {
 void Overlays::draw() {
     bool notice_now = notice_showing();
     drew_ = false;
-    if (!profiler_.shown() && !notice_now) {
+    if (!profiler_.shown() && !menu_.shown() && !notice_now) {
         return;
     }
     int width = 0, height = 0;
@@ -166,6 +193,7 @@ void Overlays::draw() {
     context_->SetDimensions(Rml::Vector2i(width, height));
     context_->SetDensityIndependentPixelRatio(dp);
     profiler_.update();
+    menu_.update();
     if (notice_now) {
         notice_document_->PullToFront(); // (over the profiler)
     }
@@ -297,6 +325,28 @@ extern "C" void port_overlay_notice(const char *text, double seconds) {
     port_log("%s", text != nullptr ? text : "");
     if (overlays != nullptr) {
         overlays->notice(text, seconds);
+    }
+}
+
+extern "C" int port_overlay_holds_input(void) {
+    return overlays != nullptr && overlays->menu().shown();
+}
+
+extern "C" int port_overlay_holds_game(void) {
+    return overlays != nullptr && overlays->holds_game();
+}
+
+extern "C" void port_overlay_menu_show(const char *tab_id) {
+    if (overlays == nullptr) {
+        port_log("menu: no player menu without a window");
+        return;
+    }
+    overlays->show_menu_for_tools(tab_id);
+}
+
+extern "C" void port_overlay_menu_press(const char *input) {
+    if (overlays == nullptr || !overlays->menu().press(input != nullptr ? input : "")) {
+        port_log("menu: %s not taken (the menu is not open, or no such input)", input != nullptr ? input : "");
     }
 }
 

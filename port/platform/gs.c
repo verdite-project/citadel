@@ -164,21 +164,9 @@ const PortGsDevice *port_gs_init(void) {
     if (port_gs_makes_pictures_between()) {
         renderer->set_frame_rate(port_gs_frame_rate());
     }
-    if (renderer->set_antialias != NULL) {
-        renderer->set_antialias(port_options.antialias);
-    } else if (port_options.antialias != PORT_AA_OFF) {
-        port_log("the %s renderer has no anti-aliasing: the picture as drawn", renderer->name);
-    }
-    if (renderer->set_anisotropy != NULL) {
-        renderer->set_anisotropy(port_options.anisotropy);
-    } else if (port_options.anisotropy != PORT_ANISO_OFF) {
-        port_log("the %s renderer has no anisotropic filtering: the PS2's bilinear", renderer->name);
-    }
-    if (renderer->set_screen != NULL) {
-        renderer->set_screen(port_options.screen_shader, &port_options.screen_look);
-    } else if (port_options.screen_shader != PORT_SCREEN_OFF) {
-        port_log("the %s renderer has no screen shaders: the picture as drawn", renderer->name);
-    }
+    port_gs_set_antialias(port_options.antialias);
+    port_gs_set_anisotropy(port_options.anisotropy);
+    port_gs_set_screen_shader(port_options.screen_shader);
     frame_pixels = alloc_picture();
     if (reference != NULL) {
         reference_pixels = alloc_picture();
@@ -330,6 +318,33 @@ void port_gs_gif(int path, const void *data, size_t bytes) {
 /* (compared pictures are each the vblank's own) */
 int port_gs_makes_pictures_between(void) {
     return renderer != NULL && renderer->set_frame_rate != NULL && reference == NULL;
+}
+
+void port_gs_set_antialias(int method) {
+    port_options.antialias = method;
+    if (renderer != NULL && renderer->set_antialias != NULL) {
+        renderer->set_antialias(method);
+    } else if (renderer != NULL && method != PORT_AA_OFF) {
+        port_log("the %s renderer has no anti-aliasing: the picture as drawn", renderer->name);
+    }
+}
+
+void port_gs_set_anisotropy(int taps) {
+    port_options.anisotropy = taps;
+    if (renderer != NULL && renderer->set_anisotropy != NULL) {
+        renderer->set_anisotropy(taps);
+    } else if (renderer != NULL && taps != PORT_ANISO_OFF) {
+        port_log("the %s renderer has no anisotropic filtering: the PS2's bilinear", renderer->name);
+    }
+}
+
+void port_gs_set_screen_shader(int shader) {
+    port_options.screen_shader = shader;
+    if (renderer != NULL && renderer->set_screen != NULL) {
+        renderer->set_screen(shader, &port_options.screen_look);
+    } else if (renderer != NULL && shader != PORT_SCREEN_OFF) {
+        port_log("the %s renderer has no screen shaders: the picture as drawn", renderer->name);
+    }
 }
 
 void port_gs_describe(char *out, size_t size) {

@@ -254,6 +254,11 @@ void port_gs_mesh_frame_piece(const void *data, size_t bytes);
    (30, 60, 120, 180 or 240) changes --frame-rate at any vblank. */
 int port_gs_makes_pictures_between(void);
 void port_gs_set_frame_rate(int pictures_a_second);
+/* The picture's options, live (the player menu's rows, port/ui/settings_rows.cpp): each sets port_options and tells
+   the renderer, from its next picture on; a renderer without it says so once asked for more than off */
+void port_gs_set_antialias(int method);
+void port_gs_set_anisotropy(int taps);
+void port_gs_set_screen_shader(int shader);
 /* The renderer's GPU and driver for a problem report, a fact a line into out (size bytes, always ended): its
    PortGsRenderer::describe, or its name only */
 void port_gs_describe(char *out, size_t size);

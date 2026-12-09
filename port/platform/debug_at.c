@@ -38,12 +38,34 @@ static void do_report(void) {
     port_report_start();
 }
 
+static void do_menu(void) {
+    port_overlay_menu_show(NULL);
+}
+
+static void do_menu_down(void) {
+    port_overlay_menu_press("down");
+}
+
+static void do_menu_right(void) {
+    port_overlay_menu_press("right");
+}
+
+static void do_menu_next(void) {
+    port_overlay_menu_press("next_tab");
+}
+
+static void do_menu_confirm(void) {
+    port_overlay_menu_press("confirm");
+}
+
 static const struct {
     const char *name;
     void (*act)(void);
 } actions[] = {
     {"flash", do_flash}, {"profiler", do_profiler}, {"run", do_run},
     {"slowest", do_slowest}, {"save", do_save},     {"shot", do_shot}, {"report", do_report},
+    {"menu", do_menu},   {"menu-down", do_menu_down}, {"menu-right", do_menu_right},
+    {"menu-next", do_menu_next}, {"menu-confirm", do_menu_confirm},
 };
 
 static struct {

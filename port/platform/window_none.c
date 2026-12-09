@@ -52,6 +52,10 @@ void port_window_set_sharp(int sharp) {
     (void)sharp;
 }
 
+void port_window_set_vsync(int vsync) {
+    port_options.vsync = vsync != 0;
+}
+
 int port_window_fullscreen(void) {
     return 0;
 }
@@ -113,6 +117,24 @@ void port_overlay_draw_again(void) {
 void port_overlay_notice(const char *text, double seconds) {
     (void)seconds;
     port_log("%s", text != NULL ? text : "");
+}
+
+int port_overlay_holds_input(void) {
+    return 0;
+}
+
+int port_overlay_holds_game(void) {
+    return 0;
+}
+
+void port_overlay_menu_show(const char *tab_id) {
+    (void)tab_id;
+    port_log("menu: built without a window");
+}
+
+void port_overlay_menu_press(const char *input) {
+    (void)input;
+    port_log("menu: built without a window");
 }
 
 int port_overlay_profiler_shown(void) {

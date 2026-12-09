@@ -1,0 +1,75 @@
+# The player menu
+
+F1, or a controller's L3 + R3 together, opens the player's settings over the game: the sections down a sidebar,
+the section's rows, the focused row's help, and the keys along the bottom. Ported from Holyland's player UI (its
+docs/port/PLAYER_UI.md): the same rows-as-data, the same moving about, the same layout and palette; drawn in RmlUi
+with Citadel's overlays (the profiler's and the notices' context, `port/ui/overlay.cpp`).
+
+While it is open the game sees no input and stands still (the sound too). A button or key still held as it closes is
+the game's again only once let go, so the Enter or Circle that closed it does not reach the game.
+
+## Keys
+
+| Keyboard | Controller | Does |
+| --- | --- | --- |
+| F1 | L3 + R3, Start | open / close |
+| Up / Down, W / S | d-pad, left stick | the row before / after (held: repeats) |
+| Left / Right, A / D | d-pad, left stick | the value before / after |
+| Enter, Space | Cross (A) | open a choice's list, turn a toggle over, do an action |
+| Esc, Backspace | Circle (B) | close the list, then the menu |
+| Q / E, Tab / Shift+Tab, Page Up / Down | L1 / R1 | the section before / after |
+
+The mouse: a row under it takes the focus, a click is Enter, the arrows either side of a value step it, a click on a
+section shows it, the right button is Back, the wheel scrolls.
+
+The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
+
+## The sections
+
+| Section | Rows | Sets |
+| --- | --- | --- |
+| Display | Fullscreen, Widescreen, HUD Placement, Field of View, Sharp Pixels | `docs/WIDESCREEN.md`, `docs/FIELD_OF_VIEW.md` |
+| Graphics | Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, Screen Shader | `docs/PACING.md`, `docs/SCENE_RENDERER.md` |
+| Gameplay | Game Speed | `docs/PACING.md` |
+| Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |
+
+Every row changes the game at once and sets what the command line and the developer menu set (`port_options`, the
+window's and the renderer's setters), so `settings.json` keeps it as it keeps theirs. A row that cannot apply is
+dimmed, a note in its help saying so: HUD Placement without Widescreen; Frame Rate without the scene renderer's pictures
+between (native draws); the picture's filters without the scene renderer.
+
+## Code
+
+- `port/ui/settings_rows.hpp`: a row as data (label, help, kind, choices or range, get / set / act / describe,
+  shown / enabled). `settings_rows.cpp` holds Citadel's tabs and rows; `setting_row.cpp` one row's functions
+  (Holyland's, less its key bindings and pictures).
+- `port/ui/menu_model.hpp`: the moving about (Holyland's, unchanged): the focus, the open list, the cue a step makes.
+- `port/ui/rows_rml.hpp`: the rows and the help written as RML.
+- `port/ui/player_menu.hpp`: the keys, the controller and the mouse into the model; the page written where it
+  changed. `port/ui/res/menu.rml`, `menu.rcss`: the page and its look.
+- `port/include/port/overlay.h`: `port_overlay_holds_input`, `port_overlay_holds_game` (the window's input and
+  `hold_game`); `port_overlay_menu_show`, `port_overlay_menu_press` (`--debug-at`).
+- New live setters for the rows: `port_gs_set_antialias`, `port_gs_set_anisotropy`, `port_gs_set_screen_shader`
+  (`port/include/port/platform.h`), `port_window_set_vsync` (`port/include/port/window.h`).
+- Tests: `ui_menu` (the model, Holyland's), `ui_rows` (one row's functions and the RML).
+
+A new setting is a new `SettingRow` in its tab's table; a new section a new `SettingTab`.
+
+## Checking it
+
+`--debug-at menu@V` opens the menu at vblank V (and closes it if open); `menu-down`, `menu-right`, `menu-next`,
+`menu-confirm` press its keys; `shot@V` takes a picture of the window with it. Opened this way the game goes on
+under it, so later `--debug-at` entries still come. For example, in play:
+
+    --debug-at menu@6000,menu-down@6002,menu-confirm@6004,shot@6006
+
+opens the Widescreen row's list and takes its picture.
+
+## Not yet (later rounds), and where it differs from Holyland's
+
+- No Key Bindings section, controller pictures, menu sounds, first-start setup, mods page, or "how to open" hint:
+  Holyland's later parts, for later rounds.
+- No Pause While Open row: the menu always holds the game, opened by the player.
+- Citadel's own look in Holyland's layout: no King's Field art or Mincho face (Citadel has one face, Barlow Semi
+  Condensed), "CITADEL" in place of the logo.
+- Holyland has no developer menu; Citadel keeps its own on Shift+F1.

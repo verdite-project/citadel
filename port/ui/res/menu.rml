@@ -1,0 +1,33 @@
+<rml>
+<head>
+	<title>Citadel</title>
+	<link type="text/rcss" href="menu.rcss"/>
+</head>
+<!-- The player menu (F1, L3 + R3; port/ui/player_menu.cpp fills #tabs, #version, #heading, #rows, #help and
+     #prompts), as Holyland's: the sections down a sidebar, the section's rows, the focused row's help -->
+<body>
+	<div id="shade"></div>
+	<div id="window">
+		<div id="rule-outer">
+			<div id="rule-inner">
+				<div id="main">
+					<div id="sidebar">
+						<div id="crest">
+							<div id="title">CITADEL</div>
+							<div id="subtitle">Shadow Tower Abyss</div>
+						</div>
+						<div id="tabs"></div>
+						<div id="version"></div>
+					</div>
+					<div id="content">
+						<div id="heading"></div>
+						<div id="rows"></div>
+					</div>
+					<div id="help"></div>
+				</div>
+				<div id="prompts"></div>
+			</div>
+		</div>
+	</div>
+</body>
+</rml>

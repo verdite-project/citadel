@@ -1,6 +1,6 @@
 # Profiling: where the time goes
 
-Shift+P shows the profiler over the whole window, drawn in RmlUi (as Holyland's is; the F1 developer menu stays Dear
+Shift+P shows the profiler over the whole window, drawn in RmlUi (as Holyland's is; the Shift+F1 developer menu stays Dear
 ImGui). Nothing to scroll or click: the game keeps its keyboard and controller, so you play under it. It is
 Holyland's profiler, ported (2026-12-07); what differs is listed at the end.
 
@@ -24,7 +24,7 @@ The profiler's keys are Shift and a letter, listed along its bottom:
 | Shift+N | copy everything shown, in full, as text |
 
 **Shift is also the pad's L3 (left Shift) and R3 (right Shift)**, so the game sees L3 or R3 held while you press
-these. Shadow Tower Abyss gives them little to do; if that gets in the way, press them while the game is paused (F1).
+these. Shadow Tower Abyss gives them little to do; if that gets in the way, press them while the game is paused (Shift+F1, Pause).
 
 ## What it shows
 
@@ -73,7 +73,7 @@ PS2's threads), so nearly everything is on the `citadel` lane:
 | vblank: pacing to 59.94 a second | `kernel.c`: the sleep that holds the game to the PS2's rate (a wait) |
 | vblank: sound | `kernel.c`: music, effects and BGM |
 | gs: GIF packets, gs: the renderer's vsync | `gs.c` |
-| window: the picture shown | `gs.c`: upload, overlays, the F1 menu, present |
+| window: the picture shown | `gs.c`: upload, overlays, the Shift+F1 menu, present |
 | dma: transfers; vu1: program 0xNNN (one a start address; every one runs in C, vu1_programs.c lists them) | `dmac.c`, `vu1.c`, `vu1_programs.c` |
 | native: wait for the GPU, native: picture copied out | `gs_vulkan.c` |
 

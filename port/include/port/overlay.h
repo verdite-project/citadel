@@ -1,7 +1,8 @@
 /* The overlays over the game's picture, in RmlUi (port/ui/overlay.cpp; third_party/rmlui), as Holyland draws its
-   player menu and profiler: the profiler (Shift+P, port/ui/profiler_overlay.hpp, docs/PROFILING.md) and notices (a
-   line or two near the foot for a few seconds: the flash recorder's, F8). Drawn with the window's SDL_Renderer over the
-   picture and under the F1 developer menu (which stays Dear ImGui, as Holyland's F1 overlay does).
+   player menu and profiler: the player menu (F1 or L3 + R3, port/ui/player_menu.hpp, docs/PLAYER_MENU.md), the
+   profiler (Shift+P, port/ui/profiler_overlay.hpp, docs/PROFILING.md) and notices (a line or two near the foot for a
+   few seconds: the flash recorder's, F8). Drawn with the window's SDL_Renderer over the picture and under the
+   Shift+F1 developer menu (which stays Dear ImGui).
 
    The game's thread (the window's: port_window_present, under port_gs_vblank). Without a window there are no
    overlays: window_none.c's stand-ins log the notices and do nothing else. */
@@ -29,6 +30,16 @@ void port_overlay_draw_again(void);
 /* A notice: text (a line, or two split by '\n') near the foot of the picture for that many seconds, in place of the one
    showing. Logged as well, with or without a window. */
 void port_overlay_notice(const char *text, double seconds);
+
+/* While the player menu is open the game sees no input (port_input_host_state) and, opened by the player, stands
+   still (the window's hold_game; opened by port_overlay_menu_show it goes on, for --debug-at's pictures) */
+int port_overlay_holds_input(void);
+int port_overlay_holds_game(void);
+/* The player menu opened on the section of that id (display, graphics, gameplay, report; NULL: where it was), or
+   closed if open; and one of its inputs by name while it is open (up, down, left, right, confirm, back, next_tab,
+   previous_tab). --debug-at's. */
+void port_overlay_menu_show(const char *tab_id);
+void port_overlay_menu_press(const char *input);
 
 /* The profiler: shown or not */
 int port_overlay_profiler_shown(void);

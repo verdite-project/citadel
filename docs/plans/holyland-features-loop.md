@@ -50,6 +50,8 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
 12. Problem reports (port/report/, docs/port/PROBLEM_REPORTS.md).
 13. The player menu (F1, RmlUi, port/ui/settings_rows.cpp, docs/port/PLAYER_UI.md) over the settings above.
 14. Game-side extras where STA allows: HUD fade when idle, extended stats, automap.
+15. The player menu's later parts, as Holyland's: Key Bindings section, controller pictures in the prompts, menu
+    sounds, the "how to open" hint, Pause While Open.
 
 ## For the owner
 
@@ -433,3 +435,32 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   fixed: an atoll, a widening multiplication, an enum's zero) and the game file's lines: clean.
 - Next: 13, the player menu.
 
+### Round 22 (2026-12-09 07:34): the player menu (backlog 13, done; its later parts are 15)
+
+- F1 or L3 + R3 opens the player menu, as Holyland's: Display (Fullscreen, Widescreen, HUD Placement, Field of View,
+  Sharp Pixels), Graphics (Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, Screen Shader),
+  Gameplay (Game Speed), Report a Problem (Make a Report). Keyboard, controller (held directions repeat, the left
+  stick) and mouse. The game sees no input and holds still while it is open; a button held as it closes reaches the
+  game only once let go. docs/PLAYER_MENU.md.
+- Holyland's as they are: `menu_model` and its test. Holyland's, cut down: `setting_row.cpp`, `rows_rml` (no key
+  bindings or pictures yet). Citadel's own: `settings_rows.cpp` (the rows), `player_menu` (input and page, from
+  Holyland's player_ui.cpp), `res/menu.rml` / `menu.rcss` (Holyland's layout and palette, Barlow).
+- Interface added: `ui::SettingRow`, `SettingTab`, `RowSource`, `SettingsRows`, `setting_tabs()`, the `row_*`
+  functions (settings_rows.hpp); `rows_rml`, `help_rml`, `rml_escaped` (rows_rml.hpp); `ui::PlayerMenu` (load,
+  event, open, close, press, shown, update); `port_overlay_holds_input`, `port_overlay_holds_game`,
+  `port_overlay_menu_show`, `port_overlay_menu_press` (overlay.h); `port_gs_set_antialias`, `port_gs_set_anisotropy`,
+  `port_gs_set_screen_shader` (platform.h, now also gs.c's start-up path); `port_window_set_vsync` (window.h);
+  `--debug-at menu, menu-down, menu-right, menu-next, menu-confirm`.
+- Deviations: the developer menu moves to Shift+F1 and loses its L3 + R3 chord (Holyland has no developer menu);
+  no King's Field art or Mincho face (Citadel's own look in Holyland's layout); no Pause While Open row yet (always
+  holds the game; opened by `--debug-at` it does not, so later entries still come); key bindings, controller
+  pictures, sounds and the hint left for 15. The overlay library builds as C++20 (std::span, as Holyland's).
+- Checked: the 8 default dumps byte-identical to a stash-built base; windowed pictures of every section, an open
+  list, a live Widescreen change and a toggle; ctest 41/41 (new ui_menu, ui_rows); ASan+UBSan 41/41 and a game run
+  driving the menu (lists, toggles, VSync on live, every section): clean; Vulkan validation while changing
+  anti-aliasing, anisotropy and every screen shader live: no errors, one warning that was there before the menu
+  (ShaderOutputNotConsumed-DynamicRendering, a pipeline writing a colour with no colour target, from the first
+  frames); clang-tidy on the changed lines: four findings (a table built at start-up that could throw) fixed.
+  Not checked: F1 and L3 + R3 pressed for real (no tool here sends keys to the window; `--debug-at` drives the same
+  model and holds).
+- Next: 14, game-side extras.

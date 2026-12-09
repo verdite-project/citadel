@@ -1,0 +1,353 @@
+// The player menu's settings (settings_rows.hpp): Citadel's tabs and rows, and the shown tabs' shown rows (one row's
+// functions: setting_row.cpp)
+#include "settings_rows.hpp"
+
+#include <array>
+#include <cstdio>
+#include <cstring>
+
+extern "C" {
+#include "port/anisotropy.h"
+#include "port/antialias.h"
+#include "port/fov.h"
+#include "port/game_speed.h"
+#include "port/pacing.h"
+#include "port/platform.h"
+#include "port/problem_report.h"
+#include "port/screen_shader.h"
+#include "port/widescreen.h"
+#include "port/window.h"
+}
+
+namespace ui {
+namespace {
+
+// ---- The choices ----------------------------------------------------------------------------------------------------
+
+constexpr Choice off_on[] = {{"Off", 0}, {"On", 1}};
+
+// a table's labels in its enum's order (each table is the option's own: port/include/port/*.h)
+template <int Count, typename Entry> std::array<Choice, Count> labelled(Entry (*entry)(int)) noexcept {
+    std::array<Choice, Count> choices{};
+    for (int i = 0; i < Count; i++) {
+        choices[size_t(i)] = {entry(i)->label, i};
+    }
+    return choices;
+}
+
+const PortShapeChoice *shape_entry(int i) { return port_shape_choice(i); }
+const PortHudArea *hud_entry(int i) { return port_hud_area(i); }
+const PortAntiAlias *antialias_entry(int i) { return port_antialias(i); }
+const PortScreenShader *screen_entry(int i) { return port_screen_shader(i); }
+
+const auto shapes = labelled<PORT_SHAPE_COUNT>(shape_entry);
+const auto hud_areas = labelled<PORT_HUD_COUNT>(hud_entry);
+const auto antialias_methods = labelled<PORT_AA_COUNT>(antialias_entry);
+const auto screen_shaders = labelled<PORT_SCREEN_COUNT>(screen_entry);
+
+constexpr Choice anisotropy_taps[] = {{"Off", 1}, {"2x", 2}, {"4x", 4}, {"8x", 8}, {"16x", 16}};
+constexpr Choice frame_rates[] = {{"30 (the PS2's)", 30},
+                                  {"60", 60},
+                                  {"120", 120},
+                                  {"144", 144},
+                                  {"180", 180},
+                                  {"240", 240},
+                                  {"The Screen's", PORT_PACING_SCREEN}};
+constexpr Choice game_speeds[] = {{"1x (the PS2's)", 4}, {"1.25x", 5}, {"1.5x", 6}, {"1.75x", 7}, {"2x", 8}};
+
+// ---- Display
+// ---------------------------------------------------------------------------------------------------------
+
+int get_fullscreen() { return port_window_fullscreen(); }
+void set_fullscreen(int on) { port_window_set_fullscreen(on); }
+int get_widescreen() { return port_options.widescreen; }
+void set_widescreen(int shape) { port_options.widescreen = shape; }
+int get_hud() { return port_options.widescreen_hud; }
+void set_hud(int area) { port_options.widescreen_hud = area; }
+bool widescreen_on() { return port_options.widescreen != PORT_SHAPE_4_3; }
+int get_fov() { return port_options.fov; }
+void set_fov(int degrees) { port_options.fov = degrees; }
+void describe_fov(int degrees, char *out, size_t size) {
+    std::snprintf(out, size, degrees == PORT_FOV_GAME ? "%d (the game's)" : "%d", degrees);
+}
+int get_sharp() { return port_window_sharp(); }
+void set_sharp(int on) { port_window_set_sharp(on); }
+
+const SettingRow display_rows[] = {
+    {"Fullscreen",
+     "The window over the whole screen.\nF11 does the same.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_fullscreen,
+     set_fullscreen},
+    {"Widescreen",
+     "The 3D drawn wider than the PS2's 4:3, its sides seen.\nFill Screen takes the window's own shape.",
+     RowKind::choice,
+     shapes,
+     {},
+     get_widescreen,
+     set_widescreen},
+    {"HUD Placement",
+     "Where the gauges sit in a wide picture: at its edges, or in a narrower middle.",
+     RowKind::choice,
+     hud_areas,
+     {},
+     get_hud,
+     set_hud,
+     nullptr,
+     nullptr,
+     nullptr,
+     widescreen_on},
+    {"Field of View",
+     "How wide the 3D view is across a 4:3 picture, in degrees.\nThe game's own is 75.",
+     RowKind::number,
+     {},
+     {PORT_FOV_LEAST, PORT_FOV_MOST, 5},
+     get_fov,
+     set_fov,
+     nullptr,
+     describe_fov},
+    {"Sharp Pixels",
+     "The picture scaled to the window with each pixel a block.\nOff: smoothed.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_sharp,
+     set_sharp},
+};
+
+// ---- Graphics ------------------------------------------------------------------------------------------------------
+
+bool scene_renderer() { return port_gs_makes_pictures_between() != 0; }
+bool between_pictures() { return scene_renderer() && port_options.native_draw != 0; }
+int get_frame_rate() { return port_options.frame_rate; }
+void set_frame_rate(int rate) { port_gs_set_frame_rate(rate); }
+void describe_frame_rate(int rate, char *out, size_t size) {
+    if (rate == PORT_PACING_SCREEN) {
+        std::snprintf(out, size, "The Screen's (%d)", port_gs_frame_rate());
+    }
+}
+int get_vsync() { return port_options.vsync; }
+void set_vsync(int on) { port_window_set_vsync(on); }
+int get_adaptive_sync() { return port_options.adaptive_sync; }
+void set_adaptive_sync(int on) {
+    port_options.adaptive_sync = on;
+    port_window_set_vsync(port_options.vsync);       // (adaptive sync waits for the screen too)
+    port_gs_set_frame_rate(port_options.frame_rate); // (and keeps the rate under the screen's top)
+}
+int get_antialias() { return port_options.antialias; }
+void set_antialias(int method) { port_gs_set_antialias(method); }
+int get_anisotropy() { return port_options.anisotropy; }
+void set_anisotropy(int taps) { port_gs_set_anisotropy(taps); }
+int get_screen_shader() { return port_options.screen_shader; }
+void set_screen_shader(int shader) { port_gs_set_screen_shader(shader); }
+
+const SettingRow graphics_rows[] = {
+    {"Frame Rate",
+     "Pictures a second in play. Above 30, pictures are drawn between the game's own, its 3D moved part of the way.\n"
+     "The Screen's: as many as the screen shows.",
+     RowKind::choice,
+     frame_rates,
+     {},
+     get_frame_rate,
+     set_frame_rate,
+     nullptr,
+     describe_frame_rate,
+     nullptr,
+     between_pictures},
+    {"VSync",
+     "Each picture waits for the screen's refresh: no tearing.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_vsync,
+     set_vsync},
+    {"Adaptive Sync",
+     "For a FreeSync or G-Sync screen: VSync, the frame rate kept under the top of its range.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_adaptive_sync,
+     set_adaptive_sync},
+    {"Anti-Aliasing",
+     "Smooths the 3D's jagged edges.\nFXAA is the lightest; SMAA keeps more detail.",
+     RowKind::choice,
+     antialias_methods,
+     {},
+     get_antialias,
+     set_antialias,
+     nullptr,
+     nullptr,
+     nullptr,
+     scene_renderer},
+    {"Anisotropic Filtering",
+     "Keeps the floors' and walls' textures sharp at a slant.",
+     RowKind::choice,
+     anisotropy_taps,
+     {},
+     get_anisotropy,
+     set_anisotropy,
+     nullptr,
+     nullptr,
+     nullptr,
+     scene_renderer},
+    {"Screen Shader",
+     "The picture as an old screen would show it: scanlines, a CRT's mask, or a tape's look.",
+     RowKind::choice,
+     screen_shaders,
+     {},
+     get_screen_shader,
+     set_screen_shader,
+     nullptr,
+     nullptr,
+     nullptr,
+     scene_renderer},
+};
+
+// ---- Gameplay ------------------------------------------------------------------------------------------------------
+
+int get_game_speed() { return port_options.game_speed_q; }
+void set_game_speed(int quarters) { port_options.game_speed_q = quarters; }
+
+const SettingRow gameplay_rows[] = {
+    {"Game Speed",
+     "The game's clock while you are in control: everything moves that much faster.\nPauses, menus and "
+     "movies, the music and the sounds keep their own speed.",
+     RowKind::choice,
+     game_speeds,
+     {},
+     get_game_speed,
+     set_game_speed},
+};
+
+// ---- Report a Problem
+// ------------------------------------------------------------------------------------------------
+
+void make_report() { port_report_start(); }
+const char *report_note() { return port_report_message(); }
+
+const SettingRow report_rows[] = {
+    {"Make a Report",
+     "Saves a report file (the log, this PC's details, your settings, the last picture and your saves) and opens "
+     "GitHub's issue form, filled in, with the file's folder: drag the file into the form.\nYour home folder's, "
+     "user's and computer's names are taken out. The saves hold your character, and are posted with the issue.",
+     RowKind::action,
+     {},
+     {},
+     nullptr,
+     nullptr,
+     make_report,
+     nullptr,
+     nullptr,
+     nullptr,
+     report_note},
+};
+
+const SettingTab tabs[] = {
+    {"display", "Display", display_rows},
+    {"graphics", "Graphics", graphics_rows},
+    {"gameplay", "Gameplay", gameplay_rows},
+    {"report", "Report a Problem", report_rows},
+};
+
+} // namespace
+
+std::span<const SettingTab> setting_tabs() { return tabs; }
+
+// ---- The shown tabs' shown rows
+// --------------------------------------------------------------------------------------
+namespace {
+
+bool tab_shown(const SettingTab &t) { return t.shown == nullptr || t.shown(); }
+
+bool row_shown(const SettingRow &r) { return r.shown == nullptr || r.shown(); }
+
+// The shown tab at that place among the shown, or nullptr
+const SettingTab *shown_tab(int tab) {
+    for (const SettingTab &t : tabs) {
+        if (tab_shown(t) && tab-- == 0) {
+            return &t;
+        }
+    }
+    return nullptr;
+}
+
+// The shown row at that place among the tab's shown, or nullptr
+const SettingRow *shown_row(int tab, int row) {
+    const SettingTab *t = shown_tab(tab);
+    if (t == nullptr) {
+        return nullptr;
+    }
+    for (const SettingRow &r : t->rows) {
+        if (row_shown(r) && row-- == 0) {
+            return &r;
+        }
+    }
+    return nullptr;
+}
+
+const SettingRow empty_row = {"", "", RowKind::heading};
+
+} // namespace
+
+int SettingsRows::tab_count() const {
+    int count = 0;
+    for (const SettingTab &t : tabs) {
+        count += tab_shown(t) ? 1 : 0;
+    }
+    return count;
+}
+
+int SettingsRows::row_count(int tab) const {
+    const SettingTab *t = shown_tab(tab);
+    int count = 0;
+    for (size_t i = 0; t != nullptr && i < t->rows.size(); i++) {
+        count += row_shown(t->rows[i]) ? 1 : 0;
+    }
+    return count;
+}
+
+RowShape SettingsRows::shape(int tab, int row) const { return row_shape(this->row(tab, row)); }
+
+void SettingsRows::choose(int tab, int row, int choice) { row_choose(this->row(tab, row), choice); }
+
+void SettingsRows::step(int tab, int row, int delta) { row_step(this->row(tab, row), delta); }
+
+void SettingsRows::activate(int tab, int row) { row_activate(this->row(tab, row)); }
+
+void SettingsRows::listen(int, int, int) {
+    // (no key bindings in the menu yet)
+}
+
+void SettingsRows::clear(int, int, int) {}
+
+bool SettingsRows::choice_enabled(int tab, int row, int choice) const {
+    return row_choice_enabled(this->row(tab, row), choice);
+}
+
+const SettingRow &SettingsRows::row(int tab, int row) const {
+    const SettingRow *r = shown_row(tab, row);
+    return r != nullptr ? *r : empty_row;
+}
+
+std::string SettingsRows::value_text(int tab, int row) const { return row_value_text(this->row(tab, row)); }
+
+float SettingsRows::number_fraction(int tab, int row) const { return row_number_fraction(this->row(tab, row)); }
+
+const SettingTab &SettingsRows::tab(int tab) const {
+    static const SettingTab none = {"", "", {}};
+    const SettingTab *t = shown_tab(tab);
+    return t != nullptr ? *t : none;
+}
+
+int SettingsRows::tab_of(const char *id) const {
+    for (int i = 0; i < tab_count(); i++) {
+        if (std::strcmp(tab(i).id, id) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+} // namespace ui

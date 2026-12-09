@@ -42,6 +42,9 @@ void port_window_set_sharp(int sharp);
 /* The window over the whole screen (1; F11 changes it) or a window (0, the default). */
 int port_window_fullscreen(void);
 void port_window_set_fullscreen(int fullscreen);
+/* VSync (1) or not (0) from now on: port_options.vsync set, and each present waits for a refresh while it or
+   port_options.adaptive_sync is on (the player menu's rows) */
+void port_window_set_vsync(int vsync);
 /* What a problem report says of the window (port/include/port/problem_report.h), a fact a line into out (size
    bytes, always ended): SDL's version, the video driver, each display, the window, the sound driver, the
    controllers. Without SDL: that there is none. */

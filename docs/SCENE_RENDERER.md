@@ -260,7 +260,7 @@ out/linux-clang/citadel --disc ... --frame-rate 240   # four pictures a vblank, 
 out/linux-clang/citadel --disc ... --compare-renderers --dump-frames DIR --dump-every 251
 ```
 
-In the developer menu (F1), Picture: the frame rate, native draws and PS2 scanout change live; the renderer and the
+In the developer menu (Shift+F1), Picture: the frame rate, native draws and PS2 scanout change live; the renderer and the
 scale are shown (chosen at the start).
 
 settings.json in the working folder (beside saves/ and captures/; Holyland's settings, cut to these) keeps the

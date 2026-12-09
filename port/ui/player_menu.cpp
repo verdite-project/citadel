@@ -1,0 +1,456 @@
+// The player menu (player_menu.hpp): Holyland's player UI (its port/ui/player_ui.cpp) on Citadel's overlays. The
+// rows and their moving about are Holyland's (settings_rows.hpp, menu_model.hpp); this file gives them the keys,
+// the controller and the mouse, and writes the page.
+#include "player_menu.hpp"
+
+#include <SDL3/SDL.h>
+
+#include <RmlUi/Core.h>
+
+#include <cstdint>
+#include <string>
+
+#include "menu_model.hpp"
+#include "rows_rml.hpp"
+#include "settings_rows.hpp"
+
+extern "C" {
+#include "port/platform.h"
+#include "port/version.h"
+}
+
+namespace ui {
+namespace {
+
+constexpr uint64_t PAD_DELAY_MS = 400;  // a held direction repeats after this
+constexpr uint64_t PAD_REPEAT_MS = 110; // and then this often
+constexpr int STICK_HALF = 16384;       // the left stick past half way is a direction
+
+int key_input(SDL_Scancode key, SDL_Keymod modifiers) {
+    switch (key) {
+    case SDL_SCANCODE_UP:
+    case SDL_SCANCODE_W:
+        return int(MenuInput::up);
+    case SDL_SCANCODE_DOWN:
+    case SDL_SCANCODE_S:
+        return int(MenuInput::down);
+    case SDL_SCANCODE_LEFT:
+    case SDL_SCANCODE_A:
+        return int(MenuInput::left);
+    case SDL_SCANCODE_RIGHT:
+    case SDL_SCANCODE_D:
+        return int(MenuInput::right);
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER:
+    case SDL_SCANCODE_SPACE:
+        return int(MenuInput::confirm);
+    case SDL_SCANCODE_ESCAPE:
+    case SDL_SCANCODE_BACKSPACE:
+        return int(MenuInput::back);
+    case SDL_SCANCODE_E:
+    case SDL_SCANCODE_PAGEDOWN:
+        return int(MenuInput::next_tab);
+    case SDL_SCANCODE_Q:
+    case SDL_SCANCODE_PAGEUP:
+        return int(MenuInput::previous_tab);
+    case SDL_SCANCODE_TAB:
+        return int((modifiers & SDL_KMOD_SHIFT) != 0 ? MenuInput::previous_tab : MenuInput::next_tab);
+    default:
+        return -1;
+    }
+}
+
+int pad_input(Uint8 button) {
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_DPAD_UP:
+        return int(MenuInput::up);
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+        return int(MenuInput::down);
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+        return int(MenuInput::left);
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+        return int(MenuInput::right);
+    case SDL_GAMEPAD_BUTTON_SOUTH:
+        return int(MenuInput::confirm);
+    case SDL_GAMEPAD_BUTTON_EAST:
+        return int(MenuInput::back);
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+        return int(MenuInput::previous_tab);
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+        return int(MenuInput::next_tab);
+    default:
+        return -1;
+    }
+}
+
+bool repeats(int input) {
+    return input == int(MenuInput::up) || input == int(MenuInput::down) || input == int(MenuInput::left) ||
+           input == int(MenuInput::right);
+}
+
+bool is_input(Uint32 type) {
+    switch (type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+    case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_TEXT_EDITING:
+    case SDL_EVENT_MOUSE_MOTION:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+    case SDL_EVENT_MOUSE_WHEEL:
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// The number in the attribute of the element or its nearest parent that has it
+bool find_attribute(Rml::Element *element, const char *name, int &out) {
+    for (; element != nullptr; element = element->GetParentNode()) {
+        if (Rml::Variant *value = element->GetAttribute(name)) {
+            out = value->Get<int>();
+            return true;
+        }
+    }
+    return false;
+}
+
+// A window's point as the context's pixel (the context is the renderer's output: SDL's points times the density)
+float pixel(const SDL_Event &event, float point) {
+    SDL_Window *window = SDL_GetWindowFromEvent(&event);
+    const float density = window != nullptr ? SDL_GetWindowPixelDensity(window) : 1.0f;
+    return point * (density > 0.0f ? density : 1.0f);
+}
+
+} // namespace
+
+struct PlayerMenu::State final : Rml::EventListener {
+    Rml::Context *context = nullptr;
+    Rml::ElementDocument *document = nullptr;
+    SettingsRows rows;
+    MenuModel model{rows};
+    bool open = false;
+    bool pad_used = false; // the prompts: the controller's, once it was used, else the keyboard's
+    int pad_held = -1;     // a held direction (MenuInput), repeated; -1 none
+    uint64_t pad_next_ms = 0;
+    bool l3 = false, r3 = false;
+    int stick_x = 0, stick_y = 0, stick = -1;
+    std::string shown_tabs, shown_heading, shown_rows, shown_help, shown_prompts;
+
+    void ProcessEvent(Rml::Event &event) override;
+    void press(MenuInput input);
+    void set_open(bool now);
+    void hold(int input);
+    bool chord(const SDL_Event &event);
+    void stick_moved(const SDL_Event &event);
+    void write();
+    void part(const char *id, std::string &shown, std::string now);
+};
+
+void PlayerMenu::State::press(MenuInput input) {
+    if (model.press(input) == MenuResult::close) {
+        set_open(false);
+    }
+    (void)model.take_cue(); // (no menu sounds in Citadel yet)
+}
+
+void PlayerMenu::State::set_open(bool now) {
+    if (now == open || document == nullptr) {
+        return;
+    }
+    open = now;
+    pad_held = -1;
+    if (open) {
+        model.open_at(model.tab());
+        document->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+        document->PullToFront(); // (over the profiler)
+    } else {
+        document->Hide();
+    }
+}
+
+void PlayerMenu::State::hold(int input) {
+    pad_held = repeats(input) ? input : -1;
+    pad_next_ms = SDL_GetTicks() + PAD_DELAY_MS;
+}
+
+// L3 + R3 together open and close the menu; true when the event was one of them and the menu takes it
+bool PlayerMenu::State::chord(const SDL_Event &event) {
+    if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP) {
+        return false;
+    }
+    const bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    if (event.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_STICK) {
+        l3 = down;
+    } else if (event.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
+        r3 = down;
+    } else {
+        return false;
+    }
+    if (down && l3 && r3) {
+        pad_used = true;
+        set_open(!open);
+        return true;
+    }
+    return open;
+}
+
+// The left stick past half way is a direction, pressed once and held
+void PlayerMenu::State::stick_moved(const SDL_Event &event) {
+    if (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX) {
+        stick_x = event.gaxis.value;
+    } else if (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
+        stick_y = event.gaxis.value;
+    } else {
+        return;
+    }
+    int now = -1;
+    if (stick_y < -STICK_HALF) {
+        now = int(MenuInput::up);
+    } else if (stick_y > STICK_HALF) {
+        now = int(MenuInput::down);
+    } else if (stick_x < -STICK_HALF) {
+        now = int(MenuInput::left);
+    } else if (stick_x > STICK_HALF) {
+        now = int(MenuInput::right);
+    }
+    if (now == stick) {
+        return;
+    }
+    stick = now;
+    if (now >= 0) {
+        pad_used = true;
+        press(MenuInput(now));
+    }
+    hold(now);
+}
+
+void PlayerMenu::State::ProcessEvent(Rml::Event &event) {
+    Rml::Element *target = event.GetTargetElement();
+    int value = 0;
+    if (event.GetId() == Rml::EventId::Mouseover) {
+        if (find_attribute(target, "data-row", value)) {
+            model.point_at_row(value);
+        }
+        return;
+    }
+    // (on the press, not the click: a page written again between press and release would lose the click)
+    if (event.GetId() != Rml::EventId::Mousedown || event.GetParameter<int>("button", 0) != 0) {
+        return;
+    }
+    pad_used = false;
+    int row = 0;
+    if (find_attribute(target, "data-tab", value)) {
+        model.click_tab(value);
+    } else if (find_attribute(target, "data-choice", value)) {
+        model.click_choice(value);
+    } else if (find_attribute(target, "data-step", value) && find_attribute(target, "data-row", row)) {
+        model.click_step(row, value);
+    } else if (find_attribute(target, "data-row", value)) {
+        model.click_row(value);
+    } else {
+        model.click_row(-1); // outside the rows: closes an open list
+    }
+    (void)model.take_cue();
+}
+
+// One part of the page written again, if it changed
+void PlayerMenu::State::part(const char *id, std::string &shown, std::string now) {
+    if (now == shown) {
+        return;
+    }
+    if (Rml::Element *element = document->GetElementById(id)) {
+        element->SetInnerRML(now);
+    }
+    shown = std::move(now);
+}
+
+void PlayerMenu::State::write() {
+    std::string tabs;
+    for (int t = 0; t < rows.tab_count(); t++) {
+        tabs += "<tab data-tab=\"" + std::to_string(t) + "\"" + (t == model.tab() ? " class=\"selected\">" : ">");
+        rml_escaped(tabs, rows.tab(t).name);
+        tabs += "</tab>";
+    }
+    part("tabs", shown_tabs, tabs);
+    std::string heading;
+    rml_escaped(heading, rows.tab(model.tab()).name);
+    part("heading", shown_heading, heading);
+    const bool rows_changed = rows_rml(rows, model) != shown_rows;
+    part("rows", shown_rows, rows_rml(rows, model));
+    part("help", shown_help, help_rml(rows, model));
+    std::string prompts = pad_used ? "<p><key>D-Pad</key> Move <key>Cross</key> Choose <key>Circle</key> Back "
+                                     "<key>L1</key><key>R1</key> Section <key>Start</key> Close</p>"
+                                   : "<p><key>Arrows</key> Move <key>Enter</key> Choose <key>Esc</key> Back "
+                                     "<key>Q</key><key>E</key> Section <key>F1</key> Close</p>";
+    if (model.list_open()) {
+        prompts = pad_used
+                      ? "<p><key>D-Pad</key> Highlight <key>Cross</key> Choose <key>Circle</key> Close the list</p>"
+                      : "<p><key>Arrows</key> Highlight <key>Enter</key> Choose <key>Esc</key> Close the list</p>";
+    }
+    part("prompts", shown_prompts, prompts);
+    if (rows_changed && model.row() >= 0) {
+        const std::string id = "row-" + std::to_string(model.row());
+        if (Rml::Element *element = document->GetElementById(id)) {
+            element->ScrollIntoView(
+                Rml::ScrollIntoViewOptions(Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest));
+        }
+    }
+}
+
+PlayerMenu::PlayerMenu() : state_(std::make_unique<State>()) {}
+
+PlayerMenu::~PlayerMenu() = default;
+
+bool PlayerMenu::load(Rml::Context &context) {
+    State &s = *state_;
+    s.context = &context;
+    s.document = context.LoadDocument("menu.rml");
+    if (s.document == nullptr) {
+        return false;
+    }
+    s.document->AddEventListener(Rml::EventId::Mouseover, &s);
+    s.document->AddEventListener(Rml::EventId::Mousedown, &s);
+    if (Rml::Element *version = s.document->GetElementById("version")) {
+        std::string text = "Citadel ";
+        rml_escaped(text, port_version[0] != 0 ? port_version : port_build_rev);
+        version->SetInnerRML(text);
+    }
+    s.document->Hide();
+    return true;
+}
+
+bool PlayerMenu::event(const SDL_Event &event) {
+    State &s = *state_;
+    if (s.document == nullptr) {
+        return false;
+    }
+    if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_F1 &&
+        (event.key.mod & SDL_KMOD_SHIFT) == 0) {
+        if (!event.key.repeat) {
+            s.pad_used = false;
+            s.set_open(!s.open);
+        }
+        return true;
+    }
+    if (s.chord(event)) {
+        return true;
+    }
+    if (!s.open) {
+        return false;
+    }
+    switch (event.type) {
+    case SDL_EVENT_KEY_DOWN: {
+        if (event.key.scancode == SDL_SCANCODE_F11) {
+            return false; // (full screen: the window's key, the menu open or not)
+        }
+        const int input = key_input(event.key.scancode, event.key.mod);
+        if (input >= 0 && (!event.key.repeat || repeats(input))) {
+            s.pad_used = false;
+            s.press(MenuInput(input));
+        }
+        break;
+    }
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
+        s.pad_used = true;
+        if (event.gbutton.button == SDL_GAMEPAD_BUTTON_START) {
+            s.set_open(false);
+            break;
+        }
+        const int input = pad_input(event.gbutton.button);
+        if (input >= 0) {
+            s.press(MenuInput(input));
+            s.hold(input);
+        }
+        break;
+    }
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        if (pad_input(event.gbutton.button) == s.pad_held) {
+            s.pad_held = -1;
+        }
+        break;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        s.stick_moved(event);
+        break;
+    case SDL_EVENT_MOUSE_MOTION:
+        s.context->ProcessMouseMove(int(pixel(event, event.motion.x)), int(pixel(event, event.motion.y)), 0);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        s.context->ProcessMouseMove(int(pixel(event, event.button.x)), int(pixel(event, event.button.y)), 0);
+        if (event.button.button == SDL_BUTTON_RIGHT) {
+            s.press(MenuInput::back);
+        } else if (event.button.button == SDL_BUTTON_LEFT) {
+            s.context->ProcessMouseButtonDown(0, 0);
+        }
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (event.button.button == SDL_BUTTON_LEFT) {
+            s.context->ProcessMouseButtonUp(0, 0);
+        }
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        s.context->ProcessMouseWheel(Rml::Vector2f(0.0f, -event.wheel.y), 0);
+        break;
+    default:
+        break;
+    }
+    return is_input(event.type);
+}
+
+void PlayerMenu::open(const char *tab_id) {
+    State &s = *state_;
+    if (tab_id != nullptr) {
+        const int tab = s.rows.tab_of(tab_id);
+        if (tab >= 0) {
+            s.model.click_tab(tab);
+        }
+    }
+    s.set_open(true);
+}
+
+void PlayerMenu::close() { state_->set_open(false); }
+
+bool PlayerMenu::press(std::string_view input) {
+    static constexpr struct {
+        std::string_view name;
+        MenuInput input;
+    } inputs[] = {{"up", MenuInput::up},
+                  {"down", MenuInput::down},
+                  {"left", MenuInput::left},
+                  {"right", MenuInput::right},
+                  {"confirm", MenuInput::confirm},
+                  {"back", MenuInput::back},
+                  {"next_tab", MenuInput::next_tab},
+                  {"previous_tab", MenuInput::previous_tab}};
+    State &s = *state_;
+    for (const auto &named : inputs) {
+        if (named.name == input && s.open) {
+            s.press(named.input);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool PlayerMenu::shown() const { return state_->open; }
+
+void PlayerMenu::update() {
+    State &s = *state_;
+    if (!s.open) {
+        return;
+    }
+    const uint64_t now = SDL_GetTicks();
+    if (s.pad_held >= 0 && now >= s.pad_next_ms) {
+        s.pad_next_ms = now + PAD_REPEAT_MS;
+        s.press(MenuInput(s.pad_held));
+    }
+    s.model.rows_changed(); // (a row may have gone dim or come back: a setting changed elsewhere)
+    if (s.open) {
+        s.write();
+    }
+}
+
+} // namespace ui

@@ -21,7 +21,8 @@ binding table (`port/include/port/controls.h`, `port/platform/controls_sdl.c`), 
 | Flash recorder | F8 | |
 | Fullscreen | F11 | |
 
-F1 (the developer menu), Pause and Shift+P (the profiler) are the developer's and are not rebound.
+F1 and L3 + R3 (the player menu, docs/PLAYER_MENU.md), Shift+F1 (the developer menu), Pause and Shift+P (the
+profiler) are not rebound.
 
 ## Mouse look
 

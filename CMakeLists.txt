@@ -447,7 +447,8 @@ if(SDL3_FOUND)
     set_target_properties(sta_ui PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
     target_compile_options(sta_ui PRIVATE -Wall -Wextra)
     target_link_libraries(sta_port PRIVATE sta_ui)
-    # the overlays (port/ui, port/include/port/overlay.h): the profiler (Shift+P) and the notices, in RmlUi
+    # the overlays (port/ui, port/include/port/overlay.h): the player menu (F1), the profiler (Shift+P) and the
+    # notices, in RmlUi
     # (third_party/rmlui, with FreeType) drawn on the window's SDL_Renderer, their files (port/ui/res) carried inside
     include(cmake/rmlui.cmake)
     set(STA_UI_RES ${CMAKE_SOURCE_DIR}/port/ui/res)
@@ -461,11 +462,13 @@ if(SDL3_FOUND)
         COMMENT "the overlays' files (port/ui/res)" VERBATIM)
     add_library(sta_overlay STATIC port/ui/overlay.cpp port/ui/ui_render.cpp port/ui/ui_ties.cpp
         port/ui/profiler_overlay.cpp port/ui/profiler_charts.cpp port/ui/frame_snapshot.cpp port/ui/run_snapshot.cpp
+        port/ui/player_menu.cpp port/ui/menu_model.cpp port/ui/settings_rows.cpp port/ui/setting_row.cpp
+        port/ui/rows_rml.cpp
         ${CMAKE_BINARY_DIR}/ui_assets.cpp)
     target_include_directories(sta_overlay PRIVATE port/include port/ui)
     # (it calls back into the port: the host's load, the profile run, the log; CMake repeats the two static libraries)
     target_link_libraries(sta_overlay PRIVATE sta_rmlui SDL3::SDL3 sta_zone_record sta_sampler sta_port)
-    set_target_properties(sta_overlay PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+    set_target_properties(sta_overlay PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON) # (the menu's std::span)
     target_compile_options(sta_overlay PRIVATE -Wall -Wextra -Wshadow)
     target_link_libraries(sta_port PRIVATE sta_overlay)
 else()
@@ -539,6 +542,17 @@ target_link_libraries(report_test PRIVATE sta_chdr)
 set_target_properties(report_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 target_compile_options(report_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME report COMMAND report_test)
+# the player menu's moving about (port/ui/menu_model.hpp): Holyland's, with its test
+add_executable(ui_menu_test tests/ui_menu_test.cpp port/ui/menu_model.cpp)
+target_include_directories(ui_menu_test PRIVATE port/ui)
+set_target_properties(ui_menu_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(ui_menu_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME ui_menu COMMAND ui_menu_test)
+add_executable(ui_rows_test tests/ui_rows_test.cpp port/ui/menu_model.cpp port/ui/setting_row.cpp port/ui/rows_rml.cpp)
+target_include_directories(ui_rows_test PRIVATE port/ui)
+set_target_properties(ui_rows_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(ui_rows_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME ui_rows COMMAND ui_rows_test)
 add_executable(adaptive_sync_test tests/adaptive_sync_test.c port/platform/adaptive_sync.c)
 target_include_directories(adaptive_sync_test PRIVATE port/include)
 add_test(NAME adaptive_sync COMMAND adaptive_sync_test)

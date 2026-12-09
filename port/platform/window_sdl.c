@@ -401,7 +401,7 @@ static int mouse_held;
 
 static void hold_mouse_for_look(void) {
     int want = port_mouse_look_wanted() && SDL_GetKeyboardFocus() == window && !dev_menu_holds_input() &&
-               !dev_menu_holds_game();
+               !dev_menu_holds_game() && !port_overlay_holds_input();
 
     if (want == mouse_held) {
         return;
@@ -510,6 +510,18 @@ void port_window_set_sharp(int value) {
     apply_scale_mode();
 }
 
+void port_window_set_vsync(int vsync) {
+    const int wait = vsync != 0 || port_options.adaptive_sync != 0;
+
+    port_options.vsync = vsync != 0;
+    held_back = 0; /* (the player's choice from now on, held back or not) */
+    if (renderer == NULL || wait == waits_for_screen) {
+        return;
+    }
+    waits_for_screen = wait_for_screen(wait) ? wait : 0;
+    port_log("window: %s", waits_for_screen ? port_options.adaptive_sync ? "adaptive sync" : "VSync" : "no VSync");
+}
+
 int port_window_fullscreen(void) {
     return window != NULL && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
 }
@@ -611,10 +623,15 @@ static void show_again(void) {
     free_queue();
 }
 
-/* While the developer menu holds the game: the picture and the menu shown about 60 times a second, the sound
-   stopped where it is. The kernel's pacing starts over once the game goes on (it fell behind). */
+/* The developer menu (paused) or the player menu (open) holds the game */
+static int game_held(void) {
+    return dev_menu_holds_game() || port_overlay_holds_game();
+}
+
+/* While a menu holds the game: the picture and the menu shown about 60 times a second, the sound stopped where it
+   is. The kernel's pacing starts over once the game goes on (it fell behind). */
 static void hold_game(void) {
-    if (!dev_menu_holds_game()) {
+    if (!game_held()) {
         return;
     }
     port_audio_out_pause(1);
@@ -625,7 +642,7 @@ static void hold_game(void) {
         }
         show();
         port_sleep(1.0 / 60.0);
-    } while (dev_menu_holds_game());
+    } while (game_held());
     port_audio_out_pause(0);
 }
 
@@ -821,9 +838,21 @@ PortPadState port_input_devices(void) {
     return port_controls_read(SDL_GetKeyboardFocus() == window, gamepad);
 }
 
+/* The buttons held as the player menu closed: the game's again once let go (Enter or Circle closing the menu does not
+   reach the game as a press) */
+static uint16_t held_as_menu_closed;
+
 PortPadState port_input_host_state(void) {
     PortPadState state = port_input_devices();
 
+    if (port_overlay_holds_input()) {
+        PortPadState none = {0, 0x80, 0x80, 0x80, 0x80};
+
+        held_as_menu_closed = state.buttons;
+        return none;
+    }
+    held_as_menu_closed &= state.buttons;
+    state.buttons &= (uint16_t)~held_as_menu_closed;
     if (dev_menu_holds_input()) {
         PortPadState none = {0, 0x80, 0x80, 0x80, 0x80};
 

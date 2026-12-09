@@ -5,8 +5,8 @@ report file and opens the repository's issue form in the browser, filled in, wit
 A link can fill in an issue's text but cannot attach a file, so the player drags the zip into the form, whose
 "Report file (.zip)" box is required. The game sends nothing.
 
-Where it is: the developer menu (F1), Overlays tab, **Report a Problem**. The player menu (backlog 13) gets it when it
-comes. `--debug-at report@V` makes one at vblank V.
+Where it is: the player menu (F1), **Report a Problem** > **Make a Report**; and the developer menu (Shift+F1),
+Overlays tab, **Report a Problem**. `--debug-at report@V` makes one at vblank V.
 
 Code: `port/include/port/problem_report.h`; `port/report/` (`problem_report.cpp` the game's flow, `system_facts.cpp`
 the game's facts, and Holyland's parts as they are: `pc_facts.cpp` the PC, `report_bundle.cpp` the files on their way
