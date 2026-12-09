@@ -280,6 +280,20 @@ static inline uint32_t f32_bits(float f) {
     return bits;
 }
 
+/* ESIN: x + x^3*s2 + x^5*s3 + x^7*s4 + x^9*s5 (the interpreter's and vu1_mesh.c's) */
+static inline uint32_t vf_esin(uint32_t x) {
+    static const float c[4] = {-0.166666567325592f, 0.008333025500178f, -0.000198074136279f,
+                               0.000002601886990f};
+    uint32_t square = vf_mul(x, x), power = x, sum = x;
+    int n;
+
+    for (n = 0; n < 4; n++) {
+        power = vf_mul(power, square);
+        sum = vf_add(sum, vf_mul(power, f32_bits(c[n])));
+    }
+    return sum;
+}
+
 /* MAX and MINI compare sign and magnitude, so -0 < +0, and return an operand unchanged */
 static inline uint32_t vf_max(uint32_t a, uint32_t b) {
     if ((int32_t)a < 0 && (int32_t)b < 0) {

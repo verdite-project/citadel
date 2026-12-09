@@ -67,10 +67,12 @@
 /* the I register's values (the program's LOIs) */
 #define I_255 0x437F0000u
 #define I_512 0x44000000u
+#define I_ONE_512TH 0x3B000000u
+#define I_PI 0x40490FDBu
 #define I_TENTH 0x3DCCCCCDu
 
 /* field masks (x = 8 .. w = 1) and fields */
-enum { M_W = 1, M_Z = 2, M_ZW = 3, M_Y = 4, M_YW = 5, M_YZW = 7, M_X = 8, M_XZW = 11, M_XYW = 13,
+enum { M_W = 1, M_Z = 2, M_ZW = 3, M_Y = 4, M_YW = 5, M_YZW = 7, M_X = 8, M_XZW = 11, M_XY = 12, M_XYW = 13,
        M_XYZ = 14, M_ALL = 15 };
 enum { FX, FY, FZ, FW };
 #define ACC REG_ACC
@@ -305,6 +307,45 @@ static void unpack(Vu *v, int position_shift) {
     } while (v->vi[11] != v->vi[6]);      /* 2B8 */
     v->vi[10] = ilw(v, 144, FZ);          /* 2BA: 0 (vu1_mesh_run checked), so jr */
 }
+
+/* ---- 0x5B9: the texture's ripple (40.x bits 0-1 set: the water) ------------------------------- */
+/* Each vertex's S and T moved by sin^2 of a wave along S + T: phase (S + T) * 91.z / 512 + 91.x, the amount 91.w * 512
+   (qword 91 the game's, a frame's step of the wave). Positions are left as they are. Called from 0x0BC. */
+static void texture_ripple(Vu *v) {
+    lq(v, 23, 91);                        /* 5B9 */
+    fop(v, 1, M_W, A_MUL, v->vf[0], bc(v, 0, FW)); /* 5BA */
+    v->i = I_ONE_512TH;
+    fop(v, 23, M_Z, A_MUL, v->vf[23], v4_splat(v->i)); /* 5BB */
+    v->vi[11] = v->vi[13];
+    fop(v, 1, M_XYZ, A_ADD, v->vf[0], bc(v, 0, FW)); /* 5BC */
+    v->i = I_512;
+    fop(v, 23, M_W, A_MUL, v->vf[23], v4_splat(v->i)); /* 5BD */
+    v->vi[6] = (uint16_t)(v->vi[5] + 2);
+    do {
+        lq(v, 26, AT(6, 2));              /* 5BE: the vertex's ST */
+        v->vi[11]--;
+        fop(v, 25, M_X, A_ADD, v->vf[26], bc(v, 26, FY)); /* 5C0 */
+        fop(v, ACC, M_X, A_MUL, v->vf[25], bc(v, 23, FZ)); /* 5C1 */
+        fmadd(v, 25, M_X, v->vf[23], bc(v, 0, FW)); /* 5C2 */
+        ftoi(v, 25, M_X, 25, 15);         /* 5C3 */
+        v->vi[7] = mtir(v, 25, FX);       /* 5C4 */
+        if ((int16_t)v->vi[7] < 0) {      /* 5C6 ibgez */
+            v->vi[7] = (uint16_t)(0 - v->vi[7]); /* 5C8 */
+        }
+        v->vi[7] = (uint16_t)(v->vi[7] - 0x4000); /* 5C9 */
+        v->vf[25][3] = (uint32_t)(int32_t)(int16_t)v->vi[7]; /* 5CA mfir.w */
+        itof(v, 25, M_W, 25, 15);         /* 5CB */
+        v->i = I_PI;                      /* 5CC */
+        fop(v, 25, M_W, A_MUL, v->vf[25], v4_splat(v->i)); /* 5CD */
+        v->p = vf_esin(v->vf[25][3]);     /* 5CE esin, 5CF waitp */
+        put(v, 25, M_XY, v4_splat(v->p)); /* 5D0 mfp */
+        fop(v, 25, M_XY, A_MUL, v->vf[25], v->vf[25]); /* 5D1 */
+        fop(v, ACC, M_XY, A_ADD, v->vf[26], v->vf[0]); /* 5D2 */
+        fmadd(v, 26, M_XY, v->vf[25], bc(v, 23, FW)); /* 5D3 */
+        sq(v, M_ALL, 26, AT(6, 2));       /* 5D4 */
+        v->vi[6] = (uint16_t)(v->vi[6] + 4);
+    } while ((int16_t)v->vi[11] > 0);     /* 5D6 ibgtz */
+}                                         /* 5D8 jr */
 
 /* ---- 0x12B: transform with the clip test ------------------------------------------------------ */
 static void transform_clipped(Vu *v) {
@@ -1089,10 +1130,23 @@ static void mesh_clip_program(Vu *v, uint32_t top) {
         v->vi[8] = mtir(v, 31, FX);
     }
     itof(v, 10, M_ALL, 31, 4);            /* 0B3 */
-    v->vi[8] = mtir(v, 31, FX);           /* 0 (vu1_mesh_run checked) */
+    v->vi[8] = mtir(v, 31, FX);           /* 0, or 1 to 3 (vu1_mesh_run checked) */
     v->vi[9] = 3;
-    ftoi(v, 10, M_ALL, 10, 0);            /* 0B6, the delay slot */
+    ftoi(v, 10, M_ALL, 10, 0);            /* 0B6, the delay slot of 0B5's ibeq vi08 */
     v->vi[10] = v->vi[8] & v->vi[9];
+    if (v->vi[8] != 0) {
+        /* 40.x 1 to 3: 0x5B9 alone (bits 8 and 9 clear: not 0x5DA or 0x5FB; 40.x >> 4 is 0: not 0x63A) */
+        v->vi[9] = 0x200;                 /* 0B7 */
+        v->vi[1] = v->vi[8] & v->vi[9];   /* 0B9, the delay slot of 0B8's ibeq vi10 (not taken) */
+        v->vi[4] = 0x5B9;                 /* 0BA */
+        v->vi[15] = 0x0BE;                /* 0BC jalr */
+        v->vi[9] = 0x100;                 /* 0BD, its delay slot */
+        texture_ripple(v);
+        v->vi[1] = v->vi[8] & v->vi[9];   /* 0BF, the delay slot of 0BE's ibeq vi01 (taken) */
+        v->vi[8] = mtir(v, 10, FX);       /* 0C7: 0 */
+        v->vi[9] = 3;
+        v->vi[10] = v->vi[8] & v->vi[9];  /* 0CA, the delay slot of 0C9's ibeq vi01 (taken); 0CF's ibeq taken */
+    }
     v->vi[2] = 8;                         /* 0D4 */
     v->vi[8] = ilw(v, 144, FW);
     v->vi[10] = v->vi[8] & v->vi[2];
@@ -1246,13 +1300,13 @@ static uint16_t word16(const uint8_t *data, uint32_t qw, int field) {
     return (uint16_t)w;
 }
 
-/* 0x096's mode words: 42.x 1 or 2 (0x2A6 or 0x30B), 42.z 0 (no 0x0EF, 0x231), 40.x 0 (no 0x0B7),
-   40.z 0 (no 0x2C0, 0x325), 40.w with bit 2 or 3 (0x12B, not 0x17C) */
+/* 0x096's mode words: 42.x 1 or 2 (0x2A6 or 0x30B), 42.z 0 (no 0x0EF, 0x231), 40.x 0 to 3 (0 no 0x0B7;
+   1 to 3 the ripple 0x5B9 alone: the water), 40.z 0 (no 0x2C0, 0x325), 40.w with bit 2 or 3 (0x12B, not 0x17C) */
 static int clip_mode_known(const uint8_t *data) {
     uint16_t unpack_mode = word16(data, 42, FX);
 
     return (unpack_mode == 1 || unpack_mode == 2) && word16(data, 42, FZ) == 0 &&
-           word16(data, 40, FX) == 0 && word16(data, 40, FZ) == 0 && (word16(data, 40, FW) & 0xC) != 0;
+           word16(data, 40, FX) <= 3 && word16(data, 40, FZ) == 0 && (word16(data, 40, FW) & 0xC) != 0;
 }
 
 int vu1_mesh_run(Vu1State *vu, uint8_t *data, uint32_t pc, uint32_t top) {
