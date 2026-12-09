@@ -102,6 +102,7 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     }
     s.fullscreen = read_bool(root, "fullscreen", fallback.fullscreen);
     s.sharp = read_bool(root, "sharp", fallback.sharp);
+    s.extended_stats = read_bool(root, "extended_stats", fallback.extended_stats);
     {
         const cJSON *shape = cJSON_GetObjectItemCaseSensitive(root, "widescreen");
         int choice = cJSON_IsString(shape) ? port_shape_from_name(shape->valuestring) : -1;
@@ -167,6 +168,7 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddBoolToObject(root, "ps2_scanout", settings->ps2_scanout) == NULL ||
         cJSON_AddBoolToObject(root, "fullscreen", settings->fullscreen) == NULL ||
         cJSON_AddBoolToObject(root, "sharp", settings->sharp) == NULL ||
+        cJSON_AddBoolToObject(root, "extended_stats", settings->extended_stats) == NULL ||
         cJSON_AddStringToObject(root, "widescreen", port_shape_choice(settings->widescreen) != NULL
                                                         ? port_shape_choice(settings->widescreen)->name
                                                         : "off") == NULL ||

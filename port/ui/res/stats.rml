@@ -1,0 +1,13 @@
+<rml>
+<head>
+	<title>Citadel extended stats</title>
+	<link type="text/rcss" href="stats.rcss"/>
+</head>
+<!-- Extended stats (port/include/port/stats.h, port/ui/stats_overlay.cpp writes #panel, #log and #target): the panel
+     (F6) on the right, the hit log low on the left, the bar of the creature last hit at the top -->
+<body>
+	<div id="target"></div>
+	<div id="log"></div>
+	<div id="panel"></div>
+</body>
+</rml>

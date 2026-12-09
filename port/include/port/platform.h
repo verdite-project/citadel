@@ -34,6 +34,8 @@ typedef struct {
                                 PORT_PACING_SCREEN the screen's) */
     int vsync;               /* --vsync: the window waits for the screen's refresh */
     int adaptive_sync;       /* --adaptive-sync: VSync, the rate under the top of a VRR screen's range */
+    int extended_stats;      /* --extended-stats: the panel (F6), the hit log, the creature's bar
+                                (port/include/port/stats.h) */
     int hud_fade;            /* --hud-fade: the HUD's fade when idle, PORT_HUD_FADE_* (port/include/port/hud_fade.h) */
     int game_speed_q;        /* --game-speed: the game's clock in play, in quarters (4 the PS2's 1x, 8 2x;
                                 port/include/port/game_speed.h) */

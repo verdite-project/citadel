@@ -1,0 +1,148 @@
+/* Extended stats' look (stats.rml): the player menu's and the profiler's palette (menu.rcss), dark glass that lets
+   the game show through, numbers in right-aligned columns. Laid out for 1260 x 780 dp (overlay.cpp fits the dp).
+
+   Colours:  glass #0b0d10c8   rule #2f3540   ice #a8c4e8   text #dde3ec   dim #8790a0   off #555d6b   ember #c46a4a */
+
+div, p {
+	display: block;
+}
+
+body {
+	display: block;
+	font-family: Barlow;
+	font-size: 14dp;
+	line-height: 18dp;
+	color: #dde3ec;
+	width: 100%;
+	height: 100%;
+}
+
+#panel, #log, #target {
+	display: none;
+	position: absolute;
+	background-color: #0b0d10c8;
+	border: 1dp #2f3540;
+	border-radius: 4dp;
+}
+
+#panel.shown, #log.shown, #target.shown {
+	display: block;
+}
+
+/* ---- the panel ----------------------------------------------------------------------------------------------------- */
+#panel {
+	top: 16dp;
+	right: 16dp;
+	width: 400dp;
+	padding: 8dp 12dp;
+}
+
+line {
+	display: block;
+	height: 18dp;
+	white-space: nowrap;
+}
+
+line name {
+	display: inline-block;
+	width: 120dp;
+	color: #b4bccb;
+}
+
+line v {
+	display: inline-block;
+	width: 86dp;
+	text-align: right;
+}
+
+line.heading {
+	margin-top: 6dp;
+	color: #a8c4e8;
+	border-bottom: 1dp #2f3540;
+}
+
+line.heading name {
+	color: #a8c4e8;
+}
+
+line.heading v {
+	color: #8790a0;
+	font-size: 12dp;
+}
+
+line.warn v, line.warn name {
+	color: #c46a4a;
+}
+
+line.off name, line.off v {
+	color: #555d6b;
+}
+
+/* an item's name across two columns, from the left */
+line v.wide {
+	width: 172dp;
+	text-align: left;
+	padding-left: 10dp;
+	box-sizing: border-box;
+	overflow: hidden;
+}
+
+/* ---- the hit log --------------------------------------------------------------------------------------------------- */
+#log {
+	left: 16dp;
+	bottom: 120dp;
+	width: 230dp;
+	padding: 6dp 10dp;
+}
+
+hit {
+	display: block;
+	white-space: nowrap;
+}
+
+hit.dealt {
+	color: #dde3ec;
+}
+
+hit.taken {
+	color: #c46a4a;
+}
+
+left {
+	display: inline-block;
+	margin-left: 10dp;
+	color: #8790a0;
+}
+
+killed {
+	display: inline-block;
+	margin-left: 8dp;
+	color: #a8c4e8;
+}
+
+/* ---- the creature's bar -------------------------------------------------------------------------------------------- */
+#target {
+	top: 16dp;
+	left: 50%;
+	width: 300dp;
+	margin-left: -150dp;
+	padding: 6dp 10dp;
+	text-align: center;
+}
+
+track {
+	display: block;
+	height: 6dp;
+	background-color: #22272f;
+	margin-bottom: 4dp;
+}
+
+fill {
+	display: block;
+	height: 6dp;
+	background-color: #c46a4a;
+}
+
+numbers {
+	color: #b4bccb;
+}

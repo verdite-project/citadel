@@ -308,18 +308,19 @@ index e24369c00ad5d04512db55fcb49c9e10f3303ad4..1b01066d159db8cbe5ff518a2ed440fc
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
 diff --git a/src/game/ui/hud_draw.c b/src/game/ui/hud_draw.c
-index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..e5563133255f55bc8dd790f66581d1d19f963402 100644
+index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..d71d1768c802abcc67c4bb3ba1de04e4026382f6 100644
 --- a/src/game/ui/hud_draw.c
 +++ b/src/game/ui/hud_draw.c
-@@ -9,6 +9,7 @@
+@@ -9,6 +9,8 @@
  #include "sdk/stdio.h"
  #include "game/gfx.h"
  #include "game/item_id.h"
 +#include "port/widescreen.h"
++#include "port/stats.h"
  /* Layout element ids of the HUD's equipment slots (frontend.mnu, list 0; Hud_DrawEquipSlot
     matches them against the elements it draws). Each is one sprite of the HUD texture; the
     two-letter suffixes are the hand a sprite belongs to, the plain names the weapon slot's
-@@ -106,15 +107,39 @@ void Hud_ClearPipFades(void) {
+@@ -106,15 +108,41 @@ void Hud_ClearPipFades(void) {
      }
  }
  
@@ -339,6 +340,8 @@ index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..e5563133255f55bc8dd790f66581d1d1
      UiList *list = MenuLayout_Get(LAYOUT_FRONTEND)->lists[0];
      UiSpriteGroup *groups = MenuLayout_GetGroups(LAYOUT_FRONTEND);
 +    s32 fade = HudFade_Update(); /* PC: the HUD's fade when idle (port/include/port/hud_fade.h); 0x80 when off */
++
++    port_stats_track(); /* PC: extended stats' hits (port/include/port/stats.h); nothing while they are off */
  
      Msg_Draw();
 +    if (fade != 0x80) {
@@ -1559,6 +1562,158 @@ index 785516a452e39ad0cddae8ea96996191234001f4..547cf2d821753ab23c7ebae456b6ecca
      }
  }
  
+diff --git a/src/game/ui/stats.c b/src/game/ui/stats.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..6a2d8b258db0312d898477a01513baf6cc5f63e3
+--- /dev/null
++++ b/src/game/ui/stats.c
+@@ -0,0 +1,146 @@
++/* stats.c: PC-only. Extended stats, the game's side (port/include/port/stats.h), as Holyland's game/stats.c: the
++   player's state read into a PortStatsSnapshot, and the creatures' and the player's HP watched once a game frame for
++   the hits. It only reads the game's state; it changes nothing. */
++#include "game/core.h"
++#include "game/enemy.h"
++#include "game/item.h"
++#include "game/mdl.h"
++#include "game/player.h"
++#include "game/ui_types.h"
++#include "game/ui.h"
++#include "sdk/string.h"
++#include "port/platform.h"
++#include "port/stats.h"
++
++#define GAP_VBLANKS 30 /* no game frame watched for half a second: a load or a menu, the HP read afresh */
++
++/* The text of the game's name for an item, cut to fit */
++static void Stats_CopyName(char *out, const char *name) {
++    s32 i = 0;
++
++    if (name != NULL) {
++        for (; i < PORT_STATS_NAME - 1 && name[i] != 0; i++) {
++            out[i] = name[i];
++        }
++    }
++    out[i] = 0;
++}
++
++static void Stats_SampleItem(PortStatsItem *out, s32 slot) {
++    s32 item = (s16)Equip_GetSlotItem(slot);
++    InventoryEntry *entry = Equip_GetSlotEntry(slot);
++    ItemDefinition *def;
++
++    memset(out, 0, sizeof(*out));
++    if (item <= 0) {
++        return;
++    }
++    def = &Item_GetTable()[item];
++    out->item = item;
++    Stats_CopyName(out->name, DbItem_GetName(item));
++    if (entry != NULL && (def->category == ITEM_CATEGORY_ARMOUR || def->category == ITEM_CATEGORY_WEAPON) &&
++            def->max_durability != 0) {
++        out->durability = entry->durability;
++        out->durability_max = def->max_durability;
++        out->wear = entry->wear;
++    }
++}
++
++int port_stats_sample(PortStatsSnapshot *out) {
++    PlayerData *pd;
++    ActorCtl *ctl;
++    s32 i;
++
++    memset(out, 0, sizeof(*out));
++    if (!Player_Exists()) {
++        return 0;
++    }
++    pd = PlayerData_Get();
++    ctl = &player_actor->body->ctl;
++    out->valid = 1;
++    out->hp = pd->summary.hp;
++    out->hp_max = pd->summary.hp_max;
++    out->mp = pd->summary.mp;
++    out->mp_max = pd->summary.mp_max;
++    for (i = 0; i < PORT_STATS_STATS; i++) {
++        out->base[i] = pd->stats[i];
++        out->stats[i] = ctl->stats[i];
++    }
++    for (i = 0; i < PORT_STATS_ATTACKS; i++) {
++        out->attack[i] = ctl->attack[i];
++    }
++    out->weight = ctl->weight;
++    out->weight_limit = ctl->weight_limit;
++    out->attack_gauge = (u8)ctl->attack_gauge; /* (counts: never below 0) */
++    out->attack_gauge_max = (u8)ctl->attack_gauge_max;
++    out->magic_gauge = (u8)ctl->magic_gauge;
++    out->magic_gauge_max = (u8)ctl->magic_gauge_max;
++    for (i = 0; i < PORT_STATS_AILMENTS; i++) {
++        out->ailments[i].level = (s32)(pd->status[i] >> 24);
++        out->ailments[i].frames = out->ailments[i].level != 0 ? (s32)(pd->status[i] & 0xFFFFFF) : 0;
++        out->ailments[i].immune_frames = pd->immunity[i] > 0 ? pd->immunity[i] : 0;
++        out->ailments[i].resist = (s32)ctl->resist[i]; /* (by StatusId: Stats_CalcBase's) */
++    }
++    for (i = 0; i < PORT_STATS_SLOTS; i++) {
++        Stats_SampleItem(&out->items[i], i); /* (EquipSlot's order) */
++    }
++    return 1;
++}
++
++/* ---- The hits ----------------------------------------------------------------------------------------------------- */
++static struct {
++    u64 vblank; /* the last frame watched (0: none) */
++    s32 player_hp;
++    Actor *actor[ACTOR_MAX]; /* each slot's actor when last seen, and its HP then */
++    s32 hp[ACTOR_MAX];
++    u32 serial[ACTOR_MAX];   /* counts the actors seen in the slot: the target's number with the slot */
++} watch;
++
++static void Stats_Hit(s32 kind, s32 amount, s32 left, s32 max, u32 target, u64 now) {
++    PortStatsHit hit;
++
++    hit.kind = kind;
++    hit.amount = amount;
++    hit.left = left > 0 ? left : 0;
++    hit.max = max;
++    hit.killed = kind == PORT_STATS_HIT_DEALT && left <= 0;
++    hit.vblank = now;
++    hit.target = target;
++    port_stats_hit_add(&hit);
++}
++
++void port_stats_track(void) {
++    u64 now = port_vblank_count();
++    s32 fresh = watch.vblank == 0 || now > watch.vblank + GAP_VBLANKS;
++    PlayerData *pd = PlayerData_Get();
++    s32 i, hp;
++
++    if (!port_options.extended_stats || !Player_Exists()) {
++        watch.vblank = 0;
++        return;
++    }
++    if (!fresh && pd->summary.hp < watch.player_hp) {
++        Stats_Hit(PORT_STATS_HIT_TAKEN, watch.player_hp - pd->summary.hp, pd->summary.hp, pd->summary.hp_max, 0,
++                now);
++    }
++    watch.player_hp = pd->summary.hp;
++    for (i = 1; i < ACTOR_MAX; i++) {
++        Actor **handle = actor_list.handles[i];
++        Actor *actor = handle != NULL ? *handle : NULL;
++
++        if (actor == NULL || actor->id == 0 || actor->body == NULL || actor->def == NULL) {
++            watch.actor[i] = NULL;
++            continue;
++        }
++        hp = actor->body->hp;
++        if (actor != watch.actor[i]) {
++            watch.actor[i] = actor;
++            watch.serial[i]++;
++        } else if (!fresh && hp < watch.hp[i]) {
++            Stats_Hit(PORT_STATS_HIT_DEALT, watch.hp[i] - hp, hp, actor->def->max_hp,
++                    (u32)i | (watch.serial[i] << 8), now);
++        }
++        watch.hp[i] = hp;
++    }
++    watch.vblank = now;
++}
 diff --git a/src/game/ui/title.c b/src/game/ui/title.c
 index 6ed96782f52b82576b547ec1d3f8cd478854d9a9..b8d4fd0fa042ebcce093668e0a0ed21fd5b291c6 100644
 --- a/src/game/ui/title.c

@@ -20,6 +20,7 @@
 #include "profiler_charts.hpp"
 #include "player_menu.hpp"
 #include "profiler_overlay.hpp"
+#include "stats_overlay.hpp"
 #include "ui_frame.hpp"
 #include "ui_render.hpp"
 #include "ui_ties.hpp"
@@ -104,6 +105,7 @@ private:
     Rml::Context *context_ = nullptr;
     ui::ProfilerOverlay profiler_;
     ui::PlayerMenu menu_;
+    ui::StatsOverlay stats_;
     bool menu_for_tools_ = false;
     Rml::ElementDocument *notice_document_ = nullptr;
     std::string notice_text_;
@@ -134,6 +136,9 @@ bool Overlays::start(SDL_Window *window, SDL_Renderer *renderer) {
     }
     if (!menu_.load(*context_)) {
         std::fprintf(stderr, "[ui] no player menu (F1)\n");
+    }
+    if (!stats_.load(*context_)) {
+        std::fprintf(stderr, "[ui] no extended stats' panel\n");
     }
     if (!profiler_.load(*context_)) {
         std::fprintf(stderr, "[ui] no profiler (Shift+P)\n");
@@ -180,7 +185,8 @@ bool Overlays::notice_showing() {
 void Overlays::draw() {
     bool notice_now = notice_showing();
     drew_ = false;
-    if (!profiler_.shown() && !menu_.shown() && !notice_now) {
+    stats_.update(); // (whether it shows: read before the context is laid out)
+    if (!profiler_.shown() && !menu_.shown() && !stats_.shown() && !notice_now) {
         return;
     }
     int width = 0, height = 0;

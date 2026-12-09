@@ -7,6 +7,7 @@
 #include "port/debug_at.h"
 #include "port/flash_recorder.h"
 #include "port/overlay.h"
+#include "port/stats.h"
 #include "port/platform.h"
 #include "port/window.h"
 
@@ -38,6 +39,10 @@ static void do_report(void) {
     port_report_start();
 }
 
+static void do_stats(void) {
+    port_stats_toggle_panel();
+}
+
 static void do_menu(void) {
     port_overlay_menu_show(NULL);
 }
@@ -63,7 +68,7 @@ static const struct {
     void (*act)(void);
 } actions[] = {
     {"flash", do_flash}, {"profiler", do_profiler}, {"run", do_run},
-    {"slowest", do_slowest}, {"save", do_save},     {"shot", do_shot}, {"report", do_report},
+    {"slowest", do_slowest}, {"save", do_save},     {"shot", do_shot}, {"report", do_report}, {"stats", do_stats},
     {"menu", do_menu},   {"menu-down", do_menu_down}, {"menu-right", do_menu_right},
     {"menu-next", do_menu_next}, {"menu-confirm", do_menu_confirm},
 };

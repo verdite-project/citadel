@@ -101,6 +101,8 @@ static void usage(void) {
           "                     play half again as fast; pauses, menus and movies, the music and sounds keep 1\n"
           "  --hud-fade WHAT    the HUD's fade when idle: off (the default, the PS2's), dim or hide; an attack,\n"
           "                     a spell, a hit or healing brings it back (docs/HUD_FADE.md)\n"
+          "  --extended-stats   what the game keeps and never shows: F6's panel, the hit log, the health bar of the\n"
+          "                     creature last hit (docs/EXTENDED_STATS.md)\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --trace-player N   (developers) log the player's position every N vblanks\n"
           "  --start-area N     (developers) a new game begins in map file N, at its start (10, the first area)\n"
@@ -324,6 +326,8 @@ static void parse_options(int argc, char **argv) {
                 exit(2);
             }
             port_options.hud_fade = fade;
+        } else if (strcmp(arg, "--extended-stats") == 0) {
+            port_options.extended_stats = 1;
         } else if (strcmp(arg, "--vsync") == 0) {
             port_options.vsync = 1;
         } else if (strcmp(arg, "--adaptive-sync") == 0) {

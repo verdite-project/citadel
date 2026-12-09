@@ -12,6 +12,7 @@ extern "C" {
 #include "port/fov.h"
 #include "port/game_speed.h"
 #include "port/hud_fade.h"
+#include "port/stats.h"
 #include "port/pacing.h"
 #include "port/platform.h"
 #include "port/problem_report.h"
@@ -249,6 +250,8 @@ const SettingRow report_rows[] = {
 
 int get_hud_fade() { return port_options.hud_fade; }
 void set_hud_fade(int fade) { port_hud_fade_set(fade); }
+int get_extended_stats() { return port_options.extended_stats; }
+void set_extended_stats(int on) { port_stats_set_on(on); }
 
 const SettingRow interface_rows[] = {
     {"HUD Fade",
@@ -256,6 +259,11 @@ const SettingRow interface_rows[] = {
      "back on an attack, a shot, a spell, a hit, healing or a change of equipment. Walking and looking about leave "
      "them faded.\nDim: down to a quarter. Hide: gone.",
      RowKind::choice, hud_fades, {}, get_hud_fade, set_hud_fade},
+    {"Extended Stats",
+     "What the game keeps and never shows. F6 shows a panel of the stats with and without the equipment, the attack "
+     "values, the ailments' time left and resistance, and the equipment's wear.\nThe hits dealt and taken show low "
+     "on the left, and the health of the creature last hit at the top.",
+     RowKind::toggle, off_on, {}, get_extended_stats, set_extended_stats},
 };
 
 const SettingTab tabs[] = {

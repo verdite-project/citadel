@@ -245,6 +245,7 @@ add_library(sta_port STATIC
     port/platform/pacing.c
     port/platform/game_speed.c
     port/platform/hud_fade.c
+    port/platform/stats.c
     port/platform/adaptive_sync.c
     port/platform/refresh_clock.c
     port/platform/gs_squeeze.c
@@ -464,7 +465,7 @@ if(SDL3_FOUND)
     add_library(sta_overlay STATIC port/ui/overlay.cpp port/ui/ui_render.cpp port/ui/ui_ties.cpp
         port/ui/profiler_overlay.cpp port/ui/profiler_charts.cpp port/ui/frame_snapshot.cpp port/ui/run_snapshot.cpp
         port/ui/player_menu.cpp port/ui/menu_model.cpp port/ui/settings_rows.cpp port/ui/setting_row.cpp
-        port/ui/rows_rml.cpp
+        port/ui/rows_rml.cpp port/ui/stats_overlay.cpp port/ui/stats_text.cpp
         ${CMAKE_BINARY_DIR}/ui_assets.cpp)
     target_include_directories(sta_overlay PRIVATE port/include port/ui)
     # (it calls back into the port: the host's load, the profile run, the log; CMake repeats the two static libraries)
@@ -538,6 +539,9 @@ add_executable(hud_fade_test tests/hud_fade_test.c port/platform/hud_fade.c)
 target_include_directories(hud_fade_test PRIVATE port/include)
 target_link_libraries(hud_fade_test PRIVATE m)
 add_test(NAME hud_fade COMMAND hud_fade_test)
+add_executable(stats_test tests/stats_test.c port/platform/stats.c)
+target_include_directories(stats_test PRIVATE port/include)
+add_test(NAME stats COMMAND stats_test)
 # the problem report's parts (port/report/report_text.hpp, zip_archive.hpp, report_bundle.hpp): redaction, the issue
 # link and its cutting, a log's start and end, a zip read back, a bundle's redaction and saves budget
 add_executable(report_test tests/report_test.cpp port/report/report_text.cpp port/report/zip_archive.cpp
@@ -558,6 +562,11 @@ target_include_directories(ui_rows_test PRIVATE port/ui)
 set_target_properties(ui_rows_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(ui_rows_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME ui_rows COMMAND ui_rows_test)
+add_executable(ui_stats_test tests/ui_stats_test.cpp port/ui/stats_text.cpp port/ui/rows_rml.cpp)
+target_include_directories(ui_stats_test PRIVATE port/ui port/include)
+set_target_properties(ui_stats_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(ui_stats_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME ui_stats COMMAND ui_stats_test)
 add_executable(adaptive_sync_test tests/adaptive_sync_test.c port/platform/adaptive_sync.c)
 target_include_directories(adaptive_sync_test PRIVATE port/include)
 add_test(NAME adaptive_sync COMMAND adaptive_sync_test)

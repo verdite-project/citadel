@@ -53,6 +53,7 @@ static const struct {
     [ACTION_GAME_LOAD] = {"game_load", "Quick load", 0, STICK_NONE, 0, {KEY(F4)}},
     [ACTION_FLASH_RECORD] = {"flash_record", "Flash recorder", 0, STICK_NONE, 0, {KEY(F8)}},
     [ACTION_FULLSCREEN] = {"fullscreen", "Fullscreen", 0, STICK_NONE, 0, {KEY(F11)}},
+    [ACTION_STATS_PANEL] = {"stats_panel", "Stats panel", 0, STICK_NONE, 0, {KEY(F6)}},
 };
 
 /* ---- The table -------------------------------------------------------------------------------- */

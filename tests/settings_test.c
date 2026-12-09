@@ -27,7 +27,7 @@ static PortSettings defaults;
 
 static int same(PortSettings a, PortSettings b) {
     return a.renderer == b.renderer && a.scale == b.scale && a.frame_rate == b.frame_rate && a.vsync == b.vsync && a.adaptive_sync == b.adaptive_sync && a.game_speed_q == b.game_speed_q &&
-           a.hud_fade == b.hud_fade &&
+           a.hud_fade == b.hud_fade && a.extended_stats == b.extended_stats &&
            a.native_draw == b.native_draw && a.ps2_scanout == b.ps2_scanout && a.fullscreen == b.fullscreen &&
            a.sharp == b.sharp && a.widescreen == b.widescreen && a.widescreen_hud == b.widescreen_hud && a.fov == b.fov &&
            a.antialias == b.antialias && a.anisotropy == b.anisotropy &&
@@ -98,11 +98,11 @@ static void controls(void) {
 int main(void) {
     defaults = (PortSettings){PORT_RENDERER_SCENE, 1, 60, 1, 0, 0, 0, PORT_SHAPE_4_3, PORT_HUD_EDGES,
                               PORT_FOV_GAME, PORT_AA_OFF, PORT_ANISO_OFF,
-                              PORT_SCREEN_OFF, port_screen_look_defaults(), 0, 0, PORT_HUD_FADE_OFF, 4,
+                              PORT_SCREEN_OFF, port_screen_look_defaults(), 0, 0, 0, PORT_HUD_FADE_OFF, 4,
                               port_controls_defaults()};
     PortSettings chosen = {PORT_RENDERER_NATIVE, 3, 240, 0, 1, 1, 1, PORT_SHAPE_21_9, PORT_HUD_16_9, 90,
                            PORT_AA_FXAA, 8, PORT_SCREEN_CRT_HYLLIAN,
-                           port_screen_look_defaults(), 1, 1, PORT_HUD_FADE_HIDE, 6, port_controls_defaults()};
+                           port_screen_look_defaults(), 1, 1, 1, PORT_HUD_FADE_HIDE, 6, port_controls_defaults()};
     chosen.screen_look.value[PORT_LOOK_RETRO_TINT] = PORT_RETRO_TINT_AMBER;
     chosen.screen_look.value[PORT_LOOK_CRT_SCANLINES] = 40;
     char *text = port_settings_text(&chosen);

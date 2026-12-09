@@ -46,6 +46,7 @@ static PortSettings now(void) {
     s.adaptive_sync = port_options.adaptive_sync;
     s.game_speed_q = port_options.game_speed_q;
     s.hud_fade = port_options.hud_fade;
+    s.extended_stats = port_options.extended_stats;
     s.controls = settings.kept.controls; /* (no menu changes them yet) */
     return s;
 }
@@ -171,7 +172,8 @@ void port_settings_load(void) {
                              port_options.native_draw, port_options.ps2_scanout, 0, 0, port_options.widescreen,
                              port_options.widescreen_hud, port_options.fov, port_options.antialias,
                              port_options.anisotropy, port_options.screen_shader, port_options.screen_look,
-                             port_options.vsync, port_options.adaptive_sync, port_options.hud_fade, port_options.game_speed_q,
+                             port_options.vsync, port_options.adaptive_sync, port_options.extended_stats, port_options.hud_fade,
+                             port_options.game_speed_q,
                              port_controls_defaults()};
     char *text = read_file();
 
@@ -194,6 +196,7 @@ void port_settings_load(void) {
     port_options.adaptive_sync = settings.kept.adaptive_sync;
     port_options.game_speed_q = settings.kept.game_speed_q;
     port_options.hud_fade = settings.kept.hud_fade;
+    port_options.extended_stats = port_options.extended_stats || settings.kept.extended_stats; /* (--extended-stats wins) */
     port_controls_set(&settings.kept.controls);
     log_controls(&settings.kept.controls);
 }
@@ -234,6 +237,7 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.adaptive_sync, was->adaptive_sync, is->adaptive_sync);
     changed |= take(&settings.kept.game_speed_q, was->game_speed_q, is->game_speed_q);
     changed |= take(&settings.kept.hud_fade, was->hud_fade, is->hud_fade);
+    changed |= take(&settings.kept.extended_stats, was->extended_stats, is->extended_stats);
     for (int i = 0; i < PORT_LOOK_COUNT; i++) {
         changed |= take(&settings.kept.screen_look.value[i], was->screen_look.value[i], is->screen_look.value[i]);
     }

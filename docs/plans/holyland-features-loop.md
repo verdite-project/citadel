@@ -487,3 +487,33 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   the changed port lines: clean; on the game file's lines: one narrowing fixed. No Vulkan validation (no renderer
   change). Not seen: the HUD Fade row in a window (the menu's rows are the same code as round 22's, tested there).
 - Next: 14 goes on: extended stats, then the automap where STA allows.
+
+### Round 24 (2026-12-09 08:08): extended stats (backlog 14, under way)
+
+- `--extended-stats` (settings.json `extended_stats`, Interface > Extended Stats): F6 (`stats_panel`, a new host
+  action) shows a panel of the stats base and with the equipment, the six attack values, HP / MP / weight, the lamps,
+  each ailment's level, time left, immunity and resistance, and each slot's item and wear; a hit log low on the left
+  (the last 5 s: "Hit N" / "Took N", the HP left, "killed"); the bar of the creature last hit at the top (10 s). Off
+  by default. docs/EXTENDED_STATS.md. `--debug-at stats@V` presses F6.
+- Holyland's design: a snapshot the game side fills (`port_stats_sample`), hits found by comparing HP frame to frame
+  (`port_stats_track`, called from `Hud_DrawMain`) into a host ring, an overlay that reads both.
+- Interface added: `port/include/port/stats.h` (`PortStatsSnapshot`/`Item`/`Ailment`, `PortStatsHit`,
+  `port_stats_sample`, `port_stats_hit_add`, `port_stats_hits`, `port_stats_target`, `port_stats_hits_clear`,
+  `port_stats_track`, `port_stats_set_on`, `port_stats_toggle_panel`, `port_stats_panel_open`);
+  `port/ui/stats_text.hpp` (`stats_item_name`, `stats_frames_text`, `stats_panel_rml`, `stats_hit_log_rml`,
+  `stats_target_rml`); `port/ui/stats_overlay.hpp` (`ui::StatsOverlay`: load, update, shown);
+  `port_options.extended_stats`, `PortSettings.extended_stats`, `ACTION_STATS_PANEL`. Changed while implementing:
+  the ring and the switch went into one file, port/platform/stats.c (planned as stats_hits.c); the text moved out of
+  the overlay into stats_text so it can be tested without RmlUi.
+- Deviations: STA's own numbers (no level, experience, spells or regeneration in STA); the Japanese disc's item
+  names are Shift-JIS, which the overlay's font cannot draw, so they show as "Item N"; RmlUi, not Dear ImGui; nothing
+  added to the game's own menus; any HP the player lost is a hit taken; one switch, not one per part.
+- Checked: the 8 default dumps byte-identical to a stash-built base; the panel in a window (stats, attack, weight
+  1.1 / 52.5, the pistol's wear 21 / 21); in area 12 a creature hit the player twice and the log showed "Took 124"
+  twice, 628 to 504 to 380, as the game's HP. Not seen: a hit dealt and the creature's bar (in two tries the
+  creatures stayed out of the pistol's reach; same comparison as the hits taken, and the bar's text is unit-tested).
+  ctest 44/44 (new `stats`, `ui_stats`; settings_test reads and round-trips extended_stats); ASan+UBSan 44/44, and a
+  game run with the panel and hits: nothing in the new code (findings only in the original script.c, light.c,
+  sfx_draw.c, as before); clang-tidy on the changed port lines: clean; on the game file: four signed-char reads
+  fixed. No Vulkan validation (no renderer change).
+- Next: 14 goes on: the automap where STA allows.
