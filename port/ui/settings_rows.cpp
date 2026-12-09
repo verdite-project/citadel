@@ -215,6 +215,9 @@ const SettingRow graphics_rows[] = {
 int get_game_speed() { return port_options.game_speed_q; }
 void set_game_speed(int quarters) { port_options.game_speed_q = quarters; }
 
+int get_pause_when_open() { return port_options.pause_when_open; }
+void set_pause_when_open(int on) { port_options.pause_when_open = on; }
+
 const SettingRow gameplay_rows[] = {
     {"Game Speed",
      "The game's clock while you are in control: everything moves that much faster.\nPauses, menus and "
@@ -224,6 +227,15 @@ const SettingRow gameplay_rows[] = {
      {},
      get_game_speed,
      set_game_speed},
+    {"Menu", "", RowKind::heading},
+    {"Pause While Open",
+     "The game holds still while this menu is open, the sound too. Off: it goes on under the menu, which still takes "
+     "the keys and the controller.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_pause_when_open,
+     set_pause_when_open},
 };
 
 // ---- Report a Problem -----------------------------------------------------------------------------------------------

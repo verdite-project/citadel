@@ -81,7 +81,7 @@ public:
         menu_for_tools_ = true;
     }
     bool holds_game() const {
-        return (menu_.shown() && !menu_for_tools_) || port_automap_holds_game();
+        return (menu_.shown() && !menu_for_tools_ && port_options.pause_when_open) || port_automap_holds_game();
     }
     bool press(char key) {
         return profiler_.press(key);

@@ -671,3 +671,22 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   unscripted game run with the hint and the menu opened: nothing; clang-tidy on the changed lines: clean. No Vulkan
   validation (no renderer change).
 - Next: backlog 15 goes on: the menu's sounds (STA's own menu sounds), Pause While Open.
+
+### Round 31 (2026-12-09 09:59): Pause While Open (backlog 15, under way); menu sounds put off
+
+- Gameplay has a Menu heading and Pause While Open, as Holyland's: on (the default, as before), the menu holds the
+  game; off, the game goes on under it, the menu still taking the keys and the controller. settings.json
+  `"pause_when_open"` (Holyland's name). docs/PLAYER_MENU.md.
+- Interface added: `PortOptions.pause_when_open`, `PortSettings.pause_when_open` (last, so the positional
+  initialisers elsewhere stay right). Changed while implementing: none.
+- Menu sounds put off (rule 7): Citadel's hold stops the sound driver whole (`hold_game` pauses the audio out), and
+  the game's sounds start in `Snd_Update`, a game frame; Holyland's sends its menu sound to the driver at once. Doing
+  it means letting the menu's sounds through the hold (the game's own `SndCh_PauseAll` for its voices, and a way to
+  run the driver's commands with no game frame). Noted in docs/PLAYER_MENU.md; a later round may take it.
+- Checked: the 8 default dumps byte-identical to a stash-built base; in a window, the row and its help. Not checked
+  in a run: the game going on under the menu with the row off (menus opened by --debug-at never hold the game, and
+  test runs keep no settings). ctest 48/48 (settings: the key read, a non-bool ignored, written back); ASan+UBSan
+  48/48 and a game run turning the row over: nothing; clang-tidy on the changed lines: clean; clang-format rewrapped
+  the settings initialisers it touched. No Vulkan validation (no renderer change).
+- Next: backlog 15's remaining parts are the first-start setup and the mods page (Holyland's; Citadel has no mods);
+  look at the plan's backlog for the next item.

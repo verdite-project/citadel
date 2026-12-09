@@ -5,7 +5,9 @@ the section's rows, the focused row's help, and the keys along the bottom. Porte
 docs/port/PLAYER_UI.md): the same rows-as-data, the same moving about, the same layout and palette; drawn in RmlUi
 with Citadel's overlays (the profiler's and the notices' context, `port/ui/overlay.cpp`).
 
-While it is open the game sees no input and stands still (the sound too). A button or key still held as it closes is
+While it is open the game sees no input and stands still (the sound too), unless Gameplay's Pause While Open is off
+(settings.json's `"pause_when_open"`, Holyland's name): then the game goes on under it, the menu still taking the
+keys and the controller. A button or key still held as it closes is
 the game's again only once let go, so the Enter or Circle that closed it does not reach the game.
 
 ## Keys
@@ -55,7 +57,7 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | Graphics | Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, Screen Shader | `docs/PACING.md`, `docs/SCENE_RENDERER.md` |
 | Interface | HUD Fade, Extended Stats, Automap and the minimap's rows | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md`, `docs/AUTOMAP.md` |
 | Key Bindings | Reset to Defaults; each action's four slots, under The Controller's Buttons, The Sticks, The Port's Own | `docs/CONTROLS.md` |
-| Gameplay | Game Speed | `docs/PACING.md` |
+| Gameplay | Game Speed; Menu: Pause While Open | `docs/PACING.md` |
 | Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |
 
 Every row changes the game at once and sets what the command line and the developer menu set (`port_options`, the
@@ -105,7 +107,10 @@ controller were used.
 - Key Bindings: every action is shown (Holyland shows those in use), the help stays in its column (Holyland's page
   has no help column and the intro under the title), a button with no picture (the guide, a paddle) says "Pad button 12" and the like, and a
   right click is still Back (Holyland's empties the slot).
-- No Pause While Open row: the menu always holds the game, opened by the player.
+- Menu sounds: not yet. Citadel stops the sound driver whole while a menu holds the game (`hold_game` in
+  `port/platform/window_sdl.c` pauses the audio out), so a sound asked for then would not be heard; Holyland's sends
+  its sound to the driver at once. Playing them needs the hold to let the menu's sounds through.
+- Opened by `--debug-at menu`, the menu never holds the game, whatever Pause While Open says (test runs go on).
 - Citadel's own look in Holyland's layout: no King's Field art or Mincho face (Citadel has one face, Barlow Semi
   Condensed), "CITADEL" in place of the logo.
 - Holyland has no developer menu; Citadel keeps its own on Shift+F1.

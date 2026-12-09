@@ -197,6 +197,7 @@ static void set_defaults(void) {
     port_options.frame_rate = 60;
     port_options.game_speed_q = PORT_GAME_SPEED_LEAST_Q;
     port_options.hud_fade = PORT_HUD_FADE_OFF;
+    port_options.pause_when_open = 1;
     port_automap = port_automap_defaults();
     port_options.dump_every = 1;
 }

@@ -130,6 +130,7 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     s.fullscreen = read_bool(root, "fullscreen", fallback.fullscreen);
     s.sharp = read_bool(root, "sharp", fallback.sharp);
     s.extended_stats = read_bool(root, "extended_stats", fallback.extended_stats);
+    s.pause_when_open = read_bool(root, "pause_when_open", fallback.pause_when_open);
     s.automap = read_automap(cJSON_GetObjectItemCaseSensitive(root, "automap"), fallback.automap);
     {
         const cJSON *shape = cJSON_GetObjectItemCaseSensitive(root, "widescreen");
@@ -197,20 +198,24 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddBoolToObject(root, "fullscreen", settings->fullscreen) == NULL ||
         cJSON_AddBoolToObject(root, "sharp", settings->sharp) == NULL ||
         cJSON_AddBoolToObject(root, "extended_stats", settings->extended_stats) == NULL ||
-        cJSON_AddStringToObject(root, "widescreen", port_shape_choice(settings->widescreen) != NULL
-                                                        ? port_shape_choice(settings->widescreen)->name
-                                                        : "off") == NULL ||
-        cJSON_AddStringToObject(root, "widescreen_hud", port_hud_area(settings->widescreen_hud) != NULL
-                                                            ? port_hud_area(settings->widescreen_hud)->name
-                                                            : "corner") == NULL ||
+        cJSON_AddBoolToObject(root, "pause_when_open", settings->pause_when_open) == NULL ||
+        cJSON_AddStringToObject(root, "widescreen",
+                                port_shape_choice(settings->widescreen) != NULL
+                                    ? port_shape_choice(settings->widescreen)->name
+                                    : "off") == NULL ||
+        cJSON_AddStringToObject(root, "widescreen_hud",
+                                port_hud_area(settings->widescreen_hud) != NULL
+                                    ? port_hud_area(settings->widescreen_hud)->name
+                                    : "corner") == NULL ||
         cJSON_AddNumberToObject(root, "fov", settings->fov) == NULL ||
-        cJSON_AddStringToObject(root, "antialias", port_antialias(settings->antialias) != NULL
-                                                       ? port_antialias(settings->antialias)->name
-                                                       : "off") == NULL ||
+        cJSON_AddStringToObject(root, "antialias",
+                                port_antialias(settings->antialias) != NULL ? port_antialias(settings->antialias)->name
+                                                                            : "off") == NULL ||
         cJSON_AddNumberToObject(root, "anisotropy", settings->anisotropy) == NULL ||
-        cJSON_AddStringToObject(root, "screen_shader", port_screen_shader(settings->screen_shader) != NULL
-                                                           ? port_screen_shader(settings->screen_shader)->name
-                                                           : "off") == NULL) {
+        cJSON_AddStringToObject(root, "screen_shader",
+                                port_screen_shader(settings->screen_shader) != NULL
+                                    ? port_screen_shader(settings->screen_shader)->name
+                                    : "off") == NULL) {
         cJSON_Delete(root);
         return NULL;
     }

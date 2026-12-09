@@ -39,6 +39,7 @@ typedef struct {
     PortAutomapSettings automap; /* "automap": {"enabled", "minimap", "corner", "size", "zoom", "opacity"}
                                     (port/include/port/automap.h) */
     PortControls controls; /* "controls" (port/include/port/controls.h): from the start */
+    int pause_when_open;   /* "pause_when_open": the player menu holds the game while open (Holyland's name) */
 } PortSettings;
 
 /* settings.json's text as settings: each value that is there and of its kind and range taken, the rest from

@@ -47,6 +47,7 @@ static PortSettings now(void) {
     s.game_speed_q = port_options.game_speed_q;
     s.hud_fade = port_options.hud_fade;
     s.extended_stats = port_options.extended_stats;
+    s.pause_when_open = port_options.pause_when_open;
     s.automap = port_automap;
     s.controls = *port_controls(); /* (the menu's Key Bindings change them) */
     return s;
@@ -169,13 +170,28 @@ static void log_controls(const PortControls *controls) {
 }
 
 void port_settings_load(void) {
-    PortSettings defaults = {port_options.renderer, port_options.scale,       port_options.frame_rate,
-                             port_options.native_draw, port_options.ps2_scanout, 0, 0, port_options.widescreen,
-                             port_options.widescreen_hud, port_options.fov, port_options.antialias,
-                             port_options.anisotropy, port_options.screen_shader, port_options.screen_look,
-                             port_options.vsync, port_options.adaptive_sync, port_options.extended_stats, port_options.hud_fade,
-                             port_options.game_speed_q, port_automap,
-                             port_controls_defaults()};
+    PortSettings defaults = {port_options.renderer,
+                             port_options.scale,
+                             port_options.frame_rate,
+                             port_options.native_draw,
+                             port_options.ps2_scanout,
+                             0,
+                             0,
+                             port_options.widescreen,
+                             port_options.widescreen_hud,
+                             port_options.fov,
+                             port_options.antialias,
+                             port_options.anisotropy,
+                             port_options.screen_shader,
+                             port_options.screen_look,
+                             port_options.vsync,
+                             port_options.adaptive_sync,
+                             port_options.extended_stats,
+                             port_options.hud_fade,
+                             port_options.game_speed_q,
+                             port_automap,
+                             port_controls_defaults(),
+                             port_options.pause_when_open};
     char *text = read_file();
 
     settings.kept = port_settings_parse(text, defaults);
@@ -197,6 +213,7 @@ void port_settings_load(void) {
     port_options.adaptive_sync = settings.kept.adaptive_sync;
     port_options.game_speed_q = settings.kept.game_speed_q;
     port_options.hud_fade = settings.kept.hud_fade;
+    port_options.pause_when_open = settings.kept.pause_when_open;
     port_options.extended_stats = port_options.extended_stats || settings.kept.extended_stats; /* (--extended-stats wins) */
     {
         int on = port_automap.enabled || settings.kept.automap.enabled; /* (--automap wins) */
@@ -244,6 +261,7 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.game_speed_q, was->game_speed_q, is->game_speed_q);
     changed |= take(&settings.kept.hud_fade, was->hud_fade, is->hud_fade);
     changed |= take(&settings.kept.extended_stats, was->extended_stats, is->extended_stats);
+    changed |= take(&settings.kept.pause_when_open, was->pause_when_open, is->pause_when_open);
     if (memcmp(was->controls.bindings, is->controls.bindings, sizeof(is->controls.bindings)) != 0) {
         memcpy(settings.kept.controls.bindings, is->controls.bindings, sizeof(is->controls.bindings));
         changed = 1;
