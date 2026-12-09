@@ -34,6 +34,8 @@ typedef struct {
                                 PORT_PACING_SCREEN the screen's) */
     int vsync;               /* --vsync: the window waits for the screen's refresh */
     int adaptive_sync;       /* --adaptive-sync: VSync, the rate under the top of a VRR screen's range */
+    int game_speed_q;        /* --game-speed: the game's clock in play, in quarters (4 the PS2's 1x, 8 2x;
+                                port/include/port/game_speed.h) */
     int scale;               /* --scale 1|2|3: the scene renderer's pictures against the GS's size */
     const char *record_gs;   /* --record-gs FILE: what the GS is given, recorded (port/include/port/gs_stream.h) */
     long long record_from;   /* --record-from V: from vblank V (0) */

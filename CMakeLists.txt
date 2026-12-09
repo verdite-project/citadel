@@ -243,6 +243,7 @@ add_library(sta_port STATIC
     port/platform/widescreen.c
     port/platform/fov.c
     port/platform/pacing.c
+    port/platform/game_speed.c
     port/platform/adaptive_sync.c
     port/platform/refresh_clock.c
     port/platform/gs_squeeze.c
@@ -512,6 +513,10 @@ add_executable(pacing_test tests/pacing_test.c port/platform/pacing.c port/platf
 target_include_directories(pacing_test PRIVATE port/include)
 target_link_libraries(pacing_test PRIVATE m)
 add_test(NAME pacing COMMAND pacing_test)
+add_executable(game_speed_test tests/game_speed_test.c port/platform/game_speed.c tests/game_speed_stubs.c)
+target_include_directories(game_speed_test PRIVATE port/include)
+target_link_libraries(game_speed_test PRIVATE m)
+add_test(NAME game_speed COMMAND game_speed_test)
 add_executable(adaptive_sync_test tests/adaptive_sync_test.c port/platform/adaptive_sync.c)
 target_include_directories(adaptive_sync_test PRIVATE port/include)
 add_test(NAME adaptive_sync COMMAND adaptive_sync_test)
@@ -532,8 +537,9 @@ add_executable(se_bank_test tests/se_bank_test.c port/audio/se_bank.c port/audio
 target_include_directories(se_bank_test PRIVATE port/include)
 add_test(NAME se_bank COMMAND se_bank_test)
 add_executable(bgm_player_test tests/bgm_player_test.c port/audio/bgm_player.c port/audio/spu_adpcm.c
-    port/audio/audio_out_none.c)
+    port/audio/audio_out_none.c port/platform/game_speed.c tests/game_speed_stubs.c)
 target_include_directories(bgm_player_test PRIVATE port/include)
+target_link_libraries(bgm_player_test PRIVATE m)
 add_test(NAME bgm_player COMMAND bgm_player_test)
 # the native renderer's front end and memory layout (the layout checked against paraLLEl-GS's, which only the
 # test includes)
@@ -602,7 +608,8 @@ add_executable(picture_shrink_test tests/picture_shrink_test.c port/platform/pic
 target_include_directories(picture_shrink_test PRIVATE port/include)
 add_test(NAME picture_shrink COMMAND picture_shrink_test)
 add_executable(settings_test tests/settings_test.c port/platform/settings_json.c port/platform/screen_shader.c
-    port/platform/pacing.c port/platform/adaptive_sync.c port/platform/controls_json.c
+    port/platform/pacing.c port/platform/adaptive_sync.c port/platform/game_speed.c tests/game_speed_stubs.c
+    port/platform/controls_json.c
                third_party/cjson/cJSON.c)
 target_include_directories(settings_test PRIVATE port/include third_party/cjson)
 target_link_libraries(settings_test PRIVATE m) # (pacing.c)

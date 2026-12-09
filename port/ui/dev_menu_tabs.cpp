@@ -16,6 +16,7 @@
 extern "C" {
 #include <port/audio_out.h>
 #include <port/ee_heap.h>
+#include <port/game_speed.h>
 #include <port/input.h>
 #include <port/pacing.h>
 #include <port/log_ring.h>
@@ -413,6 +414,7 @@ const Choice renderers[] = {{PORT_RENDERER_SCENE, "Scene"}, {PORT_RENDERER_NATIV
 const Choice scales[] = {{1, "1x"}, {2, "2x"}, {3, "3x"}};
 const Choice frame_rates[] = {{30, "30 (as the PS2)"}, {60, "60"},  {120, "120"}, {144, "144"},
                               {180, "180"},           {240, "240"}, {PORT_PACING_SCREEN, "the screen's"}};
+const Choice game_speeds[] = {{4, "1x (the PS2's)"}, {5, "1.25x"}, {6, "1.5x"}, {7, "1.75x"}, {8, "2x"}};
 
 void picture_tab(Session &s) {
     const bool scene = port_options.renderer == PORT_RENDERER_SCENE;
@@ -465,7 +467,7 @@ void picture_tab(Session &s) {
         port_gs_set_frame_rate(rate);
     }
     ImGui::EndDisabled();
-    help("--frame-rate 30|60|120|180|240, kept in settings.json. The game draws 30 frames a second; at 60 the scene renderer draws a picture "
+    help("--frame-rate 30|60-360|screen, kept in settings.json. The game draws 30 frames a second; at 60 the scene renderer draws a picture "
          "between each two, the 3D moved half way (no added lag); above 60 more pictures between, as many as the "
          "game's thread and the GPU have time for. Needs Native Draws.");
     if (!between) {
@@ -475,6 +477,13 @@ void picture_tab(Session &s) {
         ImGui::SameLine();
         ImGui::TextColored(colour_bad, "needs Native Draws");
     }
+    row_label("Game Speed");
+    int speed_q = port_options.game_speed_q;
+    if (choose("game_speed", game_speeds, COUNT(game_speeds), speed_q)) {
+        port_options.game_speed_q = speed_q;
+    }
+    help("--game-speed 1-2, kept in settings.json: the game's clock in play, the player in control. Pauses, messages, "
+         "menus and movies, the music and the sounds keep the PS2's 1x. The pictures stay at the host's rate.");
     row_label("Native Draws");
     bool native = port_options.native_draw != 0;
     ImGui::BeginDisabled(!scene);

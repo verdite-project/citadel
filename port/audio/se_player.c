@@ -4,6 +4,7 @@
    over a few milliseconds rather than cutting off. */
 #include <string.h>
 
+#include "port/game_speed.h"
 #include "port/audio_out.h"
 #include "port/iop.h"
 #include "port/platform.h"
@@ -286,12 +287,12 @@ void se_player_vblank(void) {
     enum { MAX_FRAMES = AUDIO_OUT_RATE_HZ / 50 + 1 };
     static int32_t mix[2 * MAX_FRAMES], own[2 * MAX_FRAMES];
     static int16_t out[2 * MAX_FRAMES];
-    uint32_t total = AUDIO_OUT_RATE_HZ * 100 + vblank_remainder;
-    size_t frames = total / VBLANK_HZ_X100;
+    /* (the host's share of a vblank: at a game speed the sound keeps its own, port/include/port/game_speed.h) */
+    size_t frames = port_game_speed_audio_frames(AUDIO_OUT_RATE_HZ, VBLANK_HZ_X100, port_game_speed_now_q(),
+                                                 &vblank_remainder);
     int any = 0;
 
     start_volumes();
-    vblank_remainder = total % VBLANK_HZ_X100;
     memset(mix, 0, frames * 2 * sizeof(mix[0]));
     for (int c = 0; c < SE_PLAYER_CHANNELS; c++) {
         for (int s = 0; s < SE_PLAYER_SLOTS; s++) {

@@ -391,3 +391,23 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   not run: the renderer change is one clamp on the rate. docs/PACING.md.
 - Next: 11, game speed.
 
+### Round 20 (2026-12-09 07:06): game speed (backlog 11, done)
+
+- `--game-speed N` (1 to 2 in quarters), settings.json `"game_speed"`, the developer menu's Game Speed.
+  `port/include/port/game_speed.h` (new): the kernel paces the vblanks at the game's seconds over the speed,
+  re-anchored when it changes (Holyland's kernel); the speed holds only while the play was marked within 6 vblanks.
+  The game side's mark: `Quick_Frame` (patched game loop) marks played while the player is in control
+  (`Quick_InControl`, the quick load's test, now one function), stopped otherwise.
+- Sound keeps real time: the SE and BGM players mix the host's share of a vblank (`port_game_speed_audio_frames`,
+  1x's samples exactly as before, a unit test says). The pictures stay at the host's rate: over it the vblank's own
+  is taken but not shown (`port_pacing_own_shown`), pictures between on the host's clock.
+- Deviations: settings.json is flat (`"game_speed"`, Holyland `mods.game_speed`); vblanks over the host's rate still
+  draw (Holyland's renderer skips them), only the show is left out; Holyland's fade and map-change tests have no STA
+  counterpart in play (STA's areas light up with the player in control: counted as play).
+- Checked: the 8 default dumps byte-identical to a stash-built base; a real-time headless walk at 2x took 95.0 s
+  (expected 94.97: 1x until play at vblank 4385, 2x after); Select's pause stopped the mark at once; in a window
+  (X11, VSync, 120 Hz) at 2x the play got 59.4 pictures a second and the game was never held. ctest 38/38 with the
+  new game_speed_test and new pacing/settings checks; ASan+UBSan 38/38; clang-tidy on the changed lines (port and
+  the game file's build copy): clean. Vulkan validation not run: no renderer change. docs/PACING.md "Game speed".
+- Next: 12, problem reports.
+

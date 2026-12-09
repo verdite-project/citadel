@@ -26,6 +26,16 @@ int port_pacing_rate(int rate, int screen_hz, int adaptive_sync) {
     return rate < PORT_PACING_LEAST ? PORT_PACING_LEAST : rate > PORT_PACING_MOST ? PORT_PACING_MOST : rate;
 }
 
+int port_pacing_own_shown(double own_s, double vblank_s, double origin_s, double period_s) {
+    if (vblank_s >= period_s || period_s <= 0.0) {
+        return 1;
+    }
+    /* the first tick at or after the vblank's half before own_s: inside when before its half after */
+    const double from = own_s - 0.5 * vblank_s;
+    const double tick = origin_s + ceil((from - origin_s) / period_s) * period_s;
+    return tick < from + vblank_s;
+}
+
 int port_pacing_moments(double own_s, double vblank_s, double origin_s, double period_s, float *phases, int most) {
     int count = 0;
 

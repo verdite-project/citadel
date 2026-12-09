@@ -7,6 +7,7 @@
 #include "port/settings.h"
 #include "port/anisotropy.h"
 #include "port/antialias.h"
+#include "port/game_speed.h"
 #include "port/pacing.h"
 #include "port/screen_shader.h"
 #include "port/fov.h"
@@ -35,6 +36,13 @@ static int read_int(const cJSON *object, const char *key, Range range, int fallb
         return fallback;
     }
     return (int)item->valuedouble;
+}
+
+/* 1 to 2, to the nearest quarter: in quarters */
+static int read_game_speed(const cJSON *object, int fallback) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, "game_speed");
+    int quarters = cJSON_IsNumber(item) ? port_game_speed_quarters(item->valuedouble) : 0;
+    return quarters != 0 ? quarters : fallback;
 }
 
 /* A number (30, 60 to PORT_PACING_MOST) or "screen" */
@@ -84,6 +92,7 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     s.ps2_scanout = read_bool(root, "ps2_scanout", fallback.ps2_scanout);
     s.vsync = read_bool(root, "vsync", fallback.vsync);
     s.adaptive_sync = read_bool(root, "adaptive_sync", fallback.adaptive_sync);
+    s.game_speed_q = read_game_speed(root, fallback.game_speed_q);
     s.fullscreen = read_bool(root, "fullscreen", fallback.fullscreen);
     s.sharp = read_bool(root, "sharp", fallback.sharp);
     {
@@ -144,6 +153,7 @@ char *port_settings_text(const PortSettings *settings) {
              : cJSON_AddNumberToObject(root, "frame_rate", settings->frame_rate) == NULL) ||
         cJSON_AddBoolToObject(root, "vsync", settings->vsync) == NULL ||
         cJSON_AddBoolToObject(root, "adaptive_sync", settings->adaptive_sync) == NULL ||
+        cJSON_AddNumberToObject(root, "game_speed", (double)settings->game_speed_q / PORT_GAME_SPEED_LEAST_Q) == NULL ||
         cJSON_AddBoolToObject(root, "native_draw", settings->native_draw) == NULL ||
         cJSON_AddBoolToObject(root, "ps2_scanout", settings->ps2_scanout) == NULL ||
         cJSON_AddBoolToObject(root, "fullscreen", settings->fullscreen) == NULL ||

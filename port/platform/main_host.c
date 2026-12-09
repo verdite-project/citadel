@@ -32,6 +32,7 @@
 #include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/fov.h"
+#include "port/game_speed.h"
 #include "port/pacing.h"
 #include "port/screen_shader.h"
 #include "port/widescreen.h"
@@ -95,6 +96,8 @@ static void usage(void) {
           "  --vsync            the window waits for the screen's refresh (off: shown at once, may tear); with\n"
           "                     --frame-rate screen the pictures between are timed by the refreshes\n"
           "  --adaptive-sync    for a VRR screen: VSync, the rate kept under the top of the screen's range\n"
+          "  --game-speed N     the game's clock in play, 1 (the PS2's, the default) to 2 in quarters: 1.5 runs the\n"
+          "                     play half again as fast; pauses, menus and movies, the music and sounds keep 1\n"
           "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
           "  --trace-player N   (developers) log the player's position every N vblanks\n"
           "  --start-area N     (developers) a new game begins in map file N, at its start (10, the first area)\n"
@@ -184,6 +187,7 @@ static void set_defaults(void) {
     port_options.screen_look = port_screen_look_defaults();
     port_options.native_draw = 1;
     port_options.frame_rate = 60;
+    port_options.game_speed_q = PORT_GAME_SPEED_LEAST_Q;
     port_options.dump_every = 1;
 }
 
@@ -298,6 +302,16 @@ static void parse_options(int argc, char **argv) {
                 exit(2);
             }
             port_options.frame_rate = (int)rate;
+        } else if (strcmp(arg, "--game-speed") == 0 && i + 1 < argc) {
+            char *end = NULL;
+            double speed = strtod(argv[++i], &end);
+            int quarters = end != argv[i] && *end == '\0' ? port_game_speed_quarters(speed) : 0;
+
+            if (quarters == 0) {
+                fprintf(stderr, "--game-speed wants 1 to 2 (in quarters), not %s\n", argv[i]);
+                exit(2);
+            }
+            port_options.game_speed_q = quarters;
         } else if (strcmp(arg, "--vsync") == 0) {
             port_options.vsync = 1;
         } else if (strcmp(arg, "--adaptive-sync") == 0) {

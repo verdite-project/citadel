@@ -70,6 +70,23 @@ int main(void) {
               port_pacing_moments(10.0, v, 0.0, 0.01, NULL, 4) == 0,
           "no vblank, no tick or no room: moments");
 
+    /* the own pictures above 1x: as many as the clock's ticks, each tick one vblank's */
+    check(port_pacing_own_shown(10.0, v, 0.0, v) && port_pacing_own_shown(10.0, v, 0.0, v / 2.0),
+          "a vblank as long as a tick left out");
+    {
+        int shown = 0;
+        const double fast = v / 1.5; /* 1.5x */
+        for (int i = 0; i < 900; i++) {
+            shown += port_pacing_own_shown(100.0 + i * fast, fast, 0.0, v);
+        }
+        check(shown >= 599 && shown <= 601, "1.5x: not 2 of 3 vblanks shown");
+        shown = 0;
+        for (int i = 0; i < 1200; i++) {
+            shown += port_pacing_own_shown(100.0 + i * (v / 2.0), v / 2.0, 0.0, v);
+        }
+        check(shown >= 599 && shown <= 601, "2x: not every other vblank shown");
+    }
+
     if (failures == 0) {
         printf("pacing_test: ok\n");
     }

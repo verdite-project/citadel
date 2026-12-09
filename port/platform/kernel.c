@@ -30,6 +30,7 @@
 #include "port/bgm_player.h"
 #include "port/music_stream.h"
 #include "port/se_player.h"
+#include "port/game_speed.h"
 #include "port/platform.h"
 #include "port/profile_run.h"
 #include "port/quicksave.h"
@@ -294,6 +295,12 @@ static int bad_cause(int cause) {
 
 /* ---- Time ------------------------------------------------------------------------------------ */
 static double pace_start_wall;
+static double paced_speed = 1.0; /* the game's clock pace_start_wall counts at (port/include/port/game_speed.h) */
+
+/* The host's seconds the game's EE time so far takes at paced_speed (--game-speed 2: half) */
+static double host_seconds(void) {
+    return (double)ee_cycle / (double)EE_BUS_HZ / paced_speed;
+}
 
 static void wake_vsync_waiters(void);
 static void frame_end(void);
@@ -320,7 +327,7 @@ static void zone_resume(void) {
 }
 
 double port_vblank_due_s(void) {
-    double due = pace_start_wall + (double)ee_cycle / (double)EE_BUS_HZ;
+    double due = pace_start_wall + host_seconds();
     double now = port_wall_seconds();
 
     return port_options.fast || now - due > 0.25 ? now : due;
@@ -329,12 +336,21 @@ double port_vblank_due_s(void) {
 /* Until the vblank is due on the wall clock (not with --fast); the pictures due meanwhile shown (port/platform/gs.c) */
 static void pace(void) {
     static ZoneId zone;
-    double due = pace_start_wall + (double)ee_cycle / (double)EE_BUS_HZ;
     double now = port_wall_seconds();
+    double speed = port_game_speed_now();
+
+    if (speed != paced_speed) {
+        /* the game's clock changed (the developer menu's game speed, or the play leaving off: a pause, a message, a
+           menu or a movie holds its own 1x): the vblanks counted from here again, the next a period of the new
+           speed away, as Holyland's kernel */
+        paced_speed = speed;
+        pace_start_wall = now - host_seconds();
+    }
+    double due = pace_start_wall + host_seconds();
 
     if (now - due > 0.25) {
         /* the host fell behind (a breakpoint, a slow load): start counting again from here */
-        pace_start_wall = now - (double)ee_cycle / (double)EE_BUS_HZ;
+        pace_start_wall = now - host_seconds();
         port_gs_wait_until(now);
     } else {
         int zoned = due > now ? port_zone_begin(port_zone_named(&zone, "vblank: pacing to 59.94 a second", ZONE_WAIT))
@@ -1108,6 +1124,6 @@ void port_kernel_state(PortStateIo *io) {
     PORT_STATE(io, crt_ffmd);
     if (io->loading) {
         /* the vblanks are paced from here on */
-        pace_start_wall = port_wall_seconds() - (double)ee_cycle / (double)EE_BUS_HZ;
+        pace_start_wall = port_wall_seconds() - host_seconds();
     }
 }

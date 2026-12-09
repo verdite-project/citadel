@@ -48,6 +48,12 @@ int port_pacing_rate(int rate, int screen_hz, int adaptive_sync);
    Their count. */
 int port_pacing_moments(double own_s, double vblank_s, double origin_s, double period_s, float *phases, int most);
 
+/* At a game speed above 1x (port/include/port/game_speed.h) a vblank is shorter than the pictures' period, and the
+   pictures stay at the host's rate: 1 when the vblank's own picture at own_s, vblank_s long, is shown: always when
+   vblank_s is at least period_s, else when a tick of the clock falls within half a vblank of own_s (each tick in one
+   vblank only) */
+int port_pacing_own_shown(double own_s, double vblank_s, double origin_s, double period_s);
+
 #ifdef __cplusplus
 }
 #endif

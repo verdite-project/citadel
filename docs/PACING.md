@@ -51,3 +51,26 @@ Adaptive sync's cap (`port/include/port/adaptive_sync.h`, Holyland's): the scree
 - `--frame-rate 144`: 1.40 moments a vblank offered, none late.
 - On Wayland with the window covered: the hold-back guard turned VSync off after 8 presents and the game ran at full
   speed.
+
+## Game speed
+
+`--game-speed N`, settings.json `"game_speed"`, and the developer menu's Game Speed: 1 (the PS2's, the default) to 2,
+in quarters. As Holyland's (fccda882, 62010f05; `port/include/port/game_speed.h`):
+
+- The game's whole clock runs N times as fast while the player is in control: every vblank, timer, animation and
+  control. The game's side marks each frame of play (`Quick_Frame`, the same "in control" test quick loads use: a
+  player, no event, the world's HUD, no menu). Pauses, messages, menus and movies keep the PS2's 1x, from 6 vblanks
+  after the play leaves off.
+- The music and the sounds keep their normal speed: each vblank mixes the host's share of samples
+  (`port_game_speed_audio_frames`; at 1x exactly the samples it mixed before).
+- The pictures stay at the host's rate. Over it, a vblank's own picture is drawn but not shown, so VSync never
+  holds the game back. In-between pictures are timed on the host's clock.
+- `--fast` holds the game to no clock, and the speed does nothing there.
+
+Differences from Holyland: Citadel's settings.json has no sections (`"game_speed"`, not `mods.game_speed`). The
+vblanks over the host's rate still draw their picture (Holyland's renderer skips them); only showing it is left out.
+STA's areas light up after a load while the player already has control, and that counts as play.
+
+Measured (2026-12-09): a real-time headless run of the walk at 2x took 95.0 s, against 94.97 s for 1x until play
+(vblank 4385) and 2x after; opening the pause (Select) returned to 1x at once. In a window with VSync at 2x the play
+got 59.4 pictures a second, and the game was never held back.

@@ -627,10 +627,10 @@ index 8304bff94bb9a205ab5582e2686bf3fcb680e566..ca40608da2dfe13a647ff941e028bfe8
              capacity *= 2;
 diff --git a/src/game/core/quicksave.c b/src/game/core/quicksave.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..2166cadff5202250bb4300031ab86f4207b780c3
+index 0000000000000000000000000000000000000000..1bd230cbf2a06707c1317ee317c37f02bab7c463
 --- /dev/null
 +++ b/src/game/core/quicksave.c
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,154 @@
 +/* Quick saves, the game's side (port/include/port/quicksave.h; the host's side is port/platform/quicksave.c), as
 +   Holyland's game/quicksave.c: a save takes the image a save point's save writes (Save_StoreGame) and puts back
 +   everything that made, so the game goes on as if nothing had happened; a load checks the image's chunks against the
@@ -643,6 +643,7 @@ index 0000000000000000000000000000000000000000..2166cadff5202250bb4300031ab86f42
 +#include "game/sound.h"
 +#include "game/ui.h"
 +#include "sdk/string.h"
++#include "port/game_speed.h"
 +#include "port/quicksave.h"
 +
 +/* Saving changes save_data (the card's buffer) and the player data's play time: kept here meanwhile */
@@ -718,10 +719,15 @@ index 0000000000000000000000000000000000000000..2166cadff5202250bb4300031ab86f42
 +    return same;
 +}
 +
++/* The player in control: no event, message or menu holds the play (quick loads are taken then; --game-speed runs) */
++static s32 Quick_InControl(void) {
++    return Player_Exists() && Game_GetBusy() == 0 && hud_world_active && menu_current == MENU_HUD;
++}
++
 +static void Quick_Load(s32 in_play) {
 +    PortQuickInfo info;
 +
-+    if (in_play ? !(Player_Exists() && Game_GetBusy() == 0 && hud_world_active && menu_current == MENU_HUD)
++    if (in_play ? !Quick_InControl()
 +                : !(menu_current == MENU_TITLE || menu_current == MENU_PRESS_START)) {
 +        port_quick_refuse("the game cannot load from here (quick loads are taken in play and on the title screen)");
 +        return;
@@ -747,6 +753,14 @@ index 0000000000000000000000000000000000000000..2166cadff5202250bb4300031ab86f42
 +
 +void Quick_Frame(s32 in_play) {
 +    PortQuickInfo now;
++
++    /* the game's clock: at --game-speed's while the player is in control, the PS2's 1x otherwise
++       (port/include/port/game_speed.h) */
++    if (in_play && Quick_InControl()) {
++        port_clock_played();
++    } else {
++        port_clock_stopped();
++    }
 +
 +    /* the check once the game knows the player's area again (0 until it finds the floor under him: Map_Unload, then
 +       the player's update), or after five seconds of play */
