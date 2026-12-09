@@ -329,3 +329,21 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   at (edges smoothed, texture kept); Vulkan validation with sync on an SMAA run (only the old
   ShaderOutputNotConsumed); ctest 33/33, ASan build 33/33; clang-tidy on the changed lines (none).
 - Next: anisotropic filtering is the rest of item 8 (docs/ANTI_ALIASING.md: it does not carry over as Holyland's).
+
+### Round 17 (2026-12-09 06:25): anisotropic filtering (backlog 8, done)
+
+- `--anisotropy 1|2|4|8|16` and settings.json `"anisotropy"` (`port/include/port/anisotropy.h`); a new optional
+  renderer call `set_anisotropy`. Holyland's is `--native-aniso`; renamed as Citadel's "native" is its other renderer.
+- STA's textures, counted over the walk: every textured primitive MMAG and MMIN linear, MXL 0. So Holyland's rule
+  (anisotropic only where the game asked mipmapped) would cover nothing: here every bilinear triangle's texture gets
+  it (`Draw::grazing`), the 2D's sprites not.
+- Textures get all their levels while it is on (`create_image`'s levels, one view a level), made on the GPU by
+  `scn_levels.comp` with Holyland's alpha-weighted 2 x 2 rule, after each decode or upload, stand-ins too; decoded
+  whole then (the levels need every texel). Samplers with anisotropy made at first use; the device enables
+  samplerAnisotropy where offered.
+- Checked: the 8 default dumps byte-identical to a stash-built base; pictures at 16 looked at (far planks and floor
+  smoother, nothing else); Vulkan validation with sync at 16, 30 and 60 pictures a second (it found uploaded textures
+  made without storage use: fixed; then only the old ShaderOutputNotConsumed); ctest 33/33, ASan 33/33 and the ASan
+  build's option parsing; clang-tidy on the changed lines (none). Not unit-tested: the levels rule is a shader (the
+  option's validation is, in the settings test).
+- Next: 9, screen shaders.

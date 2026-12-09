@@ -39,6 +39,7 @@ static PortSettings now(void) {
     s.widescreen_hud = port_options.widescreen_hud;
     s.fov = port_options.fov;
     s.antialias = port_options.antialias;
+    s.anisotropy = port_options.anisotropy;
     s.controls = settings.kept.controls; /* (no menu changes them yet) */
     return s;
 }
@@ -163,7 +164,7 @@ void port_settings_load(void) {
     PortSettings defaults = {port_options.renderer, port_options.scale,       port_options.frame_rate,
                              port_options.native_draw, port_options.ps2_scanout, 0, 0, port_options.widescreen,
                              port_options.widescreen_hud, port_options.fov, port_options.antialias,
-                             port_controls_defaults()};
+                             port_options.anisotropy, port_controls_defaults()};
     char *text = read_file();
 
     settings.kept = port_settings_parse(text, defaults);
@@ -178,6 +179,7 @@ void port_settings_load(void) {
     port_options.widescreen_hud = settings.kept.widescreen_hud;
     port_options.fov = settings.kept.fov;
     port_options.antialias = settings.kept.antialias;
+    port_options.anisotropy = settings.kept.anisotropy;
     port_controls_set(&settings.kept.controls);
     log_controls(&settings.kept.controls);
 }
@@ -212,6 +214,7 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.widescreen_hud, was->widescreen_hud, is->widescreen_hud);
     changed |= take(&settings.kept.fov, was->fov, is->fov);
     changed |= take(&settings.kept.antialias, was->antialias, is->antialias);
+    changed |= take(&settings.kept.anisotropy, was->anisotropy, is->anisotropy);
     return changed;
 }
 

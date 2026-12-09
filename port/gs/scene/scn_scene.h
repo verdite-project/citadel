@@ -73,6 +73,7 @@ enum : uint32_t {
     DRAW_BLEND_DOWN = 1u << 16, // the blend unit adds the source (add, subtract): it lowered to truncate, not round
     DRAW_BLEND_UP = 1u << 17,   // ... subtracts it (reverse subtract): it raised
     DRAW_FILTER_UNIT = 1u << 18, // (the drawer's) linear by the GPU's filter, where it was found exact (scn_filter.glsl)
+    DRAW_GRAZING = 1u << 19,     // (the drawer's) anisotropic: the GPU's own filter along the footprint, at its level
 };
 
 // The push constants of a draw (scn_draw.vert, scn_draw.frag): 64 bytes
@@ -126,6 +127,7 @@ struct Draw {
     uint32_t texture = no_texture;
     Filter filter = Filter::nearest;
     bool clamp_u = false, clamp_v = false;
+    bool grazing = false; // a triangle's texture read bilinear (the 3D's): read anisotropic when that is on
     int32_t scissor[4] = {}; // x0, y0, x1, y1 inclusive, GS pixels
     uint32_t first_vertex = 0, vertex_count = 0;
 };

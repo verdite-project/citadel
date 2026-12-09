@@ -67,6 +67,12 @@ uvec4 sample_texture() {
     } else {
         uv = v_stq.xy / v_stq.z * pc.tex_size;
     }
+    if ((pc.flags & DRAW_GRAZING) != 0u) {
+        // anisotropic (scn_vulkan.cpp's grazing reads): the GPU's own filter, along the pixel's footprint, at the level
+        // it wants of the texture's levels (made by scn_levels.comp)
+        vec2 at = uv * pc.image_inv;
+        return uvec4(textureGrad(tex, at, dFdx(at), dFdy(at)) * 255.0 + 0.5);
+    }
     if ((pc.flags & DRAW_REPEAT_U) != 0u) {
         uv.x = mod(uv.x, pc.tex_size.x);
     }

@@ -29,6 +29,7 @@
 #include "port/quicksave.h"
 #include "port/savestate.h"
 #include "port/sound_driver.h"
+#include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/fov.h"
 #include "port/widescreen.h"
@@ -114,6 +115,9 @@ static void usage(void) {
           "                     sees more at the sides, narrower zooms in; docs/FIELD_OF_VIEW.md)\n"
           "  --antialias MODE   the picture's anti-aliasing with the scene renderer: off (the default, the picture\n"
           "                     as drawn), fxaa or smaa (docs/ANTI_ALIASING.md)\n"
+          "  --anisotropy N     anisotropic filtering with the scene renderer: up to N reads (1, off, the default:\n"
+          "                     the PS2's bilinear; 2, 4, 8 or 16) along a pixel's footprint on a texture, for\n"
+          "                     floors and walls at a grazing angle (docs/ANTI_ALIASING.md)\n"
           "In the window, F1 opens the developer menu (docs/DEV_MENU.md), Pause pauses the game, Shift+P shows the\n"
           "profiler (docs/PROFILING.md), F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md), F5 saves\n"
           "a state and F7 loads it (docs/SAVE_STATES.md), F2 quick saves and F4 loads (docs/QUICK_SAVES.md); the\n"
@@ -167,6 +171,7 @@ static void set_defaults(void) {
     port_options.renderer = PORT_RENDERER_SCENE;
     port_options.scale = 1;
     port_options.fov = PORT_FOV_GAME;
+    port_options.anisotropy = PORT_ANISO_OFF;
     port_options.native_draw = 1;
     port_options.frame_rate = 60;
     port_options.dump_every = 1;
@@ -225,6 +230,15 @@ static void parse_options(int argc, char **argv) {
                 exit(2);
             }
             port_options.fov = (int)fov;
+        } else if (strcmp(arg, "--anisotropy") == 0 && i + 1 < argc) {
+            char *end = NULL;
+            long taps = strtol(argv[++i], &end, 10);
+
+            if (end == argv[i] || *end != '\0' || !port_anisotropy_valid(taps)) {
+                fprintf(stderr, "--anisotropy wants 1, 2, 4, 8 or 16, not %s\n", argv[i]);
+                exit(2);
+            }
+            port_options.anisotropy = (int)taps;
         } else if (strcmp(arg, "--antialias") == 0 && i + 1 < argc) {
             int method = port_antialias_from_name(argv[++i]);
 

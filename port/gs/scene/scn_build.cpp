@@ -1074,6 +1074,7 @@ void Builder::draw(const GsPrim &prim) {
         d.texture = tex.texture;
         bool linear = State::linear_filter(p);
         d.filter = linear ? Filter::linear : Filter::nearest;
+        d.grazing = linear && tex.source == TextureSource::texture && p.type == GS_TRIANGLE;
         d.clamp_u = field(clamp, 0, 2) != 0;
         d.clamp_v = field(clamp, 2, 2) != 0;
         if (tex.source != TextureSource::texture) {
@@ -1166,6 +1167,7 @@ void Builder::draw(const GsPrim &prim) {
             same = b.colour == n.colour && b.depth == n.depth && b.shown == n.shown && b.pipeline == n.pipeline &&
                    b.constants == n.constants && b.source == n.source && b.texture == n.texture &&
                    b.filter == n.filter && b.clamp_u == n.clamp_u && b.clamp_v == n.clamp_v &&
+                   b.grazing == n.grazing &&
                    std::equal(std::begin(b.scissor), std::end(b.scissor), std::begin(n.scissor));
         }
         if (same) {

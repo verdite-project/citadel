@@ -147,6 +147,9 @@ typedef struct {
     /* The picture's anti-aliasing from now on: PORT_AA_* (port/include/port/antialias.h). NULL: the renderer has
        none (its picture as drawn). */
     void (*set_antialias)(int method);
+    /* Anisotropic filtering from the next scene on: up to taps reads along a pixel's footprint (port/anisotropy.h;
+       1 off). NULL: the renderer has none. */
+    void (*set_anisotropy)(int taps);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

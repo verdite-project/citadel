@@ -49,6 +49,7 @@ extern "C" {
 #include "gs_swizzle.h"
 #include "Textures/AreaTex.h" // (third_party/smaa: SMAA's lookup textures)
 #include "Textures/SearchTex.h"
+#include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/gs_backend.h"
 #include "port/platform.h"
@@ -72,6 +73,7 @@ extern "C" {
 #include "scn_fill_vert_spv.h"
 #include "scn_filter_check_comp_spv.h"
 #include "scn_fxaa_comp_spv.h"
+#include "scn_levels_comp_spv.h"
 #include "scn_smaa_blend_comp_spv.h"
 #include "scn_smaa_edges_comp_spv.h"
 #include "scn_smaa_weights_comp_spv.h"
@@ -120,10 +122,14 @@ struct Buffer {
     VkDeviceSize size = 0;
 };
 
+constexpr uint32_t most_levels = 12; // (a texture's levels at most: 1024 x 1024 has 11)
+
 struct Image {
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
-    VkImageView view = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE; // (all its levels)
+    uint32_t levels = 1;                // a texture's for anisotropic filtering (make_levels), else 1
+    VkImageView level_views[most_levels] = {}; // (each level alone, where it has more than one: written by compute)
     uint32_t width = 0, height = 0;
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkImageUsageFlags usage = 0;
@@ -257,6 +263,12 @@ struct VkState {
     Buffer smaa_lookup;
     bool smaa_tried = false;
     std::atomic<int> antialias{PORT_AA_OFF}; // (set_antialias's, from the game's thread; taken at each picture)
+    // Anisotropic filtering (set_anisotropy's taps, from the game's thread; taken at each scene). Its samplers, made at
+    // their first use, by taps: linear, levels linear, clamp U 2, clamp V 1. most_anisotropy: the GPU's (1: none).
+    std::atomic<int> anisotropy{PORT_ANISO_OFF};
+    float most_anisotropy = 1.0f;
+    std::unordered_map<int, std::array<VkSampler, 4>> grazing_samplers;
+    VkPipeline levels = VK_NULL_HANDLE;
     VkShaderModule draw_vert = VK_NULL_HANDLE, mesh_vert = VK_NULL_HANDLE, draw_frag = VK_NULL_HANDLE;
     std::unordered_map<std::pair<PipelineKey, VkFormat>, VkPipeline, PipelineKeyHash, PipelineKeyEq> draw_pipelines;
     Image dummy; // a 1x1 texture for draws that sample none
@@ -476,6 +488,11 @@ bool create_device() {
     f2.features.fragmentStoresAndAtomics = VK_TRUE; // (the fill's shader sees the GS's memory as writable)
     f2.features.depthClamp = VK_TRUE;
     f2.features.shaderClipDistance = VK_TRUE; // (the meshes' clipping: scn_mesh.vert)
+    {
+        VkPhysicalDeviceFeatures offered;
+        vkGetPhysicalDeviceFeatures(g->physical, &offered);
+        f2.features.samplerAnisotropy = offered.samplerAnisotropy; // (anisotropic filtering, where the GPU has it)
+    }
     f2.pNext = &f13;
     info.pNext = &f2;
     info.queueCreateInfoCount = 1;
@@ -495,6 +512,7 @@ bool create_device() {
     volkLoadDeviceTable(&g->vt, g->device);
     vt().vkGetDeviceQueue(g->device, g->family, 0, &g->queue);
     vkGetPhysicalDeviceProperties(g->physical, &props);
+    g->most_anisotropy = f2.features.samplerAnisotropy ? std::max(props.limits.maxSamplerAnisotropy, 1.0f) : 1.0f;
     std::fprintf(stderr, "[port] scene renderer on %s, at %ux the GS's size across, %ux down\n", props.deviceName,
                  g->scale_x, g->scale_y);
     g->gpu_time = gs_gpu_time_create(&g->vt, g->physical, g->device, g->family, slot_count, calibrated, "GPU scene");
@@ -560,7 +578,19 @@ void destroy_buffer(Buffer &b) {
     b = Buffer();
 }
 
-bool create_image(Image &im, uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage) {
+// The levels a width x height texture has down to 1 x 1, itself counted (Holyland's mip_chain_levels)
+uint32_t levels_down_to_one(uint32_t width, uint32_t height) {
+    uint32_t levels = 1;
+    while (width > 1 || height > 1) {
+        width = std::max(width / 2, 1u);
+        height = std::max(height / 2, 1u);
+        levels++;
+    }
+    return levels;
+}
+
+bool create_image(Image &im, uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage,
+                  uint32_t levels = 1) {
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     VkMemoryRequirements req;
@@ -570,7 +600,8 @@ bool create_image(Image &im, uint32_t width, uint32_t height, VkFormat format, V
     info.imageType = VK_IMAGE_TYPE_2D;
     info.format = format;
     info.extent = {width, height, 1};
-    info.mipLevels = 1;
+    levels = std::clamp(levels, 1u, std::min(most_levels, levels_down_to_one(width, height)));
+    info.mipLevels = levels;
     info.arrayLayers = 1;
     info.samples = VK_SAMPLE_COUNT_1_BIT;
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
@@ -591,6 +622,7 @@ bool create_image(Image &im, uint32_t width, uint32_t height, VkFormat format, V
     im.format = format;
     im.usage = usage;
     im.depth = depth;
+    im.levels = levels;
     const VkImageUsageFlags viewed = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
                                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     if ((usage & viewed) == 0) {
@@ -600,13 +632,28 @@ bool create_image(Image &im, uint32_t width, uint32_t height, VkFormat format, V
     view.viewType = VK_IMAGE_VIEW_TYPE_2D;
     view.format = format;
     view.subresourceRange = {static_cast<VkImageAspectFlags>(depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT),
-                             0, 1, 0, 1};
-    return check(vt().vkCreateImageView(g->device, &view, nullptr, &im.view), "vkCreateImageView");
+                             0, levels, 0, 1};
+    if (!check(vt().vkCreateImageView(g->device, &view, nullptr, &im.view), "vkCreateImageView")) {
+        return false;
+    }
+    for (uint32_t i = 0; levels > 1 && i < levels; i++) {
+        view.subresourceRange.baseMipLevel = i;
+        view.subresourceRange.levelCount = 1;
+        if (!check(vt().vkCreateImageView(g->device, &view, nullptr, &im.level_views[i]), "vkCreateImageView")) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void destroy_image(Image &im) {
     if (im.view != VK_NULL_HANDLE) {
         vt().vkDestroyImageView(g->device, im.view, nullptr);
+    }
+    for (VkImageView v : im.level_views) {
+        if (v != VK_NULL_HANDLE) {
+            vt().vkDestroyImageView(g->device, v, nullptr);
+        }
     }
     if (im.image != VK_NULL_HANDLE) {
         vt().vkDestroyImage(g->device, im.image, nullptr);
@@ -675,7 +722,8 @@ void copy_to_buffer(VkCommandBuffer c, const Image &image, VkImageLayout layout,
 void to_general(const Image &im, bool clear) {
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     VkImageSubresourceRange range = {
-        static_cast<VkImageAspectFlags>(im.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1};
+        static_cast<VkImageAspectFlags>(im.depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT), 0,
+        VK_REMAINING_MIP_LEVELS, 0, 1};
 
     b.srcAccessMask = 0;
     b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
@@ -882,11 +930,12 @@ bool create_pipelines() {
     g->upload = compute_pipeline(upload_spv, sizeof(upload_spv));
     g->copy = compute_pipeline(copy_spv, sizeof(copy_spv));
     g->fxaa = compute_pipeline(scn_fxaa_comp_spv, sizeof(scn_fxaa_comp_spv));
+    g->levels = compute_pipeline(scn_levels_comp_spv, sizeof(scn_levels_comp_spv));
     g->smaa_edges = compute_pipeline(scn_smaa_edges_comp_spv, sizeof(scn_smaa_edges_comp_spv));
     g->smaa_weights = compute_pipeline(scn_smaa_weights_comp_spv, sizeof(scn_smaa_weights_comp_spv));
     g->smaa_blend = compute_pipeline(scn_smaa_blend_comp_spv, sizeof(scn_smaa_blend_comp_spv));
     return g->fill_colour && g->fill_d16 && g->fill_d32 && g->spill && g->decode && g->scan && g->upload && g->copy &&
-           g->fxaa && g->smaa_edges && g->smaa_weights && g->smaa_blend &&
+           g->fxaa && g->levels && g->smaa_edges && g->smaa_weights && g->smaa_blend &&
            g->draw_vert && g->mesh_vert && g->draw_frag;
 }
 
@@ -906,6 +955,44 @@ bool create_samplers() {
         }
     }
     return true;
+}
+
+// The samplers anisotropic filtering reads the 3D's textures with (grazing reads), for taps (2 to 16): made at their
+// first use, kept to close; the GPU's most where it has fewer. Indexed as the draws' (clamp U 2, clamp V 1). nullptr
+// where one could not be made.
+const std::array<VkSampler, 4> *grazing_samplers(int taps) {
+    auto it = g->grazing_samplers.find(taps);
+    if (it != g->grazing_samplers.end()) {
+        return &it->second;
+    }
+    std::array<VkSampler, 4> made{};
+    for (int i = 0; i < 4; i++) {
+        VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        info.magFilter = info.minFilter = VK_FILTER_LINEAR;
+        info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        info.addressModeU = (i & 2) ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        info.addressModeV = (i & 1) ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        info.anisotropyEnable = g->most_anisotropy > 1.0f ? VK_TRUE : VK_FALSE;
+        info.maxAnisotropy = std::min(static_cast<float>(taps), g->most_anisotropy);
+        info.maxLod = VK_LOD_CLAMP_NONE;
+        if (!check(vt().vkCreateSampler(g->device, &info, nullptr, &made[static_cast<size_t>(i)]),
+                   "vkCreateSampler")) {
+            for (VkSampler sm : made) {
+                if (sm != VK_NULL_HANDLE) {
+                    vt().vkDestroySampler(g->device, sm, nullptr);
+                }
+            }
+            return nullptr;
+        }
+    }
+    return &g->grazing_samplers.emplace(taps, made).first->second;
+}
+
+// The anisotropic filtering's taps now: 1 none
+int grazing_taps() {
+    int taps = g->anisotropy.load(std::memory_order_relaxed);
+    return taps > PORT_ANISO_OFF ? taps : PORT_ANISO_OFF;
 }
 
 // ---- Descriptor sets ------------------------------------------------------------------------------
@@ -1047,7 +1134,7 @@ void see_done() {
 constexpr VkDeviceSize texture_pool_most = VkDeviceSize(64) << 20; // (the spare texture images kept)
 
 VkDeviceSize image_bytes(const Image &im) {
-    return VkDeviceSize(im.width) * im.height * 4;
+    return VkDeviceSize(im.width) * im.height * 4 * (im.levels > 1 ? 4 : 3) / 3; // (the smaller levels a third more)
 }
 
 // A texture image let go of (its work done) kept for another texture, the oldest destroyed past the pool's bytes
@@ -1063,11 +1150,11 @@ void pool_texture_image(Image &im) {
 }
 
 // An image for a texture: a spare one of its size and usage, else made. Its image is null when none could be made.
-Image take_texture_image(uint32_t width, uint32_t height, VkImageUsageFlags usage) {
+Image take_texture_image(uint32_t width, uint32_t height, VkImageUsageFlags usage, uint32_t levels) {
     auto &spare = g->texture_pool.spare;
     for (auto it = spare.end(); it != spare.begin();) {
         --it; // (the newest first)
-        if (it->width == width && it->height == height && it->usage == usage) {
+        if (it->width == width && it->height == height && it->usage == usage && it->levels == levels) {
             Image im = *it;
             g->texture_pool.bytes -= image_bytes(im);
             spare.erase(it);
@@ -1076,7 +1163,7 @@ Image take_texture_image(uint32_t width, uint32_t height, VkImageUsageFlags usag
         }
     }
     Image im;
-    if (!create_image(im, width, height, colour_format, usage)) {
+    if (!create_image(im, width, height, colour_format, usage, levels)) {
         destroy_image(im);
         return Image();
     }
@@ -1217,10 +1304,10 @@ VkImageUsageFlags stand_in_usage(VkFormat format) {
 
 // An image of that size and format in the general layout, its content any: from the spares, else made. Its image is
 // VK_NULL_HANDLE when none could be made.
-Image take_stand_in(StandIns &s, uint32_t width, uint32_t height, VkFormat format) {
+Image take_stand_in(StandIns &s, uint32_t width, uint32_t height, VkFormat format, uint32_t levels = 1) {
     for (size_t i = 0; i < s.spare.size(); i++) {
         const Image &im = s.spare[i];
-        if (im.width == width && im.height == height && im.format == format) {
+        if (im.width == width && im.height == height && im.format == format && im.levels == levels) {
             Image found = im;
             s.spare.erase(s.spare.begin() + static_cast<std::ptrdiff_t>(i));
             s.taken.push_back(found);
@@ -1228,7 +1315,7 @@ Image take_stand_in(StandIns &s, uint32_t width, uint32_t height, VkFormat forma
         }
     }
     Image im;
-    if (!create_image(im, width, height, format, stand_in_usage(format))) {
+    if (!create_image(im, width, height, format, stand_in_usage(format), levels)) {
         destroy_image(im);
         return Image();
     }
@@ -1358,6 +1445,32 @@ void destroy_stand_ins(StandIns &s) {
 }
 
 // ---- Recording a scene --------------------------------------------------------------------------
+// The levels a texture's image is made with: all of them while anisotropic filtering is on (make_levels), else 1
+uint32_t texture_levels(const TextureMake &t) {
+    return grazing_taps() > PORT_ANISO_OFF ? levels_down_to_one(t.width, t.height) : 1;
+}
+
+// A texture's smaller levels made from its first (written, the writes' barrier recorded): scn_levels.comp, each from
+// the one above
+void make_levels(const Image &im) {
+    uint32_t w = im.width, h = im.height;
+    for (uint32_t level = 1; level < im.levels; level++) {
+        struct {
+            uint32_t size[2], above_size[2];
+        } c{{std::max(w / 2, 1u), std::max(h / 2, 1u)}, {w, h}};
+        SetWrites wr;
+        wr.sampled(6, im.level_views[level - 1], g->samplers[3]); // (by texel)
+        wr.storage(im.level_views[level]);
+        vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g->levels);
+        bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(wr));
+        vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(c), &c);
+        vt().vkCmdDispatch(cmd(), (c.size[0] + 7) / 8, (c.size[1] + 7) / 8, 1);
+        barrier();
+        w = c.size[0];
+        h = c.size[1];
+    }
+}
+
 struct Recorder {
     Arena arena;
     StandIns *stand_ins = nullptr; // drawing a picture between: what the steps write goes into these
@@ -1451,7 +1564,7 @@ struct Recorder {
         bound_set = VK_NULL_HANDLE;
     }
 
-    VkDescriptorSet texture_set(const Draw &d) {
+    VkDescriptorSet texture_set(const Draw &d, const std::array<VkSampler, 4> *grazing) {
         VkImageView view = g->dummy.view;
         if (d.source == TextureSource::texture) {
             const Image *im = texture(d.texture);
@@ -1463,13 +1576,15 @@ struct Recorder {
             }
         }
         int sampler = (d.filter == Filter::linear ? 4 : 0) | (d.clamp_u ? 2 : 0) | (d.clamp_v ? 1 : 0);
-        uint64_t key = reinterpret_cast<uint64_t>(view) * 8 + static_cast<uint64_t>(sampler);
+        VkSampler chosen = grazing != nullptr ? (*grazing)[static_cast<size_t>(sampler & 3)] : g->samplers[sampler];
+        uint64_t key = reinterpret_cast<uint64_t>(view) * 16 + static_cast<uint64_t>(grazing != nullptr ? 8 : 0) +
+                       static_cast<uint64_t>(sampler & (grazing != nullptr ? 3 : 7));
         auto it = draw_sets.find(key);
         if (it != draw_sets.end()) {
             return it->second;
         }
         SetWrites w;
-        w.sampled(6, view, g->samplers[sampler]);
+        w.sampled(6, view, chosen);
         if (matrices_bytes != 0) {
             w.buffer(0, arena.buffer->buffer, matrices_at, matrices_bytes); // (the meshes': scn_mesh.vert)
         }
@@ -1503,7 +1618,10 @@ struct Recorder {
             vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p);
             bound = p;
         }
-        VkDescriptorSet set = texture_set(d);
+        // (anisotropic: the 3D's bilinear textures, when it is on)
+        const std::array<VkSampler, 4> *grazing =
+            d.grazing && grazing_taps() > PORT_ANISO_OFF ? grazing_samplers(grazing_taps()) : nullptr;
+        VkDescriptorSet set = texture_set(d, grazing);
         if (set != bound_set) {
             bind_set(VK_PIPELINE_BIND_POINT_GRAPHICS, set);
             bound_set = set;
@@ -1523,6 +1641,9 @@ struct Recorder {
         DrawConstants constants = d.constants;
         if (g->filter_unit) {
             constants.flags |= DRAW_FILTER_UNIT;
+        }
+        if (grazing != nullptr) {
+            constants.flags |= DRAW_GRAZING;
         }
         vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(DrawConstants), &constants);
         vt().vkCmdDraw(cmd(), d.vertex_count, 1, d.first_vertex, 0);
@@ -1695,7 +1816,7 @@ struct Recorder {
         }
         auto it = stand_ins->textures.find(t.texture);
         if (it == stand_ins->textures.end()) {
-            Image im = take_stand_in(*stand_ins, t.width, t.height, colour_format);
+            Image im = take_stand_in(*stand_ins, t.width, t.height, colour_format, texture_levels(t));
             if (im.image == VK_NULL_HANDLE) {
                 return nullptr;
             }
@@ -1719,10 +1840,11 @@ struct Recorder {
         w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
         w.buffer(1, g->tables.buffer, 0, VK_WHOLE_SIZE);
         w.buffer(2, rec().arena.buffer, at, sizeof(clut));
-        w.storage(target->view);
+        w.storage(target->levels > 1 ? target->level_views[0] : target->view);
         const TextureFormat &f = t.format;
-        // only the texels the draws read (the whole texture where none are said)
-        PixelRect r = t.decoded.width != 0 ? t.decoded : PixelRect{0, 0, t.width, t.height};
+        // only the texels the draws read (the whole texture where none are said, or where its levels are made from
+        // all of it)
+        PixelRect r = t.decoded.width != 0 && target->levels == 1 ? t.decoded : PixelRect{0, 0, t.width, t.height};
         uint32_t c[10] = {f.tbp, f.tbw, f.psm, r.x + r.width, r.y + r.height, f.cpsm, f.csa,
                           f.ta0 | f.ta1 << 8 | (f.aem ? 1u << 16 : 0u), r.x, r.y};
         kind(GPU_WORK_DECODE);
@@ -1731,6 +1853,7 @@ struct Recorder {
         vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(c), c);
         vt().vkCmdDispatch(cmd(), (r.width + 7) / 8, (r.height + 7) / 8, 1);
         barrier();
+        make_levels(*target);
     }
 
     void feedback_copy(const Scene &s, const Step &step) {
@@ -1829,9 +1952,11 @@ void make_textures(Recorder &r, const Scene &s) {
     bool any_copy = false;
 
     for (const TextureMake &t : s.textures) {
+        const uint32_t levels = texture_levels(t);
+        // (written by compute where it is decoded, or its levels made)
         VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                                  (t.rgba.empty() ? VK_IMAGE_USAGE_STORAGE_BIT : 0);
-        Image im = take_texture_image(t.width, t.height, usage);
+                                  (t.rgba.empty() || levels > 1 ? VK_IMAGE_USAGE_STORAGE_BIT : 0);
+        Image im = take_texture_image(t.width, t.height, usage, levels);
         if (im.image == VK_NULL_HANDLE) {
             continue;
         }
@@ -1851,6 +1976,12 @@ void make_textures(Recorder &r, const Scene &s) {
     }
     if (any_copy) {
         barrier();
+    }
+    for (const TextureMake &t : s.textures) { // (the copied ones' levels; the decoded ones' as they are decoded)
+        auto it = g->textures.find(t.texture);
+        if (!t.rgba.empty() && it != g->textures.end()) {
+            make_levels(it->second);
+        }
     }
 }
 
@@ -2812,6 +2943,11 @@ void scene_close() {
             destroy_image(*im);
         }
         destroy_buffer(g->smaa_lookup);
+        for (auto &[taps, samplers] : g->grazing_samplers) {
+            for (VkSampler sm : samplers) {
+                vt().vkDestroySampler(g->device, sm, nullptr);
+            }
+        }
         if (g->step_times.pool != VK_NULL_HANDLE) {
             vt().vkDestroyQueryPool(g->device, g->step_times.pool, nullptr);
         }
@@ -2832,7 +2968,7 @@ void scene_close() {
         }
         for (VkPipeline p :
              {g->fill_colour, g->fill_d16, g->fill_d32, g->spill, g->decode, g->scan, g->upload, g->copy, g->fxaa,
-              g->smaa_edges, g->smaa_weights, g->smaa_blend}) {
+              g->smaa_edges, g->smaa_weights, g->smaa_blend, g->levels}) {
             if (p != VK_NULL_HANDLE) {
                 vt().vkDestroyPipeline(g->device, p, nullptr);
             }
@@ -3953,6 +4089,20 @@ void scene_set_antialias(int method) {
     }
 }
 
+void scene_set_anisotropy(int taps) {
+    if (g == nullptr || !port_anisotropy_valid(taps)) {
+        return;
+    }
+    if (taps != g->anisotropy.exchange(taps, std::memory_order_relaxed)) {
+        if (taps > PORT_ANISO_OFF && g->most_anisotropy <= 1.0f) {
+            std::fprintf(stderr, "[port] scene renderer: anisotropic filtering %d: the GPU has none, so the textures' "
+                                 "levels alone\n", taps);
+        } else {
+            std::fprintf(stderr, "[port] scene renderer: anisotropic filtering %d\n", taps);
+        }
+    }
+}
+
 void scene_set_frame_rate(int pictures_a_second) {
     int rate = pictures_a_second < 60 ? 30 : std::clamp(pictures_a_second / 60, 1, 4) * 60;
     if (rate != th->frame_rate.load(std::memory_order_relaxed)) {
@@ -4007,4 +4157,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_take_picture,
                                                  scn::scene_frame_piece,
                                                  scn::scene_state,
-                                                 scn::scene_set_antialias};
+                                                 scn::scene_set_antialias,
+                                                 scn::scene_set_anisotropy};

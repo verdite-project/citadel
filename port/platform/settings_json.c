@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "port/platform.h"
 #include "port/settings.h"
+#include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/fov.h"
 #include "port/widescreen.h"
@@ -95,6 +96,14 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
 
         s.antialias = method >= 0 ? method : fallback.antialias;
     }
+    {
+        const cJSON *taps = cJSON_GetObjectItemCaseSensitive(root, "anisotropy");
+
+        s.anisotropy = cJSON_IsNumber(taps) && taps->valuedouble == (double)taps->valueint &&
+                               port_anisotropy_valid(taps->valueint)
+                           ? taps->valueint
+                           : fallback.anisotropy;
+    }
     port_controls_from_json(cJSON_GetObjectItemCaseSensitive(root, "controls"), &s.controls);
     cJSON_Delete(root);
     return s;
@@ -124,7 +133,8 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddNumberToObject(root, "fov", settings->fov) == NULL ||
         cJSON_AddStringToObject(root, "antialias", port_antialias(settings->antialias) != NULL
                                                        ? port_antialias(settings->antialias)->name
-                                                       : "off") == NULL) {
+                                                       : "off") == NULL ||
+        cJSON_AddNumberToObject(root, "anisotropy", settings->anisotropy) == NULL) {
         cJSON_Delete(root);
         return NULL;
     }

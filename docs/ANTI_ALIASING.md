@@ -27,5 +27,22 @@ where the reference discards the pixel.
 
 - SMAA T2x (the temporal one: the 3D jittered each frame, the last picture reprojected). It needs each pixel's
   motion and the 3D moved by a sub-pixel each frame, which Holyland's renderer has and Citadel's does not yet.
-- Anisotropic filtering. The scene renderer filters textures itself, as the GS does (`scn_filter.glsl`), so the GPU's
-  own anisotropic filtering does not apply as it does in Holyland's renderer.
+
+# Anisotropic filtering
+
+`--anisotropy N` (or `"anisotropy"` in settings.json): 1 (off, the default: the PS2's bilinear), 2, 4, 8 or 16. Up
+to N reads along each pixel's footprint on a texture, so floors, ceilings and walls seen at a grazing angle stay
+sharp instead of shimmering. As Holyland's `--native-aniso`.
+
+STA gives its textures one level and reads them all bilinear (TEX1 MMAG and MMIN both linear, MXL 0: counted over the
+walk), so the scene renderer makes the smaller levels itself, on the GPU, as each texture is made: `scn_levels.comp`,
+each texel the 2 x 2 above it with the colour weighted by alpha (Holyland's `mip_chain.cpp`, so a cut-out's
+transparent edge does not bleed in). The 3D's textures read bilinear (triangles; not the 2D's sprites) are then read
+by the GPU's own filter with anisotropy, at the level the footprint wants (`DRAW_GRAZING` in `scn_draw.frag`).
+
+Deviations from Holyland: the levels are made on the GPU (Citadel decodes its textures there; Holyland makes them on
+the PC); and every bilinear 3D texture gets them, where Holyland reads anisotropic only those the game asked
+mipmapped (STA asks for none). Holyland's texture detail (`--native-lod`) is not ported.
+
+While it is on, those textures are read by the GPU's filter rather than the GS's 4-bit one: a level or so off here and
+there, as Holyland's is.

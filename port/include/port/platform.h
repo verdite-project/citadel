@@ -39,6 +39,7 @@ typedef struct {
     int widescreen_hud;      /* --widescreen-hud-centred: PORT_HUD_* (port/include/port/widescreen.h); 0 the edges */
     int fov;                 /* --fov N: the 3D view's field across at 4:3, degrees (port/include/port/fov.h; 75) */
     int antialias;           /* --antialias MODE: PORT_AA_* (port/include/port/antialias.h); 0 off */
+    int anisotropy;          /* --anisotropy N: 1 (off), 2, 4, 8 or 16 (port/include/port/anisotropy.h) */
 } PortOptions;
 enum {
     PORT_VU1_C,      /* the game's programs in C (port/platform/vu1_programs.c) */

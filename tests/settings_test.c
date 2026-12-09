@@ -5,6 +5,7 @@
 
 #include "port/platform.h"
 #include "port/settings.h"
+#include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/fov.h"
 #include "port/widescreen.h"
@@ -25,7 +26,7 @@ static int same(PortSettings a, PortSettings b) {
     return a.renderer == b.renderer && a.scale == b.scale && a.frame_rate == b.frame_rate &&
            a.native_draw == b.native_draw && a.ps2_scanout == b.ps2_scanout && a.fullscreen == b.fullscreen &&
            a.sharp == b.sharp && a.widescreen == b.widescreen && a.widescreen_hud == b.widescreen_hud && a.fov == b.fov &&
-           a.antialias == b.antialias && port_controls_same(&a.controls, &b.controls);
+           a.antialias == b.antialias && a.anisotropy == b.anisotropy && port_controls_same(&a.controls, &b.controls);
 }
 
 #ifdef CITADEL_TEST_CONTROLS
@@ -90,9 +91,10 @@ static void controls(void) {
 
 int main(void) {
     defaults = (PortSettings){PORT_RENDERER_SCENE, 1, 60, 1, 0, 0, 0, PORT_SHAPE_4_3, PORT_HUD_EDGES,
-                              PORT_FOV_GAME, PORT_AA_OFF, port_controls_defaults()};
+                              PORT_FOV_GAME, PORT_AA_OFF, PORT_ANISO_OFF,
+                              port_controls_defaults()};
     PortSettings chosen = {PORT_RENDERER_NATIVE, 3, 240, 0, 1, 1, 1, PORT_SHAPE_21_9, PORT_HUD_16_9, 90,
-                           PORT_AA_FXAA, port_controls_defaults()};
+                           PORT_AA_FXAA, 8, port_controls_defaults()};
     char *text = port_settings_text(&chosen);
 
     /* written and read back the same */
@@ -133,6 +135,18 @@ int main(void) {
     CHECK(s.antialias == PORT_AA_OFF);
     s = port_settings_parse("{\"antialias\": 1}", defaults);
     CHECK(s.antialias == PORT_AA_OFF);
+
+    s = port_settings_parse("{\"anisotropy\": 16}", defaults);
+    CHECK(s.anisotropy == 16);
+    s = port_settings_parse("{\"anisotropy\": 3}", defaults);
+    CHECK(s.anisotropy == PORT_ANISO_OFF);
+    s = port_settings_parse("{\"anisotropy\": 4.5}", defaults);
+    CHECK(s.anisotropy == PORT_ANISO_OFF);
+    s = port_settings_parse("{\"anisotropy\": 32}", defaults);
+    CHECK(s.anisotropy == PORT_ANISO_OFF);
+    CHECK(port_anisotropy_valid(1) && port_anisotropy_valid(2) && port_anisotropy_valid(16));
+    CHECK(!port_anisotropy_valid(0) && !port_anisotropy_valid(6) && !port_anisotropy_valid(-2) &&
+          !port_anisotropy_valid(1L << 40));
 
     /* the methods by name and back */
     for (int m = 0; m < PORT_AA_COUNT; m++) {

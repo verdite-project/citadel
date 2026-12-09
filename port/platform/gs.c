@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/debug_at.h"
 #include "port/flash_recorder.h"
@@ -164,6 +165,11 @@ const PortGsDevice *port_gs_init(void) {
         renderer->set_antialias(port_options.antialias);
     } else if (port_options.antialias != PORT_AA_OFF) {
         port_log("the %s renderer has no anti-aliasing: the picture as drawn", renderer->name);
+    }
+    if (renderer->set_anisotropy != NULL) {
+        renderer->set_anisotropy(port_options.anisotropy);
+    } else if (port_options.anisotropy != PORT_ANISO_OFF) {
+        port_log("the %s renderer has no anisotropic filtering: the PS2's bilinear", renderer->name);
     }
     frame_pixels = alloc_picture();
     if (reference != NULL) {
