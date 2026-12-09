@@ -45,7 +45,7 @@ Run > Step lets 1, 3 (one of the game's 20 Hz ticks) or 60 vblanks through, then
 | Input | | the keyboard and controller now, and the pad as the game last read it (with `--press`), buttons and sticks |
 | Audio | | each output line (music and movies, effects, area music): its volume, mute, and the sound queued |
 | Kernel | EE Threads | each thread's status, priority, what it waits for, its wakeups and its fiber's stack |
-| | VU1 | Mesh Programs: C, interpreted, or both compared (`--vu1`, live), with the check's counts |
+| | VU1 | Programs: C, interpreted, or both compared (`--vu1`, live), with the check's counts |
 | | EE Memory | the EE bus clock; the C heap's largest free block |
 | Picture | Renderer | the renderer and its scale (`--renderer`, `--scale`: chosen at the start), the picture's size, the frame dumps |
 | | Motion | Frame Rate 30 or 60 (`--frame-rate`, live; 60: pictures between, the scene renderer with native draws), Native Draws (`--native-draw`, live), PS2 Scanout (`--ps2-scanout`, live) |

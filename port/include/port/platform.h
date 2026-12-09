@@ -37,7 +37,7 @@ typedef struct {
     const char *dump_at;     /* --dump-at V,V,...: only these vblanks' pictures dumped (with --dump-frames) */
 } PortOptions;
 enum {
-    PORT_VU1_C,      /* the mesh programs in C (port/platform/vu1_mesh.c), the rest interpreted */
+    PORT_VU1_C,      /* the game's programs in C (port/platform/vu1_programs.c) */
     PORT_VU1_INTERP, /* every program interpreted (port/platform/vu1.c) */
     PORT_VU1_CHECK,  /* both, compared run by run (differences logged, the interpreter's kept) */
 };
@@ -182,8 +182,9 @@ uint8_t *port_vu1_data(void);
 void port_vu1_start(uint32_t address, uint32_t top, uint32_t itop);
 /* MSCNT: runs on from where the last one ended. */
 void port_vu1_continue(uint32_t top, uint32_t itop);
-/* --vu1 check: the runs compared, and those that differed */
-extern uint64_t port_vu1_check_runs, port_vu1_check_differ;
+/* --vu1 check: the runs compared, and those that differed; --vu1 c or check: the runs the programs in C left to
+   the interpreter */
+extern uint64_t port_vu1_check_runs, port_vu1_check_differ, port_vu1_interpreted;
 
 /* A GIF packet on PATH1, 2 or 3: whole qwords. */
 void port_gs_gif(int path, const void *data, size_t bytes);

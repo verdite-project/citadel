@@ -73,7 +73,7 @@ static void usage(void) {
           "                     every time); the host's time by default\n"
           "  --saves DIR        the memory card is the folder DIR/mc0 (saves/mc0)\n"
           "  --ps2-scanout      draw for an interlaced TV, as the PS2 did (the even-line shift as the view turns)\n"
-          "  --vu1 c|interp|check  (developers) VU1's mesh programs in C (the default), interpreted, or both,\n"
+          "  --vu1 c|interp|check  (developers) VU1's programs in C (the default), interpreted, or both,\n"
           "                     compared run by run\n"
           "  --native-draw on|off  with --renderer scene: VU1's mesh batches drawn from their vertices and matrices\n"
           "                     by the GPU, not from the strips VU1 makes of them (on)\n"

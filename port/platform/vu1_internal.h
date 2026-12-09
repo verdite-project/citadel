@@ -1,6 +1,6 @@
 /* VU1's state and float arithmetic, from Holyland's: shared by the interpreter (port/platform/vu1.c) and
-   the game's programs in C (port/platform/vu1_mesh.c), which must do the same arithmetic to the bit.
-   Private to those two.
+   the game's programs in C (port/platform/vu1_programs.c and the files it runs), which must do the same
+   arithmetic to the bit. Private to them.
 
    Include it from a file compiled with -frounding-math: the helpers round as the current rounding
    mode says, which vu1.c sets to toward zero around a run. */
@@ -336,16 +336,16 @@ static inline unsigned mac_zsuo(unsigned mac) {
 }
 
 /* ---- Between the interpreter and the programs in C ------------------------------------------- */
-/* vu1_mesh.c: 1 when micro memory holds the game's program as Gfx_UploadVu1Program uploads it (its
-   mesh code, 0x000-0x4E1, hashed when micro memory is decoded). */
-int vu1_mesh_recognise(const uint8_t *micro);
+/* vu1_programs.c: 1 when micro memory holds the game's program as Gfx_UploadVu1Program uploads it (all
+   of it, 0x000-0x78D, hashed when micro memory is decoded). */
+int vu1_programs_recognise(const uint8_t *micro);
 
-/* vu1_mesh.c: runs the mesh program that starts at pc (MSCAL 0x096: with the clip test; 0x372:
-   without) on the state and data memory as the interpreter would, to the bit: the same data memory,
-   XGKICKs, registers and flags; returns 1. Returns 0, the state untouched, for a run it leaves to the
-   interpreter (another start, a batch or mode the game was not seen to use). Called with the
-   rounding mode and DAZ set as for the interpreter, and nothing in flight. */
-int vu1_mesh_run(Vu1State *vu, uint8_t *data, uint32_t pc, uint32_t top);
+/* vu1_programs.c: runs the program that starts at pc in C, on the state and data memory as the
+   interpreter would, to the bit: the same data memory, XGKICKs, registers and flags; returns 1.
+   Returns 0, the state untouched, for a run it leaves to the interpreter (another start, something in
+   flight, a run a program turns down). Called with the rounding mode and DAZ set as for the
+   interpreter. */
+int vu1_programs_run(Vu1State *vu, uint8_t *data, uint32_t pc, uint32_t top);
 
 /* vu1.c: sends the GIF packet at a VU1 address down PATH1, as XGKICK does (outside the run's DAZ). */
 void vu1_xgkick(uint32_t address);

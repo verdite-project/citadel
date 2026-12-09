@@ -1,13 +1,17 @@
-/* VU1's mesh programs in C: what the interpreter (vu1.c) would compute, to the bit, without it.
+/* VU1's mesh programs in C (vu1_insn.h): what the interpreter (vu1.c) would compute, to the bit, without it.
 
    Shadow Tower Abyss uploads one microprogram (decomp/src/game/gfx/vu1_program.s; tools/vu1_disasm.py
-   prints it). Two of its entry points draw nearly every triangle, and took 98% of VU1's time when
-   interpreted (7 ms of a picture's 8 in the first area):
-   - MSCAL 0x096 (vu1_mesh_clip_entry): a batch of a triangle strip, unpacked from integers, with a
-     clip test that marks the triangles near or past the screen's edge;
+   prints it). Its mesh code, 0x000-0x4E1 and the effects at 0x5B9-0x785, has four entry points:
+   - MSCAL 0x000 (vu1_mesh_setup_addr): a model's set-up, its matrices by bone and its lights in its space;
+   - MSCAL 0x096 (vu1_mesh_clip_entry): a batch of a triangle strip, unpacked from integers (or not, 42.x
+     0), morphed (40.y, 40.z), moved by an effect (40.x: the texture's ripple, S T mapped from the screen,
+     the positions' wave), with a clip test that marks the triangles near or past the screen's edge (or
+     without one, 40.w bits 2 and 3 clear);
+   - MSCAL 0x094: 0x096 with 42.z set: the batch drawn a second time, light-mapped (0x0EF);
    - MSCAL 0x372 (vu1_mesh_noclip_entry): a batch already in floats, without the test.
-   Both then light the vertices, kick the strip, and, when the batch says some triangle needs it,
-   clip those triangles against the six planes and kick each one again as a fan.
+   They light the vertices, kick the strip, and, when the batch says some triangle needs it, clip those
+   triangles against the six planes and kick each one again as a fan. 0x096 and 0x372 took 98% of VU1's
+   time when interpreted (7 ms of a picture's 8 in the first area).
 
    The batch at TOP: a GIF tag (NLOOP n, the vertex count), then from TOP+2 four qwords a vertex:
    position (its w's low bits: the matrix index 0-3 and, bit 15, "no drawing kick" ADC), normal, ST
@@ -31,13 +35,13 @@
    The flags are kept as the interpreter leaves them when micro memory reads them (this program's
    FSAND makes it queue them): the last FMAC instruction's MAC flag, and the sticky bits of them all.
 
-   What it leaves to the interpreter (returns 0 before touching anything): another start address,
-   anything in flight, and batches or modes the game was not seen to use (n outside 3-31; TOP not
-   between the fixed block and the clipper's memory; for 0x096 a mode word asking for the paths at
-   0x0B7, 0x17C, 0x231, 0x26C or 0x0EF). The checks read memory the program reads later; with TOP so
-   placed nothing the program writes first can change it.
+   What it leaves to the interpreter (vu1_mesh_accepts, before touching anything): batches the game was
+   not seen to make (n outside 3-31; TOP not between the fixed block and the clipper's memory), and 42.x 3
+   or more, which stops VU1 in a loop at 0x370. Each mode word is read where the program reads it.
 
-   With --native-draw and a renderer that takes meshes (port_gs_takes_meshes), the strip's kick hands
+   With --native-draw and a renderer that takes meshes (port_gs_takes_meshes), for a batch in a mode the
+   game was seen to draw that way (mode_drawn_native: 0x372, and 0x096 with no effect but the ripple, no
+   morph, the clip test, one pass), the strip's kick hands
    the renderer the batch as a mesh instead (PortGsMesh: the vertices in object space, their colours as
    lit here, the matrices), and the clipper's kicks go to it too, for the game's frame alone, and to the
    renderers that take packets (vu1_drawn_piece_kick): its pictures between draw the clipped triangles whole,
@@ -49,14 +53,10 @@
 
 #include "port/gs_backend.h"
 #include "port/platform.h"
-#include "vu1_internal.h"
+#include "vu1_insn.h"
 
-#define ALWAYS_INLINE inline __attribute__((always_inline))
-
-/* FNV-1a 64 of micro memory's pairs 0x000-0x4E1 as Gfx_UploadVu1Program uploads them */
-#define MESH_PAIRS 0x4E2
-#define MESH_HASH 0xA28980221E81C221ull
-
+#define ENTRY_SETUP 0x000
+#define ENTRY_LIGHT_MAP 0x094
 #define ENTRY_CLIP 0x096
 #define ENTRY_NOCLIP 0x372
 #define N_MIN 3
@@ -70,186 +70,195 @@
 #define I_ONE_512TH 0x3B000000u
 #define I_PI 0x40490FDBu
 #define I_TENTH 0x3DCCCCCDu
+#define I_1_4080TH 0x39808080u /* 1/4080 */
+#define I_FOUR_FIFTHS 0x3F4CCCCDu
+#define I_EIGHT_SEVENTHS 0x3F924925u
+#define I_HALF 0x3F000000u
+#define I_ONE 0x3F800000u
 
-/* field masks (x = 8 .. w = 1) and fields */
-enum { M_W = 1, M_Z = 2, M_ZW = 3, M_Y = 4, M_YW = 5, M_YZW = 7, M_X = 8, M_XZW = 11, M_XY = 12, M_XYW = 13,
-       M_XYZ = 14, M_ALL = 15 };
-enum { FX, FY, FZ, FW };
-#define ACC REG_ACC
+/* ---- MSCAL 0x000: a model's set-up, before its batches ---------------------------------------- */
+/* 0x035: the matrix at vi03 (rows 0-3) times the bone's at vi02, into vi04 */
+static void bone_matrix(Vu *v) {
+    static const int rows[4] = {4, 5, 6, 7};
+    int n;
 
-/* The registers as the program sees them, and what it has done to the flags. */
-typedef struct {
-    V4 vf[33]; /* vf00..vf31, ACC */
-    uint16_t vi[16];
-    uint32_t q, p, i, clip;
-    uint32_t q_status, q_status_seen; /* the last divide's I and D, and every divide's */
-    int divided;
-    /* the FMAC flags: the last one's Z U O and result (its MAC flag), and all of theirs */
-    unsigned last_zuo, zuo_seen;
-    V4 last_value, last_lanes, signs_seen;
-    int fmac_seen;
-    uint8_t *data;
-    int native;    /* the strip goes to the renderer as a mesh (vu1_mesh_kick), the clipper's pieces aside */
-    int clip_test; /* MSCAL 0x096 (with the clip test), not 0x372 */
-    uint32_t clip_marked; /* the vertices whose triangle the transform left to the clipper (bit a vertex) */
-    uint32_t fog_carried; /* the vertices whose fog carried into XYZF2's ADC (bit a vertex): not drawn */
-    int pieces_everywhere; /* the batch's clipper pieces drawn in every picture, not its clipped triangles (mesh_kick) */
-} Vu;
-
-/* ---- Instructions ------------------------------------------------------------------------------ */
-static ALWAYS_INLINE uint32_t *qword(Vu *v, uint32_t address) {
-    return (uint32_t *)(v->data + (size_t)(address & (DATA_QWORDS - 1)) * 16);
-}
-
-static ALWAYS_INLINE V4 bc(Vu *v, int reg, int field) {
-    return v4_splat(v->vf[reg][field]);
-}
-
-static ALWAYS_INLINE void put(Vu *v, int dest, int mask, V4 value) {
-    V4 lanes = field_lanes[mask];
-
-    v->vf[dest] = (v->vf[dest] & ~lanes) | (value & lanes);
-}
-
-/* an FMAC result: written, and its flags kept */
-static ALWAYS_INLINE void put_fmac(Vu *v, int dest, int mask, V4 value, unsigned zuo) {
-    V4 lanes = field_lanes[mask];
-
-    v->last_zuo = zuo;
-    v->last_value = value;
-    v->last_lanes = lanes;
-    v->zuo_seen |= zuo;
-    v->signs_seen |= value & lanes;
-    v->fmac_seen = 1;
-    put(v, dest, mask, value);
-}
-
-/* ADD, SUB, MUL (and their ACC, broadcast, Q and I forms): dest = a op b */
-static ALWAYS_INLINE void fop(Vu *v, int dest, int mask, int op, V4 a, V4 b) {
-    unsigned zuo = 0;
-    V4 r = v4_op(op, a, b, field_lanes[mask], &zuo);
-
-    put_fmac(v, dest, mask, r, zuo);
-}
-
-/* MADD: dest = ACC + a * b, the product rounded first (its flags not kept) */
-static ALWAYS_INLINE void fmadd(Vu *v, int dest, int mask, V4 a, V4 b) {
-    unsigned zuo = 0;
-    V4 product = v4_op(A_MUL, a, b, field_lanes[mask], NULL);
-    V4 r = v4_op(A_ADD, v->vf[ACC], product, field_lanes[mask], &zuo);
-
-    put_fmac(v, dest, mask, r, zuo);
-}
-
-/* dest = M * vec, as MULAx ACC, m0; MADDAy ACC, m1; MADDAz ACC, m2; MADDw dest, m3, w_source */
-static ALWAYS_INLINE void transform(Vu *v, int dest, const int m[4], int vec, V4 w_source) {
-    fop(v, ACC, M_ALL, A_MUL, v->vf[m[0]], bc(v, vec, FX));
-    fmadd(v, ACC, M_ALL, v->vf[m[1]], bc(v, vec, FY));
-    fmadd(v, ACC, M_ALL, v->vf[m[2]], bc(v, vec, FZ));
-    fmadd(v, dest, M_ALL, v->vf[m[3]], w_source);
-}
-
-static ALWAYS_INLINE void vmax(Vu *v, int dest, int mask, V4 a, V4 b) {
-    put(v, dest, mask, v4_max(a, b));
-}
-
-static ALWAYS_INLINE void vmini(Vu *v, int dest, int mask, V4 a, V4 b) {
-    put(v, dest, mask, v4_mini(a, b));
-}
-
-static ALWAYS_INLINE void itof(Vu *v, int dest, int mask, int src, int shift) {
-    put(v, dest, mask, v4_itof(v->vf[src], shift));
-}
-
-static ALWAYS_INLINE void ftoi(Vu *v, int dest, int mask, int src, int shift) {
-    put(v, dest, mask, v4_ftoi(v->vf[src], shift));
-}
-
-static ALWAYS_INLINE void vabs(Vu *v, int reg) {
-    v->vf[reg] &= 0x7FFFFFFFu;
-}
-
-/* MR32: the fields turned one to the left (y to x, ..., x to w) */
-static ALWAYS_INLINE void mr32(Vu *v, int dest, int src) {
-    V4 s = v->vf[src];
-
-    v->vf[dest] = (V4){s[1], s[2], s[3], s[0]};
-}
-
-/* CLIPw.xyz reg, reg.w: the judgement of x, y and z against |w| (+x -x +y -y +z -z in bits 0-5)
-   pushed onto the clip flag */
-static ALWAYS_INLINE void clipw(Vu *v, int reg) {
-    V4 a = v->vf[reg];
-    uint32_t w = a[3] & 0x7FFFFFFFu, judge = 0;
-    int f;
-
-    if ((w & 0x7F800000u) == 0) {
-        w = 0x007FFFFFu; /* a denormal w is the largest denormal */
+    lq(v, 4, AT(3, 0));                   /* 035-039 */
+    lq(v, 5, AT(3, 1));
+    lq(v, 6, AT(3, 2));
+    lq(v, 7, AT(3, 3));
+    lq(v, 8, AT(2, 0));
+    lq(v, 9, AT(2, 1));                   /* 03A-03C: each load after its pair's MULA/MADDA */
+    lq(v, 10, AT(2, 2));
+    lq(v, 11, AT(2, 3));
+    for (n = 0; n < 4; n++) {             /* 03A-049: column n into vf12 + n */
+        transform(v, 12 + n, rows, 8 + n, bc(v, 8 + n, FW));
+        sq(v, M_ALL, 12 + n, AT(4, n));   /* 03E, 042, 046, 04A (jr's delay slot) */
     }
-    for (f = 0; f < 3; f++) {
-        if ((a[f] & 0x7FFFFFFFu) > w) {
-            judge |= (a[f] & SIGN ? 2u : 1u) << (f * 2);
+}
+
+/* 0x04B: the inverse of the rigid matrix at vi02 (its rotation turned over, its translation turned back), into vi05;
+   vf01-vf03 hold the unit vectors */
+static void inverse_matrix(Vu *v) {
+    fop(v, 12, M_ALL, A_MUL, v->vf[0], v->vf[0]); /* 04B: (0, 0, 0, 1) */
+    lq(v, 4, AT(2, 0));
+    lq(v, 5, AT(2, 1));                   /* 04C-04D */
+    lq(v, 6, AT(2, 2));
+    fop(v, 12, M_XYZ, A_SUB, v->vf[12], bc(v, 0, FW)); /* 04E: (-1, -1, -1, 1) */
+    lq(v, 7, AT(2, 3));
+    fop(v, ACC, M_ALL, A_MUL, v->vf[3], bc(v, 4, FX)); /* 04F-051 */
+    fmadd(v, ACC, M_ALL, v->vf[2], bc(v, 5, FX));
+    fmadd(v, 8, M_ALL, v->vf[1], bc(v, 6, FX));
+    fop(v, 11, M_ALL, A_MUL, v->vf[7], v->vf[12]); /* 052 */
+    fop(v, ACC, M_ALL, A_MUL, v->vf[3], bc(v, 4, FY)); /* 053-055 */
+    fmadd(v, ACC, M_ALL, v->vf[2], bc(v, 5, FY));
+    fmadd(v, 9, M_ALL, v->vf[1], bc(v, 6, FY));
+    sq(v, M_ALL, 8, AT(5, 0));
+    fop(v, ACC, M_ALL, A_MUL, v->vf[3], bc(v, 4, FZ)); /* 056-058 */
+    fmadd(v, ACC, M_ALL, v->vf[2], bc(v, 5, FZ));
+    fmadd(v, 10, M_ALL, v->vf[1], bc(v, 6, FZ));
+    fop(v, ACC, M_ALL, A_MUL, v->vf[8], bc(v, 11, FX)); /* 059 */
+    sq(v, M_ALL, 9, AT(5, 1));
+    fmadd(v, ACC, M_ALL, v->vf[9], bc(v, 11, FY)); /* 05A-05B */
+    fmadd(v, ACC, M_ALL, v->vf[10], bc(v, 11, FZ));
+    fmadd(v, 11, M_ALL, v->vf[0], bc(v, 0, FW)); /* 05C */
+    sq(v, M_ALL, 10, AT(5, 2));
+    sq(v, M_ALL, 11, AT(5, 3));           /* 05E, jr's delay slot */
+}
+
+/* 0x05F: the light directions (44-47) turned by the bone's matrix at vi05, its normal matrix into vi07, and the
+   default light's row into 160 */
+static void normal_matrix(Vu *v) {
+    int n;
+
+    lq(v, 4, 44);                         /* 05F-063 */
+    lq(v, 20, AT(5, 0));
+    lq(v, 21, AT(5, 1));
+    lq(v, 22, AT(5, 2));
+    lq(v, 5, 45);
+    for (n = 0; n < 4; n++) {             /* 064-06F: direction n by the rotation */
+        fop(v, ACC, M_ALL, A_MUL, v->vf[20], bc(v, 4 + n, FX));
+        if (n == 0) {
+            lq(v, 6, 46);                 /* 064 */
+        }
+        fmadd(v, ACC, M_ALL, v->vf[21], bc(v, 4 + n, FY));
+        if (n == 0) {
+            lq(v, 7, 47);                 /* 065 */
+        }
+        fmadd(v, 4 + n, M_XYZ, v->vf[22], bc(v, 4 + n, FZ));
+    }
+    for (n = 0; n < 4; n++) {             /* 070-07F: the four as rows (vf03, vf02, vf01, vf00 pick a field) */
+        fop(v, ACC, M_ALL, A_MUL, v->vf[3], bc(v, 4, n));
+        fmadd(v, ACC, M_ALL, v->vf[2], bc(v, 5, n));
+        fmadd(v, ACC, M_ALL, v->vf[1], bc(v, 6, n));
+        fmadd(v, 8 + n, M_ALL, v->vf[0], bc(v, 7, n));
+        if (n > 0) {
+            sq(v, M_ALL, 8 + n - 1, AT(7, n - 1)); /* 07B, 07F; 077 */
         }
     }
-    v->clip = ((v->clip << 6) | judge) & 0xFFFFFFu;
+    sq(v, M_ALL, 11, 160);                /* 081, jr's delay slot */
 }
 
-static void note_divide(Vu *v, uint32_t q, uint32_t status) {
-    v->q = q;
-    v->q_status = status;
-    v->q_status_seen |= status;
-    v->divided = 1;
-}
-
-/* DIV Q, s, t */
-static ALWAYS_INLINE void div_q(Vu *v, uint32_t s, uint32_t t) {
-    note_divide(v, vf_div(s, t), !vf_is_zero(t) ? 0 : vf_is_zero(s) ? 0x10u : 0x20u);
-}
-
-/* RSQRT Q, s, t */
-static void rsqrt_q(Vu *v, uint32_t s, uint32_t t) {
-    if (vf_is_zero(t)) {
-        note_divide(v, (s & SIGN) | VU_MAX, vf_is_zero(s) ? 0x10u : 0x20u);
-    } else {
-        note_divide(v, vf_div(s, vf_sqrt(t)), t & SIGN ? 0x10u : 0);
+/* 0x082: the point lights (42.y of them, from 0x3C two qwords each) into the space of the matrix at vi05, from
+   0xAD */
+static void point_lights_to_model(Vu *v) {
+    v->vi[12] = ilw(v, 42, FY);           /* 082 */
+    v->vi[8] = 0x3C;
+    lq(v, 4, AT(8, 0));                   /* 085, the delay slot of 084's ibeq */
+    if (v->vi[12] == 0) {
+        return;                           /* 092 */
     }
+    lq(v, 8, AT(5, 0));                   /* 086-089 */
+    lq(v, 9, AT(5, 1));
+    lq(v, 10, AT(5, 2));
+    lq(v, 11, AT(5, 3));
+    v->vi[9] = 0xAD;
+    do {
+        fop(v, ACC, M_ALL, A_MUL, v->vf[8], bc(v, 4, FX)); /* 08B */
+        v->vi[8] = (uint16_t)(v->vi[8] + 2);
+        fmadd(v, ACC, M_ALL, v->vf[9], bc(v, 4, FY)); /* 08C */
+        v->vi[12]--;
+        fmadd(v, ACC, M_ALL, v->vf[10], bc(v, 4, FZ)); /* 08D */
+        sq(v, M_W, 4, AT(9, 0));
+        fmadd(v, 5, M_ALL, v->vf[11], bc(v, 0, FW)); /* 08E */
+        lq(v, 4, AT(8, 0));
+        sq(v, M_XYZ, 5, v->vi[9]++);      /* 090, the delay slot of 08F's ibne */
+    } while (v->vi[12] != 0);
 }
 
-/* ESADD P, reg: x*x + y*y + z*z */
-static ALWAYS_INLINE void esadd(Vu *v, int reg) {
-    V4 a = v->vf[reg];
-
-    v->p = vf_add(vf_add(vf_mul(a[0], a[0]), vf_mul(a[1], a[1])), vf_mul(a[2], a[2]));
+/* MSCAL 0x000: for the model's bones (the first and 40.w & 3 more, at 0x18 on), its screen and clip matrices
+   (0x60, 0x70 on), their inverses (0x80 on), normal matrices (0x94 on) and the point lights in its space; ends at
+   0x033, so an MSCNT would go on at 0x035 */
+static void setup_program(Vu *v) {
+    lq(v, 31, 89);                        /* 000 */
+    v->vi[9] = 3;
+    fop(v, 3, M_ALL, A_SUB, v->vf[0], v->vf[0]); /* 002 */
+    v->vi[2] = 0x18;
+    fop(v, 2, M_ALL, A_SUB, v->vf[0], v->vf[0]); /* 003 */
+    v->vi[3] = 4;
+    fop(v, 1, M_ALL, A_SUB, v->vf[0], v->vf[0]); /* 004 */
+    lq(v, 4, 42);
+    fop(v, 30, M_Y, A_SUB, v->vf[31], bc(v, 31, FX)); /* 005 */
+    sq(v, M_ALL, 4, 145);
+    fop(v, 3, M_X, A_ADD, v->vf[0], bc(v, 0, FW)); /* 006 */
+    v->vi[10] = ilw(v, 40, FW);
+    fop(v, 2, M_Y, A_ADD, v->vf[0], bc(v, 0, FW)); /* 007 */
+    v->vi[10] &= v->vi[9];
+    fop(v, 1, M_Z, A_ADD, v->vf[0], bc(v, 0, FW)); /* 008 */
+    v->vi[6] = 0x35;
+    fop(v, 31, M_X, A_MUL, v->vf[3], bc(v, 31, FZ)); /* 009 */
+    div_q(v, v->vf[0][3], v->vf[30][1]);
+    v->vi[4] = 0x70;                      /* 00A */
+    v->vi[15] = 0x00D;                    /* 00B jalr */
+    v->vi[3] = 4;                         /* 00C, its delay slot */
+    bone_matrix(v);
+    fop(v, 31, M_Z, A_MUL, v->vf[31], v4_splat(v->q)); /* 00D: 009's divide */
+    lq(v, 9, 113);
+    v->vi[6] = 0x35;                      /* 00E */
+    v->vi[4] = 0x60;
+    v->vi[15] = 0x012;                    /* 010 jalr */
+    v->vi[3] = 0;
+    bone_matrix(v);
+    v->vi[6] = 0x4B;                      /* 012 */
+    v->vi[5] = 0x80;
+    v->vi[15] = 0x016;                    /* 014 jalr */
+    sq(v, M_ALL, 31, 190);                /* 015, its delay slot */
+    inverse_matrix(v);
+    v->vi[6] = 0x5F;                      /* 016 */
+    v->vi[7] = 0x94;
+    v->vi[15] = 0x01A;                    /* 018 jalr */
+    normal_matrix(v);
+    v->vi[6] = 0x82;                      /* 01A */
+    v->vi[15] = 0x01E;                    /* 01C jalr */
+    point_lights_to_model(v);
+    for (;;) {
+        v->vi[6] = 0x35;                  /* 01F, the delay slot of 01E's ibeq */
+        if (v->vi[10] == 0) {
+            break;
+        }
+        v->vi[4] = (uint16_t)(v->vi[4] + 0x14); /* 020: the next bone's clip matrix */
+        v->vi[2] = (uint16_t)(v->vi[2] + 4);
+        v->vi[15] = 0x024;                /* 022 jalr */
+        v->vi[3] = 4;
+        bone_matrix(v);
+        v->vi[6] = 0x35;                  /* 024: its screen matrix */
+        v->vi[4] = (uint16_t)(v->vi[4] - 0x10);
+        v->vi[15] = 0x028;                /* 026 jalr */
+        v->vi[3] = 0;
+        bone_matrix(v);
+        v->vi[6] = 0x4B;                  /* 028 */
+        v->vi[5] = (uint16_t)(v->vi[5] + 4);
+        v->vi[15] = 0x02C;                /* 02A jalr */
+        inverse_matrix(v);
+        v->vi[6] = 0x5F;                  /* 02C */
+        v->vi[7] = (uint16_t)(v->vi[7] + 3);
+        v->vi[15] = 0x030;                /* 02E jalr */
+        v->vi[10]--;                      /* 02F, its delay slot */
+        normal_matrix(v);
+    }                                     /* 030 b 0x01E */
 }
 
-static ALWAYS_INLINE void lq(Vu *v, int dest, uint32_t address) {
-    v->vf[dest] = v4_load(qword(v, address));
-}
-
-static ALWAYS_INLINE void sq(Vu *v, int mask, int src, uint32_t address) {
-    uint32_t *q = qword(v, address);
-    V4 lanes = field_lanes[mask];
-
-    v4_store(q, (v4_load(q) & ~lanes) | (v->vf[src] & lanes));
-}
-
-static ALWAYS_INLINE uint16_t ilw(Vu *v, uint32_t address, int field) {
-    return (uint16_t)qword(v, address)[field];
-}
-
-static ALWAYS_INLINE void isw(Vu *v, uint32_t address, int field, uint16_t value) {
-    qword(v, address)[field] = value;
-}
-
-static ALWAYS_INLINE uint16_t mtir(Vu *v, int reg, int field) {
-    return (uint16_t)v->vf[reg][field];
-}
-
-/* vi + offset, as a load or store's address (data memory wraps) */
-#define AT(reg_, offset_) ((uint32_t)(v->vi[reg_] + (offset_)))
-
-/* ---- 0x115: set-up, shared by both programs --------------------------------------------------- */
-static void setup(Vu *v, uint32_t top) {
+/* ---- 0x115: set-up, shared by both programs (and the screen model's) ------------------------- */
+void vu1_mesh_setup(Vu *v, uint32_t top) {
     v->vi[5] = (uint16_t)top;             /* 115 xtop */
     lq(v, 31, 40);                        /* 116 */
     lq(v, 24, 84);                        /* 117-11B */
@@ -275,6 +284,111 @@ static void setup(Vu *v, uint32_t top) {
     sq(v, M_ALL, 17, 188);
     sq(v, M_ALL, 28, 189);
 }                                         /* 129 jr */
+
+/* ---- 0x26C, 0x2C0, 0x325: the morphs ---------------------------------------------------------- */
+/* Each vertex's first 144.z qwords (its position, then normal ...) blended in place with its morph targets' (from
+   vi07, the qwords after the batch, 144.y of them a qword): the qword times 169.x plus the targets times 169.y-w and
+   (eight weights, 144.y bit 2) 170.x-w. */
+
+/* the weights' MULA and MADDs on vf14 or vf10 (the qword) and vf15-vf21 or vf02-vf08 (the targets), into vf31 */
+static ALWAYS_INLINE void blend(Vu *v, int qword_reg, int first_target, int weights) {
+    fop(v, ACC, M_ALL, A_MUL, v->vf[qword_reg], bc(v, 29, FX));
+    fmadd(v, ACC, M_ALL, v->vf[first_target], bc(v, 29, FY));
+    fmadd(v, ACC, M_ALL, v->vf[first_target + 1], bc(v, 29, FZ));
+    if (weights == 4) {
+        fmadd(v, 31, M_ALL, v->vf[first_target + 2], bc(v, 29, FW));
+        return;
+    }
+    fmadd(v, ACC, M_ALL, v->vf[first_target + 2], bc(v, 29, FW));
+    fmadd(v, ACC, M_ALL, v->vf[first_target + 3], bc(v, 30, FX));
+    fmadd(v, ACC, M_ALL, v->vf[first_target + 4], bc(v, 30, FY));
+    fmadd(v, ACC, M_ALL, v->vf[first_target + 5], bc(v, 30, FZ));
+    fmadd(v, 31, M_ALL, v->vf[first_target + 6], bc(v, 30, FW));
+}
+
+/* the weights (169, and 170 for eight), the counts; vi08 is 144.y & 4 */
+static void morph_start(Vu *v) {
+    v->vi[10] = ilw(v, 144, FZ);          /* 277 / 28C / 2C6 / 2E2 / 32B / 347 */
+    v->vi[6] = (uint16_t)(v->vi[5] + 2);
+    v->vi[11] = v->vi[13];
+    lq(v, 29, 169);
+    if (v->vi[8] != 0) {
+        lq(v, 30, 170);                   /* 290 / 2E6 / 34B */
+    }
+}
+
+/* 0x26C (42.x 0: the batch already in floats): the targets in floats too */
+static void morph_floats(Vu *v) {
+    int weights, k;
+
+    v->vi[9] = ilw(v, 144, FY);           /* 26C */
+    v->vi[8] = 4;
+    v->vi[8] &= v->vi[9];                 /* 26F, the delay slot of 26E's ibne */
+    v->vi[7] = (uint16_t)(v->vi[13] + v->vi[13]); /* 271 (270 jr's delay slot when 144.y is 0) */
+    if (v->vi[9] == 0) {
+        return;
+    }
+    v->vi[7] = (uint16_t)(v->vi[7] + v->vi[7]); /* 272-274: the targets, after the batch */
+    v->vi[7] = (uint16_t)(v->vi[7] + v->vi[5]);
+    v->vi[7] = (uint16_t)(v->vi[7] + 2);
+    weights = v->vi[8] != 0 ? 8 : 4;      /* 275 ibne */
+    morph_start(v);
+    do {
+        v->vi[12] = 0;                    /* 27B / 291 */
+        v->vi[8] = v->vi[6];
+        do {
+            lq(v, 10, AT(8, 0));          /* 27D / 293 */
+            for (k = 0; k < weights - 1; k++) {
+                lq(v, 2 + k, AT(7, k));
+            }
+            v->vi[12]++;
+            v->vi[8]++;
+            v->vi[7] = (uint16_t)(v->vi[7] + v->vi[9]);
+            blend(v, 10, 2, weights);
+            sq(v, M_XYZ, 31, AT(8, -1));  /* 285 / 29F, the delay slot of the ibne */
+        } while (v->vi[12] != v->vi[10]);
+        v->vi[11]--;                      /* 286 / 2A0 */
+        v->vi[6] = (uint16_t)(v->vi[6] + 4);
+    } while (v->vi[11] != 0);
+}
+
+/* 0x2C0 / 0x325 (after the unpack, 144.z set): the targets in integers, the position's ITOF0 or ITOF4, the rest's
+   ITOF12 */
+static void morph_ints(Vu *v, int position_shift) {
+    int weights, k;
+
+    v->vi[8] = 4;                         /* 2C0 */
+    v->vi[9] = ilw(v, 144, FY);
+    v->vi[8] &= v->vi[9];
+    weights = v->vi[8] != 0 ? 8 : 4;      /* 2C4 ibne */
+    morph_start(v);
+    do {
+        v->vi[12] = 0;                    /* 2CA / 2E7 */
+        v->vi[8] = v->vi[6];
+        do {
+            int shift = v->vi[12] == 0 ? position_shift : 12; /* 2CF / 2EC ibne vi12 */
+
+            lq(v, 10, AT(8, 0));          /* 2CC / 2E9 */
+            lq(v, 2, AT(7, 0));
+            lq(v, 3, AT(7, 1));
+            fop(v, 14, M_ALL, A_MUL, v->vf[10], bc(v, 0, FW)); /* 2D0 / 2ED, the delay slot */
+            lq(v, 4, AT(7, 2));
+            for (k = 0; k < weights - 1; k++) {
+                if (k >= 3) {
+                    lq(v, 2 + k, AT(7, k)); /* 2EE-2F1 / 2F5-2F8: each load after its pair's ITOF */
+                }
+                itof(v, 15 + k, M_ALL, 2 + k, shift);
+            }
+            v->vi[12]++;                  /* 2D7 / 2FC */
+            v->vi[8]++;
+            v->vi[7] = (uint16_t)(v->vi[7] + v->vi[9]);
+            blend(v, 14, 15, weights);
+            sq(v, M_XYZ, 31, AT(8, -1));  /* 2DB / 304, the delay slot of the ibne */
+        } while (v->vi[12] != v->vi[10]);
+        v->vi[11]--;                      /* 2DC / 305 */
+        v->vi[6] = (uint16_t)(v->vi[6] + 4);
+    } while (v->vi[11] != 0);
+}
 
 /* ---- 0x2A6 / 0x30B: the batch's integers to floats, in place (position ITOF0 or ITOF4) --------- */
 static void unpack(Vu *v, int position_shift) {
@@ -305,7 +419,10 @@ static void unpack(Vu *v, int position_shift) {
         itof(v, 7, M_ALL, 3, 12);
         sq(v, M_ALL, 8, v->vi[7]++);      /* 2B9, the branch's delay slot */
     } while (v->vi[11] != v->vi[6]);      /* 2B8 */
-    v->vi[10] = ilw(v, 144, FZ);          /* 2BA: 0 (vu1_mesh_run checked), so jr */
+    v->vi[10] = ilw(v, 144, FZ);          /* 2BA */
+    if (v->vi[10] != 0) {                 /* 2BC ibne */
+        morph_ints(v, position_shift);    /* 0x2C0 (ITOF0) or 0x325 (ITOF4) */
+    }
 }
 
 /* ---- 0x5B9: the texture's ripple (40.x bits 0-1 set: the water) ------------------------------- */
@@ -346,6 +463,214 @@ static void texture_ripple(Vu *v) {
         v->vi[6] = (uint16_t)(v->vi[6] + 4);
     } while ((int16_t)v->vi[11] > 0);     /* 5D6 ibgtz */
 }                                         /* 5D8 jr */
+
+/* ---- 0x5DA, 0x5FB, 0x63A, 0x75D: the other effects ------------------------------------------- */
+/* 0x5E0-0x5E3 / 0x606-0x60A: the screen's offset (0x6C0, 0x720) as floats in vf22.xy */
+static void screen_offset(Vu *v) {
+    v->vi[7] = 0x6C0;
+    mfir(v, 22, M_X, v->vi[7]);
+    v->vi[7] = 0x720;
+    mfir(v, 22, M_Y, v->vi[7]);
+    itof(v, 22, M_ALL, 22, 0);
+}
+
+/* 0x5ED-0x5F5 / 0x62D-0x634: vf26 (a point before the divide) to the screen, its x and y off the screen's middle
+   scaled to the texture (by 4/5 and 8/7) and by w_reg.w, into the vertex's S T (Q kept) */
+static void screen_st(Vu *v, int w_reg) {
+    div_q(v, v->vf[0][3], v->vf[w_reg][3]); /* 5EC / 62C */
+    fop(v, 26, M_XY, A_MUL, v->vf[w_reg], v4_splat(v->q)); /* 5ED / 62D waitq */
+    lq_fields(v, 26, M_Z, AT(6, 2));      /* 5EE / 62E */
+    fop(v, 26, M_XY, A_SUB, v->vf[26], v->vf[22]); /* 5EF / 62F */
+    v->i = I_FOUR_FIFTHS;
+    fop(v, 26, M_X, A_MUL, v->vf[26], v4_splat(v->i)); /* 5F1 / 630 */
+    v->i = I_EIGHT_SEVENTHS;
+    fop(v, 26, M_Y, A_MUL, v->vf[26], v4_splat(v->i)); /* 5F3 / 632 */
+    fop(v, 26, M_XYZ, A_MUL, v->vf[26], bc(v, w_reg, FW)); /* 5F4 / 633 */
+    sq(v, M_XYZ, 26, AT(6, 2));           /* 5F5 / 634 */
+    v->vi[6] = (uint16_t)(v->vi[6] + 4);
+}
+
+/* 0x5DA (40.x 0x200): S T where each vertex lands on the screen (the view matrix 96), after a kick of 92's packet */
+static void screen_mapped(Vu *v) {
+    static const int view[4] = {4, 5, 6, 7};
+
+    v->vi[7] = 0x5C;                      /* 5DA */
+    lq(v, 4, 96);
+    lq(v, 5, 97);
+    lq(v, 6, 98);
+    vu1_xgkick(v->vi[7]);                 /* 5DE */
+    screen_offset(v);                     /* 5DF-5E3 */
+    lq(v, 7, 99);                         /* 5E3 */
+    v->vi[11] = v->vi[13];
+    v->vi[6] = (uint16_t)(v->vi[5] + 2);
+    do {
+        lq(v, 24, AT(6, 0));              /* 5E6 */
+        v->vi[11]--;
+        transform(v, 25, view, 24, bc(v, 0, FW)); /* 5E8-5EB */
+        screen_st(v, 25);
+    } while ((int16_t)v->vi[11] > 0);     /* 5F7 ibgtz */
+}
+
+/* 0x616-0x624 / 0x659-0x66A: sin^2 of a wave along the point vf24's x + y + z, into vf26.xyz (as 0x5B9's) */
+static void wave(Vu *v) {
+    fop(v, ACC, M_X, A_ADD, v->vf[24], bc(v, 24, FY)); /* 614 / 659 adday.x */
+    fmadd(v, 25, M_X, v->vf[1], bc(v, 24, FZ)); /* 615 / 65A */
+    fop(v, ACC, M_X, A_MUL, v->vf[25], bc(v, 23, FZ)); /* 616 / 65B */
+    fmadd(v, 25, M_X, v->vf[23], bc(v, 0, FW)); /* 617 / 65C */
+    ftoi(v, 25, M_X, 25, 15);             /* 618 / 65D */
+    v->vi[7] = mtir(v, 25, FX);           /* 619 / 65E */
+    if ((int16_t)v->vi[7] < 0) {          /* 61B / 660 ibgez */
+        v->vi[7] = (uint16_t)(0 - v->vi[7]); /* 61D / 662 */
+    }
+    v->vi[7] = (uint16_t)(v->vi[7] - 0x4000); /* 61E / 663 */
+    mfir(v, 25, M_W, v->vi[7]);
+    itof(v, 25, M_W, 25, 15);             /* 620 / 665 */
+    v->i = I_PI;
+    fop(v, 25, M_W, A_MUL, v->vf[25], v4_splat(v->i)); /* 621 / 667 */
+    v->p = vf_esin(v->vf[25][3]);         /* 622 / 668 esin, waitp */
+    put(v, 26, M_XYZ, v4_splat(v->p));    /* 624 / 66A mfp */
+    fop(v, 26, M_XYZ, A_MUL, v->vf[26], v->vf[26]); /* 625 / 66B */
+    fop(v, ACC, M_XYZ, A_ADD, v->vf[24], v->vf[0]); /* 626 / 66C */
+    fmadd(v, 26, M_XYZ, v->vf[26], bc(v, 23, FW)); /* 627 / 66D: the point, moved by 91.w or 94.w */
+}
+
+/* 0x5FB (40.x 0x100): 0x5DA's S T from each vertex moved by a wave (91) in the space of the matrix 128, then to the
+   screen by 0-3 */
+static void screen_mapped_wave(Vu *v) {
+    static const int to_wave[4] = {4, 5, 6, 7}, screen[4] = {12, 13, 14, 15};
+
+    v->vi[7] = 0x5C;                      /* 5FB */
+    lq(v, 4, 128);
+    lq(v, 5, 129);
+    lq(v, 6, 130);
+    vu1_xgkick(v->vi[7]);                 /* 5FF */
+    lq(v, 7, 131);
+    lq(v, 23, 91);
+    v->i = I_ONE_512TH;                   /* 602 */
+    fop(v, 23, M_Z, A_MUL, v->vf[23], v4_splat(v->i)); /* 603 */
+    lq(v, 12, 0);
+    v->i = I_512;                         /* 604 */
+    fop(v, 23, M_W, A_MUL, v->vf[23], v4_splat(v->i)); /* 605 */
+    lq(v, 13, 1);
+    screen_offset(v);                     /* 606-60A */
+    lq(v, 14, 2);                         /* 60A */
+    lq(v, 15, 3);
+    fop(v, 1, M_W, A_MUL, v->vf[0], bc(v, 0, FW)); /* 60C */
+    v->vi[11] = v->vi[13];
+    fop(v, 1, M_XYZ, A_ADD, v->vf[0], bc(v, 0, FW)); /* 60D */
+    v->vi[6] = (uint16_t)(v->vi[5] + 2);
+    do {
+        lq(v, 24, AT(6, 0));              /* 60E */
+        v->vi[11]--;
+        transform(v, 24, to_wave, 24, bc(v, 0, FW)); /* 610-613 */
+        wave(v);
+        transform(v, 26, screen, 26, bc(v, 0, FW)); /* 628-62B */
+        screen_st(v, 26);
+    } while ((int16_t)v->vi[11] > 0);     /* 636 ibgtz */
+}
+
+/* 0x63A ((40.x >> 4) & 3): each vertex's position moved by a wave (94) in the space of the matrix 128, and back */
+static void position_wave(Vu *v) {
+    static const int to_wave[4] = {4, 5, 6, 7}, back[4] = {8, 9, 10, 11};
+    int n;
+
+    fop(v, 12, M_ALL, A_MUL, v->vf[0], v->vf[0]); /* 63A */
+    lq(v, 4, 128);
+    fop(v, 3, M_YZW, A_SUB, v->vf[0], v->vf[0]); /* 63B */
+    lq(v, 5, 129);
+    fop(v, 2, M_XZW, A_SUB, v->vf[0], v->vf[0]); /* 63C */
+    lq(v, 6, 130);
+    fop(v, 1, M_XYW, A_SUB, v->vf[0], v->vf[0]); /* 63D */
+    lq(v, 7, 131);
+    fop(v, 12, M_XYZ, A_SUB, v->vf[12], bc(v, 0, FW)); /* 63E */
+    lq(v, 23, 94);
+    fop(v, 3, M_X, A_ADD, v->vf[0], bc(v, 0, FW)); /* 63F-641 */
+    fop(v, 2, M_Y, A_ADD, v->vf[0], bc(v, 0, FW));
+    fop(v, 1, M_Z, A_ADD, v->vf[0], bc(v, 0, FW));
+    /* 642-64F: the matrix's inverse into vf08-vf11, as 0x04B's */
+    for (n = 0; n < 3; n++) {
+        fop(v, ACC, M_ALL, A_MUL, v->vf[3], bc(v, 4, n));
+        fmadd(v, ACC, M_ALL, v->vf[2], bc(v, 5, n));
+        fmadd(v, 8 + n, M_ALL, v->vf[1], bc(v, 6, n));
+        if (n == 0) {
+            fop(v, 11, M_ALL, A_MUL, v->vf[7], v->vf[12]); /* 645 */
+        }
+    }
+    fop(v, ACC, M_ALL, A_MUL, v->vf[8], bc(v, 11, FX)); /* 64C-64F */
+    fmadd(v, ACC, M_ALL, v->vf[9], bc(v, 11, FY));
+    fmadd(v, ACC, M_ALL, v->vf[10], bc(v, 11, FZ));
+    fmadd(v, 11, M_ALL, v->vf[0], bc(v, 0, FW));
+    fop(v, 1, M_W, A_MUL, v->vf[0], bc(v, 0, FW)); /* 650 */
+    v->i = I_ONE_512TH;
+    fop(v, 23, M_Z, A_MUL, v->vf[23], v4_splat(v->i)); /* 651 */
+    v->vi[11] = v->vi[13];
+    fop(v, 1, M_XYZ, A_ADD, v->vf[0], bc(v, 0, FW)); /* 652 */
+    v->i = I_512;
+    fop(v, 23, M_W, A_MUL, v->vf[23], v4_splat(v->i)); /* 653 */
+    v->vi[6] = (uint16_t)(v->vi[5] + 2);
+    do {
+        lq(v, 24, AT(6, 0));              /* 654 */
+        v->vi[11]--;                      /* 655 */
+        transform(v, 24, to_wave, 24, bc(v, 0, FW)); /* 655-658 */
+        wave(v);
+        transform(v, 26, back, 26, bc(v, 0, FW)); /* 66E-671 */
+        sq(v, M_XYZ, 26, AT(6, 0));       /* 672 */
+        v->vi[6] = (uint16_t)(v->vi[6] + 4);
+    } while ((int16_t)v->vi[11] > 0);     /* 674 ibgtz */
+}
+
+/* dest = the rows first_row .. + 2 times vec's x y z, plus (0, 0, 0, 1): MULAx, MADDAy, MADDAz, MADD dest, vf00, vf00 */
+static void turn(Vu *v, int dest, int first_row, int vec) {
+    fop(v, ACC, M_ALL, A_MUL, v->vf[first_row], bc(v, vec, FX));
+    fmadd(v, ACC, M_ALL, v->vf[first_row + 1], bc(v, vec, FY));
+    fmadd(v, ACC, M_ALL, v->vf[first_row + 2], bc(v, vec, FZ));
+    fmadd(v, dest, M_ALL, v->vf[0], v->vf[0]);
+}
+
+/* 0x75D (the light map pass): each vertex's S T from its normal turned to the view (the matrix 128 by its index,
+   then 16-19), normalised: (n.xy / |n| + 1) / 2 times 512, Q 512 */
+static void light_map_st(Vu *v) {
+
+    v->vi[9] = 3;                         /* 75D */
+    fop(v, 1, M_XYZ, A_ADD, v->vf[0], bc(v, 0, FW)); /* 75E */
+    v->vi[11] = v->vi[13];
+    fop(v, 1, M_W, A_MUL, v->vf[0], bc(v, 0, FW)); /* 75F */
+    v->vi[6] = (uint16_t)(v->vi[5] + 2);
+    do {
+        lq(v, 24, AT(6, 0));              /* 760-761 */
+        lq(v, 25, AT(6, 1));
+        v->vi[11]--;
+        v->vi[10] = mtir(v, 24, FW);      /* 763-766 */
+        v->vi[10] &= v->vi[9];
+        v->vi[10] = (uint16_t)(v->vi[10] + v->vi[10]);
+        v->vi[10] = (uint16_t)(v->vi[10] + v->vi[10]);
+        lq(v, 4, AT(10, 128));            /* 767-76A */
+        lq(v, 5, AT(10, 129));
+        lq(v, 6, AT(10, 130));
+        lq(v, 7, AT(10, 131));
+        lq(v, 8, 16);                     /* 76B-76E, each after its pair's MULA/MADDA */
+        lq(v, 9, 17);
+        lq(v, 10, 18);
+        lq(v, 11, 19);
+        turn(v, 25, 4, 25);               /* 76B-76E */
+        turn(v, 25, 8, 25);               /* 76F-772 */
+        v->p = vf_div(f32_bits(1.0f), vf_sqrt(sum_squares(v->vf[25]))); /* 773 erleng */
+        v->i = I_HALF;
+        fop(v, 27, M_W, A_MUL, v->vf[1], v4_splat(v->i)); /* 775 */
+        v->i = I_ONE;
+        fop(v, 27, M_Z, A_MUL, v->vf[1], v4_splat(v->i)); /* 777 */
+        put(v, 25, M_W, v4_splat(v->p));  /* 778 waitp, 779 mfp */
+        fop(v, 27, M_XY, A_MUL, v->vf[25], bc(v, 25, FW)); /* 77A */
+        fop(v, ACC, M_XY, A_MUL, v->vf[27], bc(v, 27, FW)); /* 77B */
+        fmadd(v, 27, M_XY, v->vf[1], bc(v, 27, FW)); /* 77C */
+        v->i = I_512;
+        fop(v, 27, M_XYZ, A_MUL, v->vf[27], v4_splat(v->i)); /* 77D */
+        v->i = I_ONE;
+        fop(v, 27, M_X, A_MUL, v->vf[27], v4_splat(v->i)); /* 77F */
+        sq(v, M_XYZ, 27, AT(6, 2));       /* 780 */
+        v->vi[6] = (uint16_t)(v->vi[6] + 4);
+    } while ((int16_t)v->vi[11] > 0);     /* 782 ibgtz */
+}
 
 /* ---- 0x12B: transform with the clip test ------------------------------------------------------ */
 static void transform_clipped(Vu *v) {
@@ -439,10 +764,132 @@ static void transform_clipped(Vu *v) {
     } while ((int16_t)v->vi[11] > 0);     /* 176 ibgtz */
 }
 
-/* ---- 0x1B5: the light directions (from 0x1AF, with 42.z = 0) ---------------------------------- */
+/* ---- 0x17C: transform without the clip test (40.w bits 2 and 3 clear) ------------------------- */
+static void transform_unclipped(Vu *v) {
+    static const int view[4] = {20, 21, 22, 23}, own[4] = {4, 5, 6, 7};
+
+    lq(v, 3, 190);                        /* 17C */
+    v->vi[4] = 0x60;
+    lq(v, 20, v->vi[4]++);                /* 17E-181 lqi */
+    lq(v, 21, v->vi[4]++);
+    lq(v, 22, v->vi[4]++);
+    lq(v, 23, v->vi[4]++);
+    lq(v, 2, 41);                         /* 182 */
+    v->vi[11] = v->vi[13];
+    v->vi[6] = (uint16_t)(v->vi[5] + 2);
+    v->vi[7] = (uint16_t)(v->vi[5] + 0x83);
+    lq(v, 24, AT(6, 0));                  /* 186 */
+    lq(v, 26, AT(6, 2));
+    do {
+        v->vi[6] = (uint16_t)(v->vi[6] + 4); /* 188 */
+        v->vi[10] = mtir(v, 24, FW);
+        v->vi[3] = v->vi[10] & v->vi[9];
+        v->vi[2] = v->vi[10] & v->vi[4];  /* 18B (vi04 is 0x64 here) */
+        v->vi[8] = (uint16_t)(v->vi[3] + v->vi[3]); /* 18D, the delay slot of 18C's ibeq */
+        if (v->vi[3] != 0) {
+            v->vi[8] = (uint16_t)(v->vi[8] + v->vi[8]); /* 18E */
+            lq(v, 4, AT(8, 96));          /* 18F-192: the index's view matrix */
+            lq(v, 5, AT(8, 97));
+            lq(v, 6, AT(8, 98));
+            lq(v, 7, AT(8, 99));
+            transform(v, 28, own, 24, bc(v, 0, FW)); /* 193-196 (195 b 0x19B) */
+        } else {
+            transform(v, 28, view, 24, bc(v, 0, FW)); /* 197-19A */
+        }
+        div_q(v, v->vf[0][3], v->vf[28][3]); /* 19B */
+        fop(v, 30, M_Y, A_SUB, v->vf[3], bc(v, 28, FW)); /* 19C-19F: fog, clamped */
+        fop(v, 30, M_Y, A_MUL, v->vf[30], bc(v, 3, FZ));
+        vmax(v, 30, M_Y, v->vf[30], bc(v, 3, FW));
+        vmini(v, 30, M_Y, v->vf[30], bc(v, 3, FX));
+        ftoi(v, 30, M_ALL, 30, 12);       /* 1A0, 1A1 waitq */
+        fop(v, 28, M_XYZ, A_MUL, v->vf[28], v4_splat(v->q)); /* 1A2 */
+        fop(v, 26, M_XYZ, A_MUL, v->vf[26], v4_splat(v->q)); /* 1A3 */
+        v->vi[7] = (uint16_t)(v->vi[7] + 3);
+        v->vi[11]--;                      /* 1A4 */
+        ftoi(v, 28, M_XYZ, 28, 4);        /* 1A5 */
+        lq(v, 24, AT(6, 0));
+        sq(v, M_ALL, 26, AT(7, -3));      /* 1A6 */
+        lq(v, 26, AT(6, 2));              /* 1A7 */
+        v->vi[1] = mtir(v, 30, FY);       /* 1A8 */
+        v->vi[1] = (uint16_t)(v->vi[1] + v->vi[1]);
+        v->vi[2] |= v->vi[1];
+        isw(v, AT(7, -1), FW, v->vi[2]);  /* 1AB */
+        sq(v, M_XYZ, 28, AT(7, -1));
+    } while ((int16_t)v->vi[11] > 0);     /* 1AD ibgtz */
+}
+
+/* ---- 0x231: the light map pass's colours (42.z = 2): the vertex colours by 52, no lights; alpha from fog ---- */
+static void light_map_colours(Vu *v) {
+    v->i = I_255;                         /* 231 */
+    lq(v, 2, 41);
+    lq(v, 3, 43);
+    lq(v, 4, 185);
+    lq(v, 5, 186);
+    lq(v, 6, 187);
+    lq(v, 21, 52);
+    v->vi[11] = v->vi[13];                /* 238 */
+    v->vi[6] = (uint16_t)(v->vi[5] + 2);
+    lq(v, 27, AT(6, 3));
+    v->vi[7] = (uint16_t)(v->vi[5] + 0x83);
+    lq(v, 28, AT(7, 1));
+    fop(v, 13, M_XYZ, A_ADD, v->vf[0], v4_splat(v->i)); /* 23D */
+    /* 23E-249, pipelined as 0x213's: its first stores are before the batch's */
+    do {
+        fop(v, 11, M_ALL, A_ADD, v->vf[8], v->vf[10]); /* 23E */
+        v->vi[7] = (uint16_t)(v->vi[7] + 3);
+        fop(v, ACC, M_ALL, A_MUL, v->vf[4], bc(v, 2, FX)); /* 23F */
+        v->vi[6] = (uint16_t)(v->vi[6] + 4);
+        fmadd(v, 7, M_ALL, v->vf[27], bc(v, 2, FY)); /* 240 */
+        v->vi[11]--;
+        ftoi(v, 30, M_ALL, 13, 0);        /* 241 */
+        fop(v, ACC, M_ALL, A_MUL, v->vf[5], bc(v, 3, FX)); /* 242 */
+        fmadd(v, 8, M_ALL, v->vf[27], bc(v, 3, FY)); /* 243 */
+        fop(v, 12, M_ALL, A_ADD, v->vf[9], v->vf[11]); /* 244 */
+        fop(v, 10, M_ALL, A_MUL, v->vf[7], v->vf[0]); /* 245 */
+        sq(v, M_ALL, 30, AT(7, -8));
+        fop(v, ACC, M_ALL, A_MUL, v->vf[6], bc(v, 3, FZ)); /* 246 */
+        lq(v, 28, AT(7, 1));
+        fmadd(v, 9, M_ALL, v->vf[27], bc(v, 3, FW)); /* 247: reads vf27 before the load */
+        lq(v, 27, AT(6, 3));
+        fop(v, 8, M_ALL, A_MUL, v->vf[21], v->vf[8]); /* 248 ibgtz */
+        vmini(v, 13, M_W, v->vf[12], v4_splat(v->i)); /* 249, the delay slot */
+    } while ((int16_t)v->vi[11] > 0);
+    ftoi(v, 30, M_ALL, 13, 0);            /* 24A */
+    fop(v, 11, M_ALL, A_ADD, v->vf[8], v->vf[10]); /* 24B */
+    fop(v, 12, M_ALL, A_ADD, v->vf[9], v->vf[11]); /* 24C */
+    vmini(v, 13, M_W, v->vf[12], v4_splat(v->i)); /* 24D */
+    sq(v, M_ALL, 30, AT(7, -5));          /* 24E: the store reads vf30 before the FTOI writes it */
+    ftoi(v, 30, M_ALL, 13, 0);
+    sq(v, M_ALL, 30, AT(7, -2));          /* 24F */
+    /* 250-25F: each vertex's alpha, its XYZF2's fog (bits 4-11) / 4080 times the alpha */
+    v->vi[11] = v->vi[13];
+    v->vi[7] = (uint16_t)(v->vi[5] + 0x83);
+    v->vi[1] = 0xFF0;
+    v->i = I_1_4080TH;                    /* 253 */
+    do {
+        v->vi[6] = ilw(v, AT(7, 2), FW);  /* 254 */
+        v->vi[6] &= v->vi[1];
+        lq_fields(v, 28, M_W, AT(7, 1));  /* 256 */
+        mfir(v, 28, M_Z, v->vi[6]);
+        itof(v, 28, M_ZW, 28, 0);         /* 258 */
+        v->vi[11]--;
+        fop(v, 28, M_Z, A_MUL, v->vf[28], v4_splat(v->i)); /* 259 */
+        fop(v, 28, M_W, A_MUL, v->vf[28], bc(v, 28, FZ)); /* 25A */
+        ftoi(v, 28, M_ZW, 28, 0);         /* 25B */
+        sq(v, M_W, 28, AT(7, 1));         /* 25C */
+        v->vi[7] = (uint16_t)(v->vi[7] + 3);
+    } while ((int16_t)v->vi[11] > 0);     /* 25E ibgtz */
+    v->vi[7] = (uint16_t)(v->vi[5] + 0x82); /* 260 */
+    lq(v, 31, AT(5, 130));                /* 261: 1.0 when a triangle needs clipping */
+    fop(v, 31, M_X, A_SUB, v->vf[31], v->vf[1]); /* 262 */
+    lq(v, 30, AT(5, 0));                  /* 263-264: the tag, before the strip */
+    sq(v, M_ALL, 30, AT(5, 130));
+    v->vi[1] = (v->last_zuo & 0xFu) ? 1 : 0; /* 266 fsand 0x1: 262's Z */
+    vu1_xgkick(v->vi[7]);                 /* 267 */
+}
+
+/* ---- 0x1B5: the light directions (from 0x1AF, 42.z not 2) ---------------------------------------- */
 static void light_directions(Vu *v) {
-    v->vi[11] = ilw(v, 42, FZ);           /* 1AF */
-    v->vi[3] = 2;
     lq(v, 15, 160);                       /* 1B5 */
     lq(v, 16, 48);
     lq(v, 17, 49);
@@ -772,9 +1219,9 @@ static void edge_crossing(Vu *v) {
     lq(v, 16, AT(10, 930));               /* 46A-46B */
     lq(v, 17, AT(2, 930));
     fop(v, 6, M_X, A_SUB, v->vf[24], v->vf[25]); /* 46C */
-    vabs(v, 24);                          /* 46D-46F */
-    vabs(v, 25);
-    vabs(v, 6);
+    vabs(v, 24, M_ALL, 24);                        /* 46D-46F */
+    vabs(v, 25, M_ALL, 25);
+    vabs(v, 6, M_ALL, 6);
     fop(v, 24, M_ALL, A_MUL, v->vf[1], bc(v, 24, FX)); /* 470 */
     div_q(v, v->vf[0][3], v->vf[6][0]);
     fop(v, 25, M_ALL, A_MUL, v->vf[1], bc(v, 25, FX)); /* 471 */
@@ -1099,10 +1546,135 @@ static void light_kick_and_clip(Vu *v) {
     }
 }
 
+/* ---- 0x1AF: after the transform, the colours: lit, or the light map pass's (42.z = 2) ---------- */
+static void colour(Vu *v) {
+    v->vi[11] = ilw(v, 42, FZ);           /* 1AF */
+    v->vi[3] = 2;
+    if (v->vi[11] == v->vi[3]) {          /* 1B3 ibeq */
+        light_map_colours(v);             /* 0x231 */
+        if (v->vi[1] != 0) {              /* 268 */
+            clip_triangles(v);
+        }
+        return;
+    }
+    light_directions(v);
+    light_kick_and_clip(v);
+}
+
 /* ---- The two programs ------------------------------------------------------------------------- */
-/* MSCAL 0x096; ends at 0x0ED, so an MSCNT would go on at 0x0EF */
-static void mesh_clip_program(Vu *v, uint32_t top) {
-    uint16_t mode;
+/* 0x0D4-0x0E5 / 0x0FC-0x10D: the transform 40.w asks for (bit 3 or 2: with the clip test, 0x12B; neither: 0x17C) */
+static uint16_t transform_for(Vu *v) {
+    v->vi[2] = 8;                         /* 0D4 */
+    v->vi[8] = ilw(v, 144, FW);
+    v->vi[10] = v->vi[8] & v->vi[2];
+    v->vi[9] = 3;
+    v->vi[4] = 0x12B;                     /* 0D9, the delay slot of 0D8's ibne */
+    if (v->vi[10] != 0) {
+        return v->vi[4];
+    }
+    v->vi[2] = 4;                         /* 0DA */
+    v->vi[10] = v->vi[8] & v->vi[2];
+    v->vi[4] = 0x12B;                     /* 0DE, the delay slot of 0DD's ibne */
+    if (v->vi[10] != 0) {
+        return v->vi[4];
+    }
+    v->vi[10] = v->vi[8] & v->vi[9];      /* 0DF */
+    v->vi[4] = 0x17C;                     /* 0E2, the delay slot of 0E1's ibeq (0E4 the same) */
+    return v->vi[4];
+}
+
+/* jalr vi04: the transform, then the colours */
+static void transform_and_colour(Vu *v, uint16_t transform_at) {
+    if (transform_at == 0x17C) {
+        transform_unclipped(v);
+        colour(v);
+        return;
+    }
+    transform_clipped(v);
+    if (v->vi[8] == 0) {                  /* 178: not all off one side of a plane */
+        colour(v);
+    }
+}
+
+/* 0x0B3-0x0D3: the effects 40.x asks for */
+static void effects(Vu *v) {
+    itof(v, 10, M_ALL, 31, 4);            /* 0B3 */
+    v->vi[8] = mtir(v, 31, FX);
+    v->vi[9] = 3;
+    ftoi(v, 10, M_ALL, 10, 0);            /* 0B6, the delay slot of 0B5's ibeq vi08 */
+    v->vi[10] = v->vi[8] & v->vi[9];
+    if (v->vi[8] == 0) {
+        return;                           /* 0D4 */
+    }
+    v->vi[9] = 0x200;                     /* 0B7 */
+    v->vi[1] = v->vi[8] & v->vi[9];       /* 0B9, the delay slot of 0B8's ibeq vi10 */
+    if (v->vi[10] != 0) {
+        v->vi[4] = 0x5B9;                 /* 0BA */
+        v->vi[15] = 0x0BE;                /* 0BC jalr */
+        v->vi[9] = 0x100;                 /* 0BD, its delay slot */
+        texture_ripple(v);
+    } else {
+        v->vi[9] = 0x100;                 /* 0BD */
+    }
+    if (v->vi[1] != 0) {                  /* 0BE ibeq vi01 */
+        v->vi[1] = v->vi[8] & v->vi[9];   /* 0BF, its delay slot */
+        v->vi[4] = 0x5DA;                 /* 0C0 */
+        v->vi[15] = 0x0C4;                /* 0C2 jalr */
+        v->vi[8] = mtir(v, 10, FX);       /* 0C3, its delay slot */
+        screen_mapped(v);
+        v->vi[9] = 3;                     /* 0C4 */
+        v->vi[10] = v->vi[8] & v->vi[9];  /* 0C6, the delay slot of 0C5's b */
+    } else {
+        v->vi[1] = v->vi[8] & v->vi[9];   /* 0BF */
+        v->vi[8] = mtir(v, 10, FX);       /* 0C7: 40.x >> 4 */
+        v->vi[9] = 3;
+        v->vi[10] = v->vi[8] & v->vi[9];  /* 0CA, the delay slot of 0C9's ibeq vi01 */
+        if (v->vi[1] != 0) {
+            v->vi[4] = 0x5FB;             /* 0CB */
+            v->vi[15] = 0x0CF;            /* 0CD jalr */
+            screen_mapped_wave(v);
+        }
+    }
+    if (v->vi[10] != 0) {                 /* 0CF ibeq vi10 */
+        v->vi[4] = 0x63A;                 /* 0D1 */
+        v->vi[15] = 0x0D5;                /* 0D3 jalr */
+        v->vi[2] = 8;                     /* 0D4, its delay slot (transform_for's first) */
+        position_wave(v);
+    }
+}
+
+/* 0x0EF (42.z set: MSCAL 0x094): the batch drawn again, light-mapped. A one-qword packet first (TOP + 1's
+   registers, no loops), the pass's tags (166, 167) in the batch's place, its S T from the normals (0x75D), the
+   transform again with 42.z = 2 (no lights), and 42.z back to 0. Ends at 0x113. */
+static void light_map_pass(Vu *v) {
+    v->vi[10] = 0x348;                    /* 0EF */
+    lq(v, 30, AT(5, 1));
+    v->vi[2] = 0x7FFF;                    /* 0F1 */
+    v->vi[2]++;
+    isw(v, 840, FX, v->vi[2]);            /* 0F3 */
+    sq(v, M_YZW, 30, 840);
+    lq(v, 30, 166);                       /* 0F5-0F8 */
+    lq(v, 31, 167);
+    sq(v, M_ALL, 30, AT(5, 0));
+    sq(v, M_ALL, 31, AT(5, 1));
+    vu1_xgkick(v->vi[10]);                /* 0F9 */
+    v->vi[15] = 0x0FC;                    /* 0FA jalr vi04 (0x75D) */
+    light_map_st(v);
+    {
+        uint16_t transform_at = transform_for(v); /* 0FC-10C */
+
+        v->vi[10] = 2;                    /* 10D */
+        isw(v, 42, FZ, v->vi[10]);
+        v->vi[15] = 0x112;                /* 110 jalr */
+        transform_and_colour(v, transform_at);
+    }
+    isw(v, 42, FZ, 0);                    /* 112 */
+}
+
+/* MSCAL 0x096 (and 0x094, with 42.z = 1: drawn a second time, light-mapped); ends at 0x0ED, so an MSCNT would go
+   on at 0x0EF, or with 42.z set at 0x113 (0x115) */
+static uint32_t mesh_clip_program(Vu *v, uint32_t top) {
+    uint16_t unpack_mode;
 
     v->vi[2] = 0x7FFF;                    /* 096 */
     v->vi[4] = (uint16_t)(v->vi[2] + 1);
@@ -1110,18 +1682,25 @@ static void mesh_clip_program(Vu *v, uint32_t top) {
     fop(v, 1, M_ALL, A_SUB, v->vf[0], v->vf[0]); /* 099 */
     v->vi[4] = 0x115;
     v->vi[15] = 0x09D;                    /* 09B jalr */
-    setup(v, top);
+    vu1_mesh_setup(v, top);
     fop(v, 1, M_ALL, A_ADD, v->vf[1], bc(v, 0, FW)); /* 09D: 1.0 */
     v->vi[10] = ilw(v, 42, FX);
     sq(v, M_ALL, 0, AT(5, 130));          /* 09E: no triangle needs clipping yet */
-    mode = v->vi[10];
-    v->vi[10]--;                          /* 0A0 */
-    v->vi[4] = 0x2A6;                     /* 0A6 */
-    if (mode == 1) {
+    unpack_mode = v->vi[10];
+    v->vi[10]--;                          /* 0A0, the delay slot of 09F's ibne */
+    if (unpack_mode == 0) {
+        v->vi[4] = 0x26C;                 /* 0A1 */
+        v->vi[15] = 0x0A5;                /* 0A3 jalr: the batch already in floats */
+        morph_floats(v);
+        v->vi[4] = 0x2A6;                 /* 0A6, the delay slot of 0A5's b */
+    } else if (unpack_mode == 1) {
+        v->vi[4] = 0x2A6;                 /* 0A6 */
         v->vi[15] = 0x0AB;                /* 0A9 jalr 0x2A6: positions ITOF0 */
         unpack(v, 0);
         v->vi[10]--;                      /* 0AC, the delay slot of 0AB's b */
     } else {
+        /* (42.x 3 or more would stop VU1 at 0x370: vu1_mesh_accepts turned it down) */
+        v->vi[4] = 0x2A6;                 /* 0A6 */
         v->vi[10]--;                      /* 0AC */
         v->vi[4] = 0x30B;
         v->vi[15] = 0x0B2;                /* 0B0 jalr 0x30B: positions ITOF4 */
@@ -1129,42 +1708,16 @@ static void mesh_clip_program(Vu *v, uint32_t top) {
         itof(v, 10, M_ALL, 31, 4);        /* 0B3, the delay slot of 0B2's b to itself */
         v->vi[8] = mtir(v, 31, FX);
     }
-    itof(v, 10, M_ALL, 31, 4);            /* 0B3 */
-    v->vi[8] = mtir(v, 31, FX);           /* 0, or 1 to 3 (vu1_mesh_run checked) */
-    v->vi[9] = 3;
-    ftoi(v, 10, M_ALL, 10, 0);            /* 0B6, the delay slot of 0B5's ibeq vi08 */
-    v->vi[10] = v->vi[8] & v->vi[9];
-    if (v->vi[8] != 0) {
-        /* 40.x 1 to 3: 0x5B9 alone (bits 8 and 9 clear: not 0x5DA or 0x5FB; 40.x >> 4 is 0: not 0x63A) */
-        v->vi[9] = 0x200;                 /* 0B7 */
-        v->vi[1] = v->vi[8] & v->vi[9];   /* 0B9, the delay slot of 0B8's ibeq vi10 (not taken) */
-        v->vi[4] = 0x5B9;                 /* 0BA */
-        v->vi[15] = 0x0BE;                /* 0BC jalr */
-        v->vi[9] = 0x100;                 /* 0BD, its delay slot */
-        texture_ripple(v);
-        v->vi[1] = v->vi[8] & v->vi[9];   /* 0BF, the delay slot of 0BE's ibeq vi01 (taken) */
-        v->vi[8] = mtir(v, 10, FX);       /* 0C7: 0 */
-        v->vi[9] = 3;
-        v->vi[10] = v->vi[8] & v->vi[9];  /* 0CA, the delay slot of 0C9's ibeq vi01 (taken); 0CF's ibeq taken */
-    }
-    v->vi[2] = 8;                         /* 0D4 */
-    v->vi[8] = ilw(v, 144, FW);
-    v->vi[10] = v->vi[8] & v->vi[2];
-    v->vi[9] = 3;
-    v->vi[4] = 0x12B;                     /* 0D9 */
+    effects(v);
+    v->vi[15] = 0x0E8;                    /* 0E6 jalr vi04 */
+    transform_and_colour(v, transform_for(v));
+    v->vi[10] = ilw(v, 42, FZ);           /* 0E8 */
+    v->vi[4] = 0x75D;                     /* 0EB, the delay slot of 0EA's ibne */
     if (v->vi[10] == 0) {
-        v->vi[2] = 4;                     /* 0DA */
-        v->vi[10] = v->vi[8] & v->vi[2];
-        v->vi[4] = 0x12B;                 /* 0DE (bit 2 set: vu1_mesh_run checked) */
+        return 0x0EF;
     }
-    v->vi[15] = 0x0E8;                    /* 0E6 jalr 0x12B */
-    transform_clipped(v);
-    if (v->vi[8] == 0) {                  /* 178: not all off one side of a plane */
-        light_directions(v);
-        light_kick_and_clip(v);
-    }
-    v->vi[10] = ilw(v, 42, FZ);           /* 0E8: 0 (checked) */
-    v->vi[4] = 0x75D;                     /* 0EB */
+    light_map_pass(v);
+    return 0x115;
 }
 
 /* MSCAL 0x372; ends at 0x3AF, so an MSCNT would go on at 0x3B1 */
@@ -1175,7 +1728,7 @@ static void mesh_noclip_program(Vu *v, uint32_t top) {
     fop(v, 1, M_ALL, A_SUB, v->vf[0], v->vf[0]); /* 375 */
     v->vi[4] = 0x115;
     v->vi[15] = 0x379;                    /* 377 jalr */
-    setup(v, top);
+    vu1_mesh_setup(v, top);
     fop(v, 1, M_ALL, A_ADD, v->vf[1], bc(v, 0, FW)); /* 379 */
     v->vi[6] = (uint16_t)(v->vi[5] + 2);
     v->vi[7] = (uint16_t)(v->vi[5] + 0x83);
@@ -1265,21 +1818,7 @@ static void mesh_noclip_program(Vu *v, uint32_t top) {
     light_kick_and_clip(v);
 }
 
-/* ---- Recognising the program, running it ------------------------------------------------------ */
-static uint64_t micro_hash(const uint8_t *micro, unsigned pairs) {
-    uint64_t hash = 0xCBF29CE484222325ull;
-    unsigned n;
-
-    for (n = 0; n < pairs * 8; n++) {
-        hash = (hash ^ micro[n]) * 0x100000001B3ull;
-    }
-    return hash;
-}
-
-int vu1_mesh_recognise(const uint8_t *micro) {
-    return micro_hash(micro, MESH_PAIRS) == MESH_HASH;
-}
-
+/* ---- Which runs, and running them ----------------------------------------------------------- */
 /* the batch at top is one the game makes: its vertices and output between the fixed block and the
    clipper's memory, so that nothing the program writes before it reads the mode words changes them */
 static int batch_known(const uint8_t *data, uint32_t top) {
@@ -1304,65 +1843,48 @@ static uint16_t word16(const uint8_t *data, uint32_t qw, int field) {
    1 to 3 the ripple 0x5B9 alone: the water), 40.z 0 (no 0x2C0, 0x325), 40.w with bit 2 or 3 (0x12B, not 0x17C) */
 static int clip_mode_known(const uint8_t *data) {
     uint16_t unpack_mode = word16(data, 42, FX);
+    uint32_t effects;
 
-    return (unpack_mode == 1 || unpack_mode == 2) && word16(data, 42, FZ) == 0 &&
-           word16(data, 40, FX) <= 3 && word16(data, 40, FZ) == 0 && (word16(data, 40, FW) & 0xC) != 0;
+    memcpy(&effects, data + 40 * 16, 4); /* (all 32 bits: 0x0B3's ITOF4 and FTOI0 read them for 0x63A) */
+    return (unpack_mode == 1 || unpack_mode == 2) && word16(data, 42, FZ) == 0 && effects <= 3 &&
+           word16(data, 40, FZ) == 0 && (word16(data, 40, FW) & 0xC) != 0;
 }
 
-int vu1_mesh_run(Vu1State *vu, uint8_t *data, uint32_t pc, uint32_t top) {
-    Vu v;
-    int n;
+/* With --native-draw, the batches drawn as meshes: those of a renderer that takes them, in the modes the game was
+   seen to use there (0x372; 0x096 with no effects but the ripple, no morphs, the clip test, one pass). The rest
+   kick their strips as packets, as when interpreted. */
+static int mode_drawn_native(uint32_t pc, const uint8_t *data, uint32_t top) {
+    return port_options.vu1 == PORT_VU1_C && port_gs_takes_meshes() && batch_known(data, top) &&
+           (pc == ENTRY_NOCLIP || (pc == ENTRY_CLIP && clip_mode_known(data)));
+}
 
-    if ((pc != ENTRY_CLIP && pc != ENTRY_NOCLIP) || vu->q_pending || vu->p_pending || vu->flag_count ||
-        !batch_known(data, top) || (pc == ENTRY_CLIP && !clip_mode_known(data))) {
-        return 0;
+int vu1_mesh_accepts(uint32_t pc, const uint8_t *data, uint32_t top) {
+    switch (pc) {
+    case ENTRY_SETUP:
+        return 1;
+    case ENTRY_LIGHT_MAP:
+    case ENTRY_CLIP:
+        return batch_known(data, top) && word16(data, 42, FX) < 3; /* (3 or more: VU1 stops at 0x370) */
+    default:
+        return batch_known(data, top);
     }
-    memset(&v, 0, sizeof(v));
-    for (n = 0; n < 33; n++) {
-        v.vf[n] = v4_load(vu->vf[n]);
-    }
-    memcpy(v.vi, vu->vi, sizeof(v.vi));
-    v.q = vu->q;
-    v.p = vu->p;
-    v.i = vu->i;
-    v.clip = vu->clip;
-    v.data = data;
-    v.native = port_options.vu1 == PORT_VU1_C && port_gs_takes_meshes();
-    v.clip_test = pc == ENTRY_CLIP;
+}
 
-    if (pc == ENTRY_CLIP) {
-        mesh_clip_program(&v, top);
-        vu->pc = 0x0EF;
-    } else {
-        mesh_noclip_program(&v, top);
-        vu->pc = 0x3B1;
+uint32_t vu1_mesh_run(Vu *v, uint32_t pc, uint32_t top) {
+    v->native = mode_drawn_native(pc, v->data, top);
+    v->clip_test = pc != ENTRY_NOCLIP;
+    switch (pc) {
+    case ENTRY_SETUP:
+        setup_program(v);
+        return 0x035;
+    case ENTRY_LIGHT_MAP:
+        v->vi[1] = 1;                     /* 094 */
+        isw(v, 42, FZ, v->vi[1]);
+        return mesh_clip_program(v, top);
+    case ENTRY_CLIP:
+        return mesh_clip_program(v, top);
+    default:
+        mesh_noclip_program(v, top);
+        return 0x3B1;
     }
-
-    for (n = 1; n < 33; n++) {
-        v4_store(vu->vf[n], v.vf[n]);
-    }
-    v.vi[0] = 0;
-    memcpy(vu->vi, v.vi, sizeof(v.vi));
-    vu->q = vu->q_next = v.q;
-    vu->p = vu->p_next = v.p;
-    vu->i = v.i;
-    vu->clip = vu->clip_visible = v.clip;
-    /* the status flag as the queued writes leave it once landed (vu1.c's settle): the last divide's
-       I and D and the last FMAC result's Z S U O, with the sticky bits of all of them */
-    if (v.divided) {
-        vu->q_status_next = v.q_status;
-        vu->status = (vu->status & ~0x30u) | v.q_status | (v.q_status_seen << 6);
-    }
-    if (v.fmac_seen) {
-        V4 sign = (v.last_value >> 31) & (v.last_lanes & 1u);
-        unsigned mac = v.last_zuo | (sign[0] << 7) | (sign[1] << 6) | (sign[2] << 5) | (sign[3] << 4);
-        unsigned seen = mac_zsuo(v.zuo_seen) | (v4_any(v.signs_seen & SIGN) ? 2u : 0);
-
-        vu->mac = mac;
-        vu->mac_queued = (int32_t)mac;
-        vu->status = (vu->status & ~0xFu) | mac_zsuo(mac) | (seen << 6);
-    }
-    vu->cycle += 4096; /* past anything due; nothing is in flight */
-    vu->next_due = UINT64_MAX;
-    return 1;
 }

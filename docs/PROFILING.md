@@ -74,7 +74,7 @@ PS2's threads), so nearly everything is on the `citadel` lane:
 | vblank: sound | `kernel.c`: music, effects and BGM |
 | gs: GIF packets, gs: the renderer's vsync | `gs.c` |
 | window: the picture shown | `gs.c`: upload, overlays, the F1 menu, present |
-| dma: transfers; vu1: program 0xNNN (one a start address: 0x096 and 0x372 are the mesh programs, in C) | `dmac.c`, `vu1.c`, `vu1_mesh.c` |
+| dma: transfers; vu1: program 0xNNN (one a start address; every one runs in C, vu1_programs.c lists them) | `dmac.c`, `vu1.c`, `vu1_programs.c` |
 | native: wait for the GPU, native: picture copied out | `gs_vulkan.c` |
 
 The **GPU native** lane is the native renderer's command buffers, timed with Vulkan timestamps put on the CPU's clock
