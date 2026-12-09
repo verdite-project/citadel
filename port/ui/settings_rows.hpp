@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <span>
 #include <string>
+#include <string_view>
 
 #include "menu_model.hpp"
 #include "pad_glyphs.hpp"
@@ -51,6 +52,9 @@ struct SettingTab {
 };
 
 std::span<const SettingTab> setting_tabs();
+// The row of that label in the section of that id (not a heading), or nullptr: the first-start setup's rows
+// (port/ui/setup_pages.hpp)
+const SettingRow *find_setting_row(std::string_view tab_id, std::string_view label);
 
 // ---- One row, whatever holds it -------------------------------------------------------------------------------------
 RowShape row_shape(const SettingRow &row);
@@ -88,6 +92,11 @@ class RowSource : public MenuRows {
     // a binding's slot as a picture (RML: a controller's button), or empty for its text
     virtual std::string slot_rml(int tab, int row, int slot) const {
         (void)tab, (void)row, (void)slot;
+        return {};
+    }
+    // more of the row's classes for the style sheet ("card lit": the setup's), or empty
+    virtual std::string row_classes(int tab, int row) const {
+        (void)tab, (void)row;
         return {};
     }
 };

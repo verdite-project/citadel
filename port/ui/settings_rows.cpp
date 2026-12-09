@@ -947,6 +947,20 @@ const SettingTab tabs[] = {
 
 std::span<const SettingTab> setting_tabs() { return tabs; }
 
+const SettingRow *find_setting_row(std::string_view tab_id, std::string_view label) {
+    for (const SettingTab &tab : tabs) {
+        if (tab_id != tab.id) {
+            continue;
+        }
+        for (const SettingRow &row : tab.rows) {
+            if (row.kind != RowKind::heading && label == row.label) {
+                return &row;
+            }
+        }
+    }
+    return nullptr;
+}
+
 // ---- The shown tabs' shown rows -------------------------------------------------------------------------------------
 namespace {
 

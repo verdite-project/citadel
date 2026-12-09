@@ -15,6 +15,7 @@
 #include "pad_glyphs.hpp"
 #include "rows_rml.hpp"
 #include "settings_rows.hpp"
+#include "setup_pages.hpp"
 
 extern "C" {
 #include "port/controls.h"
@@ -468,6 +469,11 @@ bool PlayerMenu::load(Rml::Context &context) {
         version->SetInnerRML(text);
     }
     s.document->Hide();
+    // the first-start setup's tables against the menu's rows (setup_pages.hpp)
+    const std::string problems = setup_problems(find_setting_row);
+    if (!problems.empty()) {
+        port_log("ui: setup: %s", problems.c_str());
+    }
     return true;
 }
 

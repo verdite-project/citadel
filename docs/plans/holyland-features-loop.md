@@ -812,3 +812,32 @@ not show, then the parts earlier rounds left for later, in the order they would 
   without new art; docs/FIELD_OF_VIEW.md and docs/WIDESCREEN.md say so. Nothing committed but the notes.
 - Checks: the tree back to the commit's after the experiments (`git status` clean but the notes); no build change.
 - Next: 20, the first-start setup.
+
+### Round 37 (2026-12-09 10:43): the first-start setup, part 1: its pages and its flow (backlog 20, under way)
+
+- Holyland's setup (port/ui/setup_pages, setup_model, tests/ui_setup_test.cpp, docs/port/PLAYER_UI.md "The
+  first-start setup") ported in two rounds; this one the data and the moving about, the next the view (RML),
+  its start at the first play, Run Setup Again, settings.json's `setup_version`, docs.
+- Interface added (headers first, Holyland's but its emulator saves): port/ui/setup_pages.hpp (`Preset`,
+  `SetupDevice`, `SetupOwn`, `PreviewKind`, `SetupRowRef`, `SetupPage`, `PresetValue`, `GrantedValue`, `RowFinder`,
+  `setup_pages`, `preset_values`, `granted_values`, `preset_name`, `preset_text`, `setup_own_row`,
+  `setup_problems`); port/ui/setup_model.hpp (`SETUP_VERSION` 1, `setup_due`, `SetupStart`, `SetupResult`,
+  `SetupRows`, `SetupFlow`); `RowSource::row_classes` (Holyland's: the lit card); `find_setting_row` in
+  settings_rows.hpp. The player menu logs `ui: setup: ...` at load for a table naming a row that is not there or a
+  value it cannot hold.
+- Citadel's pages: Welcome (Original, Balanced, Modern, Current Settings, Skip, Cancel); Controls (Input Device;
+  the controller's: Invert Right Stick X / Y; the keyboard's: Mouse Look, Mouse Sensitivity, Invert Y Axis);
+  Display (Frame Rate, Widescreen, HUD Placement, Field of View, Anti-Aliasing); Finish. The presets: frame rate 30 /
+  the screen's / the screen's; widescreen off / off / Fill Screen; anti-aliasing FXAA / SMAA / SMAA; field of view
+  75 in each (the game's). Given to everyone: Fullscreen, VSync, Anisotropic 16x.
+- Deviations: no Gameplay, Quick Slots or Emulator Saves pages (King's Field IV's options; Citadel has no card
+  import); no Language row; no SMAA T2x (Modern has SMAA); the given settings are Citadel's few (no scaling filter,
+  internal resolution, texture LOD, PS2 video fixes or depth rows here).
+- For the owner: the setup will show itself once at the first start of play (as Holyland's); test runs never show
+  it, so the pictures stay the same. Rule 3's "off by default" read as for options that change the game's look.
+- Checked: ctest 50/50 (new ui_setup: the tables against stand-in rows, the cards, pages, Skip, Current Settings,
+  Cancel putting every row back, the Controls page by device, a list closed before the page moves); ASan+UBSan
+  50/50; the tables against the real rows in a window (a misspelt label logged, the real ones clean); the 8 default
+  dumps byte-identical to a stash-built base; clang-tidy on the new and changed lines: the static tables made
+  compile-time. No Vulkan validation (no renderer change).
+- Next: 20 part 2, the setup's view and its start.
