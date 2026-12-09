@@ -25,17 +25,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "port/settings.h"
-#include "port/host.h"
 #include "port/bgm_player.h"
-#include "port/music_stream.h"
-#include "port/se_player.h"
 #include "port/game_speed.h"
+#include "port/host.h"
+#include "port/music_stream.h"
 #include "port/platform.h"
 #include "port/problem_report.h"
 #include "port/profile_run.h"
 #include "port/quicksave.h"
 #include "port/savestate.h"
+#include "port/se_player.h"
+#include "port/settings.h"
+#include "port/teleport.h"
 #include "port/zones.h"
 #include "sdk/eekernel.h"
 
@@ -397,6 +398,7 @@ static void vblank_start(void) {
     port_settings_poll();
     port_report_vblank();
     port_quick_vblank();
+    port_teleport_vblank();
     sound_vblank();
     port_profile_run_vblank(vblank_count);
     port_host_float_end(mode);

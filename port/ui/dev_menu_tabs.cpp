@@ -18,12 +18,13 @@ extern "C" {
 #include <port/ee_heap.h>
 #include <port/game_speed.h>
 #include <port/input.h>
-#include <port/pacing.h>
-#include <port/problem_report.h>
 #include <port/log_ring.h>
+#include <port/pacing.h>
 #include <port/platform.h>
 #include <port/png.h>
+#include <port/problem_report.h>
 #include <port/settings.h>
+#include <port/teleport.h>
 #include <port/window.h>
 }
 
@@ -166,6 +167,7 @@ const MenuId menu_ids[] = {
 
 void game_tab(Session &) {
     const PortPlayerView player = port_dev_player_view();
+    char label_buffer[32];
 
     heading("Player");
     if (!player.present) {
@@ -196,6 +198,31 @@ void game_tab(Session &) {
         port_options.trace_player_every = every;
     }
     help("Logs the player's position every N vblanks (--trace-player N); 0 is off. See the Log tab.");
+
+    heading("Teleport");
+    ImGui::TextColored(colour_dim, "Puts the player at a map's start, keeping the game's progress (a quick load).");
+    static int map_index;
+    row_label("Map");
+    ImGui::SetNextItemWidth(button_width() * 2.0f);
+    std::snprintf(label_buffer, sizeof label_buffer, "%d", port_teleport_map(map_index));
+    if (ImGui::BeginCombo("##teleport_map", label_buffer)) {
+        for (int i = 0; i < port_teleport_map_count(); i++) {
+            std::snprintf(label_buffer, sizeof label_buffer, "%d", port_teleport_map(i));
+            if (ImGui::Selectable(label_buffer, i == map_index)) {
+                map_index = i;
+            }
+            if (i == map_index) {
+                ImGui::SetItemDefaultFocus();
+            }
+        }
+        ImGui::EndCombo();
+    }
+    help("The map files on the disc (--teleport MAP). Area id / 10 is the region.");
+    ImGui::SameLine();
+    if (button("Go", "Asks for it: taken once the player is in control (close this menu or let the game run).")) {
+        const int map = port_teleport_map(map_index);
+        report(port_teleport_request(map) != 0, "Teleport to map %d asked", map);
+    }
 
     heading("Open a Game Menu");
     ImGui::TextColored(colour_dim, "As a map script asks for one (--event): the game refuses while it is busy.");

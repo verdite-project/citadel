@@ -257,6 +257,7 @@ add_library(sta_port STATIC
     port/platform/lz4_block.c
     port/platform/savestate.c
     port/platform/quicksave.c
+    port/platform/teleport.c
     port/platform/quick_info.c
     port/platform/quick_history.c
     port/platform/quick_history_rules.c
@@ -555,6 +556,10 @@ add_executable(automap_test tests/automap_test.c port/platform/automap.c)
 target_include_directories(automap_test PRIVATE port/include)
 target_link_libraries(automap_test PRIVATE m)
 add_test(NAME automap COMMAND automap_test)
+add_executable(teleport_test tests/teleport_test.c port/platform/teleport.c)
+target_include_directories(teleport_test PRIVATE port/include)
+target_compile_options(teleport_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME teleport COMMAND teleport_test)
 # the problem report's parts (port/report/report_text.hpp, zip_archive.hpp, report_bundle.hpp): redaction, the issue
 # link and its cutting, a log's start and end, a zip read back, a bundle's redaction and saves budget
 add_executable(report_test tests/report_test.cpp port/report/report_text.cpp port/report/zip_archive.cpp

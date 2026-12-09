@@ -44,6 +44,7 @@ Run > Step lets 1, 3 (one of the game's 20 Hz ticks) or 60 vblanks through, then
 | | Timing | the vblank and the game's time; pictures a second, mean and worst frame time, a graph of the last 240 |
 | | Overlays | FPS counter (top right, the menu closed too) |
 | Game | Player | the area, the position (Copy: to the clipboard), HP; Trace Every (`--trace-player N`, live) |
+| | Teleport | a map, Go: the player put at its start, keeping progress (`--teleport`, docs/QUICK_SAVES.md) |
 | | Open a Game Menu | a menu id of `include/game/ui_types.h` asked for as a map script does (`--event`); refused while the game is busy |
 | Input | | the keyboard and controller now, and the pad as the game last read it (with `--press`), buttons and sticks |
 | Audio | | each output line (music and movies, effects, area music): its volume, mute, and the sound queued |

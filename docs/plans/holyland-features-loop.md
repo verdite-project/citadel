@@ -945,3 +945,26 @@ Holyland's launcher's; Citadel has none of them), the cheats and the trailer's c
   fprintf under a Windows target; Citadel uses fprintf throughout; left). Not run: on Windows (no machine), a unit
   test (only system calls), ASan (no memory or input handling).
 - Next: 24, teleport for developers, if STA's map files hold the places.
+
+### Round 42 (2026-12-09 11:46): teleport for developers (backlog 24, done: a map's start)
+
+- `--teleport [V:]MAP` and the Shift+F1 menu's Game > Teleport put the player at a map's start keeping the game's
+  progress: a quick load of the game as it is with the map changed, the session restarted on it, and the player
+  placed by the game's own `Player_LoadStartPos` (where `--start-area` and a New Game+ load put the player).
+  docs/QUICK_SAVES.md (Teleport), DEV_MENU.md.
+- Interface added: port/include/port/teleport.h (`port_teleport_map_count`, `port_teleport_map`,
+  `port_teleport_is_map`, `port_teleport_request`, `port_teleport_init`, `port_teleport_vblank`,
+  `port_teleport_take`, `port_teleport_arrived`); game side `Quick_TakeTeleportStart` (core.h), asked by the
+  session's load in game_main.c (PC-only lines in core.patch).
+- Deviations: only a map's start (Holyland also has each map's items and largest floors, read from its map files;
+  the port reads none of STA's yet); the maps are the 28 found by trying (tools/sta_runs.py's AREAS), not read from
+  the disc; no way into dead-end maps (each of the 28 starts a session alone); no player-menu Cheats row (Citadel's
+  player menu has no cheats: the developer menu has it).
+- Checked: headless, a new game walked in area 10 then `--teleport 6000:22`: "in map 22 at its start (-2624, -946,
+  -16999)", where `--start-area 22` begins; in a window, shots before (the forest) and after (area 22's cave,
+  walking on); ctest 52/52 (new teleport: the maps, a request taken once, the last one wins, --teleport's forms and
+  vblank, eleven bad forms refused and leaving nothing waiting); ASan+UBSan 52/52 and the teleport run, nothing new;
+  the 8 default dumps byte-identical to a stash-built base; clang-tidy on the changed port and test lines: clean.
+  Not checked: progress kept across it beyond the quick load's own (the same image path as F4's); the Game tab's
+  row in a window (built; the dev menu needs a hand on it); not linted: the game side's lines (work/).
+- Next: 25, pictures between the game's frames above 30: read Citadel's pacing first.

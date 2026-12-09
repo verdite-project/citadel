@@ -128,7 +128,7 @@ index 972d20f7be135b09296aedab6ccf7d139f4183bf..8406ce760bcdab6ae5fcadda17676064
  
  void Dma_ClearBuffer(void) {
 diff --git a/src/game/core/game_main.c b/src/game/core/game_main.c
-index c6a37a2c65f560b0544fd88c95e51b9449ea672d..51c2ab19d7cf1a2549e023cd67bc712d689f80a0 100644
+index c6a37a2c65f560b0544fd88c95e51b9449ea672d..fbb760eb10a39e866f6fec18ea48d22563adf957 100644
 --- a/src/game/core/game_main.c
 +++ b/src/game/core/game_main.c
 @@ -15,6 +15,8 @@
@@ -199,7 +199,16 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..51c2ab19d7cf1a2549e023cd67bc712d
      } else {
          start = Timer_GetTicks();
          if (Game_IsAreaActiveInline(map_areas[0])) {
-@@ -809,6 +816,7 @@ static s32 Game_MainLoop(s32 area_id) {
+@@ -665,6 +672,8 @@ static void Loading_Loop(s32 area_id) {
+                     if ((u8)Save_GetNewGamePlus() == 1) {
+                         Player_LoadStartPos(*map_areas[map_slot]);
+                         Player_SetNewGamePlus(2);
++                    } else if (Quick_TakeTeleportStart()) { /* PC: a teleport (port/include/port/teleport.h) */
++                        Player_LoadStartPos(*map_areas[map_slot]);
+                     }
+                 } else {
+                     Player_LoadStartPos(*map_areas[map_slot]);
+@@ -809,6 +818,7 @@ static s32 Game_MainLoop(s32 area_id) {
          Gfx_SendPacket();
          Frame_UpdateGame(0.033333335f);
          Player_StorePosition();
@@ -207,7 +216,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..51c2ab19d7cf1a2549e023cd67bc712d
          if (Game_IsAreaActiveInline(map_areas[0])) {
              Map_BuildLights(*map_areas[0]);
          }
-@@ -970,9 +978,10 @@ static s32 Game_MenuLoop(s32 menu) {
+@@ -970,9 +980,10 @@ static s32 Game_MenuLoop(s32 menu) {
          sceVu0MulMatrix(&camera_screen_matrix, &frame_mtx.view_screen, &camera);
          sceVu0MulMatrix(&camera_clip_matrix, &frame_view_clip, &camera);
          Menu_Update();
@@ -219,7 +228,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..51c2ab19d7cf1a2549e023cd67bc712d
          Frame_RenderLoading();
          frame_counter++;
      }
-@@ -992,7 +1001,11 @@ static void Game_Boot(void) {
+@@ -992,7 +1003,11 @@ static void Game_Boot(void) {
      Dma_ClearBuffer();
      Mem_Init();
      Game_InitSaveIcon();
@@ -627,10 +636,10 @@ index 8304bff94bb9a205ab5582e2686bf3fcb680e566..ca40608da2dfe13a647ff941e028bfe8
              capacity *= 2;
 diff --git a/src/game/core/quicksave.c b/src/game/core/quicksave.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..d0106e656a5a51f253bdb1dd571f4a94c484f622
+index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e107e7c7cac
 --- /dev/null
 +++ b/src/game/core/quicksave.c
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,201 @@
 +/* Quick saves, the game's side (port/include/port/quicksave.h; the host's side is port/platform/quicksave.c), as
 +   Holyland's game/quicksave.c: a save takes the image a save point's save writes (Save_StoreGame) and puts back
 +   everything that made, so the game goes on as if nothing had happened; a load checks the image's chunks against the
@@ -645,6 +654,7 @@ index 0000000000000000000000000000000000000000..d0106e656a5a51f253bdb1dd571f4a94
 +#include "sdk/string.h"
 +#include "port/game_speed.h"
 +#include "port/problem_report.h"
++#include "port/teleport.h"
 +#include "port/quicksave.h"
 +
 +/* Saving changes save_data (the card's buffer) and the player data's play time: kept here meanwhile */
@@ -654,6 +664,10 @@ index 0000000000000000000000000000000000000000..d0106e656a5a51f253bdb1dd571f4a94
 +static SaveData quick_image;
 +/* A load taken: the first frames of play after it check where the player is (1 and up: the frames waited, plus 1) */
 +static s32 quick_check_pending;
++/* A teleport taken (port/include/port/teleport.h): the session's load puts the player at the map's start
++   (Quick_TakeTeleportStart), then the first frames of play log where (the map, -1: none pending) */
++static s32 quick_teleport_start;
++static s32 quick_teleport_map = -1;
 +
 +/* The player's info as the player data holds it now (Player_StorePosition's place) */
 +static void Quick_Info(const PlayerData *pd, PortQuickInfo *info) {
@@ -752,6 +766,28 @@ index 0000000000000000000000000000000000000000..d0106e656a5a51f253bdb1dd571f4a94
 +    port_quick_loaded(1);
 +}
 +
++/* The game as it is now, with the map changed, taken in as a load (Quick_Load's way): the session restarts on that
++   map, and the player is put at its start (game_main.c's load asks Quick_TakeTeleportStart) */
++static void Quick_Teleport(s32 map) {
++    Quick_StoreGame();
++    memcpy(&quick_image, save_data, sizeof(SaveData));
++    Quick_PutBack();
++    quick_image.player.summary.location = (u8)map;
++    menu_stack_depth = 0;
++    Save_ParseGameImage(&quick_image.player_chunk);
++    Game_RequestLoadedGame();
++    Strm_Stop();
++    quick_teleport_start = 1;
++    quick_teleport_map = map;
++}
++
++s32 Quick_TakeTeleportStart(void) {
++    s32 start = quick_teleport_start;
++
++    quick_teleport_start = 0;
++    return start;
++}
++
 +void Quick_Frame(s32 in_play) {
 +    PortQuickInfo now;
 +
@@ -776,6 +812,20 @@ index 0000000000000000000000000000000000000000..d0106e656a5a51f253bdb1dd571f4a94
 +        if (now.area != 0 || quick_check_pending > 150) {
 +            quick_check_pending = 0;
 +            port_quick_placed(&now);
++        }
++    }
++    if (in_play && quick_teleport_map >= 0 && Player_Exists()) {
++        Quick_Info(PlayerData_Get(), &now);
++        if (now.area == quick_teleport_map) {
++            port_teleport_arrived(quick_teleport_map, now.position);
++            quick_teleport_map = -1;
++        }
++    }
++    if (in_play && Quick_InControl() && quick_teleport_map < 0) {
++        s32 map = port_teleport_take();
++        if (map >= 0) {
++            Quick_Teleport(map);
++            return;
 +        }
 +    }
 +    switch (port_quick_wanted()) {

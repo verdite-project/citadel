@@ -22,7 +22,7 @@ index 57bd41e8a8001394ea51c6e322da0e722cf95d0c..65f7926410a3d4cd3aca1bbc2541447a
  /* A file chunk's FOURCC: the four characters as the little-endian u32 the file stores. */
  #define CHUNK_ID(a, b, c, d) ((a) | ((b) << 8) | ((c) << 16) | ((d) << 24))
 diff --git a/include/game/core.h b/include/game/core.h
-index 9b32dd20a0f9216d428d5370ed514621b865c4c6..7289bc704761fea2ec70cd136e79fec42fa2360c 100644
+index 9b32dd20a0f9216d428d5370ed514621b865c4c6..2aa24430e44e39b1a2ec525e0261d2dd128272da 100644
 --- a/include/game/core.h
 +++ b/include/game/core.h
 @@ -100,8 +100,8 @@ typedef struct {
@@ -69,13 +69,14 @@ index 9b32dd20a0f9216d428d5370ed514621b865c4c6..7289bc704761fea2ec70cd136e79fec4
      MovieReadBuf *read_buf; /* the file read ring */
      s32 unk_2C;
  } MovieBufs;
-@@ -637,6 +637,9 @@ s32 Game_IsPaused(void);
+@@ -637,6 +637,10 @@ s32 Game_IsPaused(void);
  u64 Game_IsSplatterEnabled(void);
  void Game_RequestExit(s32 out);
  void Game_RequestLoadedGame(void);
 +/* PC: quick saves (src/game/core/quicksave.c, port/include/port/quicksave.h): a request taken, once a frame by the
 +   main loop (in_play 1) and the menu loop (0) */
 +void Quick_Frame(s32 in_play);
++s32 Quick_TakeTeleportStart(void); /* PC: a teleport's load puts the player at the map's start (once) */
  void Game_RequestNewGame(void);
  void Game_RequestTitle(void);
  s32 Game_SetBusy(s32 busy);

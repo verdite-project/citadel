@@ -65,3 +65,18 @@ layout is in `port/platform/quicksave.c`; the PC block is packed by `port/platfo
 
 The live world of the two map slots (KF4's; STA's areas may need their own), teleports, and choosing the slot or
 a history save in a menu (with the player menu, backlog 13).
+
+## Teleport (developers)
+
+As Holyland's (its port/include/port/teleport.h): the player put at any map's start, keeping the game's progress.
+It is a quick load of the game as it is now with the map changed: the session restarts on that map as a load does,
+and the game puts the player at the map's own start (`Player_LoadStartPos`, where `--start-area`'s new game begins).
+`--teleport [V:]MAP` asks for it at vblank V (0 by default), taken once the player is in control; the Shift+F1
+developer menu's Game tab has a Teleport row (a map, then Go). The log says when it is taken and where the player
+arrived ("teleport: in map 22 at its start (-2624, -946, -16999)"). The maps are the 28 map files on the disc a
+session can start in (10 to 92; `port_teleport_map`).
+
+Where it differs from Holyland's: only a map's start (Holyland also offers the map's items and its largest floors,
+read from the map files; STA's map files are not read by the port yet), and the maps are a list found by trying
+them (Holyland reads the disc's). Holyland's way into a dead-end map (one whose records never ask for a neighbour)
+is not needed: each of the 28 starts a session on its own (`--start-area`).
