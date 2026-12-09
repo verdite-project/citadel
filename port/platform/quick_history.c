@@ -1,5 +1,6 @@
 /* The quick save history's files (port/include/port/quick_history.h), as Holyland's: listed from the folder, named in
    order, thinned by the rule (quick_history_rules.c) after each one is added. On the game's thread. */
+#include "port/automap.h"
 #include "port/quick_history.h"
 
 #include <stdio.h>
@@ -153,6 +154,9 @@ static void remove_save(uint32_t number) {
 
     if (named_path(path, sizeof(path), number, STATE_SUFFIX)) {
         remove(path); /* (a save may have none: its state not written) */
+    }
+    if (named_path(path, sizeof(path), number, SUFFIX)) {
+        port_automap_beside_removed(path);
     }
     if (!named_path(path, sizeof(path), number, SUFFIX) || remove(path) != 0) {
         port_log("quick history: cannot remove save %u", (unsigned)number);

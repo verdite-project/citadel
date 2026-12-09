@@ -16,6 +16,7 @@
 #ifndef PORT_AUTOMAP_H
 #define PORT_AUTOMAP_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -106,6 +107,30 @@ void port_automap_set_player(const PortAutomapPlayer *player);
 void port_automap_player(PortAutomapPlayer *out);
 #define PORT_AUTOMAP_SIGHT 1500.0f /* how far about the player is seen, world units */
 #define PORT_AUTOMAP_SIGHT_UP 600  /* how far above or below the player's floor a layer is seen */
+
+/* ---- The fog kept (port/platform/automap.c) ----------------------------------------------------------------------
+   What was seen of each area, and where the player walked, as bytes: the areas' sizes and their seen and walked
+   bits, in runs. A plan built again later (the same triangles: the same cells) takes its area's back. */
+/* the bytes, the caller's to free; 0 (and *out NULL) when out of memory */
+size_t port_automap_serialize(uint8_t **out);
+/* every area's fog from the bytes, replacing what there was: 1; 0 when they are not this format or are damaged
+   (nothing changed) */
+int port_automap_deserialize(const uint8_t *data, size_t size);
+/* changes whenever any area's fog does (to know when to write it) */
+unsigned port_automap_fog_version(void);
+
+/* ---- The files (port/platform/automap_files.c), as Holyland's ------------------------------------------------------
+   The fog is kept in the data folder's automap/live.bin (written 5 s after a change, and at the end), read as the
+   automap first runs; a copy beside each quick save (its file's name and ".automap") and with each memory card save
+   (automap/card<port>_<slot>.bin). Loading a save brings its copy back (a save made with the automap off has none:
+   the fog stays as it is); a new game forgets every area's. All quietly nothing while the automap is off. */
+void port_automap_files_poll(void);                     /* each game frame, from the game's side */
+void port_automap_new_game(void);                       /* Save_StartNewGame */
+void port_automap_card_saved(int port, int slot);       /* the save menu writes GAMEDATA<slot> */
+void port_automap_card_loaded(int port, int slot);      /* the load menu read it well */
+void port_automap_beside_saved(const char *quick_path); /* port/platform/quicksave.c wrote a quick save */
+void port_automap_beside_loaded(const char *quick_path); /* ... is loading one */
+void port_automap_beside_removed(const char *quick_path); /* port/platform/quick_history.c removed one */
 
 #ifdef __cplusplus
 }

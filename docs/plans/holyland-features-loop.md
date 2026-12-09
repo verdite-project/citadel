@@ -550,3 +550,33 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   changed lines: a null check, two widening casts, a narrowing and two static colours fixed (RmlUi's own headers
   not linted). No Vulkan validation (no renderer change).
 - Next: 14 goes on: the automap's markers and the fog kept with the saves.
+
+### Round 26 (2026-12-09 09:03): the automap's map kept with the saves (backlog 14, under way)
+
+- What was explored of each area now outlasts the run, as Holyland's: `automap/live.bin` in the data folder (5 s
+  after a change, and at the end), a copy beside each quick save and its history copy (`<file>.automap`), and one
+  with each memory card save (`automap/card<port>_<slot>.bin`); loading any of them brings its map back, a new game
+  forgets every area's. docs/AUTOMAP.md.
+- Holyland's design: its files and their times (live.bin, 5 s, at exit, per save, beside quick saves, removed with
+  them), the fog as bytes read whole or not at all, "a save made with the automap off leaves the map as it is".
+- Interface added (port/include/port/automap.h): `port_automap_serialize`, `port_automap_deserialize`,
+  `port_automap_fog_version`; `port_automap_files_poll`, `port_automap_new_game`, `port_automap_card_saved`,
+  `port_automap_card_loaded`, `port_automap_beside_saved`, `port_automap_beside_loaded`,
+  `port_automap_beside_removed` (port/platform/automap_files.c, new). Changed inside: an area keeps its fog (seen
+  and walked bits, walked now kept apart from the layers) across a rebuild of the same shape, and an area's fog can
+  be held before the area is built; plan versions are never reused; freed places are reused (a test showed 200
+  loads of an unbuilt area used up the 64 places before).
+- Deviations: a new game is the game's own `Save_StartNewGame` (Holyland watches for the title); a run's first use
+  of the files decides whether live.bin is read (found while checking: a new game or a load before the first poll
+  would have had live.bin read over it); the card files are named by card port and slot (STA has two cards);
+  no save state hook (Citadel's exact quick loads go through quicksave.c, which brings the map back).
+- Checked: the 8 default dumps byte-identical to a stash-built base; a walk with a quick save wrote live.bin and both
+  `.automap` copies (340 bytes); a second run quick loaded from the title and its full map showed the corridor
+  explored at once; a third, a new game with an old live.bin in place, started with nothing explored and wrote its
+  own (188 bytes). ctest 46/46 (automap_test: round trip, rebuild keeping fog, reading onto built plans, damaged
+  and foreign bytes refused with nothing changed, places reused); ASan+UBSan 46/46 and the save and load runs:
+  nothing in the new code; clang-tidy on the changed lines: two assignments in a condition rewritten. Not run: a
+  memory card save and load (they need the game's save menus driven; one call each). No Vulkan validation.
+- Seen, not changed: the first area's corridor shows a comb of single cells along its east edge (thin floor
+  triangles there); harmless, to look at with the markers.
+- Next: 14 goes on: the automap's markers (doors, items, enemies, ways between areas).

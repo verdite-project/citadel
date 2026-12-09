@@ -1,0 +1,20 @@
+diff --git a/src/game/save/save_build.c b/src/game/save/save_build.c
+index 1cc76f0a057755f67def3c4ca5f04f55231a712d..ea61ecc907c6a6943ec6cb6951ff58026655fe6b 100644
+--- a/src/game/save/save_build.c
++++ b/src/game/save/save_build.c
+@@ -2,6 +2,7 @@
+ #include "sdk/string.h"
+ #include "game/save.h"
+ #include "game/item_id.h"
++#include "port/automap.h"
+ 
+ SaveData save_image;
+ 
+@@ -211,6 +212,7 @@ void Save_InitOptions(void) {
+ }
+ 
+ void Save_StartNewGame(s32 unused0) {
++    port_automap_new_game(); /* PC: the automap forgets what was explored (port/include/port/automap.h) */
+     Save_BuildGame(&save_image);
+     PlayerData_InitNew();
+     PlayTime_Reset();

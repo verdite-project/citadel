@@ -4,6 +4,7 @@
    state and the game held under it. */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "port/automap.h"
@@ -129,6 +130,89 @@ static void plans(void) {
     }
 }
 
+/* one area as plans() builds it: 0 to 5000, a floor at 0 everywhere */
+static void build_area(int map) {
+    port_automap_build_begin(map, 0, 0, 5000, 5000);
+    square(0, 0, 5000, 5000, 0);
+    port_automap_build_end();
+}
+
+static void fog_kept(void) {
+    const PortAutomapPlan *plan;
+    uint8_t *data = NULL, *again = NULL;
+    size_t size, size_again;
+    unsigned fog;
+
+    port_automap_forget();
+    build_area(20);
+    player_at(20, 1000, 0, 1000);
+    build_area(21);
+    player_at(21, 4000, 0, 4000);
+    size = port_automap_serialize(&data);
+    CHECK(data != NULL && size > 16 && memcmp(data, "STAAMAP", 8) == 0);
+    if (data == NULL) {
+        return;
+    }
+
+    /* forgotten, then read back: not built yet, so not shown; built again, each area has what was seen */
+    port_automap_forget();
+    fog = port_automap_fog_version();
+    CHECK(port_automap_deserialize(data, size) == 1);
+    CHECK(port_automap_fog_version() != fog);
+    CHECK(port_automap_show(20) == 0);
+    build_area(20);
+    plan = port_automap_plan();
+    CHECK(plan->map == 20 && plan->seen[10 * 51 + 10] == 1 && plan->seen[45 * 51 + 45] == 0);
+    CHECK((layers_at(plan, 10, 10)[0].flags & PORT_AUTOMAP_WALKED) != 0);
+    CHECK((layers_at(plan, 40, 40)[0].flags & PORT_AUTOMAP_WALKED) == 0);
+    build_area(21);
+    plan = port_automap_plan();
+    CHECK(plan->seen[40 * 51 + 40] == 1 && plan->seen[5 * 51 + 5] == 0);
+    /* the same bytes again from what was read */
+    size_again = port_automap_serialize(&again);
+    CHECK(size_again == size && again != NULL && memcmp(again, data, size) == 0);
+    free(again);
+
+    /* read onto built plans: what they had is replaced (area 21's walked floor cleared when the bytes say so) */
+    player_at(21, 2500, 0, 2500);
+    CHECK(port_automap_plan()->seen[25 * 51 + 25] == 1);
+    CHECK(port_automap_deserialize(data, size) == 1);
+    plan = port_automap_plan();
+    CHECK(plan->map == 21 && plan->seen[25 * 51 + 25] == 0 && plan->seen[40 * 51 + 40] == 1);
+    CHECK((layers_at(plan, 25, 25)[0].flags & PORT_AUTOMAP_WALKED) == 0);
+
+    /* damaged or not ours: refused, nothing changed */
+    fog = port_automap_fog_version();
+    CHECK(port_automap_deserialize(data, size - 1) == 0);
+    CHECK(port_automap_deserialize(data, 10) == 0);
+    CHECK(port_automap_deserialize(NULL, 0) == 0);
+    data[0] = 'X';
+    CHECK(port_automap_deserialize(data, size) == 0);
+    data[0] = 'S';
+    data[16 + 4] = 0xFF; /* (the first area's width: past the most) */
+    data[16 + 5] = 0xFF;
+    CHECK(port_automap_deserialize(data, size) == 0);
+    data[16 + 4] = 51;
+    data[16 + 5] = 0;
+    data[16 + 20 + 4] = 0; /* (the first run's count: 0) */
+    CHECK(port_automap_deserialize(data, size) == 0);
+    CHECK(port_automap_fog_version() == fog);
+    CHECK(port_automap_plan()->seen[40 * 51 + 40] == 1);
+    free(data);
+
+    /* many reads of areas never built take no more room than they need */
+    port_automap_forget();
+    build_area(30);
+    size = port_automap_serialize(&data);
+    port_automap_forget(); /* (area 30 not built: each read makes a place for its fog) */
+    for (int i = 0; i < 200; i++) {
+        CHECK(port_automap_deserialize(data, size) == 1);
+    }
+    build_area(31);
+    CHECK(port_automap_plan() != NULL && port_automap_plan()->map == 31);
+    free(data);
+}
+
 static void full_map(void) {
     port_automap = port_automap_defaults();
     CHECK(port_automap.enabled == 0);
@@ -156,6 +240,7 @@ static void full_map(void) {
 
 int main(void) {
     plans();
+    fog_kept();
     full_map();
     if (failures != 0) {
         printf("automap: %d failed\n", failures);

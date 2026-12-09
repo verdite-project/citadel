@@ -13,10 +13,12 @@ PortAutomapSettings port_automap;
 #define PLANS 64 /* areas kept (STA has under 30) */
 #define STALE_VBLANKS 10 /* the player not handed over for this long: not in play (a menu, a load) */
 
+/* An area: its plan (layers NULL until built: an area whose fog was read but that is not built yet) and its fog */
 typedef struct {
-    PortAutomapPlan view; /* what port_automap_plan hands out: its arrays are the two below */
+    PortAutomapPlan view; /* what port_automap_plan hands out: its arrays are layers and seen */
     PortAutomapLayer *layers;
-    uint8_t *seen;
+    uint8_t *seen;   /* width * height: a bit a layer seen */
+    uint8_t *walked; /* width * height: a bit a layer walked (PORT_AUTOMAP_WALKED, kept apart to outlast a rebuild) */
 } Plan;
 
 static struct {
@@ -28,6 +30,8 @@ static struct {
     uint64_t polled_vblank; /* when the game's side last handed the player over */
     int full_open;
     int for_tools; /* the full map was opened by port_automap_toggle_full_for_tools: the game runs on */
+    unsigned versions;    /* the last version handed to a plan (each change a new one, never one used before) */
+    unsigned fog_version; /* port_automap_fog_version */
 } automap = {.shown = -1, .building = -1};
 
 /* ---- Settings ---------------------------------------------------------------------------------------------------- */
@@ -74,8 +78,41 @@ int port_automap_holds_game(void) {
 static void plan_free(Plan *plan) {
     free(plan->layers);
     free(plan->seen);
+    free(plan->walked);
     memset(plan, 0, sizeof(*plan));
     plan->view.map = -1;
+}
+
+static void plan_changed(Plan *plan) {
+    plan->view.version = ++automap.versions;
+}
+
+static void fog_changed(Plan *plan) {
+    plan_changed(plan);
+    automap.fog_version++;
+}
+
+unsigned port_automap_fog_version(void) {
+    return automap.fog_version;
+}
+
+/* a plan's fog arrays for width x height cells, cleared: 1, or 0 out of memory (none then) */
+static int fog_alloc(Plan *plan) {
+    size_t cells = (size_t)plan->view.width * (size_t)plan->view.height;
+
+    free(plan->seen);
+    free(plan->walked);
+    plan->seen = calloc(cells, 1);
+    plan->walked = calloc(cells, 1);
+    plan->view.seen = plan->seen;
+    if (plan->seen == NULL || plan->walked == NULL) {
+        free(plan->seen);
+        free(plan->walked);
+        plan->seen = plan->walked = NULL;
+        plan->view.seen = NULL;
+        return 0;
+    }
+    return 1;
 }
 
 const PortAutomapPlan *port_automap_plan(void) {
@@ -89,6 +126,23 @@ static int plan_find(int map) {
         }
     }
     return -1;
+}
+
+/* the area's place: its own, else a freed one, else a new one; -1 when all are taken */
+static int plan_slot(int map) {
+    int index = plan_find(map);
+
+    for (int i = 0; index < 0 && i < automap.count; i++) {
+        if (automap.plans[i].view.map == -1 && automap.plans[i].seen == NULL && automap.plans[i].layers == NULL) {
+            index = i;
+        }
+    }
+    if (index < 0 && automap.count < PLANS) {
+        index = automap.count++;
+        memset(&automap.plans[index], 0, sizeof(Plan));
+        automap.plans[index].view.map = -1;
+    }
+    return index;
 }
 
 /* how many cells across an extent, at most PORT_AUTOMAP_MAX_CELLS (*low moved in to keep the middle) */
@@ -108,28 +162,33 @@ static int cells_across(float *low, float high) {
 }
 
 void port_automap_build_begin(int map, float x_min, float z_min, float x_max, float z_max) {
-    int index = plan_find(map);
+    int index = plan_slot(map);
     Plan *plan;
+    PortAutomapPlan now = {map, x_min, z_min, 0, 0, NULL, NULL, 0};
     size_t cells;
 
     automap.building = -1;
     if (index < 0) {
-        if (automap.count == PLANS) {
-            return; /* (more areas than the game has) */
-        }
-        index = automap.count++;
+        return; /* (more areas than the game has) */
     }
     plan = &automap.plans[index];
-    plan_free(plan);
-    plan->view.map = map;
-    plan->view.x0 = x_min;
-    plan->view.z0 = z_min;
-    plan->view.width = cells_across(&plan->view.x0, x_max);
-    plan->view.height = cells_across(&plan->view.z0, z_max);
+    now.width = cells_across(&now.x0, x_max);
+    now.height = cells_across(&now.z0, z_max);
+    free(plan->layers);
+    plan->layers = NULL;
+    /* the fog kept when the area is the same shape as before (as it is: the same mesh), else none */
+    if (plan->seen == NULL || plan->view.map != map || plan->view.width != now.width ||
+        plan->view.height != now.height || plan->view.x0 != now.x0 || plan->view.z0 != now.z0) {
+        plan->view = now;
+        if (!fog_alloc(plan)) {
+            port_log("[automap] no memory for area %d's plan (%dx%d)", map, now.width, now.height);
+            plan_free(plan);
+            return;
+        }
+    }
     cells = (size_t)plan->view.width * (size_t)plan->view.height;
     plan->layers = malloc(cells * PORT_AUTOMAP_LAYERS * sizeof(PortAutomapLayer));
-    plan->seen = calloc(cells, 1);
-    if (plan->layers == NULL || plan->seen == NULL) {
+    if (plan->layers == NULL) {
         port_log("[automap] no memory for area %d's plan (%dx%d)", map, plan->view.width, plan->view.height);
         plan_free(plan);
         return;
@@ -139,8 +198,7 @@ void port_automap_build_begin(int map, float x_min, float z_min, float x_max, fl
         plan->layers[i].kind = PORT_AUTOMAP_NONE;
         plan->layers[i].flags = 0;
     }
-    plan->view.layers = plan->layers;
-    plan->view.seen = plan->seen;
+    plan->view.layers = NULL; /* (until the build ends) */
     automap.building = index;
 }
 
@@ -293,11 +351,24 @@ void port_automap_build_wall(const float corners[3][3]) {
 }
 
 void port_automap_build_end(void) {
+    Plan *plan;
+    size_t cells;
+
     if (automap.building < 0) {
         return;
     }
+    plan = &automap.plans[automap.building];
+    cells = (size_t)plan->view.width * (size_t)plan->view.height;
+    for (size_t c = 0; c < cells; c++) {
+        for (int k = 0; k < PORT_AUTOMAP_LAYERS; k++) {
+            if (plan->walked[c] & (1u << k)) {
+                plan->layers[c * PORT_AUTOMAP_LAYERS + (size_t)k].flags |= PORT_AUTOMAP_WALKED;
+            }
+        }
+    }
+    plan->view.layers = plan->layers;
     automap.shown = automap.building;
-    automap.plans[automap.shown].view.version++;
+    plan_changed(plan);
     automap.building = -1;
 }
 
@@ -309,7 +380,7 @@ int port_automap_show(int map) {
     }
     if (automap.shown != index) {
         automap.shown = index;
-        automap.plans[index].view.version++;
+        plan_changed(&automap.plans[index]);
     }
     return 1;
 }
@@ -322,6 +393,7 @@ void port_automap_forget(void) {
     automap.shown = -1;
     automap.building = -1;
     automap.full_open = 0;
+    automap.fog_version++;
 }
 
 /* ---- The player -------------------------------------------------------------------------------------------------- */
@@ -356,6 +428,7 @@ static int plan_see(Plan *plan, const PortAutomapPlayer *player) {
             if (fabsf((float)layers[k].y - player->y) < PORT_AUTOMAP_SAME_FLOOR &&
                 !(layers[k].flags & PORT_AUTOMAP_WALKED)) {
                 layers[k].flags |= PORT_AUTOMAP_WALKED;
+                plan->walked[(size_t)pj * (size_t)plan->view.width + (size_t)pi] |= (uint8_t)(1u << k);
                 changed = 1;
             }
         }
@@ -374,7 +447,7 @@ void port_automap_set_player(const PortAutomapPlayer *player) {
         return;
     }
     if (plan_see(&automap.plans[automap.shown], player)) {
-        automap.plans[automap.shown].view.version++;
+        fog_changed(&automap.plans[automap.shown]);
     }
 }
 
@@ -385,4 +458,263 @@ void port_automap_player(PortAutomapPlayer *out) {
             out->in_play = 0;
         }
     }
+}
+
+/* ---- The fog kept ------------------------------------------------------------------------------------------------
+   "STAAMAP\0", u32 version 1, u32 areas; each area: s32 map, u32 width, u32 height, f32 x0, f32 z0 (their bits), then
+   its seen bytes and its walked bytes, each as u32 length and runs (u8 count 1 to 255, u8 value). Little-endian. */
+static const uint8_t fog_magic[8] = {'S', 'T', 'A', 'A', 'M', 'A', 'P', 0};
+#define FOG_VERSION 1u
+#define FOG_HEADER 16
+
+typedef struct {
+    uint8_t *data;
+    size_t size, used;
+} Bytes;
+
+static int bytes_put(Bytes *b, const void *data, size_t size) {
+    if (b->used + size > b->size) {
+        size_t grown = b->size * 2 + size + 256;
+        uint8_t *more = realloc(b->data, grown);
+
+        if (more == NULL) {
+            return 0;
+        }
+        b->data = more;
+        b->size = grown;
+    }
+    memcpy(b->data + b->used, data, size);
+    b->used += size;
+    return 1;
+}
+
+static int bytes_put32(Bytes *b, uint32_t value) {
+    uint8_t le[4] = {(uint8_t)value, (uint8_t)(value >> 8), (uint8_t)(value >> 16), (uint8_t)(value >> 24)};
+    return bytes_put(b, le, 4);
+}
+
+static uint32_t get32(const uint8_t *p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static uint32_t float_bits(float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, 4);
+    return bits;
+}
+
+static float bits_float(uint32_t bits) {
+    float value;
+    memcpy(&value, &bits, 4);
+    return value;
+}
+
+/* cells bytes as runs, after their length */
+static int bytes_put_runs(Bytes *b, const uint8_t *cells, size_t count) {
+    size_t length_at = b->used, start = b->used;
+
+    if (!bytes_put32(b, 0)) {
+        return 0;
+    }
+    for (size_t i = 0; i < count;) {
+        uint8_t run[2] = {1, cells[i]};
+
+        while (i + run[0] < count && run[0] < 255 && cells[i + run[0]] == run[1]) {
+            run[0]++;
+        }
+        if (!bytes_put(b, run, 2)) {
+            return 0;
+        }
+        i += run[0];
+    }
+    {
+        uint32_t length = (uint32_t)(b->used - start - 4);
+        uint8_t le[4] = {(uint8_t)length, (uint8_t)(length >> 8), (uint8_t)(length >> 16), (uint8_t)(length >> 24)};
+        memcpy(b->data + length_at, le, 4);
+    }
+    return 1;
+}
+
+size_t port_automap_serialize(uint8_t **out) {
+    Bytes b = {NULL, 0, 0};
+    uint32_t areas = 0;
+    int ok;
+
+    *out = NULL;
+    for (int i = 0; i < automap.count; i++) {
+        areas += automap.plans[i].seen != NULL;
+    }
+    ok = bytes_put(&b, fog_magic, 8) && bytes_put32(&b, FOG_VERSION) && bytes_put32(&b, areas);
+    for (int i = 0; ok && i < automap.count; i++) {
+        const Plan *plan = &automap.plans[i];
+        size_t cells = (size_t)plan->view.width * (size_t)plan->view.height;
+
+        if (plan->seen == NULL) {
+            continue;
+        }
+        ok = bytes_put32(&b, (uint32_t)plan->view.map) && bytes_put32(&b, (uint32_t)plan->view.width) &&
+             bytes_put32(&b, (uint32_t)plan->view.height) && bytes_put32(&b, float_bits(plan->view.x0)) &&
+             bytes_put32(&b, float_bits(plan->view.z0)) && bytes_put_runs(&b, plan->seen, cells) &&
+             bytes_put_runs(&b, plan->walked, cells);
+    }
+    if (!ok) {
+        free(b.data);
+        return 0;
+    }
+    *out = b.data;
+    return b.used;
+}
+
+/* runs at data[*at...] into exactly count cells: 1, or 0 when damaged */
+static int read_runs(const uint8_t *data, size_t size, size_t *at, uint8_t *cells, size_t count) {
+    size_t length, end, filled = 0;
+
+    if (size - *at < 4) {
+        return 0;
+    }
+    length = get32(data + *at);
+    *at += 4;
+    if (length > size - *at || length % 2 != 0) {
+        return 0;
+    }
+    end = *at + length;
+    for (; *at < end; *at += 2) {
+        size_t run = data[*at];
+
+        if (run == 0 || run > count - filled) {
+            return 0;
+        }
+        memset(cells + filled, data[*at + 1], run);
+        filled += run;
+    }
+    return filled == count;
+}
+
+/* a record read whole (its arrays the caller's) */
+typedef struct {
+    PortAutomapPlan view;
+    uint8_t *seen, *walked;
+} FogRecord;
+
+static void records_free(FogRecord *records, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        free(records[i].seen);
+        free(records[i].walked);
+    }
+    free(records);
+}
+
+/* every record, checked: the count read, or -1 when damaged (nothing kept) */
+static long records_read(const uint8_t *data, size_t size, FogRecord **out) {
+    uint32_t count;
+    size_t at = FOG_HEADER;
+    FogRecord *records;
+
+    *out = NULL;
+    if (data == NULL || size < FOG_HEADER || memcmp(data, fog_magic, 8) != 0 || get32(data + 8) != FOG_VERSION) {
+        return -1;
+    }
+    count = get32(data + 12);
+    if (count > PLANS) {
+        return -1;
+    }
+    records = calloc(count + 1u, sizeof(*records));
+    if (records == NULL) {
+        return -1;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        FogRecord *r = &records[i];
+        size_t cells;
+
+        if (size - at < 20) {
+            records_free(records, count);
+            return -1;
+        }
+        r->view.map = (int)get32(data + at);
+        r->view.width = (int)get32(data + at + 4);
+        r->view.height = (int)get32(data + at + 8);
+        r->view.x0 = bits_float(get32(data + at + 12));
+        r->view.z0 = bits_float(get32(data + at + 16));
+        at += 20;
+        if (r->view.width < 1 || r->view.width > PORT_AUTOMAP_MAX_CELLS || r->view.height < 1 ||
+            r->view.height > PORT_AUTOMAP_MAX_CELLS || !isfinite(r->view.x0) || !isfinite(r->view.z0)) {
+            records_free(records, count);
+            return -1;
+        }
+        cells = (size_t)r->view.width * (size_t)r->view.height;
+        r->seen = malloc(cells);
+        r->walked = malloc(cells);
+        if (r->seen == NULL || r->walked == NULL || !read_runs(data, size, &at, r->seen, cells) ||
+            !read_runs(data, size, &at, r->walked, cells)) {
+            records_free(records, count);
+            return -1;
+        }
+    }
+    *out = records;
+    return (long)count;
+}
+
+/* a record's fog given to its area: a plan built in the same shape takes it, and its walked floors; an area not
+   built yet keeps it for its build */
+static void fog_take(FogRecord *r) {
+    int index = plan_slot(r->view.map);
+    Plan *plan;
+    size_t cells = (size_t)r->view.width * (size_t)r->view.height;
+
+    if (index < 0) {
+        return;
+    }
+    plan = &automap.plans[index];
+    if (plan->layers != NULL && (plan->view.width != r->view.width || plan->view.height != r->view.height ||
+                                 plan->view.x0 != r->view.x0 || plan->view.z0 != r->view.z0)) {
+        return; /* (a different shape: not this area's fog) */
+    }
+    if (plan->layers == NULL) {
+        plan->view = r->view;
+    }
+    free(plan->seen);
+    free(plan->walked);
+    plan->seen = r->seen;
+    plan->walked = r->walked;
+    r->seen = r->walked = NULL;
+    plan->view.seen = plan->seen;
+    for (size_t c = 0; plan->layers != NULL && c < cells; c++) {
+        for (int k = 0; k < PORT_AUTOMAP_LAYERS; k++) {
+            PortAutomapLayer *layer = &plan->layers[c * PORT_AUTOMAP_LAYERS + (size_t)k];
+
+            layer->flags = (uint8_t)((layer->flags & ~PORT_AUTOMAP_WALKED) |
+                                     ((plan->walked[c] & (1u << k)) ? PORT_AUTOMAP_WALKED : 0));
+        }
+    }
+    plan_changed(plan);
+}
+
+int port_automap_deserialize(const uint8_t *data, size_t size) {
+    FogRecord *records;
+    long count = records_read(data, size, &records);
+
+    if (count < 0) {
+        return 0;
+    }
+    /* every area's fog cleared, then the records' taken */
+    for (int i = 0; i < automap.count; i++) {
+        Plan *plan = &automap.plans[i];
+
+        if (plan->layers == NULL) {
+            plan_free(plan);
+            continue;
+        }
+        memset(plan->seen, 0, (size_t)plan->view.width * (size_t)plan->view.height);
+        memset(plan->walked, 0, (size_t)plan->view.width * (size_t)plan->view.height);
+        for (size_t c = 0; c < (size_t)plan->view.width * (size_t)plan->view.height * PORT_AUTOMAP_LAYERS; c++) {
+            plan->layers[c].flags &= (uint8_t)~PORT_AUTOMAP_WALKED;
+        }
+        plan_changed(plan);
+    }
+    for (long i = 0; i < count; i++) {
+        fog_take(&records[i]);
+    }
+    records_free(records, (uint32_t)count);
+    automap.fog_version++;
+    return 1;
 }

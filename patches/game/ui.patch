@@ -1,9 +1,9 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..553f789c59756a03194701151b84847b85e80f1a
+index 0000000000000000000000000000000000000000..936e0338207952ed22ccb80e36d00f87281bfbc0
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,166 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
@@ -147,7 +147,11 @@ index 0000000000000000000000000000000000000000..553f789c59756a03194701151b84847b
 +    MapObjArea *area;
 +    ActorCtl *ctl;
 +
-+    if (!port_automap.enabled || !Player_Exists() || player_map_area == NULL || *player_map_area == NULL) {
++    if (!port_automap.enabled) {
++        return;
++    }
++    port_automap_files_poll();
++    if (!Player_Exists() || player_map_area == NULL || *player_map_area == NULL) {
 +        return;
 +    }
 +    area = *player_map_area;
@@ -761,10 +765,18 @@ index 5a77f7cd090cb2306153997b011489b7179530b9..c174c4f08cc9411ba8f5f5b33dea1a26
              char buf[16] = { 0 };
  
 diff --git a/src/game/ui/load_menu_slot.c b/src/game/ui/load_menu_slot.c
-index eeb85793538b2013302206e49563d0b34e474a97..eac832ea0744f69a89186857a03e0f6183d3c334 100644
+index eeb85793538b2013302206e49563d0b34e474a97..d79f132b0533c0f117ebd44c823e86ee402ddf73 100644
 --- a/src/game/ui/load_menu_slot.c
 +++ b/src/game/ui/load_menu_slot.c
-@@ -16,7 +16,7 @@ typedef struct {
+@@ -7,6 +7,7 @@
+ #include "sdk/stdio.h"
+ #include "game/sound.h"
+ #include "game/input_port.h"
++#include "port/automap.h"
+ 
+ /* The save slot each row of the slot list shows (-1: none). */
+ typedef struct {
+@@ -16,7 +17,7 @@ typedef struct {
  /* Defined at the end of this unit, after its users; its type is this unit's own. */
  extern SlotRows load_slot_rows_init;
  
@@ -773,7 +785,7 @@ index eeb85793538b2013302206e49563d0b34e474a97..eac832ea0744f69a89186857a03e0f61
  static void LoadMenu_LerpSlotRow(f32 *out_x, f32 *out_y, u8 *out_rgba, f32 pos);
  static void LoadMenu_HandleSlotInput(MenuEvent *ev);
  static void LoadMenu_ConfirmLoad(MenuEvent *ev);
-@@ -122,7 +122,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
+@@ -122,7 +123,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
                  Ui_DrawList(&elem, &groups[elem.group], LoadMenu_DrawSlotText, slot);
              }
  
@@ -782,7 +794,7 @@ index eeb85793538b2013302206e49563d0b34e474a97..eac832ea0744f69a89186857a03e0f61
              row++;
          } while (row < list->count);
      }
-@@ -135,7 +135,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
+@@ -135,7 +136,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
  
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
  
@@ -791,6 +803,14 @@ index eeb85793538b2013302206e49563d0b34e474a97..eac832ea0744f69a89186857a03e0f61
      Mtx2 xform = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
      PlayerSummary *summary = &card_options[SaveSys_GetPort()].slots[slot];
      s32 interrupted = Save_GetSlotInfo(0)[slot];
+@@ -481,6 +482,7 @@ static void LoadMenu_ReadSlot(MenuEvent *ev) {
+                 ev->dialog = MENU_DIALOG_OPEN;
+                 load_slot_menu.flags.f.b0 = 0;
+             } else {
++                port_automap_card_loaded(save_port, load_slot_menu.slot); /* PC: its explored maps back */
+                 MenuDialog_Init(&load_slot_dialog, MSG_LOAD_DONE, MENU_PROMPT_OK,
+                         LoadMenu_FinishLoad, 0, 1.0f);
+                 MenuDialog_Open(&load_slot_dialog);
 diff --git a/src/game/ui/loading.c b/src/game/ui/loading.c
 index f7c2fe29aaed39cba3ce1fa3d15ad74203cdfdb4..2cdc3d159dded8c865f0f49c0778ad7a02c5185e 100644
 --- a/src/game/ui/loading.c
@@ -1439,10 +1459,18 @@ index b80ba62d103596a0d875148f92bf028c4e472066..45f89dcda72232c7a485a511b3693d35
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
 diff --git a/src/game/ui/save_menu.c b/src/game/ui/save_menu.c
-index a2bd040248effb5f3cc6e4a3f553e825991590d4..39d0f80b4be050e6703d1890eca2bb7790dbc745 100644
+index a2bd040248effb5f3cc6e4a3f553e825991590d4..503af16236b078302fbc9738e44f88bb7c47ccfe 100644
 --- a/src/game/ui/save_menu.c
 +++ b/src/game/ui/save_menu.c
-@@ -112,7 +112,7 @@ void SaveMenu_DrawSlotList(MenuEvent *ev) {
+@@ -10,6 +10,7 @@
+ #include "game/sound.h"
+ #include "game/math.h"
+ #include "game/input_port.h"
++#include "port/automap.h"
+ 
+ Mtx2 save_slot_text_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
+ CardMenuState save_card_menu;
+@@ -112,7 +113,7 @@ void SaveMenu_DrawSlotList(MenuEvent *ev) {
                  }
              }
              row++;
@@ -1451,7 +1479,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..39d0f80b4be050e6703d1890eca2bb77
          } while (row < list->count);
      }
  
-@@ -134,7 +134,7 @@ static void SaveMenu_ConfirmFormat(MenuEvent *ev);
+@@ -134,7 +135,7 @@ static void SaveMenu_ConfirmFormat(MenuEvent *ev);
  
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
  
@@ -1460,7 +1488,15 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..39d0f80b4be050e6703d1890eca2bb77
      Mtx2 xform;
      UiColor color;
      PlayerSummary *summary;
-@@ -583,6 +583,15 @@ void SaveMenu_SetClearData(s32 clear) {
+@@ -490,6 +491,7 @@ static void SaveMenu_WriteSlot(MenuEvent *ev) {
+         Save_WriteOptions();
+         Save_StoreGame();
+         if (SaveSys_StartWriteFile(save_slot_menu.slot, Save_GetData(), sizeof(SaveData)) == 0) {
++            port_automap_card_saved(save_port, save_slot_menu.slot); /* PC: the explored maps kept with it */
+             save_slot_menu.step++;
+             break;
+         }
+@@ -583,6 +585,15 @@ void SaveMenu_SetClearData(s32 clear) {
      save_card_menu.flags.f.b1 = 1;
  }
  
@@ -1476,7 +1512,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..39d0f80b4be050e6703d1890eca2bb77
  void SaveMenu_DrawCardSelect(MenuEvent *ev) {
      u32 i;
      UiList *list;
-@@ -598,8 +607,13 @@ void SaveMenu_DrawCardSelect(MenuEvent *ev) {
+@@ -598,8 +609,13 @@ void SaveMenu_DrawCardSelect(MenuEvent *ev) {
  
      Ui_SetAlphaClamped(save_card_menu.alpha);
      for (i = 0; i < list->count; i++) {
@@ -1490,7 +1526,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..39d0f80b4be050e6703d1890eca2bb77
      }
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -680,7 +694,7 @@ static void SaveMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
+@@ -680,7 +696,7 @@ static void SaveMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
          *px = spr->left;
          *py = spr->top;
          color.w = (port == save_card_menu.port) ? 0x40808000 : 0x30808080;

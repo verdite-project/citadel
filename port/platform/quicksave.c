@@ -28,6 +28,7 @@
 #include <time.h>
 #include <math.h>
 
+#include "port/automap.h"
 #include "port/data_dir.h"
 #include "port/file_replace.h"
 #include "port/host.h"
@@ -382,6 +383,7 @@ static void keep_in_history(const uint8_t *header, const uint8_t *info, const ui
         state_out[0] = 0;
         return;
     }
+    port_automap_beside_saved(path);
     port_quick_history_added();
 }
 
@@ -417,6 +419,7 @@ int port_quick_write(const uint8_t *image, size_t size, const PortQuickInfo *gam
         set_message("cannot write %s", path);
         return 0;
     }
+    port_automap_beside_saved(path);
     history_state[0] = 0;
     if (to_slot) {
         keep_in_history(header, info, image, size, history_state, sizeof(history_state));
@@ -444,6 +447,7 @@ int port_quick_read(uint8_t *image, size_t size, PortQuickInfo *info) {
         return 0;
     }
     expected = *info;
+    port_automap_beside_loaded(path);
     return 1;
 }
 
@@ -477,6 +481,7 @@ int port_quick_load_exact(void) {
     }
     request.kind = PORT_QUICK_NONE;
     port_state_request_load_file(state);
+    port_automap_beside_loaded(path);
     set_message("loaded %s exactly (its save state): area %d at %.0f,%.0f,%.0f, HP %d/%d", name, (int)info.area,
                 (double)info.position[0], (double)info.position[1], (double)info.position[2], (int)info.hp,
                 (int)info.hp_max);

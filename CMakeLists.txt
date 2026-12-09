@@ -247,6 +247,7 @@ add_library(sta_port STATIC
     port/platform/hud_fade.c
     port/platform/stats.c
     port/platform/automap.c
+    port/platform/automap_files.c
     port/platform/adaptive_sync.c
     port/platform/refresh_clock.c
     port/platform/gs_squeeze.c
