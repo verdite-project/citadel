@@ -50,6 +50,7 @@ extern "C" {
 #include "port/gs_backend.h"
 #include "port/platform.h"
 #include "port/profile.h"
+#include "port/savestate.h"
 #include "port/thread_name.h"
 #include "port/zones.h"
 }
@@ -2857,7 +2858,13 @@ struct BetweenPicture {
     float phase = 0;
     double shown_s = 0;
 };
-using Message = std::variant<GifPacket, MeshPacket, VblankPicture, BetweenPicture>;
+// A save state's part (port/include/port/savestate.h): written or read through io on the renderer's thread, between
+// vblanks, while the sender waits for the reply (1: done)
+struct StatePart {
+    PortStateIo *io = nullptr;
+    Reply *reply = nullptr;
+};
+using Message = std::variant<GifPacket, MeshPacket, VblankPicture, BetweenPicture, StatePart>;
 
 size_t message_bytes(const Message &m) {
     if (const GifPacket *p = std::get_if<GifPacket>(&m)) {
@@ -2928,7 +2935,7 @@ public:
             if (std::holds_alternative<BetweenPicture>(*it)) {
                 continue;
             }
-            if (std::holds_alternative<VblankPicture>(*it)) {
+            if (std::holds_alternative<VblankPicture>(*it) || std::holds_alternative<StatePart>(*it)) {
                 return std::nullopt;
             }
             Message out = std::move(*it);
@@ -2946,7 +2953,7 @@ public:
             if (const BetweenPicture *p = std::get_if<BetweenPicture>(&m)) {
                 return p->shown_s;
             }
-            if (std::holds_alternative<VblankPicture>(m)) {
+            if (std::holds_alternative<VblankPicture>(m) || std::holds_alternative<StatePart>(m)) {
                 return 0;
             }
         }
@@ -3489,8 +3496,106 @@ void mesh_now(const PortGsMesh *mesh) {
     g->builder->end_mesh();
 }
 
+// ---- Save states (port/include/port/savestate.h; the renderer's thread) -----------------------------------------
+// A state holds the GS as the builder keeps it (its memory with every block's newest content, the CLUT, a transfer
+// under way) and the front end's registers; no surface, texture or picture: a state loaded starts from the GS's memory
+// alone, the CPU's copy in sync with every block, as Holyland's renderers do.
+
+[[noreturn]] void state_failed(const char *what) {
+    std::fprintf(stderr, "[port] scene renderer: save state: %s\n", what);
+    std::abort();
+}
+
+// Saving: the vblank's work so far recorded, with what only surfaces hold spilled into the GPU's copy of the GS's
+// memory after it; that read back (waited for), the state written from it
+bool save_state_now(PortStateIo *io) {
+    Scene spill;
+    Buffer gpu_copy;
+    Slot &slot = g->slots[g->current];
+
+    g->builder->spill_for_state(spill);
+    if (!create_buffer(gpu_copy, GS_VRAM_BYTES, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Host::reads)) {
+        return false;
+    }
+    bool ok = ensure_arena(slot, arena_bytes(spill)) && begin();
+    if (ok) {
+        Recorder r;
+        r.arena.buffer = &slot.arena;
+        r.arena.used = slot.arena_used;
+        bool made_again = make_missing_surfaces();
+        for (const auto &[id, desc] : spill.surfaces_made) {
+            make_surface(id, desc);
+        }
+        if (!spill.surfaces_made.empty() || made_again) {
+            barrier();
+        }
+        put_scene(r, spill, spill.mesh_matrices);
+        make_textures(r, spill);
+        record_steps(r, spill);
+        slot.arena_used = r.arena.used;
+        Drops drops;
+        drops.add(spill);
+        drop(drops);
+        barrier();
+        VkBufferCopy whole{0, 0, GS_VRAM_BYTES};
+        vt().vkCmdCopyBuffer(cmd(), g->vram.buffer, gpu_copy.buffer, 1, &whole);
+        to_host(cmd());
+        submit();
+        ok = check(vt().vkWaitForFences(g->device, 1, &slot.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    }
+    if (ok) {
+        ok = g->builder->state(io, std::span<const uint8_t>(static_cast<const uint8_t *>(gpu_copy.mapped),
+                                                            GS_VRAM_BYTES));
+        gs_front_state(g->front, io);
+    }
+    destroy_buffer(gpu_copy);
+    return ok;
+}
+
+// Loading: the GPU's work done, every surface, texture and kept frame let go of, a fresh builder given the state
+bool load_state_now(PortStateIo *io) {
+    {
+        std::lock_guard<std::recursive_mutex> hold(queue_lock);
+        if (!check(vt().vkQueueWaitIdle(g->queue), "vkQueueWaitIdle")) {
+            return false;
+        }
+    }
+    for (int i = 0; i < slot_count; i++) {
+        retire(g->slots[i], i);
+    }
+    see_done();
+    release_frame();
+    Slot &slot = g->slots[g->current];
+    for (auto &[id, si] : g->surfaces) {
+        slot.garbage.push_back(si.image);
+        if (si.copy.image != VK_NULL_HANDLE) {
+            slot.garbage.push_back(si.copy);
+        }
+    }
+    g->surfaces.clear();
+    g->surfaces_missing.clear();
+    for (auto &[id, im] : g->textures) {
+        slot.textures_let_go.push_back(im);
+    }
+    g->textures.clear();
+    g->stand_ins.vram_of = 0;
+    g->shown = g->shown_before = no_surface;
+    g->last_own.valid = false;
+    g->last_own_slot = -1;
+    g->given = -1;
+    g->builder = std::make_unique<Builder>(g->scale);
+    bool ok = g->builder->state(io, {});
+    gs_front_state(g->front, io);
+    return ok;
+}
+
+void state_now(const StatePart &part) {
+    bool ok = part.io->loading ? load_state_now(part.io) : save_state_now(part.io);
+    th->inbox.answer(part.reply, ok ? 1 : 0);
+}
+
 void process(Message &m) {
-    static ZoneId packets_zone, vblank_zone, between_zone;
+    static ZoneId packets_zone, vblank_zone, between_zone, state_zone;
     if (GifPacket *gif = std::get_if<GifPacket>(&m)) {
         ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
         uint32_t mode = port_host_float_begin();
@@ -3517,6 +3622,9 @@ void process(Message &m) {
     } else if (BetweenPicture *between = std::get_if<BetweenPicture>(&m)) {
         ThreadZone work(&between_zone, "scene: a picture between (by pull)", ZONE_WORK);
         between_now(*between);
+    } else if (const StatePart *part = std::get_if<StatePart>(&m)) {
+        ThreadZone work(&state_zone, "scene: a save state's part", ZONE_WORK);
+        state_now(*part);
     }
 }
 
@@ -3660,6 +3768,17 @@ int scene_take_picture(double now_s, PortGsImage *image, double *next_s) {
     return th->ring.take(now_s, image, next_s);
 }
 
+// (the game's thread, every EE thread parked) The renderer's part of a save state, done on its thread in turn
+void scene_state(PortStateIo *io) {
+    Reply reply;
+    StatePart part;
+    part.io = io;
+    part.reply = &reply;
+    if (!post(part, false) || th->inbox.wait_reply(reply) != 1) {
+        state_failed(io->loading ? "the state's GS could not be loaded" : "the GS could not be saved");
+    }
+}
+
 const PortGsDevice *scene_device() {
     return g != nullptr && g->swapchain ? &g->shared : nullptr;
 }
@@ -3677,4 +3796,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_set_frame_rate,
                                                  scn::scene_between,
                                                  scn::scene_take_picture,
-                                                 scn::scene_frame_piece};
+                                                 scn::scene_frame_piece,
+                                                 scn::scene_state};

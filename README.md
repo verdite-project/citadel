@@ -16,3 +16,8 @@ Settings (`settings.json`), the memory card (`saves/mc0`) and captures (`capture
 first start that makes the data folder copies `settings.json` and `saves/` from the working folder, where Citadel kept
 them before, into it (nothing is moved or removed). The log's first line names the build (`git describe`, and the
 release's version in a release build) and the data folder.
+
+## Save states
+
+**F5** saves the whole running game to `states/slot0.stastate` in the data folder, **F7** loads it
+([docs/SAVE_STATES.md](docs/SAVE_STATES.md)). A state loads only in the build that saved it.

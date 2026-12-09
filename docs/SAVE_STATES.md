@@ -24,11 +24,22 @@ addresses and the program is linked without ASLR (`-no-pie`, `--disable-dynamicb
 ## Renderers
 
 - `--renderer gs` (paraLLEl-GS): VRAM, the registers and the scanout's last four fields, as Holyland's.
-- `--renderer scene` and `native`: not yet; F5 says so.
+- `--renderer scene` (the default): the GS's memory, the CLUT, a transfer under way and the front end's registers,
+  as Holyland's own renderer (its `pcr_state`). Saving, the renderer's thread first draws the vblank's work so far
+  and spills every block only a surface holds into the GPU's copy of the memory, reads that back and writes the
+  state from it (the CPU's copy where that is newest). Loading, it lets go of every surface, texture and kept frame
+  and starts a fresh builder from the memory alone. The game goes on exactly as it did, but the pictures may not:
+  depth is kept on the GPU as floats and the state holds the GS's whole numbers, so where two depths tie a pixel
+  can come out the other way, and an effect that blends the frame before carries that on (a few levels in a few
+  thousand pixels; within 3 in the test below). The first two pictures after a load have no dump: the renderer
+  gives a picture two vblanks after its own.
+- `native`: not yet; F5 says so.
 
 ## Options and checks
 
 - `--state-save-at V[:SLOT],...` saves at vblank V; `--state-load [V:]SLOT` loads before the game starts (or at V).
 - `tools/state_test.py --disc ISO --renderer gs` runs the scripted walk saving at vblank 5000, then again loading
   that state, and compares the pictures after it byte for byte (20 of 20 the same with paraLLEl-GS, also under ASan
-  and UBSan, 2026-12-09).
+  and UBSan, 2026-12-09). With `--renderer scene --near 3` it passes pictures within 3 levels and prints how far
+  each differing one is (12 of 20 the same, the rest within 3; ASan and UBSan, and Vulkan's synchronization
+  validation, clean, 2026-12-09).

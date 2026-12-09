@@ -489,7 +489,7 @@ void port_gs_vblank(void) {
 /* ---- Save states (port/include/port/savestate.h) ----------------------------------------------- */
 const char *port_gs_state_busy(void) {
     if (renderer == NULL || renderer->state == NULL) {
-        return "this renderer takes no save states yet (--renderer gs does)";
+        return "this renderer takes no save states yet (scene and gs do)";
     }
     if (reference != NULL) {
         return "renderers are being compared (--compare-renderers)";

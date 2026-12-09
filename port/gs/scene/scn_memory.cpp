@@ -86,6 +86,15 @@ TextureFormat texture_format(uint64_t tex0, uint64_t texa) {
 
 Memory::Memory() : bytes_(GS_VRAM_BYTES, 0), clut_(512, 0) {}
 
+bool Memory::restore(std::span<const uint8_t> bytes, std::span<const uint16_t> clut) {
+    if (bytes.size() != bytes_.size() || clut.size() != clut_.size()) {
+        return false;
+    }
+    std::copy(bytes.begin(), bytes.end(), bytes_.begin());
+    std::copy(clut.begin(), clut.end(), clut_.begin());
+    return true;
+}
+
 uint32_t Memory::read(uint32_t psm, uint32_t base_block, uint32_t width_64, uint32_t x, uint32_t y) const {
     GsLayout layout = gs_layout_of(psm);
 

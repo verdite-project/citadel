@@ -86,4 +86,9 @@ uint32_t gs_front_vertex_serial(const GsFront *front);
 /* A register write as A+D gives it (also what the GIF's other modes become). */
 void gs_front_write(GsFront *front, uint32_t reg, uint64_t value);
 
+/* Save states (port/include/port/savestate.h): everything the front end keeps (the registers, the paths' tags, the
+   vertex queue, a transfer under way) but its back end, written into a state or read back through io. */
+struct PortStateIo;
+void gs_front_state(GsFront *front, struct PortStateIo *io);
+
 #endif

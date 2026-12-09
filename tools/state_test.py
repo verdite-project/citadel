@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Save states checked end to end (docs/SAVE_STATES.md): the scripted walk into the first area is run twice, once
 saving a state at vblank SAVE_AT and once loading that state before the game starts. The pictures dumped after
-SAVE_AT (the state is taken after SAVE_AT's own picture) must be the same byte for byte in both runs.
+SAVE_AT (the state is taken after SAVE_AT's own picture) must be the same byte for byte in both runs: with
+paraLLEl-GS (--renderer gs). The scene renderer keeps depth as floats on the GPU, which a state (the GS's memory)
+holds as whole numbers: after a load a few pixels where depths tie may come out a level or two apart (as Holyland's
+own renderer); --near N passes pictures whose every channel is within N of the saving run's, and prints how far
+each differing picture is.
 
     tools/state_test.py --disc ISO [--build out/linux-clang] [--renderer gs|scene] [--save-at 5000]
-                        [--until 6000] [--every 50] [--work out/state_test]
+                        [--until 6000] [--every 50] [--work out/state_test] [--near N]
 
 The work folder (made afresh) holds the data folder, the memory card, both runs' pictures and their logs (saved.log,
 loaded.log; sanitizer reports are printed too); it is removed when
@@ -39,6 +43,18 @@ def run(args, work, extra, dump):
     return result.returncode
 
 
+def distance(a, b):
+    """(pixels that differ, the largest channel difference) between two pictures; None when their sizes differ"""
+    from PIL import Image, ImageChops
+
+    first, second = Image.open(a).convert("RGBA"), Image.open(b).convert("RGBA")
+    if first.size != second.size:
+        return None
+    r, g, b, alpha = ImageChops.difference(first, second).split()
+    most = ImageChops.lighter(ImageChops.lighter(r, g), ImageChops.lighter(b, alpha))
+    return most.width * most.height - most.histogram()[0], most.getextrema()[1]
+
+
 def vblanks(args):
     return range(args.save_at + args.every, args.until + 1, args.every)
 
@@ -54,6 +70,7 @@ def main():
     parser.add_argument("--work", default="out/state_test")
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--keep", action="store_true")
+    parser.add_argument("--near", type=int, default=0)
     args = parser.parse_args()
 
     work = os.path.abspath(args.work)
@@ -67,17 +84,27 @@ def main():
     if run(args, work, ["--state-load", "0"], os.path.join(work, "loaded")) != 0:
         print("FAIL: the loading run did not end well")
         return 1
-    differ = []
+    differ, far = [], []
     for v in vblanks(args):
         name = f"frame_{v:06d}.png"
         a, b = os.path.join(work, "saved", name), os.path.join(work, "loaded", name)
-        if not os.path.exists(a) or not os.path.exists(b) or not filecmp.cmp(a, b, shallow=False):
+        if not os.path.exists(a) or not os.path.exists(b):
             differ.append(v)
+            far.append(v)
+            print(f"  {v}: missing")
+        elif not filecmp.cmp(a, b, shallow=False):
+            differ.append(v)
+            near = distance(a, b)
+            if near is None or near[1] > args.near:
+                far.append(v)
+            print(f"  {v}: " + ("another size" if near is None else f"{near[0]} pixels differ, by {near[1]} at most"))
     total = len(vblanks(args))
     print(f"{total - len(differ)} of {total} pictures the same" + (f"; differ at {differ}" if differ else ""))
-    if not differ and not args.keep:
+    if differ and not far:
+        print(f"all within {args.near} of the saving run's")
+    if not far and not args.keep:
         shutil.rmtree(work)
-    return 1 if differ else 0
+    return 1 if far else 0
 
 
 if __name__ == "__main__":

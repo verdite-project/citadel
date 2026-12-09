@@ -383,7 +383,7 @@ add_library(sta_gs_stream STATIC port/platform/gs_stream.c)
 target_include_directories(sta_gs_stream PUBLIC port/include)
 target_compile_options(sta_gs_stream PRIVATE -Wall -Wextra -Wshadow)
 add_executable(gs_census tools/gs_census.c port/gs/native/gs_front.c port/gs/native/gs_swizzle.c)
-target_include_directories(gs_census PRIVATE port/gs/native)
+target_include_directories(gs_census PRIVATE port/gs/native port/include)
 target_link_libraries(gs_census PRIVATE sta_gs_stream)
 
 target_link_libraries(sta_port PRIVATE sta_chdr sta_gs sta_native sta_scene sta_gs_stream)
@@ -483,7 +483,7 @@ add_test(NAME bgm_player COMMAND bgm_player_test)
 # the native renderer's front end and memory layout (the layout checked against paraLLEl-GS's, which only the
 # test includes)
 add_executable(gs_front_test tests/gs_front_test.c port/gs/native/gs_front.c port/gs/native/gs_swizzle.c)
-target_include_directories(gs_front_test PRIVATE port/gs/native)
+target_include_directories(gs_front_test PRIVATE port/gs/native port/include)
 add_test(NAME gs_front COMMAND gs_front_test)
 add_executable(gs_swizzle_test tests/gs_swizzle_test.cpp port/gs/native/gs_swizzle.c)
 target_include_directories(gs_swizzle_test PRIVATE port/gs/native third_party/parallel-gs/gs

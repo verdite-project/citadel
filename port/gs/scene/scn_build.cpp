@@ -1297,6 +1297,62 @@ void Builder::load_clut(uint64_t tex0, uint64_t texclut) {
                              0xC1u);
 }
 
+void Builder::spill_for_state(Scene &out) {
+    State &s = *s_;
+    std::vector<uint32_t> blocks;
+
+    for (uint32_t b = 0; b < block_count; b++) {
+        if (!s.books.in_sync(cpu_holder, b) && !s.books.in_sync(gpu_holder, b)) {
+            blocks.push_back(b);
+        }
+    }
+    s.gpu_in_sync(blocks);
+    s.end_batch();
+    out.clear();
+    std::swap(out, s.scene);
+}
+
+bool Builder::state(PortStateIo *io, std::span<const uint8_t> gpu_copy) {
+    State &s = *s_;
+    std::vector<uint8_t> image(GS_VRAM_BYTES);
+    std::vector<uint16_t> clut(s.mem.clut().begin(), s.mem.clut().end());
+    uint64_t upload_bytes = s.upload_data.size();
+    uint8_t uploading = s.uploading ? 1 : 0;
+
+    if (!io->loading) {
+        for (uint32_t b = 0; b < block_count; b++) {
+            std::span<const uint8_t> from = s.mem.block(b);
+            if (!s.books.in_sync(cpu_holder, b)) {
+                if (!s.books.in_sync(gpu_holder, b) || gpu_copy.size() != GS_VRAM_BYTES) {
+                    return false; // (spill_for_state and the drawer's read-back first)
+                }
+                from = gpu_copy.subspan(size_t(b) * 256, 256);
+            }
+            std::memcpy(image.data() + size_t(b) * 256, from.data(), from.size());
+        }
+    }
+    port_state_bytes(io, image.data(), image.size());
+    port_state_bytes(io, clut.data(), clut.size() * sizeof(uint16_t));
+    PORT_STATE(io, uploading);
+    PORT_STATE(io, s.upload_regs);
+    PORT_STATE(io, upload_bytes);
+    if (upload_bytes > GS_VRAM_BYTES) {
+        return false; // (a transfer is never more than the GS's memory)
+    }
+    s.upload_data.resize(upload_bytes);
+    port_state_bytes(io, s.upload_data.data(), s.upload_data.size());
+    if (io->loading) {
+        s.uploading = uploading != 0;
+        if (!s.mem.restore(image, clut)) {
+            return false;
+        }
+        std::span<const uint16_t> restored = s.mem.clut();
+        s.clut_hash = hash_bytes(
+            std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(restored.data()), restored.size() * 2), 0xC1u);
+    }
+    return true;
+}
+
 void Builder::vblank(const uint64_t *privileged, Scene &out, Scanout &scan) {
     State &s = *s_;
     auto reg = [&](size_t r) { return privileged[r * 2]; };

@@ -58,6 +58,10 @@ public:
     // The whole 4 MB
     std::span<const uint8_t> bytes() const { return bytes_; }
 
+    // A save state's (port/include/port/savestate.h): the 4 MB and the CLUT put back whole (sizes as bytes() and
+    // clut() give them; false, and nothing changed, for others)
+    bool restore(std::span<const uint8_t> bytes, std::span<const uint16_t> clut);
+
 private:
     // a pixel's raw bits written at its address (in its layout's units)
     void write_at(uint32_t psm, uint32_t address, uint32_t value);

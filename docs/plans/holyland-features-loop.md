@@ -92,3 +92,22 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   after the load byte-identical, also under ASan+UBSan (only paraLLEl-GS's own UBSan reports, in both runs).
 - Next: the scene renderer's state (its CPU copy of GS memory, the GPU's copy and surfaces, pictures between), then
   quick saves in the game's own format (game/quicksave.c) if STA's save image allows.
+
+### Round 3 (2026-12-09 03:30): save states, part 2: the scene renderer (backlog 2, under way)
+
+- The default renderer takes states, as Holyland's own renderer (`pcr_state`): the GS's memory, the CLUT, a transfer
+  under way, the front end's registers (`gs_front_state`). Saving is a message on the renderer's thread
+  (`StatePart`): the vblank's work so far recorded with a spill of every block only a surface holds
+  (`Builder::spill_for_state`), the GPU's copy read back, the state written (`Builder::state`). Loading lets go of
+  every surface, texture and kept frame and starts a fresh builder (`Memory::restore`).
+- Found: the CLUT's hash (texture keys) must be made again on load.
+- Not exact, as Holyland's own renderer: depth is floats on the GPU and whole numbers in a state, so after a load a
+  few depth ties come out the other way and a blend of the frame before carries it (a few thousand pixels within 3
+  levels by vblank 6000). The game itself goes on exactly (paraLLEl-GS still 20 of 20). The saving run's pictures
+  are byte for byte a plain run's. Documented; `state_test.py --near N` reports how far.
+- Checks: build clean, ctest 27/27 (scn_core_test: the builder's state round trip, a transfer resumed), state test
+  scene (12/20 exact, rest within 3) and gs (20/20), the scene one under ASan+UBSan (no reports) and Vulkan
+  synchronization validation (no messages), clang-tidy bugprone/analyzer on changed lines (3 fixed).
+  Not run: pictures against main's build (no drawing path changed), the native renderer (no states; F5 says so).
+- Next: quick saves in the game's own format (Holyland's game/quicksave.c) if STA's save image allows, then game
+  restart; otherwise backlog 3.
