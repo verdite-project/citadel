@@ -1,0 +1,11 @@
+<rml>
+<head>
+	<title>Citadel hint</title>
+	<link type="text/rcss" href="menu.rcss"/>
+	<link type="text/rcss" href="hint.rcss"/>
+</head>
+<!-- The "how to open" hint (port/ui/menu_hint.hpp fills #hint): the menu's keys, in the top right corner -->
+<body class="hint">
+	<div id="hint"></div>
+</body>
+</rml>

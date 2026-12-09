@@ -653,3 +653,21 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   slot's picture written as RML, not escaped); ASan+UBSan 47/47 and a game run through the page: nothing;
   clang-tidy on the changed lines and the copied module: clean. No Vulkan validation (no renderer change).
 - Next: backlog 15 goes on: the "how to open" hint, Pause While Open, the menu's sounds.
+
+### Round 30 (2026-12-09 09:53): the menu's "how to open" hint (backlog 15, under way)
+
+- At each start, until the menu is opened, a small plate in the top right corner shows F1 (or L3 + R3 as the
+  controller's pictures) and "Settings": 8 s from the start of play, 5 s again when a controller is connected,
+  following the input in use; never under --press. docs/PLAYER_MENU.md.
+- Interface added: port/ui/menu_hint.hpp (`MenuHint`: `tick`, `pad_connected`, `used`, `found`, `disable`, `shown`,
+  `waiting`, `rml`); `PlayerMenu::update_hint`; port/ui/res/hint.rml / hint.rcss. Changed while implementing:
+  `waiting()` added (the controllers are looked up only until the hint starts), and `update_hint` split from `update`
+  (the overlays draw nothing unless something shows, so the hint is ticked before that is decided).
+- Deviations: the hint is its own small page (Holyland's is the menu's document with `body.closed`); the start of
+  play is 120 vblanks of Citadel's clock (Holyland's two seconds of its game's clock).
+- Checked: the 8 default dumps byte-identical to a stash-built base (scripted: no hint); in a window without --press,
+  no hint at vblank 60, the plate with L3 + R3 (a PlayStation controller here) at 200, none at 760. ctest 48/48
+  (ui_menu_hint: the start, 8 s and 5 s, the keys following the input, found, scripted); ASan+UBSan 48/48 and an
+  unscripted game run with the hint and the menu opened: nothing; clang-tidy on the changed lines: clean. No Vulkan
+  validation (no renderer change).
+- Next: backlog 15 goes on: the menu's sounds (STA's own menu sounds), Pause While Open.

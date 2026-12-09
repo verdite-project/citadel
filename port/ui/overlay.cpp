@@ -194,7 +194,8 @@ void Overlays::draw() {
     drew_ = false;
     stats_.update(); // (whether it shows: read before the context is laid out)
     automap_.update();
-    if (!profiler_.shown() && !menu_.shown() && !stats_.shown() && !automap_.shown() && !notice_now) {
+    const bool hint_now = menu_.update_hint();
+    if (!profiler_.shown() && !menu_.shown() && !stats_.shown() && !automap_.shown() && !notice_now && !hint_now) {
         return;
     }
     int width = 0, height = 0;

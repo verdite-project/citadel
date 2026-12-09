@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <string>
 
+#include "menu_hint.hpp"
 #include "menu_model.hpp"
 #include "pad_glyphs.hpp"
 #include "rows_rml.hpp"
@@ -17,6 +18,7 @@
 
 extern "C" {
 #include "port/controls.h"
+#include "port/input.h"
 #include "port/platform.h"
 #include "port/version.h"
 }
@@ -146,6 +148,10 @@ struct PlayerMenu::State final : Rml::EventListener {
     bool l3 = false, r3 = false;
     int stick_x = 0, stick_y = 0, stick = -1;
     std::string shown_tabs, shown_heading, shown_rows, shown_help, shown_prompts;
+    Rml::ElementDocument *hint_document = nullptr; // the "how to open" hint (menu_hint.hpp)
+    MenuHint hint;
+    bool hint_visible = false;
+    std::string shown_hint;
 
     void ProcessEvent(Rml::Event &event) override;
     void press(MenuInput input);
@@ -154,6 +160,8 @@ struct PlayerMenu::State final : Rml::EventListener {
     bool chord(const SDL_Event &event);
     void stick_moved(const SDL_Event &event);
     void write();
+    void update_hint();
+    PadFamily first_pad_family(bool &connected) const;
     void use_pad(SDL_JoystickID id);
     std::string button(PadButton pad, const char *key) const;
     std::string prompts_rml() const;
@@ -209,6 +217,7 @@ void PlayerMenu::State::set_open(bool now) {
     open = now;
     pad_held = -1;
     if (open) {
+        hint.found(); // (the menu was found: the hint has done its job for this run)
         int count = 0;
         SDL_JoystickID *pads = pad_used ? nullptr : SDL_GetGamepads(&count);
         if (pads != nullptr && count > 0) {
@@ -351,9 +360,57 @@ PlayerMenu::PlayerMenu() : state_(std::make_unique<State>()) {}
 
 PlayerMenu::~PlayerMenu() = default;
 
+// The first controller open's family, and whether there is one
+PadFamily PlayerMenu::State::first_pad_family(bool &connected) const {
+    int count = 0;
+    SDL_JoystickID *pads = SDL_GetGamepads(&count);
+    connected = pads != nullptr && count > 0;
+    const PadFamily family = connected ? ui::pad_family(SDL_GetGamepadTypeForID(pads[0])) : PadFamily::xbox;
+    SDL_free(pads);
+    return family;
+}
+
+// The hint shown or hidden, and written again when its keys changed
+void PlayerMenu::State::update_hint() {
+    if (hint_document == nullptr) {
+        return;
+    }
+    const uint64_t now_ms = SDL_GetTicks();
+    if (hint.waiting()) {
+        bool connected = false;
+        const PadFamily family = first_pad_family(connected);
+        hint.tick(port_vblank_count(), now_ms, connected, family);
+    }
+    const bool show = hint.shown(now_ms);
+    if (show) {
+        const std::string now = hint.rml();
+        if (now != shown_hint) {
+            if (Rml::Element *element = hint_document->GetElementById("hint")) {
+                element->SetInnerRML(now);
+            }
+            shown_hint = now;
+        }
+    }
+    if (show != hint_visible) {
+        hint_visible = show;
+        if (show) {
+            hint_document->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+        } else {
+            hint_document->Hide();
+        }
+    }
+}
+
 bool PlayerMenu::load(Rml::Context &context) {
     State &s = *state_;
     s.context = &context;
+    s.hint_document = context.LoadDocument("hint.rml");
+    if (s.hint_document != nullptr) {
+        s.hint_document->Hide();
+    }
+    if (port_input_scripted() != 0) {
+        s.hint.disable(); // (test runs' pictures stay as they were)
+    }
     s.document = context.LoadDocument("menu.rml");
     if (s.document == nullptr) {
         return false;
@@ -373,6 +430,14 @@ bool PlayerMenu::event(const SDL_Event &event) {
     State &s = *state_;
     if (s.document == nullptr) {
         return false;
+    }
+    // (the hint follows the input in use, and shows again for a controller connected)
+    if (event.type == SDL_EVENT_KEY_DOWN) {
+        s.hint.used(false, s.pad_family);
+    } else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+        s.hint.used(true, ui::pad_family(SDL_GetGamepadTypeForID(event.gbutton.which)));
+    } else if (event.type == SDL_EVENT_GAMEPAD_ADDED) {
+        s.hint.pad_connected(SDL_GetTicks(), ui::pad_family(SDL_GetGamepadTypeForID(event.gdevice.which)));
     }
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_F1 &&
         (event.key.mod & SDL_KMOD_SHIFT) == 0) {
@@ -402,6 +467,7 @@ bool PlayerMenu::event(const SDL_Event &event) {
     }
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
         s.use_pad(event.gbutton.which);
+
         if (event.gbutton.button == SDL_GAMEPAD_BUTTON_START) {
             s.set_open(false);
             break;
@@ -501,6 +567,11 @@ bool PlayerMenu::press(std::string_view input) {
 }
 
 bool PlayerMenu::shown() const { return state_->open; }
+
+bool PlayerMenu::update_hint() {
+    state_->update_hint();
+    return state_->hint_visible;
+}
 
 void PlayerMenu::update() {
     State &s = *state_;

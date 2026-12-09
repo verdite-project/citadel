@@ -37,6 +37,14 @@ family comes from SDL's type of the controller; the pictures are Kenney's Input 
 `third_party/kenney_input_prompts`), and `port/ui/pad_glyphs.hpp` holds each family's table. Keyboard keys keep
 their boxes.
 
+**The hint**, as Holyland's: at each start, until the player opens the menu, a small plate in the top right corner
+shows its keys and "Settings", on a soft dark box: F1 for the keyboard, or L3 + R3 as the controller's own pictures.
+It follows the input in use while it shows (a key: F1; a controller's button: that controller's). It shows for 8 s
+from the start of play (two seconds of the game's clock, 120 vblanks, so during the opening), with the controller's
+keys if one is connected, and for 5 s whenever a controller is connected later. Opening the menu hides it for the
+rest of the run; the next start shows it again. Not under a pad script (`--press`), so test runs' pictures are as they
+were. Its own small page, `port/ui/res/hint.rml`; `port/ui/menu_hint.hpp` decides when and what.
+
 The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 
 ## The sections
@@ -69,9 +77,11 @@ between (native draws); the picture's filters without the scene renderer.
   `hold_game`); `port_overlay_menu_show`, `port_overlay_menu_press` (`--debug-at`).
 - New live setters for the rows: `port_gs_set_antialias`, `port_gs_set_anisotropy`, `port_gs_set_screen_shader`
   (`port/include/port/platform.h`), `port_window_set_vsync` (`port/include/port/window.h`).
+- `port/ui/menu_hint.hpp`: the hint's clock and keys (`MenuHint`); `PlayerMenu::update_hint` each frame, before the
+  overlays decide whether to draw.
 - `port/ui/pad_glyphs.hpp` (Holyland's): a controller type's family, a binding's button, the button's picture as RML.
 - Tests: `ui_menu` (the model, Holyland's), `ui_rows` (one row's functions and the RML, the binding slots),
-  `ui_pad_glyphs` (Holyland's: the families, each family's face buttons against SDL's own labels, the bindings),
+  `ui_menu_hint` (the hint's start, its 8 s and 5 s, its keys, found, scripted), `ui_pad_glyphs` (Holyland's: the families, each family's face buttons against SDL's own labels, the bindings),
   `settings` (the rebinding: a slot set, a slot waiting, Delete and F1).
 
 A new setting is a new `SettingRow` in its tab's table; a new section a new `SettingTab`.
@@ -89,7 +99,8 @@ controller were used.
 
 ## Not yet (later rounds), and where it differs from Holyland's
 
-- No menu sounds, first-start setup, mods page, or "how to open" hint: Holyland's later parts, for later rounds.
+- No menu sounds, first-start setup or mods page: Holyland's later parts, for later rounds. The hint is a page of its
+  own (Holyland's is the menu's document with `body.closed`).
   The sidebar has no section keys to draw as pictures (Holyland's shows L1 / R1 there).
 - Key Bindings: every action is shown (Holyland shows those in use), the help stays in its column (Holyland's page
   has no help column and the intro under the title), a button with no picture (the guide, a paddle) says "Pad button 12" and the like, and a

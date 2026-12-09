@@ -47,6 +47,9 @@ class PlayerMenu {
     bool shown() const;
     // Each picture it shows, before the context's Update: its rows written again where they changed
     void update();
+    // (each frame, before the overlays decide whether to draw) The "how to open" hint (menu_hint.hpp) shown or
+    // hidden: true while it shows
+    bool update_hint();
 
     struct State; // (player_menu.cpp's own)
 
