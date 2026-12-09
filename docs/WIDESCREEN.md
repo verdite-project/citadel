@@ -22,8 +22,13 @@ their shape: in the middle of the wide picture, with the world filling the sides
 - STA draws its HUD, menus and text through one VU1 program (at 0x786, `vu1_prim.c`) that kicks the game's packet as
   it is; while it runs, PATH1 counts as 2D (`port_gs_kicks_2d`). PATH2 and PATH3 are always 2D. The world's other
   VU1 programs are not.
-- Only what is drawn at the frame's own draw offset (0x6C00): the game's draws into textures are left alone, and so
-  is anything textured with a picture of the frame (the dimmed world behind the menus, the screen effects).
+- Only what is drawn at the frame's own draw offset (0x6C00), into a buffer as wide as the frame (640): the game's
+  draws into textures are left alone, and so is anything textured with a picture the GS drew, of the frame or of
+  a smaller buffer, until the game sends an image there (the dimmed world behind the menus, the screen effects).
+  The width rule and the smaller buffers are STA's, not Holyland's: STA builds its shadow mask at the frame's own
+  draw offset in 256-wide buffers and lays it over the whole frame, and lays its glow (drawn 256 and 128 wide) over
+  it too. Squeezed as 2D, the mask landed in the wrong place in strips: dark vertical bands over the field and
+  half-shaded enemies at any wide shape (fixed 2026-12-09, from an F8 recording).
 - Untextured vertices at or past the frame's edges stay there: fades and fills still cover the whole wide picture.
 
 Two rules are STA's, not Holyland's. STA parks some menu pieces just off the screen (a scroll bar out of view): a

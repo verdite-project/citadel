@@ -10,6 +10,8 @@
    they are, as Holyland leaves them:
    - anything drawn while the draw offset (XYOFFSET_1, or _2 for context 2) is not the frame's (frame_offset_x):
      copies into textures, the game's smaller draw environments;
+   - anything drawn into a buffer narrower than the frame (FRAME_1's or _2's width, STA's, not Holyland's): STA
+     builds its shadow mask in 256-wide buffers at the frame's own draw offset;
    - a vertex of an untextured primitive at or past the frame's left or right edge: full-screen fades, clears and
      fills keep reaching the wide picture's edges;
    - a run of vertices wholly past the frame's left or right edge (STA's, not Holyland's): what the game parks off
@@ -18,8 +20,9 @@
    and before the squeeze, a textured strip's or sprite's vertex past the frame's edge is moved onto it, its Y and
    UV cut in proportion along its row (STA's, not Holyland's): menu art the PS2's scissor cut at the edge stays
    cut there, and does not reach into the wide picture's sides;
-   - a primitive textured with a picture of a frame (a TBP0 that a FRAME_1 or FRAME_2 has drawn to): the dimmed
-     world behind the menus, the screen effects.
+   - a primitive textured with a picture the GS drew (a TBP0 that a FRAME_1 or FRAME_2 has drawn to, of any width,
+     until an image is sent there: BITBLTBUF's DBP): the dimmed world behind the menus, the screen effects, and
+     (STA's, not Holyland's) the shadow mask and the glows laid over the whole frame from smaller buffers.
 
    The game's marks (PORT_GS_REG_WIDESCREEN, port/include/port/widescreen.h) place the HUD: after
    PORT_WIDESCREEN_HUD_SIDES, each piece (a sprite, or a run of other primitives) is squeezed about the frame's
@@ -39,7 +42,7 @@
 extern "C" {
 #endif
 
-#define GS_SQUEEZE_FRAMES 4 /* frame buffers remembered as pictures (TBP0s) */
+#define GS_SQUEEZE_DRAWN 16 /* buffers drawn to, remembered as pictures (TBP0s) */
 #define GS_SQUEEZE_RUN 256  /* vertices held for one decision (a longer run is decided in parts) */
 
 /* A vertex held: its XYZ and its UV (NULL: none), pointers into the qwords of the call under way */
@@ -75,8 +78,9 @@ typedef struct {
     GsSqueezePath paths[4];
     uint32_t draw_offset_x[2]; /* XYOFFSET_1's and _2's X (the GS's registers: one set, whichever path writes) */
     uint32_t tbp[2];           /* TEX0_1's and TEX0_2's TBP0 (STA sets them on PATH2 and draws on PATH1) */
-    uint32_t frame_tbp[GS_SQUEEZE_FRAMES]; /* frames drawn to, as TBP0 + 1 (0: none) */
-    unsigned frame_next;
+    uint32_t drawn_width[2];   /* FRAME_1's and _2's width in pixels: the frame's (frame_width) or a texture's */
+    uint32_t drawn_tbp[GS_SQUEEZE_DRAWN]; /* buffers drawn to, as TBP0 + 1 (0: none) */
+    unsigned drawn_next;
 } GsSqueeze;
 
 /* A reader for a frame `frame_width` pixels wide drawn at draw offset X `frame_offset_x`, squeezing `paths` (bit n:

@@ -17,6 +17,7 @@ enum {
     REG_XYOFFSET_2 = 0x19,
     REG_FRAME_1 = 0x4C,
     REG_FRAME_2 = 0x4D,
+    REG_BITBLTBUF = 0x50,
 };
 
 enum { DESCRIPTOR_AD = 0xE };
@@ -35,30 +36,46 @@ void gs_squeeze_init(GsSqueeze *squeeze, uint32_t frame_offset_x, uint32_t frame
     squeeze->frame_width = frame_width;
     squeeze->squeezed_paths = paths;
     squeeze->mark = PORT_WIDESCREEN_2D;
+    squeeze->drawn_width[0] = frame_width;
+    squeeze->drawn_width[1] = frame_width;
     for (int path = 0; path < 4; path++) {
         squeeze->paths[path].nreg = 16;
     }
 }
 
-static int is_frame_picture(const GsSqueeze *squeeze, uint32_t tbp) {
-    for (int i = 0; i < GS_SQUEEZE_FRAMES; i++) {
-        if (squeeze->frame_tbp[i] == tbp + 1) {
-            return 1;
+static int drawn_slot(const GsSqueeze *squeeze, uint32_t tbp) {
+    for (int i = 0; i < GS_SQUEEZE_DRAWN; i++) {
+        if (squeeze->drawn_tbp[i] == tbp + 1) {
+            return i;
         }
     }
-    return 0;
+    return -1;
 }
 
-/* A FRAME register written: a buffer as wide as the frame is a frame (one drawn smaller is a texture's) */
-static void frame_drawn(GsSqueeze *squeeze, uint64_t frame) {
-    uint32_t tbp = ((uint32_t)frame & 0x1FF) << 5;
-    uint32_t width = (uint32_t)(frame >> 16 & 0x3F) * 64;
+static int is_drawn_picture(const GsSqueeze *squeeze, uint32_t tbp) {
+    return drawn_slot(squeeze, tbp) >= 0;
+}
 
-    if (width != squeeze->frame_width || is_frame_picture(squeeze, tbp)) {
+/* A FRAME register written: the buffer is a picture the GS drew from now on, whatever its width; drawing goes to the
+   frame only while it is as wide as the frame (a narrower one is a texture's: STA's shadow mask, its glows) */
+static void buffer_drawn(GsSqueeze *squeeze, int context, uint64_t frame) {
+    uint32_t tbp = ((uint32_t)frame & 0x1FF) << 5;
+
+    squeeze->drawn_width[context] = (uint32_t)(frame >> 16 & 0x3F) * 64;
+    if (is_drawn_picture(squeeze, tbp)) {
         return;
     }
-    squeeze->frame_tbp[squeeze->frame_next] = tbp + 1;
-    squeeze->frame_next = (squeeze->frame_next + 1) % GS_SQUEEZE_FRAMES;
+    squeeze->drawn_tbp[squeeze->drawn_next] = tbp + 1;
+    squeeze->drawn_next = (squeeze->drawn_next + 1) % GS_SQUEEZE_DRAWN;
+}
+
+/* An image sent to the GS (BITBLTBUF's DBP): a buffer there is the game's texture again, not a picture drawn */
+static void image_sent(GsSqueeze *squeeze, uint64_t bitbltbuf) {
+    int slot = drawn_slot(squeeze, (uint32_t)(bitbltbuf >> 32) & 0x3FFF);
+
+    if (slot >= 0) {
+        squeeze->drawn_tbp[slot] = 0;
+    }
 }
 
 static int squeezing(const GsSqueeze *squeeze, int path) {
@@ -80,14 +97,15 @@ static int second_field(int packed) {
     return packed ? 4 : 2;
 }
 
-/* Whether the path's primitive now is the frame's 2D: the path squeezed, drawn at the frame's draw offset, and not
-   a picture of a frame */
+/* Whether the path's primitive now is the frame's 2D: the path squeezed, drawn into the frame at its draw offset,
+   and not a picture the GS drew */
 static int is_2d_now(const GsSqueeze *squeeze, int path) {
     const GsSqueezePath *p = &squeeze->paths[path];
     int context = (p->prim & PRIM_CTXT) != 0;
 
     return squeezing(squeeze, path) && squeeze->draw_offset_x[context] == squeeze->frame_offset_x &&
-           !((p->prim & PRIM_TME) && is_frame_picture(squeeze, squeeze->tbp[context]));
+           squeeze->drawn_width[context] == squeeze->frame_width &&
+           !((p->prim & PRIM_TME) && is_drawn_picture(squeeze, squeeze->tbp[context]));
 }
 
 static int is_past_edge(int x, int left, int right) {
@@ -282,7 +300,12 @@ static void take_register(GsSqueeze *squeeze, int path, uint32_t reg, uint8_t *d
     case REG_FRAME_1:
     case REG_FRAME_2:
         if (!packed) {
-            frame_drawn(squeeze, value);
+            buffer_drawn(squeeze, (int)(reg - REG_FRAME_1), value);
+        }
+        break;
+    case REG_BITBLTBUF:
+        if (!packed) {
+            image_sent(squeeze, value);
         }
         break;
     default:

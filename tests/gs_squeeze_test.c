@@ -1,5 +1,6 @@
 /* The widescreen's 2D squeeze (port/include/port/gs_squeeze.h): the frame's 2D squeezed about its middle at 16:9,
    and left alone where Holyland and STA leave it: fills reaching an edge, other draw offsets, pictures of a frame,
+   draws into a buffer narrower than the frame and pictures of one (STA's shadow mask) until an image is sent there,
    paths not 2D, runs parked off the frame, 4:3; a textured sprite or strip past an edge cut at it first, its UV
    with it, in PACKED's layout and in REGLIST's; after the game's HUD mark, each piece against the HUD area's edge
    on its own side, and after its 2D mark in the middle again.
@@ -20,6 +21,8 @@ enum {
     REG_TEX0_1 = 0x06,
     REG_XYOFFSET_1 = 0x18,
     REG_FRAME_1 = 0x4C,
+    REG_BITBLTBUF = 0x50,
+    MASK_TBP = 0x2BC0, /* STA's shadow mask: a buffer 256 wide */
     PRIM_STRIP = 4,
     PRIM_SPRITE = 6,
     PRIM_TME = 0x10,
@@ -126,6 +129,26 @@ static void left_alone(void) {
     check(c.x[0] == 0x7000, "4:3 squeezed");
 }
 
+/* STA's shadow mask: built at the frame's draw offset in a buffer 256 wide, then laid over the whole frame */
+static void the_shadow_mask(void) {
+    GsSqueeze s = setup();
+    const int in_mask[2] = {LEFT, LEFT + 256 * 16}, inside[2] = {0x7000, 0x8800}, u[2] = {0, 0x800};
+    Corners c;
+
+    write_register(&s, 2, REG_FRAME_1, (uint64_t)(MASK_TBP >> 5) | (uint64_t)4 << 16);
+    c = packed_pair(&s, 1, PRIM_SPRITE, in_mask, u);
+    check(c.x[0] == in_mask[0] && c.x[1] == in_mask[1], "a draw into the shadow mask squeezed");
+
+    write_register(&s, 2, REG_FRAME_1, (uint64_t)10 << 16); /* the frame again */
+    write_register(&s, 2, REG_TEX0_1, MASK_TBP);
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, inside, u);
+    check(c.x[0] == 0x7000 && c.x[1] == 0x8800, "the shadow mask laid over the frame squeezed");
+
+    write_register(&s, 2, REG_BITBLTBUF, (uint64_t)MASK_TBP << 32); /* the game's texture sent there */
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, inside, u);
+    check(c.x[0] == squeezed(0x7000), "a texture sent where a picture was drawn not squeezed");
+}
+
 static void cut_at_the_edge(void) {
     GsSqueeze s = setup();
     const int across[2] = {RIGHT - 0x400, RIGHT + 0x400}, u[2] = {0, 0x800};
@@ -188,6 +211,7 @@ int main(void) {
     the_frames_2d();
     the_hud_by_side();
     left_alone();
+    the_shadow_mask();
     cut_at_the_edge();
     if (failures != 0) {
         return 1;
