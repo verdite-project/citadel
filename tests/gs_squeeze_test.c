@@ -1,0 +1,165 @@
+/* The widescreen's 2D squeeze (port/include/port/gs_squeeze.h): the frame's 2D squeezed about its middle at 16:9,
+   and left alone where Holyland and STA leave it: fills reaching an edge, other draw offsets, pictures of a frame,
+   paths not 2D, runs parked off the frame, 4:3; a textured sprite or strip past an edge cut at it first, its UV
+   with it, in PACKED's layout and in REGLIST's.
+
+     gs_squeeze_test */
+#include <stdint.h>
+#include <stdio.h>
+
+#include "port/gs_squeeze.h"
+
+enum {
+    LEFT = 0x6C00,           /* the frame's draw offset X: its left edge (12.4) */
+    RIGHT = LEFT + 640 * 16, /* its right edge */
+    MIDDLE = (LEFT + RIGHT) / 2,
+    REG_UV = 0x03,
+    REG_XYZ2 = 0x05,
+    REG_TEX0_1 = 0x06,
+    REG_XYOFFSET_1 = 0x18,
+    REG_FRAME_1 = 0x4C,
+    PRIM_STRIP = 4,
+    PRIM_SPRITE = 6,
+    PRIM_TME = 0x10,
+    TEXTURE_TBP = 0x1000, /* a texture's (not a frame's) */
+};
+
+static int failures = 0;
+
+static void check(int ok, const char *what) {
+    if (!ok) {
+        fprintf(stderr, "gs_squeeze_test: %s\n", what);
+        failures++;
+    }
+}
+
+static int squeezed(int x) {
+    return MIDDLE + (x - MIDDLE) * 3 / 4;
+}
+
+static uint64_t tag(uint32_t nloop, int pre, uint32_t prim, uint32_t flg, uint32_t nreg) {
+    return (uint64_t)nloop | 1ull << 15 | (uint64_t)(pre != 0) << 46 | (uint64_t)prim << 47 | (uint64_t)flg << 58 |
+           (uint64_t)nreg << 60;
+}
+
+/* One register written through A+D */
+static void write_register(GsSqueeze *s, int path, uint32_t reg, uint64_t value) {
+    uint64_t q[4] = {tag(1, 0, 0, 0, 1), 0xE, value, reg};
+
+    gs_squeeze_gif(s, path, q, 2);
+}
+
+/* A two-corner primitive in PACKED (UV, XYZ2, UV, XYZ2), given back as the X, Y and U each corner has after */
+typedef struct {
+    int x[2], y[2], u[2];
+} Corners;
+
+static Corners packed_pair(GsSqueeze *s, int path, uint32_t prim, const int x[2], const int u[2]) {
+    uint64_t q[10] = {tag(1, 1, prim, 0, 4), (uint64_t)REG_UV | (uint64_t)REG_XYZ2 << 4 | (uint64_t)REG_UV << 8 |
+                                                 (uint64_t)REG_XYZ2 << 12};
+    Corners out;
+
+    for (int i = 0; i < 2; i++) {
+        q[2 + i * 4] = (uint64_t)u[i] | (uint64_t)0x80 << 32;
+        q[3 + i * 4] = 0;
+        q[4 + i * 4] = (uint64_t)x[i] | (uint64_t)(0x7200 + i * 0x100) << 32;
+        q[5 + i * 4] = 0;
+    }
+    gs_squeeze_gif(s, path, q, 5);
+    for (int i = 0; i < 2; i++) {
+        out.u[i] = (int)(q[2 + i * 4] & 0x3FFF);
+        out.x[i] = (int)(q[4 + i * 4] & 0xFFFF);
+        out.y[i] = (int)(q[4 + i * 4] >> 32 & 0xFFFF);
+    }
+    return out;
+}
+
+static GsSqueeze setup(void) {
+    GsSqueeze s;
+
+    gs_squeeze_init(&s, LEFT, 640, 1 << 1 | 1 << 2);
+    s.shape.across = 16;
+    s.shape.down = 9;
+    write_register(&s, 2, REG_FRAME_1, (uint64_t)10 << 16); /* the frame: 640 wide at TBP0 0 */
+    write_register(&s, 2, REG_XYOFFSET_1, (uint64_t)LEFT | (uint64_t)0x7200 << 32);
+    write_register(&s, 2, REG_TEX0_1, TEXTURE_TBP);
+    return s;
+}
+
+static void the_frames_2d(void) {
+    GsSqueeze s = setup();
+    const int inside[2] = {0x7000, 0x8800}, whole[2] = {LEFT, RIGHT}, u[2] = {0, 0x800};
+    Corners c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, inside, u);
+
+    check(c.x[0] == squeezed(0x7000) && c.x[1] == squeezed(0x8800), "a textured sprite on the frame not squeezed");
+    check(c.u[0] == 0 && c.u[1] == 0x800 && c.y[0] == 0x7200, "a sprite on the frame has its UV or Y changed");
+    c = packed_pair(&s, 1, PRIM_SPRITE, inside, u);
+    check(c.x[0] == squeezed(0x7000) && c.x[1] == squeezed(0x8800), "an untextured sprite inside not squeezed");
+    c = packed_pair(&s, 1, PRIM_SPRITE, whole, u);
+    check(c.x[0] == LEFT && c.x[1] == RIGHT, "a fill to the frame's edges squeezed");
+}
+
+static void left_alone(void) {
+    GsSqueeze s = setup();
+    const int inside[2] = {0x7000, 0x8800}, parked[2] = {RIGHT + 0x100, RIGHT + 0x400}, u[2] = {0, 0x800};
+    Corners c = packed_pair(&s, 3, PRIM_SPRITE | PRIM_TME, inside, u);
+
+    check(c.x[0] == 0x7000, "a path not 2D squeezed");
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, parked, u);
+    check(c.x[0] == parked[0] && c.x[1] == parked[1] && c.u[1] == 0x800, "a sprite parked off the frame moved");
+
+    write_register(&s, 2, REG_TEX0_1, 0); /* the frame's picture */
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, inside, u);
+    check(c.x[0] == 0x7000, "a picture of the frame squeezed");
+    write_register(&s, 2, REG_TEX0_1, TEXTURE_TBP);
+
+    write_register(&s, 2, REG_XYOFFSET_1, 0x7600); /* drawing into a texture */
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, inside, u);
+    check(c.x[0] == 0x7000, "a draw at another offset squeezed");
+    write_register(&s, 2, REG_XYOFFSET_1, LEFT);
+
+    s.shape.across = 4;
+    s.shape.down = 3;
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, inside, u);
+    check(c.x[0] == 0x7000, "4:3 squeezed");
+}
+
+static void cut_at_the_edge(void) {
+    GsSqueeze s = setup();
+    const int across[2] = {RIGHT - 0x400, RIGHT + 0x400}, u[2] = {0, 0x800};
+    Corners c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, across, u);
+
+    check(c.x[0] == squeezed(RIGHT - 0x400) && c.x[1] == squeezed(RIGHT), "a sprite past the edge not cut");
+    check(c.u[0] == 0 && c.u[1] == 0x400, "a cut sprite's UV not cut in proportion");
+
+    /* a quad as a strip, in REGLIST: (UV, XYZ2) four times; its right column past the right edge, its rows apart */
+    {
+        uint64_t q[10] = {tag(4, 1, PRIM_STRIP | PRIM_TME, 1, 2), (uint64_t)REG_UV | (uint64_t)REG_XYZ2 << 4};
+        const int xs[4] = {RIGHT - 0x400, RIGHT - 0x400, RIGHT + 0x400, RIGHT + 0x400};
+        const int ys[4] = {0x7200, 0x7400, 0x7300, 0x7500};
+        const int us[4] = {0, 0, 0x800, 0x800};
+
+        for (int i = 0; i < 4; i++) {
+            q[2 + i * 2] = (uint64_t)us[i] | (uint64_t)0x80 << 16;
+            q[3 + i * 2] = (uint64_t)xs[i] | (uint64_t)ys[i] << 16;
+        }
+        gs_squeeze_gif(&s, 1, q, 5);
+        check((int)(q[7] & 0xFFFF) == squeezed(RIGHT) && (int)(q[9] & 0xFFFF) == squeezed(RIGHT),
+              "a strip past the edge not cut");
+        check((int)(q[7] >> 16 & 0xFFFF) == 0x7280 && (int)(q[9] >> 16 & 0xFFFF) == 0x7480,
+              "a cut strip's Y not cut along its row");
+        check((int)(q[6] & 0x3FFF) == 0x400 && (int)(q[6] >> 16 & 0x3FFF) == 0x80, "a cut strip's UV not cut");
+        check((int)(q[3] & 0xFFFF) == squeezed(RIGHT - 0x400), "a strip's vertex on the frame not squeezed");
+    }
+}
+
+int main(void) {
+    the_frames_2d();
+    left_alone();
+    cut_at_the_edge();
+    if (failures != 0) {
+        return 1;
+    }
+    printf("gs_squeeze_test: ok\n");
+    return 0;
+}

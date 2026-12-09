@@ -25,6 +25,7 @@
 #include "port/debug_at.h"
 #include "port/flash_recorder.h"
 #include "port/gs_backend.h"
+#include "port/gs_squeeze.h"
 #include "port/savestate.h"
 #include "port/gs_stream.h"
 #include "port/host.h"
@@ -32,6 +33,7 @@
 #include "port/picture_shrink.h"
 #include "port/png.h"
 #include "port/vblank_list.h"
+#include "port/widescreen.h"
 #include "port/window.h"
 #include "port/zones.h"
 
@@ -218,6 +220,56 @@ void port_gs_wait_until(double due) {
     }
 }
 
+/* The widescreen's 2D squeezed (port/include/port/gs_squeeze.h) in a copy of the packets (the game's are its own, and
+   may be sent again); with widescreen off the packets go as they are, read all the same so the reader is never
+   caught in the middle of a tag when it is turned on */
+#define SQUEEZE_FRAME_OFFSET_X 0x6C00 /* the frame's left edge: 2048 - 320 pixels, as the game draws it */
+static GsSqueeze squeeze;
+static int squeeze_ready;
+static uint64_t *squeeze_copy;
+static size_t squeeze_copy_bytes;
+
+static int kicks_2d; /* (VU1's 2D program is running: port_gs_kicks_2d) */
+
+void port_gs_kicks_2d(int is_2d) {
+    kicks_2d = is_2d;
+}
+
+static const void *squeezed(int path, const void *data, size_t bytes) {
+    if (!squeeze_ready) {
+        gs_squeeze_init(&squeeze, SQUEEZE_FRAME_OFFSET_X, 640, 0);
+        squeeze_ready = 1;
+    }
+    squeeze.shape = port_picture_shape();
+    squeeze.squeezed_paths = 1 << 2 | 1 << 3 | (kicks_2d ? 1 << 1 : 0);
+    if (!port_widescreen()) {
+        uint64_t scratch[2 * 64];
+        const uint8_t *at = data;
+
+        /* (read through a scratch copy, a piece at a time: nothing is changed, the state kept) */
+        for (size_t done = 0; done < bytes / 16;) {
+            size_t n = bytes / 16 - done < 64 ? bytes / 16 - done : 64;
+
+            memcpy(scratch, at + done * 16, n * 16);
+            gs_squeeze_gif(&squeeze, path, scratch, n);
+            done += n;
+        }
+        return data;
+    }
+    if (squeeze_copy_bytes < bytes) {
+        uint64_t *grown = realloc(squeeze_copy, bytes * 2);
+
+        if (grown == NULL) {
+            PORT_FATAL("out of memory for the widescreen's packets");
+        }
+        squeeze_copy = grown;
+        squeeze_copy_bytes = bytes * 2;
+    }
+    memcpy(squeeze_copy, data, bytes);
+    gs_squeeze_gif(&squeeze, path, squeeze_copy, bytes / 16);
+    return squeeze_copy;
+}
+
 void port_gs_gif(int path, const void *data, size_t bytes) {
     static ZoneId zone;
     int zoned;
@@ -225,6 +277,7 @@ void port_gs_gif(int path, const void *data, size_t bytes) {
     if (bytes == 0) {
         return;
     }
+    data = squeezed(path, data, bytes);
     if (renderer != NULL && renderer->take_picture != NULL) {
         show_due(port_wall_seconds());
     }

@@ -241,6 +241,7 @@ add_library(sta_port STATIC
     port/platform/controls_json.c
     port/platform/mouse_look.c
     port/platform/widescreen.c
+    port/platform/gs_squeeze.c
     port/platform/data_dir.c
     port/platform/crash_note.c
     port/platform/file_replace.c
@@ -485,6 +486,9 @@ add_executable(mouse_look_test tests/mouse_look_test.c port/platform/mouse_look.
 target_include_directories(mouse_look_test PRIVATE port/include)
 target_link_libraries(mouse_look_test PRIVATE m)
 add_test(NAME mouse_look COMMAND mouse_look_test)
+add_executable(gs_squeeze_test tests/gs_squeeze_test.c port/platform/gs_squeeze.c)
+target_include_directories(gs_squeeze_test PRIVATE port/include)
+add_test(NAME gs_squeeze COMMAND gs_squeeze_test)
 add_executable(quick_history_test tests/quick_history_test.c port/platform/quick_history_rules.c)
 target_include_directories(quick_history_test PRIVATE port/include)
 add_test(NAME quick_history COMMAND quick_history_test)

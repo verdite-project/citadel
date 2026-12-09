@@ -13,10 +13,28 @@ of 1).
 The game's own Screen Ratio option (4:3, 16:9 for a TV that stretches, 16:9 letterboxed) is held at 4:3 while the
 port's widescreen is on, so the two never widen the picture twice.
 
+## The 2D
+
+The HUD, the menus, the text and the title pictures are laid out for 4:3; as Holyland does, they are squeezed back
+across as their vertices go to the renderers (`port/platform/gs_squeeze.c`), about the frame's middle, so they keep
+their shape: in the middle of the wide picture, with the world filling the sides. Which drawing is 2D:
+
+- STA draws its HUD, menus and text through one VU1 program (at 0x786, `vu1_prim.c`) that kicks the game's packet as
+  it is; while it runs, PATH1 counts as 2D (`port_gs_kicks_2d`). PATH2 and PATH3 are always 2D. The world's other
+  VU1 programs are not.
+- Only what is drawn at the frame's own draw offset (0x6C00): the game's draws into textures are left alone, and so
+  is anything textured with a picture of the frame (the dimmed world behind the menus, the screen effects).
+- Untextured vertices at or past the frame's edges stay there: fades and fills still cover the whole wide picture.
+
+Two rules are STA's, not Holyland's. STA parks some menu pieces just off the screen (a scroll bar out of view): a
+run of vertices wholly off the frame is left off it. And STA's menu art crosses the frame's edge, where the PS2's
+scissor cut it: a textured strip's or sprite's vertex past the edge is moved onto it first, its texture coordinate
+and its height cut in proportion, so the art is cut where the PS2 cut it rather than reaching into the sides.
+
 ## Not done yet
 
-- The 2D (the HUD, the menus, the message boxes) is laid out for 4:3 and is stretched with the picture. Holyland
-  squeezes it back as the GS's vertices go by, against the HUD's area: the next part.
+- Holyland also places its HUD against the wide picture's edges (its HUD areas); STA's HUD stays in the middle 4:3
+  for now, its health at the 4:3 picture's left.
 - At 21:9 and wider, in a corridor with a wall close on the left, a darker band with a straight edge shows at the
   far left. paraLLEl-GS draws it too, so it is the game's; to find with the 2D.
 - The renderers draw the 640 x 448 frame as before, so the wider picture is softer across (Holyland's renderer

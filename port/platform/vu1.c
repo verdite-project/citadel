@@ -1282,6 +1282,8 @@ static void check_run(uint32_t pc, uint32_t top, uint32_t itop) {
     }
 }
 
+#define VU1_PRIM_ENTRY 0x786 /* STA's program's 2D: a packet kicked as it is (vu1_prim.c) */
+
 static void run(uint32_t pc, uint32_t top, uint32_t itop) {
     int saved_round = fegetround();
 
@@ -1295,6 +1297,7 @@ static void run(uint32_t pc, uint32_t top, uint32_t itop) {
     run_csr = _mm_getcsr();
     _mm_setcsr(run_csr | MXCSR_DAZ);
 #endif
+    port_gs_kicks_2d(program_in_c && pc == VU1_PRIM_ENTRY);
     if (program_in_c && port_options.vu1 == PORT_VU1_CHECK) {
         check_run(pc, top, itop);
     } else if (!program_in_c || port_options.vu1 == PORT_VU1_INTERP) {
@@ -1303,6 +1306,7 @@ static void run(uint32_t pc, uint32_t top, uint32_t itop) {
         port_vu1_interpreted++; /* a run the programs in C leave to the interpreter */
         interpret(pc, top, itop);
     }
+    port_gs_kicks_2d(0);
 #if VU_DAZ
     _mm_setcsr(run_csr);
 #endif

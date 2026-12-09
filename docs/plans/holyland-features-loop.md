@@ -214,3 +214,23 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   unchanged (x / 1.0f, scale 1.0f). Not run: the window at a shape for real (headless dumps only), Windows.
 - Next: widescreen part 2, the 2D squeezed (Holyland's gs.c marks and PORT_GS_REG_WIDESCREEN), then the renderer's
   scale across.
+
+### Round 10 (2026-12-09 05:25): widescreen, part 2: the 2D squeezed (backlog 5, under way)
+
+- `port/platform/gs_squeeze.c` (header first, `port/include/port/gs_squeeze.h`): Holyland's read_gif and squeeze_x
+  as a module of their own. gs.c squeezes a copy of each 2D packet; with widescreen off it reads only (the game's
+  packets untouched). STA's 2D comes through VU1's program at 0x786 on PATH1, so vu1.c marks those kicks 2D
+  (`port_gs_kicks_2d`); PATH2 and PATH3 are 2D always.
+- Found on the way: STA sets TEX0 on PATH2 and draws on PATH1, so the GS's registers are tracked as one set, not per
+  path (else every 2D texture looked like the frame's picture and nothing was squeezed). Two rules of STA's own:
+  runs of vertices wholly off the frame stay off (parked scroll bars), and a textured strip's or sprite's vertex
+  past the edge is cut at it, UV and Y in proportion (menu art the PS2's scissor cut, which otherwise reached
+  into the sides).
+- Seen: dumps at 16:9 against 4:3 at vblanks 1000-6500 (title, menus, settings, the opening text, the HUD in
+  play): the 2D the same as 4:3 in the middle, the world wide around it, fades to the edges.
+- Checks: build clean, ctest 32/32 (gs_squeeze test: squeezed, fills, other offset, frame picture, other path,
+  parked, 4:3, a sprite and a strip cut, PACKED and REGLIST), both under ASan+UBSan; the ASan game at 16:9 through
+  the menus with no reports; clang-tidy on the new files and changed lines clean. Widescreen off: 8 dumps
+  byte-identical to before. No .clang-format in the project (style by hand). Not run: a window, Windows.
+- Next: widescreen part 3, the renderer's scale across (`port_shape_scale_x`); the HUD against the edges as
+  Holyland's later.

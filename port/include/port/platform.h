@@ -190,6 +190,9 @@ extern uint64_t port_vu1_check_runs, port_vu1_check_differ, port_vu1_interpreted
 
 /* A GIF packet on PATH1, 2 or 3: whole qwords. */
 void port_gs_gif(int path, const void *data, size_t bytes);
+/* (VU1, port/platform/vu1.c) Whether the PATH1 kicks to come are 2D: the game's program at 0x786 kicks the packets
+   of Draw_*, the font and the menus as they are; the widescreen squeezes them (port/include/port/gs_squeeze.h) */
+void port_gs_kicks_2d(int is_2d);
 
 /* ---- What the kernel calls once a vblank (each defined where its part lives) ----------------- */
 /* --event VBLANK:ID (port/platform/dev_events.c): 1 when understood; the vblank hook asks for the events due */
