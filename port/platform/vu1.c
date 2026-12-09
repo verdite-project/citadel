@@ -537,20 +537,6 @@ static uint32_t efu_atan(uint32_t t) {
     return vf_add(sum, f32_bits(0.785398185253143f));
 }
 
-/* ESIN: x + x^3*s2 + x^5*s3 + x^7*s4 + x^9*s5 */
-static uint32_t efu_sin(uint32_t x) {
-    static const float c[4] = {-0.166666567325592f, 0.008333025500178f, -0.000198074136279f,
-                               0.000002601886990f};
-    uint32_t square = vf_mul(x, x), power = x, sum = x;
-    int n;
-
-    for (n = 0; n < 4; n++) {
-        power = vf_mul(power, square);
-        sum = vf_add(sum, vf_mul(power, f32_bits(c[n])));
-    }
-    return sum;
-}
-
 /* EEXP: e^-x as 1 / (1 + x*e1 + x^2*e2 ... + x^6*e6)^4 */
 static uint32_t efu_exp(uint32_t x) {
     static const float c[6] = {0.249998688697815f, 0.031257584691048f, 0.002591371303424f,
@@ -582,7 +568,7 @@ static uint32_t efu_result(const VuInsn *in) {
     case L_ESQRT: return vf_sqrt(x);
     case L_ERSQRT: return vf_div(one, vf_sqrt(x));
     case L_ERCPR: return vf_div(one, x);
-    case L_ESIN: return efu_sin(x);
+    case L_ESIN: return vf_esin(x);
     case L_EATAN: return efu_atan(vf_div(vf_sub(x, one), vf_add(x, one)));
     default: return efu_exp(x);
     }
