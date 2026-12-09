@@ -1,0 +1,132 @@
+/* The PC's controls (Holyland's port/include/port/controls.h, cut to what Citadel has): the keyboard, the mouse's
+   buttons and a game controller as the DualShock 2, all at once, by one table the player can change in
+   settings.json. Each action (a pad button, a stick pushed one way, a key of the port's own such as F2) has four
+   slots: two for keys or mouse buttons, two for a controller's buttons, triggers or extra buttons (paddles, and
+   buttons SDL's mapping does not name).
+
+   The table is a value (PortControls): read from settings.json at the start (port/include/port/settings.h) and set
+   with port_controls_set before the window opens; read-only after that, from any thread.
+
+   settings.json: "controls": {"trigger_press": 50, "invert_stick_x": false, "invert_stick_y": false,
+                               "bindings": {"cross": ["key:Backspace", "none", "pad:a", "none"], ...}}
+   "bindings" holds only the actions that differ from their defaults, each as its four slots.
+
+   Not here (Holyland's, later or not for STA): mouse look and twin-stick (backlog 4), rebinding in a menu (the
+   player menu), the controller layouts (STA's own options have Control Type), the mods' keys. */
+#ifndef PORT_CONTROLS_H
+#define PORT_CONTROLS_H
+
+#include <stddef.h>
+
+#include "port/input.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    ACTION_UP,
+    ACTION_DOWN,
+    ACTION_LEFT,
+    ACTION_RIGHT,
+    ACTION_CROSS,
+    ACTION_CIRCLE,
+    ACTION_SQUARE,
+    ACTION_TRIANGLE,
+    ACTION_L1,
+    ACTION_R1,
+    ACTION_L2,
+    ACTION_R2,
+    ACTION_L3,
+    ACTION_R3,
+    ACTION_START,
+    ACTION_SELECT,
+    ACTION_LEFT_STICK_UP,
+    ACTION_LEFT_STICK_DOWN,
+    ACTION_LEFT_STICK_LEFT,
+    ACTION_LEFT_STICK_RIGHT,
+    ACTION_RIGHT_STICK_UP,
+    ACTION_RIGHT_STICK_DOWN,
+    ACTION_RIGHT_STICK_LEFT,
+    ACTION_RIGHT_STICK_RIGHT,
+    /* the port's own (port_controls_host_action): pressed, not held */
+    ACTION_STATE_SAVE,   /* save states (port/include/port/savestate.h): F5, F7 */
+    ACTION_STATE_LOAD,
+    ACTION_GAME_SAVE,    /* quick saves (port/include/port/quicksave.h): F2, F4 */
+    ACTION_GAME_LOAD,
+    ACTION_FLASH_RECORD, /* the flash recorder (port/include/port/flash_recorder.h): F8 */
+    ACTION_FULLSCREEN,   /* F11 */
+    ACTION_COUNT
+} PortAction;
+
+#define PORT_ACTION_HOST_FIRST ACTION_STATE_SAVE
+
+/* Each action has four slots: two keys or mouse buttons, then two controller inputs */
+#define BINDING_SLOTS 4
+#define BINDING_PAD_SLOT 2
+
+/* A binding is a kind and SDL's code for the input */
+#define BINDING_NONE 0
+#define BINDING_KEY 0x10000     /* | SDL_Scancode */
+#define BINDING_MOUSE 0x20000   /* | SDL's mouse button: 1 left, 2 middle, 3 right, 4 and 5 the side ones */
+#define BINDING_PAD 0x30000     /* | SDL_GamepadButton */
+#define BINDING_TRIGGER 0x40000 /* | SDL_GamepadAxis: the two triggers */
+#define BINDING_JOY 0x50000     /* | a joystick button SDL's mapping does not give a gamepad button (0 to 255) */
+#define BINDING_KIND(b) ((b) & 0x7FFF0000)
+#define BINDING_CODE(b) ((b) & 0xFFFF)
+
+/* How far a trigger bound as a button is pulled before it presses, in percent of its travel */
+#define PORT_TRIGGER_PRESS_MIN 5
+#define PORT_TRIGGER_PRESS_MAX 95
+#define PORT_TRIGGER_PRESS_DEFAULT 50
+
+typedef struct {
+    int bindings[ACTION_COUNT][BINDING_SLOTS];
+    int trigger_press;  /* PORT_TRIGGER_PRESS_MIN to _MAX */
+    int invert_stick_x; /* the controller's right stick turned around, left for right (0 or 1) */
+    int invert_stick_y; /* up for down */
+} PortControls;
+
+/* The defaults: the keys Citadel had before (arrows, Return, Backspace, W A S D, I J K L, F2 ...) and a controller's
+   buttons as the DualShock's (south is cross) */
+PortControls port_controls_defaults(void);
+
+/* settings.json's name ("cross", "left_stick_up", "game_save") and back (-1: none of that name) */
+const char *port_controls_action_id(int action);
+int port_controls_action_from_id(const char *id);
+/* For people: "Cross", "Left stick up", "Quick save" */
+const char *port_controls_action_label(int action);
+
+/* A binding as settings.json writes it ("key:Space", "mouse:left", "pad:a", "trigger:lefttrigger", "joy:12",
+   "none"), and back: 1, or 0 when the text is no binding (then *binding is BINDING_NONE) */
+void port_controls_binding_text(int binding, char *out, size_t size);
+int port_controls_binding_parse(const char *text, int *binding);
+/* For people: "Space", "Mouse left", "Pad A", "Pad LT", "Pad button 12", "-" */
+void port_controls_binding_label(int binding, char *out, size_t size);
+
+/* settings.json's "controls" (port/platform/controls_json.c): each value there of its kind and range read over
+   `controls` (an unknown action or binding is logged and skipped); and the object to write (only the bindings that
+   differ from the defaults), the caller's to free with cJSON_Delete, NULL when out of memory */
+struct cJSON;
+void port_controls_from_json(const struct cJSON *object, PortControls *controls);
+struct cJSON *port_controls_to_json(const PortControls *controls);
+/* 1 when two tables are the same */
+int port_controls_same(const PortControls *a, const PortControls *b);
+
+/* (main, before the window opens) The table in use; the defaults until it is set. Values out of range are put in
+   range. */
+void port_controls_set(const PortControls *controls);
+const PortControls *port_controls(void);
+
+/* (port/platform/window_sdl.c) What the keyboard (when the window has it), the mouse's buttons and the controller
+   (an SDL_Gamepad, or NULL) hold now, as the pad. The port's own actions are not in it. */
+PortPadState port_controls_read(int keyboard_focused, void *sdl_gamepad);
+/* (port/platform/window_sdl.c) The port's own action an SDL event presses (a key not repeated, a mouse button, a
+   controller's button or trigger or extra button going down), or -1 */
+int port_controls_host_action(const void *sdl_event);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

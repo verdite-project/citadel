@@ -8,6 +8,8 @@
 
 #include <stddef.h>
 
+#include "port/controls.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -20,6 +22,7 @@ typedef struct {
     int ps2_scanout; /* 0 or 1 */
     int fullscreen;  /* 0 or 1 */
     int sharp;       /* the picture scaled with each pixel a block: 0 or 1 */
+    PortControls controls; /* "controls" (port/include/port/controls.h): from the start */
 } PortSettings;
 
 /* settings.json's text as settings: each value that is there and of its kind and range taken, the rest from

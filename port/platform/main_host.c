@@ -106,7 +106,8 @@ static void usage(void) {
           "                     game can (on the title screen or in play)\n"
           "In the window, F1 opens the developer menu (docs/DEV_MENU.md), Pause pauses the game, Shift+P shows the\n"
           "profiler (docs/PROFILING.md), F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md), F5 saves\n"
-          "a state and F7 loads it (docs/SAVE_STATES.md).\n"
+          "a state and F7 loads it (docs/SAVE_STATES.md), F2 quick saves and F4 loads (docs/QUICK_SAVES.md); the\n"
+          "game's keys and these are rebound in settings.json (docs/CONTROLS.md).\n"
           "STA_PROFILE=1, STA_PROFILE_OUT=FILE and STA_PROFILE_SPIKE=MS record the frame profiler without the window.\n",
             stderr);
 }

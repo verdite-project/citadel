@@ -1,8 +1,9 @@
 /* The window on SDL3 (port/include/port/window.h): the scanned-out picture drawn 4:3 and letterboxed, and the
-   keyboard and first gamepad as the DualShock 2 (port/include/port/input.h). On the renderer's Vulkan device (the
+   keyboard, the mouse's buttons and the first gamepad as the DualShock 2 (port/include/port/input.h), through the
+   player's bindings (port/include/port/controls.h). On the renderer's Vulkan device (the
    scene renderer's) SDL's Vulkan renderer draws the picture from the renderer's own image, wrapped as a texture;
-   otherwise the picture's pixels go into a streaming texture. The bindings
-   are tables: a new one is a new row. The developer menu (port/include/port/dev_menu.h) gets every event first,
+   otherwise the picture's pixels go into a streaming texture. The port's
+   own keys are a table: a new one is a new row. The developer menu (port/include/port/dev_menu.h) gets every event first,
    draws over the picture, filters the pad while it is open, and holds the game here while it is paused. The overlays
    (port/include/port/overlay.h: the profiler, the notices) get the events after it and draw under it; F8 is the flash
    recorder's (port/include/port/flash_recorder.h). */
@@ -14,6 +15,7 @@
 
 #include "port/audio_out.h"
 #include "port/captures.h"
+#include "port/controls.h"
 #include "port/dev_menu.h"
 #include "port/flash_recorder.h"
 #include "port/overlay.h"
@@ -64,49 +66,6 @@ static void free_queue(void) {
         unlock_queue();
     }
 }
-
-/* Keyboard: a key held holds a button */
-static const struct {
-    SDL_Scancode key;
-    uint16_t button;
-} key_buttons[] = {
-    {SDL_SCANCODE_UP, PAD_UP},         {SDL_SCANCODE_DOWN, PAD_DOWN},    {SDL_SCANCODE_LEFT, PAD_LEFT},
-    {SDL_SCANCODE_RIGHT, PAD_RIGHT},   {SDL_SCANCODE_RETURN, PAD_CIRCLE}, {SDL_SCANCODE_BACKSPACE, PAD_CROSS},
-    {SDL_SCANCODE_T, PAD_TRIANGLE},    {SDL_SCANCODE_F, PAD_SQUARE},     {SDL_SCANCODE_Q, PAD_L1},
-    {SDL_SCANCODE_E, PAD_R1},          {SDL_SCANCODE_Z, PAD_L2},         {SDL_SCANCODE_C, PAD_R2},
-    {SDL_SCANCODE_ESCAPE, PAD_START},  {SDL_SCANCODE_TAB, PAD_SELECT},   {SDL_SCANCODE_LSHIFT, PAD_L3},
-    {SDL_SCANCODE_RSHIFT, PAD_R3},
-};
-
-/* Keyboard: keys that push a stick to its edge */
-enum { STICK_LX, STICK_LY, STICK_RX, STICK_RY };
-static const struct {
-    SDL_Scancode key;
-    int axis;
-    int direction; /* -1 left/up, 1 right/down */
-} key_sticks[] = {
-    {SDL_SCANCODE_A, STICK_LX, -1}, {SDL_SCANCODE_D, STICK_LX, 1}, {SDL_SCANCODE_W, STICK_LY, -1},
-    {SDL_SCANCODE_S, STICK_LY, 1},  {SDL_SCANCODE_J, STICK_RX, -1}, {SDL_SCANCODE_L, STICK_RX, 1},
-    {SDL_SCANCODE_I, STICK_RY, -1}, {SDL_SCANCODE_K, STICK_RY, 1},
-};
-
-/* Gamepad: SDL's standard layout, the DualShock's names (south is cross) */
-static const struct {
-    SDL_GamepadButton pad_button;
-    uint16_t button;
-} gamepad_buttons[] = {
-    {SDL_GAMEPAD_BUTTON_SOUTH, PAD_CROSS},        {SDL_GAMEPAD_BUTTON_EAST, PAD_CIRCLE},
-    {SDL_GAMEPAD_BUTTON_WEST, PAD_SQUARE},        {SDL_GAMEPAD_BUTTON_NORTH, PAD_TRIANGLE},
-    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, PAD_L1},   {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, PAD_R1},
-    {SDL_GAMEPAD_BUTTON_LEFT_STICK, PAD_L3},      {SDL_GAMEPAD_BUTTON_RIGHT_STICK, PAD_R3},
-    {SDL_GAMEPAD_BUTTON_START, PAD_START},        {SDL_GAMEPAD_BUTTON_BACK, PAD_SELECT},
-    {SDL_GAMEPAD_BUTTON_DPAD_UP, PAD_UP},         {SDL_GAMEPAD_BUTTON_DPAD_DOWN, PAD_DOWN},
-    {SDL_GAMEPAD_BUTTON_DPAD_LEFT, PAD_LEFT},     {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, PAD_RIGHT},
-};
-
-static const SDL_GamepadAxis gamepad_sticks[4] = {SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY,
-                                                  SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY};
-#define TRIGGER_PRESSED 16384 /* of 32767 */
 
 /* The window with SDL's Vulkan renderer on the renderer's device: 1 when made, else nothing is left made */
 static int open_on_device(const PortGsDevice *gpu) {
@@ -242,36 +201,50 @@ void port_window_close(void) {
     SDL_Quit();
 }
 
+/* The port's own actions (port/include/port/controls.h: F2, F4, F5, F7, F8, F11 unless rebound) */
+static void state_save(void) {
+    port_state_request_save(0); /* the quick save state, as Holyland's (port/include/port/savestate.h) */
+}
+
+static void state_load(void) {
+    port_state_request_load(0);
+}
+
+static void game_save(void) {
+    port_quick_request_save(0); /* quick saves in the game's own format (port/include/port/quicksave.h) */
+}
+
+static void game_load(void) {
+    port_quick_request_load(0);
+}
+
+static void toggle_fullscreen(void) {
+    port_window_set_fullscreen(!port_window_fullscreen());
+}
+
+static void (*const host_actions[ACTION_COUNT - PORT_ACTION_HOST_FIRST])(void) = {
+    [ACTION_STATE_SAVE - PORT_ACTION_HOST_FIRST] = state_save,
+    [ACTION_STATE_LOAD - PORT_ACTION_HOST_FIRST] = state_load,
+    [ACTION_GAME_SAVE - PORT_ACTION_HOST_FIRST] = game_save,
+    [ACTION_GAME_LOAD - PORT_ACTION_HOST_FIRST] = game_load,
+    [ACTION_FLASH_RECORD - PORT_ACTION_HOST_FIRST] = port_flash_record,
+    [ACTION_FULLSCREEN - PORT_ACTION_HOST_FIRST] = toggle_fullscreen,
+};
+
 static void handle_events(void) {
     SDL_Event event;
 
     while (SDL_PollEvent(&event)) {
+        int action;
+
         if (dev_menu_event(&event) || port_overlay_event(&event)) {
             continue;
         }
+        action = port_controls_host_action(&event);
+        if (action >= PORT_ACTION_HOST_FIRST && host_actions[action - PORT_ACTION_HOST_FIRST] != NULL) {
+            host_actions[action - PORT_ACTION_HOST_FIRST]();
+        }
         switch (event.type) {
-        case SDL_EVENT_KEY_DOWN:
-            if (event.key.scancode == SDL_SCANCODE_F8 && !event.key.repeat) {
-                port_flash_record();
-            }
-            if (event.key.scancode == SDL_SCANCODE_F11 && !event.key.repeat) {
-                port_window_set_fullscreen(!port_window_fullscreen());
-            }
-            /* quick saves in the game's own format, as Holyland's F2 and F4 (port/include/port/quicksave.h) */
-            if (event.key.scancode == SDL_SCANCODE_F2 && !event.key.repeat) {
-                port_quick_request_save(0);
-            }
-            if (event.key.scancode == SDL_SCANCODE_F4 && !event.key.repeat) {
-                port_quick_request_load(0);
-            }
-            /* the quick save state, as Holyland's F5 and F7 (port/include/port/savestate.h) */
-            if (event.key.scancode == SDL_SCANCODE_F5 && !event.key.repeat) {
-                port_state_request_save(0);
-            }
-            if (event.key.scancode == SDL_SCANCODE_F7 && !event.key.repeat) {
-                port_state_request_load(0);
-            }
-            break;
         case SDL_EVENT_QUIT:
             port_log("window closed");
             port_gs_shutdown(); /* (the window with it) */
@@ -635,53 +608,13 @@ const PortGsFrame *port_window_picture(void) {
     return read_current ? &read_picture : NULL;
 }
 
-static uint8_t stick_byte(int16_t value) {
-    return (uint8_t)((value + 32768) >> 8);
-}
-
 PortPadState port_input_devices(void) {
-    PortPadState state = {0, 0x80, 0x80, 0x80, 0x80};
-    uint8_t *sticks[4] = {&state.lx, &state.ly, &state.rx, &state.ry};
-    const bool *keys;
-    size_t i;
+    PortPadState none = {0, 0x80, 0x80, 0x80, 0x80};
 
     if (window == NULL) {
-        return state;
+        return none;
     }
-    if (SDL_GetKeyboardFocus() == window) {
-        keys = SDL_GetKeyboardState(NULL);
-        for (i = 0; i < sizeof(key_buttons) / sizeof(key_buttons[0]); i++) {
-            if (keys[key_buttons[i].key]) {
-                state.buttons |= key_buttons[i].button;
-            }
-        }
-        for (i = 0; i < sizeof(key_sticks) / sizeof(key_sticks[0]); i++) {
-            if (keys[key_sticks[i].key]) {
-                *sticks[key_sticks[i].axis] = key_sticks[i].direction < 0 ? 0x00 : 0xFF;
-            }
-        }
-    }
-    if (gamepad != NULL) {
-        for (i = 0; i < sizeof(gamepad_buttons) / sizeof(gamepad_buttons[0]); i++) {
-            if (SDL_GetGamepadButton(gamepad, gamepad_buttons[i].pad_button)) {
-                state.buttons |= gamepad_buttons[i].button;
-            }
-        }
-        if (SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_PRESSED) {
-            state.buttons |= PAD_L2;
-        }
-        if (SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_PRESSED) {
-            state.buttons |= PAD_R2;
-        }
-        for (i = 0; i < 4; i++) {
-            int16_t value = SDL_GetGamepadAxis(gamepad, gamepad_sticks[i]);
-
-            if (value < -8000 || value > 8000) { /* past the dead zone the gamepad's value wins */
-                *sticks[i] = stick_byte(value);
-            }
-        }
-    }
-    return state;
+    return port_controls_read(SDL_GetKeyboardFocus() == window, gamepad);
 }
 
 PortPadState port_input_host_state(void) {

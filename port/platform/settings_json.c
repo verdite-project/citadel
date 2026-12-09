@@ -73,12 +73,14 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     s.ps2_scanout = read_bool(root, "ps2_scanout", fallback.ps2_scanout);
     s.fullscreen = read_bool(root, "fullscreen", fallback.fullscreen);
     s.sharp = read_bool(root, "sharp", fallback.sharp);
+    port_controls_from_json(cJSON_GetObjectItemCaseSensitive(root, "controls"), &s.controls);
     cJSON_Delete(root);
     return s;
 }
 
 char *port_settings_text(const PortSettings *settings) {
     cJSON *root = cJSON_CreateObject();
+    cJSON *controls;
     char *text;
 
     if (root == NULL) {
@@ -91,6 +93,12 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddBoolToObject(root, "ps2_scanout", settings->ps2_scanout) == NULL ||
         cJSON_AddBoolToObject(root, "fullscreen", settings->fullscreen) == NULL ||
         cJSON_AddBoolToObject(root, "sharp", settings->sharp) == NULL) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    controls = port_controls_to_json(&settings->controls);
+    if (controls == NULL || !cJSON_AddItemToObject(root, "controls", controls)) {
+        cJSON_Delete(controls); /* (NULL, or not taken) */
         cJSON_Delete(root);
         return NULL;
     }

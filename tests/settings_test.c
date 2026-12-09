@@ -1,6 +1,7 @@
 /* port/platform/settings_json.c: settings.json read and written, and which runs keep it */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "port/platform.h"
 #include "port/settings.h"
@@ -15,16 +16,70 @@ static int failures;
         }                                                                                                              \
     } while (0)
 
-static const PortSettings defaults = {PORT_RENDERER_SCENE, 1, 60, 1, 0, 0, 0};
+static PortSettings defaults;
 
 static int same(PortSettings a, PortSettings b) {
     return a.renderer == b.renderer && a.scale == b.scale && a.frame_rate == b.frame_rate &&
            a.native_draw == b.native_draw && a.ps2_scanout == b.ps2_scanout && a.fullscreen == b.fullscreen &&
-           a.sharp == b.sharp;
+           a.sharp == b.sharp && port_controls_same(&a.controls, &b.controls);
 }
 
+#ifdef CITADEL_TEST_CONTROLS
+/* port/platform/controls_sdl.c and controls_json.c: the bindings' text, and "controls" read and written */
+static void controls(void) {
+    static const char *const texts[] = {"key:Space", "key:F2", "mouse:left", "mouse:x2", "pad:a", "pad:paddle1",
+                                        "trigger:lefttrigger", "joy:12", "none"};
+    static const char *const bad[] = {"key:", "key:NoSuchKey", "mouse:x9", "pad:nothing", "trigger:leftx",
+                                      "joy:256", "joy:-1", "joy:", "joy:1x", "space", ""};
+    char out[64];
+    int binding;
+
+    for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+        CHECK(port_controls_binding_parse(texts[i], &binding));
+        port_controls_binding_text(binding, out, sizeof(out));
+        CHECK(strcmp(out, texts[i]) == 0);
+        port_controls_binding_label(binding, out, sizeof(out));
+        CHECK(out[0] != 0 && out[0] != '?');
+    }
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        binding = 7;
+        CHECK(!port_controls_binding_parse(bad[i], &binding) && binding == BINDING_NONE);
+    }
+    for (int action = 0; action < ACTION_COUNT; action++) {
+        CHECK(port_controls_action_from_id(port_controls_action_id(action)) == action);
+    }
+    CHECK(port_controls_action_from_id("jump") == -1);
+
+    /* a changed table written and read back the same; only the changed actions written */
+    PortSettings chosen = defaults;
+    chosen.controls.bindings[ACTION_CROSS][1] = BINDING_MOUSE | 1;
+    chosen.controls.bindings[ACTION_L2][3] = BINDING_JOY | 200;
+    chosen.controls.bindings[ACTION_GAME_SAVE][0] = BINDING_NONE;
+    chosen.controls.trigger_press = 20;
+    chosen.controls.invert_stick_y = 1;
+    char *text = port_settings_text(&chosen);
+    CHECK(text != NULL && strstr(text, "\"cross\"") != NULL && strstr(text, "\"circle\"") == NULL);
+    CHECK(same(port_settings_parse(text, defaults), chosen));
+    free(text);
+
+    /* each action's slots: those given, the rest none; a wrong one left as it was; out of range not taken */
+    PortSettings s = port_settings_parse("{\"controls\": {\"trigger_press\": 100, \"invert_stick_x\": true,"
+                                         " \"bindings\": {\"square\": [\"key:G\"], \"jump\": [\"key:J\"],"
+                                         " \"triangle\": [\"key:Nope\", \"key:H\", \"pad:y\", \"none\", \"key:X\"]}}}",
+                                         defaults);
+    CHECK(s.controls.trigger_press == PORT_TRIGGER_PRESS_DEFAULT && s.controls.invert_stick_x == 1);
+    CHECK(port_controls_binding_parse("key:G", &binding) && s.controls.bindings[ACTION_SQUARE][0] == binding);
+    CHECK(s.controls.bindings[ACTION_SQUARE][1] == BINDING_NONE && s.controls.bindings[ACTION_SQUARE][2] == BINDING_NONE);
+    CHECK(s.controls.bindings[ACTION_TRIANGLE][0] == defaults.controls.bindings[ACTION_TRIANGLE][0]); /* (kept) */
+    CHECK(port_controls_binding_parse("key:H", &binding) && s.controls.bindings[ACTION_TRIANGLE][1] == binding);
+    CHECK(memcmp(s.controls.bindings[ACTION_CROSS], defaults.controls.bindings[ACTION_CROSS],
+                 sizeof(defaults.controls.bindings[ACTION_CROSS])) == 0);
+}
+#endif
+
 int main(void) {
-    PortSettings chosen = {PORT_RENDERER_NATIVE, 3, 240, 0, 1, 1, 1};
+    defaults = (PortSettings){PORT_RENDERER_SCENE, 1, 60, 1, 0, 0, 0, port_controls_defaults()};
+    PortSettings chosen = {PORT_RENDERER_NATIVE, 3, 240, 0, 1, 1, 1, port_controls_defaults()};
     char *text = port_settings_text(&chosen);
 
     /* written and read back the same */
@@ -55,6 +110,9 @@ int main(void) {
     CHECK(port_settings_kept(5, player));
     CHECK(!port_settings_kept(5, test));
     CHECK(!port_settings_kept(2, headless));
+#ifdef CITADEL_TEST_CONTROLS
+    controls();
+#endif
     if (failures != 0) {
         fprintf(stderr, "settings_test: %d failed\n", failures);
         return 1;

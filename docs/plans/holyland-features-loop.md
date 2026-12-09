@@ -143,7 +143,7 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   same under ASan+UBSan (no reports), clang-tidy on changed lines (clean). Not run: Windows.
 - Next: the quick save history (Holyland's quick_history.c), then game restart if STA has a clean way.
 
-### Round 6 (2026-12-09 04:25): quick saves, part 3: the history (backlog 2, under way)
+### Round 6 (2026-12-09 04:25): quick saves, part 3: the history (backlog 2, done but restart)
 
 - Holyland's quick save history ported: `port/include/port/quick_history.h`, `quick_history_rules.c` (the rule, and
   Holyland's test of it unchanged), `quick_history.c` (the files). Each quick save to a slot is copied to
@@ -159,3 +159,23 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   ASan+UBSan (no reports; that build before the copy loop's lint fix, the normal build after it passed again),
   clang-tidy on new files and changed lines (one stream finding fixed). Not run: Windows.
 - Next: game restart if STA has a clean way (Holyland's game_restart.c); then backlog 3, key bindings.
+
+### Round 7 (2026-12-09 04:50): key bindings (backlog 3, done; game restart moved to 13)
+
+- Backlog 2's game restart moved to the player menu (13): Holyland restarts to apply a mod or a disc chosen in its
+  menu; Citadel has neither the menu nor the mods yet, so a restart has nothing to start it.
+- Holyland's binding table ported: `port/include/port/controls.h`, `controls_sdl.c` (table, names, devices),
+  `controls_json.c` (settings.json's "controls", only the changed actions written), `controls_none.c` (headless
+  builds). Four slots an action (two keys or mouse buttons, two controller), extra buttons (`joy:N`, paddles),
+  trigger press point, invert right stick. The port's keys (F2 F4 F5 F7 F8 F11) are actions too, in a table in
+  window_sdl.c. Defaults are Citadel's old keys exactly. docs/CONTROLS.md.
+- Deviations: no controller layouts (STA's own Control Type option moves the actions; Holyland's layouts are KF4's
+  actions); no walk keys (Holyland's instant WASD acceleration is for KF4's walking buttons; STA's WASD is already
+  the stick at full throw); no rebinding UI (the player menu); no mods' keys; developer keys (F1, Pause, Shift+P)
+  stay fixed.
+- Checks: build clean, ctest 29/29 (settings test: binding text both ways, bad text, ids, settings round trip, only
+  changed actions written, partial and wrong slots), settings test under ASan+UBSan, a 25 s run with rebound
+  controls in settings.json (offscreen window: read, two actions logged rebound, an unknown action skipped, the file
+  left unchanged), clang-tidy on the new files and changed lines (clean; only cJSON's own header warns). Not run:
+  keys or a controller pressed for real (nothing outside the program can press SDL's keys in a test), Windows.
+- Next: backlog 4, keyboard and mouse look, twin-stick, stick turn speed (needs STA's turn and look).

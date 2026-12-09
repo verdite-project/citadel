@@ -5,6 +5,7 @@
    written. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "port/data_dir.h"
 #include "port/file_replace.h"
@@ -34,6 +35,7 @@ static PortSettings now(void) {
     s.ps2_scanout = port_options.ps2_scanout;
     s.fullscreen = port_window_is_open() ? port_window_fullscreen() : settings.kept.fullscreen;
     s.sharp = port_window_is_open() ? port_window_sharp() : settings.kept.sharp;
+    s.controls = settings.kept.controls; /* (no menu changes them yet) */
     return s;
 }
 
@@ -133,9 +135,29 @@ static void write_file(void) {
     free(text);
 }
 
+/* the actions the player rebound, by name */
+static void log_controls(const PortControls *controls) {
+    PortControls defaults = port_controls_defaults();
+    char names[512] = "";
+    size_t used = 0;
+    int count = 0;
+
+    for (int action = 0; action < ACTION_COUNT; action++) {
+        if (memcmp(controls->bindings[action], defaults.bindings[action], sizeof(defaults.bindings[action])) != 0) {
+            int n = snprintf(names + used, sizeof(names) - used, "%s%s", count > 0 ? ", " : "",
+                             port_controls_action_id(action));
+            used = n > 0 && used + (size_t)n < sizeof(names) ? used + (size_t)n : used;
+            count++;
+        }
+    }
+    if (count > 0) {
+        port_log("settings: controls: %d actions rebound (%s)", count, names);
+    }
+}
+
 void port_settings_load(void) {
-    PortSettings defaults = {port_options.renderer, port_options.scale, port_options.frame_rate,
-                             port_options.native_draw, port_options.ps2_scanout, 0, 0};
+    PortSettings defaults = {port_options.renderer, port_options.scale,       port_options.frame_rate,
+                             port_options.native_draw, port_options.ps2_scanout, 0, 0, port_controls_defaults()};
     char *text = read_file();
 
     settings.kept = port_settings_parse(text, defaults);
@@ -146,6 +168,8 @@ void port_settings_load(void) {
     port_options.frame_rate = settings.kept.frame_rate;
     port_options.native_draw = settings.kept.native_draw;
     port_options.ps2_scanout = settings.kept.ps2_scanout;
+    port_controls_set(&settings.kept.controls);
+    log_controls(&settings.kept.controls);
 }
 
 void port_settings_apply_window(void) {

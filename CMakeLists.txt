@@ -238,6 +238,7 @@ add_library(sta_port STATIC
     port/platform/picture_shrink.c
     port/platform/settings.c
     port/platform/settings_json.c
+    port/platform/controls_json.c
     port/platform/data_dir.c
     port/platform/crash_note.c
     port/platform/file_replace.c
@@ -397,7 +398,7 @@ endif()
 # the window, keyboard and gamepad on SDL3 (without it: headless only)
 find_package(SDL3 CONFIG)
 if(SDL3_FOUND)
-    target_sources(sta_port PRIVATE port/platform/window_sdl.c port/audio/audio_out_sdl.c)
+    target_sources(sta_port PRIVATE port/platform/window_sdl.c port/platform/controls_sdl.c port/audio/audio_out_sdl.c)
     target_link_libraries(sta_port PRIVATE SDL3::SDL3)
     # the F1 developer menu (port/ui, docs/DEV_MENU.md): Dear ImGui (third_party/imgui, as released) with its SDL3
     # and SDL_Renderer backends, over the window's picture
@@ -440,7 +441,8 @@ if(SDL3_FOUND)
     target_link_libraries(sta_port PRIVATE sta_overlay)
 else()
     message(STATUS "SDL3 not found: no window (headless only)")
-    target_sources(sta_port PRIVATE port/platform/window_none.c port/audio/audio_out_none.c)
+    target_sources(sta_port PRIVATE port/platform/window_none.c port/platform/controls_none.c
+                   port/audio/audio_out_none.c)
 endif()
 
 # ---- The program --------------------------------------------------------------------------------
@@ -556,8 +558,16 @@ add_test(NAME vblank_list COMMAND vblank_list_test)
 add_executable(picture_shrink_test tests/picture_shrink_test.c port/platform/picture_shrink.c)
 target_include_directories(picture_shrink_test PRIVATE port/include)
 add_test(NAME picture_shrink COMMAND picture_shrink_test)
-add_executable(settings_test tests/settings_test.c port/platform/settings_json.c third_party/cjson/cJSON.c)
+add_executable(settings_test tests/settings_test.c port/platform/settings_json.c port/platform/controls_json.c
+               third_party/cjson/cJSON.c)
 target_include_directories(settings_test PRIVATE port/include third_party/cjson)
+if(SDL3_FOUND) # the controls' names are SDL's
+    target_sources(settings_test PRIVATE port/platform/controls_sdl.c)
+    target_link_libraries(settings_test PRIVATE SDL3::SDL3)
+    target_compile_definitions(settings_test PRIVATE CITADEL_TEST_CONTROLS=1)
+else()
+    target_sources(settings_test PRIVATE port/platform/controls_none.c)
+endif()
 add_test(NAME settings COMMAND settings_test)
 add_executable(vu1_programs_test tests/vu1_programs_test.c ${vu1_sources} port/platform/vif1.c)
 target_include_directories(vu1_programs_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)
