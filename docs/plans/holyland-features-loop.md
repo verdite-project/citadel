@@ -315,3 +315,17 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   softened, nothing else); Vulkan validation with sync checks on an FXAA run (no messages but the old
   ShaderOutputNotConsumed); ctest 33/33 and the ASan build's 33/33; clang-tidy on the changed lines (none); the
   settings test covers the new setting and the name table.
+
+### Round 16 (2026-12-09 06:17): anti-aliasing, part 2: SMAA 1x (backlog 8)
+
+- `--antialias smaa`: `third_party/smaa` copied unchanged from Holyland's (MIT, iryoku/smaa 71c806a); its three
+  passes as compute (`scn_smaa_edges/weights/blend.comp` over `scn_smaa.glsl`). The edge and weight images and the
+  lookup textures are made at SMAA's first use and shared by the slots; the textures' upload is recorded once.
+- The scene renderer's descriptor set gained binding 9 (a third sampled image, for SearchTex); the pool's sampled
+  images went from 2 to 3 per set.
+- Deviations: compute, not fragment passes, so SMAA's discard becomes "no edge written" (the edges cleared first
+  besides); SMAA T2x not ported: it needs per-pixel motion and a jittered 3D, which the scene renderer does not have.
+- Checked: the 8 default dumps byte-identical to a stash-built base (after the layout change); SMAA's pictures looked
+  at (edges smoothed, texture kept); Vulkan validation with sync on an SMAA run (only the old
+  ShaderOutputNotConsumed); ctest 33/33, ASan build 33/33; clang-tidy on the changed lines (none).
+- Next: anisotropic filtering is the rest of item 8 (docs/ANTI_ALIASING.md: it does not carry over as Holyland's).

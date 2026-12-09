@@ -113,7 +113,7 @@ static void usage(void) {
           "  --fov N            the 3D view's field across at 4:3, 30 to 120 degrees (75, the game's own; wider\n"
           "                     sees more at the sides, narrower zooms in; docs/FIELD_OF_VIEW.md)\n"
           "  --antialias MODE   the picture's anti-aliasing with the scene renderer: off (the default, the picture\n"
-          "                     as drawn) or fxaa (docs/ANTI_ALIASING.md)\n"
+          "                     as drawn), fxaa or smaa (docs/ANTI_ALIASING.md)\n"
           "In the window, F1 opens the developer menu (docs/DEV_MENU.md), Pause pauses the game, Shift+P shows the\n"
           "profiler (docs/PROFILING.md), F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md), F5 saves\n"
           "a state and F7 loads it (docs/SAVE_STATES.md), F2 quick saves and F4 loads (docs/QUICK_SAVES.md); the\n"
@@ -229,7 +229,7 @@ static void parse_options(int argc, char **argv) {
             int method = port_antialias_from_name(argv[++i]);
 
             if (method < 0) {
-                fprintf(stderr, "--antialias wants off or fxaa, not %s\n", argv[i]);
+                fprintf(stderr, "--antialias wants off, fxaa or smaa, not %s\n", argv[i]);
                 exit(2);
             }
             port_options.antialias = method;

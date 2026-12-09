@@ -47,6 +47,8 @@ extern "C" {
 #include "gs_front.h"
 #include "gs_gpu_time.h"
 #include "gs_swizzle.h"
+#include "Textures/AreaTex.h" // (third_party/smaa: SMAA's lookup textures)
+#include "Textures/SearchTex.h"
 #include "port/antialias.h"
 #include "port/gs_backend.h"
 #include "port/platform.h"
@@ -70,6 +72,9 @@ extern "C" {
 #include "scn_fill_vert_spv.h"
 #include "scn_filter_check_comp_spv.h"
 #include "scn_fxaa_comp_spv.h"
+#include "scn_smaa_blend_comp_spv.h"
+#include "scn_smaa_edges_comp_spv.h"
+#include "scn_smaa_weights_comp_spv.h"
 #include "scn_scan_comp_spv.h"
 #include "scn_spill_comp_spv.h"
 #include "upload_spv.h"
@@ -245,6 +250,12 @@ struct VkState {
     VkPipeline fill_colour = VK_NULL_HANDLE, fill_d16 = VK_NULL_HANDLE, fill_d32 = VK_NULL_HANDLE;
     VkPipeline spill = VK_NULL_HANDLE, decode = VK_NULL_HANDLE, scan = VK_NULL_HANDLE, upload = VK_NULL_HANDLE,
                copy = VK_NULL_HANDLE, fxaa = VK_NULL_HANDLE;
+    VkPipeline smaa_edges = VK_NULL_HANDLE, smaa_weights = VK_NULL_HANDLE, smaa_blend = VK_NULL_HANDLE;
+    // SMAA's (made at its first use, shared by the slots: each picture's passes are done before the next's begin, in
+    // the queue's order): its edges and weights at picture_side, its lookup textures and the buffer they came from
+    Image smaa_edge_image, smaa_weight_image, smaa_area, smaa_search;
+    Buffer smaa_lookup;
+    bool smaa_tried = false;
     std::atomic<int> antialias{PORT_AA_OFF}; // (set_antialias's, from the game's thread; taken at each picture)
     VkShaderModule draw_vert = VK_NULL_HANDLE, mesh_vert = VK_NULL_HANDLE, draw_frag = VK_NULL_HANDLE;
     std::unordered_map<std::pair<PipelineKey, VkFormat>, VkPipeline, PipelineKeyHash, PipelineKeyEq> draw_pipelines;
@@ -699,24 +710,24 @@ VkShaderModule module(const uint32_t *code, size_t bytes) {
 }
 
 bool create_layout() {
-    VkDescriptorSetLayoutBinding b[9] = {};
-    const VkDescriptorType types[9] = {
+    VkDescriptorSetLayoutBinding b[10] = {};
+    const VkDescriptorType types[10] = {
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
     VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     VkPushConstantRange push{VK_SHADER_STAGE_ALL, 0, 128};
     VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
 
-    for (uint32_t i = 0; i < 9; i++) {
+    for (uint32_t i = 0; i < 10; i++) {
         b[i].binding = i;
         b[i].descriptorType = types[i];
         b[i].descriptorCount = 1;
         b[i].stageFlags = VK_SHADER_STAGE_ALL;
     }
-    info.bindingCount = 9;
+    info.bindingCount = 10;
     info.pBindings = b;
     if (!check(vt().vkCreateDescriptorSetLayout(g->device, &info, nullptr, &g->set_layout),
                "vkCreateDescriptorSetLayout")) {
@@ -871,8 +882,11 @@ bool create_pipelines() {
     g->upload = compute_pipeline(upload_spv, sizeof(upload_spv));
     g->copy = compute_pipeline(copy_spv, sizeof(copy_spv));
     g->fxaa = compute_pipeline(scn_fxaa_comp_spv, sizeof(scn_fxaa_comp_spv));
+    g->smaa_edges = compute_pipeline(scn_smaa_edges_comp_spv, sizeof(scn_smaa_edges_comp_spv));
+    g->smaa_weights = compute_pipeline(scn_smaa_weights_comp_spv, sizeof(scn_smaa_weights_comp_spv));
+    g->smaa_blend = compute_pipeline(scn_smaa_blend_comp_spv, sizeof(scn_smaa_blend_comp_spv));
     return g->fill_colour && g->fill_d16 && g->fill_d32 && g->spill && g->decode && g->scan && g->upload && g->copy &&
-           g->fxaa &&
+           g->fxaa && g->smaa_edges && g->smaa_weights && g->smaa_blend &&
            g->draw_vert && g->mesh_vert && g->draw_frag;
 }
 
@@ -898,8 +912,8 @@ bool create_samplers() {
 struct SetWrites {
     VkDescriptorBufferInfo buffers[6] = {};
     bool has_buffer[6] = {};
-    VkDescriptorImageInfo images[3] = {};
-    bool has_image[3] = {};
+    VkDescriptorImageInfo images[4] = {}; // bindings 6 to 9: 8 the storage image, the others sampled
+    bool has_image[4] = {};
 
     void buffer(int binding, VkBuffer b, VkDeviceSize offset, VkDeviceSize range) {
         buffers[binding] = {b, offset, range};
@@ -918,7 +932,7 @@ struct SetWrites {
 VkDescriptorSet make_set(const SetWrites &w) {
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     VkDescriptorSet set = VK_NULL_HANDLE;
-    VkWriteDescriptorSet writes[9];
+    VkWriteDescriptorSet writes[10];
     uint32_t n = 0;
 
     alloc.descriptorPool = rec().sets;
@@ -938,7 +952,7 @@ VkDescriptorSet make_set(const SetWrites &w) {
             n++;
         }
     }
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         if (w.has_image[i]) {
             writes[n] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             writes[n].dstSet = set;
@@ -1961,17 +1975,130 @@ void record_fxaa(const Image &drawn, const Image &into, uint32_t w, uint32_t h) 
     vt().vkCmdDispatch(cmd(), (w + 1 + 7) / 8, (h + 1 + 7) / 8, 1);
 }
 
+// SMAA's images and lookup textures made (the textures' upload recorded), at its first use: false when they could not be
+bool smaa_ready() {
+    constexpr VkDeviceSize area_bytes = sizeof(areaTexBytes), search_bytes = sizeof(searchTexBytes);
+    const VkImageUsageFlags lookup_usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
+    if (g->smaa_tried) {
+        return g->smaa_search.image != VK_NULL_HANDLE;
+    }
+    g->smaa_tried = true;
+    if (!create_image(g->smaa_edge_image, picture_side, picture_side, colour_format,
+                      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+        !create_image(g->smaa_weight_image, picture_side, picture_side, colour_format,
+                      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT) ||
+        !create_image(g->smaa_area, AREATEX_WIDTH, AREATEX_HEIGHT, VK_FORMAT_R8G8_UNORM, lookup_usage) ||
+        !create_image(g->smaa_search, SEARCHTEX_WIDTH, SEARCHTEX_HEIGHT, VK_FORMAT_R8_UNORM, lookup_usage) ||
+        !create_buffer(g->smaa_lookup, area_bytes + search_bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Host::writes)) {
+        for (Image *im : {&g->smaa_edge_image, &g->smaa_weight_image, &g->smaa_area, &g->smaa_search}) {
+            destroy_image(*im);
+        }
+        destroy_buffer(g->smaa_lookup);
+        return false;
+    }
+    std::memcpy(g->smaa_lookup.mapped, areaTexBytes, area_bytes);
+    std::memcpy(static_cast<uint8_t *>(g->smaa_lookup.mapped) + area_bytes, searchTexBytes, search_bytes);
+    const struct {
+        const Image &image;
+        VkDeviceSize offset;
+        uint32_t width, height;
+    } lookups[2] = {{g->smaa_area, 0, AREATEX_WIDTH, AREATEX_HEIGHT},
+                    {g->smaa_search, area_bytes, SEARCHTEX_WIDTH, SEARCHTEX_HEIGHT}};
+    for (const auto &l : lookups) {
+        VkBufferImageCopy copy{};
+        copy.bufferOffset = l.offset;
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {l.width, l.height, 1};
+        image_barrier(cmd(), l.image.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                      VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                      VK_ACCESS_TRANSFER_WRITE_BIT);
+        vt().vkCmdCopyBufferToImage(cmd(), g->smaa_lookup.buffer, l.image.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+        image_barrier(cmd(), l.image.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                      VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    }
+    return true;
+}
+
+// One of SMAA's passes: pipeline over w by h pixels, its set w
+void record_smaa_pass(VkPipeline pipeline, const SetWrites &wr, uint32_t w, uint32_t h) {
+    struct {
+        float metrics[4];
+        uint32_t size[2];
+    } c{{1.0f / static_cast<float>(picture_side), 1.0f / static_cast<float>(picture_side),
+         static_cast<float>(picture_side), static_cast<float>(picture_side)},
+        {w, h}};
+
+    vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(wr));
+    vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(c), &c);
+    vt().vkCmdDispatch(cmd(), (w + 1 + 7) / 8, (h + 1 + 7) / 8, 1);
+}
+
+// The picture drawn (record_scanout's, in drawn) anti-aliased by SMAA 1x into the picture image: w by h pixels. Its
+// edges, then each edge's weights, then the picture blended by them (scn_smaa.glsl)
+void record_smaa(const Image &drawn, const Image &into, uint32_t w, uint32_t h) {
+    const Image &edges = g->smaa_edge_image, &weights = g->smaa_weight_image;
+    VkClearColorValue none{};
+    VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+    // (the last picture's passes, which read them, done first; the edges cleared, as the weights search past the
+    // picture)
+    image_barrier(cmd(), edges.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vt().vkCmdClearColorImage(cmd(), edges.image, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &range);
+    image_barrier(cmd(), edges.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                  VK_ACCESS_SHADER_WRITE_BIT);
+    image_barrier(cmd(), drawn.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    SetWrites edge_set;
+    edge_set.sampled(6, drawn.view, g->samplers[7]);
+    edge_set.storage(edges.view);
+    record_smaa_pass(g->smaa_edges, edge_set, w, h);
+
+    image_barrier(cmd(), edges.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    image_barrier(cmd(), weights.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                  VK_ACCESS_SHADER_WRITE_BIT);
+    SetWrites weight_set;
+    weight_set.sampled(6, edges.view, g->samplers[7]);
+    weight_set.sampled(7, g->smaa_area.view, g->samplers[7]);
+    weight_set.sampled(9, g->smaa_search.view, g->samplers[3]); // (nearest, clamped)
+    weight_set.storage(weights.view);
+    record_smaa_pass(g->smaa_weights, weight_set, w, h);
+
+    image_barrier(cmd(), weights.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    // (its last picture's readers done first, as record_scanout's)
+    image_barrier(cmd(), into.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+    SetWrites blend_set;
+    blend_set.sampled(6, drawn.view, g->samplers[7]);
+    blend_set.sampled(7, weights.view, g->samplers[7]);
+    blend_set.storage(into.view);
+    record_smaa_pass(g->smaa_blend, blend_set, w, h);
+}
+
 // The picture as the PCRTC reads it out into the slot's picture image, anti-aliased by the method set (set_antialias)
 // on its way: false when there is none
 bool record_shown(Recorder &r, Slot &slot, const Scanout &scan) {
     static bool said_no_image = false;
+    const int method = g->antialias.load(std::memory_order_relaxed);
 
-    if (g->antialias.load(std::memory_order_relaxed) != PORT_AA_FXAA) {
+    if (method == PORT_AA_OFF) {
         return record_scanout(r, slot.picture, scan);
     }
-    if (slot.drawn.image == VK_NULL_HANDLE &&
-        !create_image(slot.drawn, picture_side, picture_side, colour_format,
-                      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
+    if ((slot.drawn.image == VK_NULL_HANDLE &&
+         !create_image(slot.drawn, picture_side, picture_side, colour_format,
+                       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) ||
+        (method == PORT_AA_SMAA && !smaa_ready())) {
         destroy_image(slot.drawn);
         if (!said_no_image) {
             std::fprintf(stderr, "[port] scene renderer: no image for the anti-aliasing: the picture as drawn\n");
@@ -1982,7 +2109,12 @@ bool record_shown(Recorder &r, Slot &slot, const Scanout &scan) {
     if (!record_scanout(r, slot.drawn, scan)) {
         return false;
     }
-    record_fxaa(slot.drawn, slot.picture, scan.width * g->scale_x, scan.height * g->scale_y);
+    const uint32_t w = scan.width * g->scale_x, h = scan.height * g->scale_y;
+    if (method == PORT_AA_SMAA) {
+        record_smaa(slot.drawn, slot.picture, w, h);
+    } else {
+        record_fxaa(slot.drawn, slot.picture, w, h);
+    }
     return true;
 }
 
@@ -2280,7 +2412,7 @@ bool create_slot(Slot &slot) {
     VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sets_per_slot * 2},
-                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets_per_slot * 2},
+                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets_per_slot * 3},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets_per_slot / 4}};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
 
@@ -2676,6 +2808,10 @@ void scene_close() {
                          static_cast<unsigned long long>(g->texture_pool.reused));
         }
         destroy_image(g->dummy);
+        for (Image *im : {&g->smaa_edge_image, &g->smaa_weight_image, &g->smaa_area, &g->smaa_search}) {
+            destroy_image(*im);
+        }
+        destroy_buffer(g->smaa_lookup);
         if (g->step_times.pool != VK_NULL_HANDLE) {
             vt().vkDestroyQueryPool(g->device, g->step_times.pool, nullptr);
         }
@@ -2695,7 +2831,8 @@ void scene_close() {
             vt().vkDestroyPipeline(g->device, p, nullptr);
         }
         for (VkPipeline p :
-             {g->fill_colour, g->fill_d16, g->fill_d32, g->spill, g->decode, g->scan, g->upload, g->copy, g->fxaa}) {
+             {g->fill_colour, g->fill_d16, g->fill_d32, g->spill, g->decode, g->scan, g->upload, g->copy, g->fxaa,
+              g->smaa_edges, g->smaa_weights, g->smaa_blend}) {
             if (p != VK_NULL_HANDLE) {
                 vt().vkDestroyPipeline(g->device, p, nullptr);
             }

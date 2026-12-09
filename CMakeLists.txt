@@ -364,12 +364,14 @@ target_link_libraries(sta_native PRIVATE granite-volk granite-volk-headers sta_p
 set(scene_shader_dir ${CMAKE_SOURCE_DIR}/port/gs/scene/shaders)
 set(scene_shader_headers)
 foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_spill.comp scn_decode.comp scn_scan.comp scn_fxaa.comp
-               scn_filter_check.comp)
+               scn_smaa_edges.comp scn_smaa_weights.comp scn_smaa_blend.comp scn_filter_check.comp)
     string(REPLACE "." "_" name ${shader})
     set(header ${CMAKE_BINARY_DIR}/scene_shaders/${name}_spv.h)
     add_custom_command(OUTPUT ${header}
-        COMMAND ${STA_GLSLANG} -V --target-env vulkan1.3 --vn ${name}_spv -o ${header} ${scene_shader_dir}/${shader}
+        COMMAND ${STA_GLSLANG} -V --target-env vulkan1.3 -I${CMAKE_SOURCE_DIR}/third_party/smaa --vn ${name}_spv -o ${header}
+                ${scene_shader_dir}/${shader}
         DEPENDS ${scene_shader_dir}/${shader} ${scene_shader_dir}/scn_constants.glsl ${scene_shader_dir}/scn_filter.glsl ${scene_shader_dir}/scn_fxaa.glsl
+                ${scene_shader_dir}/scn_smaa.glsl ${CMAKE_SOURCE_DIR}/third_party/smaa/SMAA.hlsl
                 ${native_shader_dir}/common.glsl
         COMMENT "scene renderer: ${shader}")
     list(APPEND scene_shader_headers ${header})
@@ -382,6 +384,7 @@ target_compile_options(sta_scene_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -W
 add_library(sta_scene STATIC port/gs/scene/scn_vulkan.cpp ${scene_shader_headers})
 target_include_directories(sta_scene PRIVATE port/include port/gs/native ${CMAKE_BINARY_DIR}/native_shaders
     ${CMAKE_BINARY_DIR}/scene_shaders)
+target_include_directories(sta_scene SYSTEM PRIVATE third_party/smaa) # (SMAA's lookup textures)
 set_target_properties(sta_scene PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(sta_scene PRIVATE -Wall -Wextra -Wshadow -Wno-missing-field-initializers) # ({sType} structs)
 add_dependencies(sta_scene sta_native)

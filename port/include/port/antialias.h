@@ -16,6 +16,7 @@ extern "C" {
 enum {
     PORT_AA_OFF,  /* the picture as drawn */
     PORT_AA_FXAA, /* FXAA over the picture at the renderer's resolution (port/gs/scene/shaders/scn_fxaa.comp) */
+    PORT_AA_SMAA, /* SMAA 1x over the picture at the renderer's resolution (port/gs/scene/shaders/scn_smaa.glsl) */
     PORT_AA_COUNT
 };
 
@@ -28,6 +29,7 @@ static inline const PortAntiAlias *port_antialias(int method) {
     static const PortAntiAlias methods[PORT_AA_COUNT] = {
         {"off", "Off"},   /* PORT_AA_OFF (in the enum's order: C++ includes this too) */
         {"fxaa", "FXAA"}, /* PORT_AA_FXAA */
+        {"smaa", "SMAA"}, /* PORT_AA_SMAA */
     };
     return method >= 0 && method < PORT_AA_COUNT ? &methods[method] : NULL;
 }
