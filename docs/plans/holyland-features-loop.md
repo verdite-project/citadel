@@ -111,3 +111,22 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   Not run: pictures against main's build (no drawing path changed), the native renderer (no states; F5 says so).
 - Next: quick saves in the game's own format (Holyland's game/quicksave.c) if STA's save image allows, then game
   restart; otherwise backlog 3.
+
+### Round 4 (2026-12-09 03:50): quick saves in the game's format, part 1 (backlog 2, under way)
+
+- Holyland's quick saves ported: `port/include/port/quicksave.h`, `port/platform/quicksave.c` (requests, files,
+  messages, `--quick-save-at`, `--quick-load`), `quick_info.c` + header (the PC block, little-endian), and the game's
+  side as a new file in the patched game, `src/game/core/quicksave.c` (`Quick_Frame`, called by the main loop and
+  the menu loop). F2 saves, F4 loads (slot 0), in play; loads also on the title screen.
+- STA's own pieces: the image is `Save_StoreGame`'s (a save point's 0x7C20 bytes); saving puts the card buffer and
+  the player data back afterwards, so the game goes on untouched; loading checks the chunk headers against the
+  game's own, then `Save_ParseGameImage` + `Game_RequestLoadedGame` as the title menu's card load.
+- Deviations: `port_quick_read` fills the game's buffer (game code's `free` is the PS2 heap's, so no host malloc
+  across); the PC block holds STA's fields (area, cunes; no level, neighbour map or live world); slots only.
+  Not yet: the exact state beside each quick save, the history, the live world, teleports, a slot menu.
+- Checks: build clean, ctest 28/28 (quick_info test), `tools/quick_test.py` (written; the pictures after a quick save
+  byte-identical to a plain run's; load in play and from the title screen put the player back a step from where
+  saved: the game's own rounding), also under ASan+UBSan (no reports; that build before the lint fixes), a damaged
+  file refused, clang-tidy bugprone/analyzer on the new files and changed lines (5 fixed).
+  Not run: Windows; the game's F2/F4 in a window (the keys only call the same requests).
+- Next: the exact state beside each quick save (save states to files), then the quick save history.

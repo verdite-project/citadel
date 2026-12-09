@@ -26,6 +26,7 @@
 #include "port/version.h"
 #include "port/window.h"
 #include "port/sanitize.h"
+#include "port/quicksave.h"
 #include "port/savestate.h"
 #include "port/sound_driver.h"
 
@@ -99,6 +100,9 @@ static void usage(void) {
           "                     (Shift+P), run, slowest, save (its Shift+H, U, B), shot (the window to a PNG)\n"
           "  --state-save-at V[:SLOT],...  save a state at vblank V (to slot SLOT, 0 by default; docs/SAVE_STATES.md)\n"
           "  --state-load [V:]SLOT  load slot SLOT's state before the game starts (or at vblank V)\n"
+          "  --quick-save-at V[:SLOT],...  a quick save at vblank V, or as soon after as the game is in play (slot 0 by\n"
+          "                     default; docs/QUICK_SAVES.md)\n"
+          "  --quick-load [V:]SLOT,...  a quick load, as soon as the game can (on the title screen or in play)\n"
           "In the window, F1 opens the developer menu (docs/DEV_MENU.md), Pause pauses the game, Shift+P shows the\n"
           "profiler (docs/PROFILING.md), F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md), F5 saves\n"
           "a state and F7 loads it (docs/SAVE_STATES.md).\n"
@@ -114,6 +118,8 @@ static float flash_asked = -1.0f; /* --flash-recorder's seconds (-1: not given) 
 static int start_area = -1;       /* --start-area (-1: not given) */
 static const char *state_save_at; /* --state-save-at (NULL: not given) */
 static const char *state_load;    /* --state-load (NULL: not given) */
+static const char *quick_save_at; /* --quick-save-at (NULL: not given) */
+static const char *quick_load;    /* --quick-load (NULL: not given) */
 
 /* --clock YYYY-MM-DDTHH:MM:SS (Holyland's parse_clock): exactly that shape, digits where they go */
 static int parse_clock(const char *text) {
@@ -289,6 +295,10 @@ static void parse_options(int argc, char **argv) {
             state_save_at = argv[++i];
         } else if (strcmp(arg, "--state-load") == 0 && i + 1 < argc) {
             state_load = argv[++i];
+        } else if (strcmp(arg, "--quick-save-at") == 0 && i + 1 < argc) {
+            quick_save_at = argv[++i];
+        } else if (strcmp(arg, "--quick-load") == 0 && i + 1 < argc) {
+            quick_load = argv[++i];
         } else if (strcmp(arg, "--record-from") == 0 && i + 1 < argc) {
             port_options.record_from = strtoll(argv[++i], NULL, 10);
         } else if (strcmp(arg, "--trace-kernel") == 0) {
@@ -417,5 +427,6 @@ int main(int argc, char **argv) {
     }
     port_kernel_init();
     port_state_init(state_save_at, state_load);
+    port_quick_init(quick_save_at, quick_load);
     return port_kernel_run(sta_game_main);
 }

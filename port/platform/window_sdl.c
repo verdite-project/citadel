@@ -21,6 +21,7 @@
 #include "port/input.h"
 #include "port/platform.h"
 #include "port/png.h"
+#include "port/quicksave.h"
 #include "port/savestate.h"
 #include "port/window.h"
 
@@ -255,6 +256,13 @@ static void handle_events(void) {
             }
             if (event.key.scancode == SDL_SCANCODE_F11 && !event.key.repeat) {
                 port_window_set_fullscreen(!port_window_fullscreen());
+            }
+            /* quick saves in the game's own format, as Holyland's F2 and F4 (port/include/port/quicksave.h) */
+            if (event.key.scancode == SDL_SCANCODE_F2 && !event.key.repeat) {
+                port_quick_request_save(0);
+            }
+            if (event.key.scancode == SDL_SCANCODE_F4 && !event.key.repeat) {
+                port_quick_request_load(0);
             }
             /* the quick save state, as Holyland's F5 and F7 (port/include/port/savestate.h) */
             if (event.key.scancode == SDL_SCANCODE_F5 && !event.key.repeat) {

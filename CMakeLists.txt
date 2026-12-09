@@ -243,6 +243,8 @@ add_library(sta_port STATIC
     port/platform/file_replace.c
     port/platform/lz4_block.c
     port/platform/savestate.c
+    port/platform/quicksave.c
+    port/platform/quick_info.c
     ${CMAKE_BINARY_DIR}/version.c
     third_party/cjson/cJSON.c
     port/platform/input.c
@@ -470,6 +472,9 @@ add_test(NAME ads COMMAND ads_test)
 add_executable(file_replace_test tests/file_replace_test.c port/platform/file_replace.c)
 target_include_directories(file_replace_test PRIVATE port/include)
 add_test(NAME file_replace COMMAND file_replace_test)
+add_executable(quick_info_test tests/quick_info_test.c port/platform/quick_info.c)
+target_include_directories(quick_info_test PRIVATE port/include)
+add_test(NAME quick_info COMMAND quick_info_test)
 add_executable(data_dir_test tests/data_dir_test.c port/platform/data_dir.c)
 target_include_directories(data_dir_test PRIVATE port/include)
 add_test(NAME data_dir COMMAND data_dir_test)

@@ -32,6 +32,7 @@
 #include "port/se_player.h"
 #include "port/platform.h"
 #include "port/profile_run.h"
+#include "port/quicksave.h"
 #include "port/savestate.h"
 #include "port/zones.h"
 #include "sdk/eekernel.h"
@@ -377,6 +378,7 @@ static void vblank_start(void) {
     port_pad_poll(vblank_count);
     port_dev_events_vblank(vblank_count);
     port_settings_poll();
+    port_quick_vblank();
     sound_vblank();
     port_profile_run_vblank(vblank_count);
     port_host_float_end(mode);

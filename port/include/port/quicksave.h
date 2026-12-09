@@ -1,0 +1,77 @@
+/* Quick saves (port/platform/quicksave.c, the game's side in the patched game's src/game/core/quicksave.c), as
+   Holyland's: the game's progress in the game's own save format, taken anywhere in play and loaded through the
+   game's own load path, so any build of the program reads them (save states, port/include/port/savestate.h, load only
+   in the build that made them).
+
+   A quick save is the image Save_StoreGame makes for a save point's save (the "PCSa" to "END_" chunks: the player's
+   area, place and heading, HP and MP, stats, items; the maps' flags and the items lying in them; the bestiary; the
+   merchant's stock), with a small PC header. Loading puts that image where the title menu's card load puts it and
+   restarts the session from it (Game_RequestLoadedGame), as a card load does. The game's own saves on the memory
+   card are not touched either way, and neither are the options. As with a card save, the enemies of the area come
+   back as the game sets it up afresh. */
+#ifndef PORT_QUICKSAVE_H
+#define PORT_QUICKSAVE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PORT_QUICK_SLOTS 10
+
+/* What a quick save says about itself (the file's PC block: port/include/port/quick_info.h packs it), for the
+   messages and the check after a load */
+typedef struct {
+    int64_t time;          /* when it was written, seconds since 1970 */
+    int32_t area;          /* the area id the player was in (PlayerSummary.location) */
+    float position[3];     /* the player's place in that area, from its origin (PlayerData.pos) */
+    float rotation[2];     /* x the look up and down, y the heading, in radians (PlayerData.rot / 4096) */
+    int32_t hp, hp_max, mp, mp_max;
+    int32_t cunes;         /* the money held */
+    uint32_t play_seconds; /* the game's play time */
+} PortQuickInfo;
+
+/* Asks for a quick save to `slot`, or a load from it, taken where the game can (in play for a save; in play or on
+   the title screen for a load). Safe from the window's events. A request the game has not taken within a second is
+   dropped, with a message saying why. */
+void port_quick_request_save(int slot);
+void port_quick_request_load(int slot);
+
+/* 1 and what `slot` holds, or 0 when it is empty or not a quick save */
+int port_quick_info(int slot, PortQuickInfo *info);
+/* The last thing a request did, for the log and the overlay */
+const char *port_quick_message(void);
+
+/* ---- The port's side ------------------------------------------------------------------------- */
+
+/* Reads --quick-save-at and --quick-load ([VBLANK:]SLOT,...) (port/platform/main_host.c), once the host is set up */
+void port_quick_init(const char *save_at, const char *load);
+/* (the kernel, at each vblank) moves the command line's requests on, and drops stale ones */
+void port_quick_vblank(void);
+
+/* ---- The game's side (its quicksave.c calls these, on the game's thread) --------------------- */
+#define PORT_QUICK_NONE 0
+#define PORT_QUICK_SAVE 1
+#define PORT_QUICK_LOAD 2
+
+/* What is asked for now (PORT_QUICK_) */
+int port_quick_wanted(void);
+/* The game cannot do it now: why. A key's request is dropped; the command line's waits. */
+void port_quick_refuse(const char *why);
+/* Writes the save image and its info as the requested slot: 1 when written */
+int port_quick_write(const uint8_t *image, size_t size, const PortQuickInfo *info);
+/* Reads and checks the requested slot into `image`, which must be its size exactly, and its info: 1, or 0 with the
+   message set (and the request done) */
+int port_quick_read(uint8_t *image, size_t size, PortQuickInfo *info);
+/* The game took the loaded image (ok) or refused it (its chunks are not the game's) */
+void port_quick_loaded(int ok);
+/* (the first frame of play after a load) where the game put the player, checked against the info */
+void port_quick_placed(const PortQuickInfo *now);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

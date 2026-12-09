@@ -17,7 +17,10 @@ first start that makes the data folder copies `settings.json` and `saves/` from 
 them before, into it (nothing is moved or removed). The log's first line names the build (`git describe`, and the
 release's version in a release build) and the data folder.
 
-## Save states
+## Save states and quick saves
 
 **F5** saves the whole running game to `states/slot0.stastate` in the data folder, **F7** loads it
 ([docs/SAVE_STATES.md](docs/SAVE_STATES.md)). A state loads only in the build that saved it.
+
+**F2** quick-saves the game's progress anywhere in play, in the game's own save format, and **F4** loads it, in play
+or on the title screen ([docs/QUICK_SAVES.md](docs/QUICK_SAVES.md)). Quick saves load in every build.
