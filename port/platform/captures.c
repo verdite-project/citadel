@@ -10,8 +10,10 @@
 #include <time.h>
 
 #include "port/captures.h"
+#include "port/data_dir.h"
+#include "port/settings.h"
 
-static const char *captures_folder = "captures";
+static const char *captures_folder; /* (NULL: the data folder's captures/) */
 
 void port_captures_set_folder(const char *folder) {
     if (folder != NULL && folder[0] != '\0') {
@@ -20,7 +22,7 @@ void port_captures_set_folder(const char *folder) {
 }
 
 const char *port_captures_folder(void) {
-    return captures_folder;
+    return captures_folder != NULL ? captures_folder : port_data_captures_dir();
 }
 
 int port_make_folder(const char *path) {
@@ -65,10 +67,10 @@ int port_capture_path(const char *stem, uint64_t vblank, const char *extension, 
         return 0;
     }
     local_time(when, sizeof(when));
-    n = snprintf(out, size, "%s/%s_%06llu_%s%s%s", captures_folder, stem, (unsigned long long)vblank, when,
+    n = snprintf(out, size, "%s/%s_%06llu_%s%s%s", port_captures_folder(), stem, (unsigned long long)vblank, when,
                  extension != NULL ? "." : "", extension != NULL ? extension : "");
     if (n < 0 || (size_t)n >= size) {
         return 0;
     }
-    return port_make_folder(captures_folder);
+    return data_dir_make_folders(port_captures_folder());
 }

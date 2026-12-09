@@ -8,6 +8,9 @@
 
 static SDL_AudioDeviceID device;
 static SDL_AudioStream *lines[AUDIO_LINES];
+static int paused; /* the lines but the menu's unbound from the device, their queues kept */
+
+#define HELD_LINES AUDIO_LINE_MENU /* the lines a pause stops: those before the menu's */
 
 static void close_all(void) {
     for (int i = 0; i < AUDIO_LINES; i++) {
@@ -18,6 +21,7 @@ static void close_all(void) {
         SDL_CloseAudioDevice(device);
         device = 0;
     }
+    paused = 0;
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
@@ -87,11 +91,16 @@ void port_audio_out_set_gain(AudioLine line, float gain) {
     }
 }
 
-void port_audio_out_pause(int paused) {
-    if (device == 0) {
+/* (the menu's line plays on: the device runs, and the paused lines are taken off it, keeping what they queued) */
+void port_audio_out_pause(int pause) {
+    if (device == 0 || (pause != 0) == paused) {
         return;
     }
-    if (!(paused ? SDL_PauseAudioDevice(device) : SDL_ResumeAudioDevice(device))) {
+    if (pause) {
+        SDL_UnbindAudioStreams(lines, HELD_LINES);
+    } else if (!SDL_BindAudioStreams(device, lines, HELD_LINES)) {
         port_log("audio: %s", SDL_GetError());
+        return;
     }
+    paused = pause != 0;
 }

@@ -3,10 +3,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/automap.h"
 #include "port/debug_at.h"
 #include "port/flash_recorder.h"
+#include "port/menu_sounds.h"
 #include "port/overlay.h"
 #include "port/platform.h"
+#include "port/problem_report.h"
+#include "port/stats.h"
 #include "port/window.h"
 
 static void do_flash(void) {
@@ -33,12 +37,108 @@ static void do_shot(void) {
     port_window_request_shot();
 }
 
+static void do_report(void) {
+    port_report_start();
+}
+
+static void do_automap(void) {
+    port_automap_toggle_full_for_tools();
+}
+
+static void do_stats(void) {
+    port_stats_toggle_panel();
+}
+
+static void do_menu(void) {
+    port_overlay_menu_show(NULL);
+}
+
+static void do_menu_down(void) {
+    port_overlay_menu_press("down");
+}
+
+static void do_menu_right(void) {
+    port_overlay_menu_press("right");
+}
+
+static void do_menu_next(void) {
+    port_overlay_menu_press("next_tab");
+}
+
+static void do_menu_confirm(void) {
+    port_overlay_menu_press("confirm");
+}
+
+static void do_setup(void) {
+    port_overlay_menu_setup(); /* (the first-start setup: its pages are walked with menu-down, menu-confirm, ...) */
+}
+
+static void do_menu_sound(void) {
+    port_log("menu sound: %s", port_menu_sound(PORT_MENU_SOUND_CONFIRM) ? "played" : "not played");
+}
+
+static void do_menu_playstation(void) {
+    port_overlay_menu_press("pad-playstation"); /* (as if a PlayStation controller were used: its pictures) */
+}
+
+/* The menu's Resolution at N (applied at the next vblank's start) */
+static void scale_to(int scale) {
+    if (!port_gs_set_scale(scale)) {
+        port_log("debug-at: this renderer does not change its scale live (%dx at the next start)", scale);
+    }
+}
+
+static void do_scale1(void) {
+    scale_to(1);
+}
+
+static void do_scale2(void) {
+    scale_to(2);
+}
+
+static void do_scale3(void) {
+    scale_to(3);
+}
+
+static void do_scale4(void) {
+    scale_to(4);
+}
+
+static void do_scale5(void) {
+    scale_to(5);
+}
+
+static void do_scale6(void) {
+    scale_to(6);
+}
+
 static const struct {
     const char *name;
     void (*act)(void);
 } actions[] = {
-    {"flash", do_flash}, {"profiler", do_profiler}, {"run", do_run},
-    {"slowest", do_slowest}, {"save", do_save},     {"shot", do_shot},
+    {"flash", do_flash},
+    {"profiler", do_profiler},
+    {"run", do_run},
+    {"slowest", do_slowest},
+    {"save", do_save},
+    {"shot", do_shot},
+    {"report", do_report},
+    {"stats", do_stats},
+    {"automap", do_automap},
+    {"menu", do_menu},
+    {"menu-down", do_menu_down},
+    {"menu-right", do_menu_right},
+    {"menu-next", do_menu_next},
+    {"menu-confirm", do_menu_confirm},
+    {"menu-playstation", do_menu_playstation},
+    {"menu-sound", do_menu_sound},
+    {"setup", do_setup},
+    {"scale1", do_scale1},
+    {"scale2", do_scale2},
+    {"scale3", do_scale3},
+    {"scale4", do_scale4},
+    {"scale5", do_scale5},
+    {"scale6", do_scale6},
 };
 
 static struct {

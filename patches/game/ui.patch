@@ -1,3 +1,268 @@
+diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..6a9443ac4292f223c1ecf1803325106852263c42
+--- /dev/null
++++ b/src/game/ui/automap.c
+@@ -0,0 +1,259 @@
++/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
++   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
++   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
++   game's state; it changes nothing. */
++#include "actor.h"
++#include "game/collision_mesh.h"
++#include "game/gfx.h"
++#include "game/map.h"
++#include "game/save.h"
++#include "game/mdl.h"
++#include "game/player.h"
++#include "game/ui.h"
++#include "sdk/math.h"
++#include "port/automap.h"
++#include "port/platform.h"
++
++#define COLL_GROUPS 8
++
++typedef void (*Automap_TriangleFn)(const float corners[3][3], s32 floor);
++
++/* The area's hit groups: where Coll_QueryMapCells finds them (PC: after the meshes, motions and tracks) */
++static MdlHitGroup *Automap_HitGroups(MdlRes *model) {
++    return (MdlHitGroup *)((u8 *)model->meshes + model->mesh_count * sizeof(MdlMesh) +
++                           model->motion_count * sizeof(MdlMotion) + model->track_count * sizeof(s32));
++}
++
++/* Each floor and wall triangle of the area's own mesh, in its frame (the world less its offset), to fn */
++static void Automap_EachTriangle(MapObjArea *area, Automap_TriangleFn fn) {
++    MdlInst *inst = *area->part_states->model;
++    MdlRes *model = *inst->res;
++    u8 *file = model->file->addr;
++    MdlHitGroup *groups = Automap_HitGroups(model);
++    MdlFrame *frame = MDL_FRAME(inst, gs_dbuff_index);
++    s32 layer, part, i, t;
++
++    for (layer = 0; layer < COLL_GROUPS; layer++) {
++        for (part = 0; part < inst->bone_count; part++) {
++            MapPartState *state = &area->part_states[part];
++            u32 mesh = (frame->bones + 1)[part].coll_mesh;
++            MdlHitGroup *group;
++            CollMeshGroups *group_data;
++            CollMeshStrip *strip;
++            Mtx *m;
++
++            if (!state->flags.f.collidable || state->flags.f.no_collision || mesh == 0xFF ||
++                    mesh >= model->hitg_count) {
++                continue;
++            }
++            group = &groups[mesh];
++            if (group->hitg_offset == 0 || group->hitg_offsets[layer] == 0) {
++                continue;
++            }
++            m = &frame->bones[part + 1].m;
++            group_data = (CollMeshGroups *)(file + group->hitg_offset);
++            strip = (CollMeshStrip *)(file + group->hitg_offsets[layer]);
++            for (i = 0; i < group_data->strip_counts[layer]; i++, strip++) {
++                CollStripVertices *data = (CollStripVertices *)(file + group->verts_offset + strip->vertex_offset);
++                CollMeshVertex *vertex = data->vertices;
++                Vec tri[3];
++
++                sceVu0CopyVector(&tri[0], (Vec *)&data->corners[0].x);
++                sceVu0CopyVector(&tri[1], (Vec *)&data->corners[1].x);
++                tri[0].w = tri[1].w = 1.0f;
++                sceVu0ApplyMatrix(&tri[0], m, &tri[0]);
++                sceVu0ApplyMatrix(&tri[1], m, &tri[1]);
++                for (t = 0; t < strip->vertex_count - 2; t++, vertex++) {
++                    Vec *corner = &tri[(t + 2) % 3];
++                    float corners[3][3];
++                    s32 c;
++
++                    sceVu0CopyVector(corner, (Vec *)&vertex->x);
++                    corner->w = 1.0f;
++                    sceVu0ApplyMatrix(corner, m, corner);
++                    if (vertex->kind != COLL_VERTEX_FLOOR && vertex->kind != COLL_VERTEX_WALL) {
++                        continue;
++                    }
++                    for (c = 0; c < 3; c++) {
++                        corners[c][0] = tri[c].x - area->offset.x;
++                        corners[c][1] = tri[c].y - area->offset.y;
++                        corners[c][2] = tri[c].z - area->offset.z;
++                    }
++                    fn(corners, vertex->kind == COLL_VERTEX_FLOOR);
++                }
++            }
++        }
++    }
++}
++
++static struct {
++    float x_min, z_min, x_max, z_max;
++    s32 floors;
++} automap_extent;
++
++static void Automap_Extend(const float corners[3][3], s32 floor) {
++    s32 c;
++
++    if (!floor) {
++        return;
++    }
++    for (c = 0; c < 3; c++) {
++        if (automap_extent.floors == 0 || corners[c][0] < automap_extent.x_min) {
++            automap_extent.x_min = corners[c][0];
++        }
++        if (automap_extent.floors == 0 || corners[c][0] > automap_extent.x_max) {
++            automap_extent.x_max = corners[c][0];
++        }
++        if (automap_extent.floors == 0 || corners[c][2] < automap_extent.z_min) {
++            automap_extent.z_min = corners[c][2];
++        }
++        if (automap_extent.floors == 0 || corners[c][2] > automap_extent.z_max) {
++            automap_extent.z_max = corners[c][2];
++        }
++        automap_extent.floors++;
++    }
++}
++
++static void Automap_Add(const float corners[3][3], s32 floor) {
++    if (floor) {
++        port_automap_build_floor(corners);
++    } else {
++        port_automap_build_wall(corners);
++    }
++}
++
++static void Automap_Build(MapObjArea *area) {
++    automap_extent.floors = 0;
++    Automap_EachTriangle(area, Automap_Extend);
++    if (automap_extent.floors == 0) {
++        return;
++    }
++    port_automap_build_begin(area->id, automap_extent.x_min, automap_extent.z_min, automap_extent.x_max,
++            automap_extent.z_max);
++    Automap_EachTriangle(area, Automap_Add);
++    port_automap_build_end();
++    port_log("[automap] area %d: %d floor corners, x %.0f to %.0f, z %.0f to %.0f", area->id,
++            automap_extent.floors, automap_extent.x_min, automap_extent.x_max, automap_extent.z_min,
++            automap_extent.z_max);
++}
++
++/* ---- Markers ------------------------------------------------------------------------------------------------------ */
++#define MARKERS_EVERY 10 /* game frames between looks */
++
++static PortAutomapMarker automap_markers[PORT_AUTOMAP_MARKERS];
++static s32 automap_marker_polls; /* polls since the markers were last looked at */
++static s32 automap_marker_area = -1; /* the area they were last looked at in */
++
++/* a placed object as a marker: what it is and whether it is done, or 0 when it is none of the kinds shown */
++static s32 Automap_ObjectMarker(MapObjArea *area, s32 i, PortAutomapMarker *m) {
++    MapObjEntry *entry = &area->entries[i];
++    MapObjState *state = &area->states[i];
++    MapObjNode *node = &area->nodes[entry->node_index];
++    const MapTransform *place = (const MapTransform *)entry;
++
++    memset(m, 0, sizeof(*m));
++    if (node->type == MAP_OBJ_CORPSE) {
++        m->kind = PORT_AUTOMAP_MARK_REMAINS;
++        m->flags = state->searched ? PORT_AUTOMAP_MARK_DONE : 0;
++    } else if ((node->type == MAP_OBJ_BREAKABLE || node->type == MAP_OBJ_CONTAINER) && entry->item_id > 0) {
++        m->kind = PORT_AUTOMAP_MARK_CONTAINER;
++        m->flags = state->opened || state->finished || state->status != MAP_OBJ_STATUS_IDLE ? PORT_AUTOMAP_MARK_DONE
++                                                                                          : 0;
++    } else {
++        return 0;
++    }
++    m->x = place->pos[0];
++    m->y = place->pos[1];
++    m->z = place->pos[2];
++    return 1;
++}
++
++static void Automap_Markers(MapObjArea *area) {
++    s32 count = 0, i;
++
++    automap_marker_area = area->id;
++    for (i = 0; area->items != NULL && area->item_states != NULL && i < area->ite_count; i++) {
++        PortAutomapMarker *m = &automap_markers[count];
++
++        if (count == PORT_AUTOMAP_MARKERS || area->item_states[i].object == NULL ||
++                MapState_TestBit(area->id, (s16)i) != 0) {
++            continue;
++        }
++        memset(m, 0, sizeof(*m));
++        m->kind = PORT_AUTOMAP_MARK_ITEM;
++        m->x = area->items[i].pos[0];
++        m->y = area->items[i].pos[1];
++        m->z = area->items[i].pos[2];
++        count++;
++    }
++    for (i = 0; area->entries != NULL && area->states != NULL && i < area->entry_count; i++) {
++        if (count < PORT_AUTOMAP_MARKERS && Automap_ObjectMarker(area, i, &automap_markers[count])) {
++            count++;
++        }
++    }
++    port_automap_set_markers(area->id, automap_markers, count);
++}
++
++/* The player came into `area` from the area it was last in: the crossing told (a way between them), while that one is
++   still loaded and still (port/include/port/automap.h's ways) */
++static s32 automap_last_area = -1;
++
++static void Automap_Crossing(MapObjArea *area, const Vec *pos) {
++    s32 i;
++
++    if (automap_last_area < 0 || automap_last_area == area->id) {
++        return;
++    }
++    for (i = 0; i < 2; i++) {
++        MapObjArea *left = map_areas[i] != NULL ? *map_areas[i] : NULL;
++        float from[3], to[3];
++
++        if (left == NULL || left == area || left->id != automap_last_area || !left->flags.f.active ||
++            left->moved_frames != 0) {
++            continue;
++        }
++        from[0] = pos->x - left->offset.x;
++        from[1] = pos->y - left->offset.y;
++        from[2] = pos->z - left->offset.z;
++        to[0] = pos->x - area->offset.x;
++        to[1] = pos->y - area->offset.y;
++        to[2] = pos->z - area->offset.z;
++        port_automap_crossed(left->id, from, area->id, to);
++        return;
++    }
++}
++
++void Automap_Poll(void) {
++    PortAutomapPlayer player;
++    MapObjArea *area;
++    ActorCtl *ctl;
++
++    if (!port_automap.enabled) {
++        return;
++    }
++    port_automap_files_poll();
++    if (!Player_Exists() || player_map_area == NULL || *player_map_area == NULL) {
++        return;
++    }
++    area = *player_map_area;
++    if (!area->flags.f.active || area->moved_frames != 0 || area->part_states == NULL) {
++        return; /* (not placed yet, or moving: the next frame) */
++    }
++    if (!port_automap_show(area->id)) {
++        Automap_Build(area);
++    }
++    if (automap_marker_area != area->id || ++automap_marker_polls >= MARKERS_EVERY) {
++        automap_marker_polls = 0;
++        Automap_Markers(area);
++    }
++    ctl = &player_actor->body->ctl;
++    Automap_Crossing(area, &ctl->pos);
++    automap_last_area = area->id;
++    player.x = ctl->pos.x - area->offset.x;
++    player.y = ctl->pos.y - area->offset.y;
++    player.z = ctl->pos.z - area->offset.z;
++    player.heading = player_actor->body->rot.y;
++    player.map = area->id;
++    player.in_play = 1;
++    port_automap_set_player(&player);
++}
 diff --git a/src/game/ui/databook.c b/src/game/ui/databook.c
 index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..9da5d09c4550d4e1d0a6501c01616b6c01792a25 100644
 --- a/src/game/ui/databook.c
@@ -307,6 +572,138 @@ index e24369c00ad5d04512db55fcb49c9e10f3303ad4..1b01066d159db8cbe5ff518a2ed440fc
      }
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
+diff --git a/src/game/ui/hud_draw.c b/src/game/ui/hud_draw.c
+index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..f4ee3907bfcfa34472e3162e6e0c7b4db80203c3 100644
+--- a/src/game/ui/hud_draw.c
++++ b/src/game/ui/hud_draw.c
+@@ -9,6 +9,8 @@
+ #include "sdk/stdio.h"
+ #include "game/gfx.h"
+ #include "game/item_id.h"
++#include "port/widescreen.h"
++#include "port/stats.h"
+ /* Layout element ids of the HUD's equipment slots (frontend.mnu, list 0; Hud_DrawEquipSlot
+    matches them against the elements it draws). Each is one sprite of the HUD texture; the
+    two-letter suffixes are the hand a sprite belongs to, the plain names the weapon slot's
+@@ -106,15 +108,42 @@ void Hud_ClearPipFades(void) {
+     }
+ }
+ 
++/* PC: with widescreen on, what 2D follows told to the GS front end (port/include/port/widescreen.h's marks, as
++   Holyland's Widescreen_Mark): an A+D write of its own in the chain, as the game's own register writes are. With
++   widescreen off nothing is written, and the chain is the PS2's. */
++static void Hud_MarkWidescreen(s32 what) {
++    if (!port_widescreen()) {
++        return;
++    }
++    GsPkt_BeginAD();
++    GsPkt_SetReg(PORT_GS_REG_WIDESCREEN, what);
++    GsPkt_Flush();
++}
++
+ void Hud_DrawMain(MenuEvent *ev) {
+     UiList *list = MenuLayout_Get(LAYOUT_FRONTEND)->lists[0];
+     UiSpriteGroup *groups = MenuLayout_GetGroups(LAYOUT_FRONTEND);
++    s32 fade = HudFade_Update(); /* PC: the HUD's fade when idle (port/include/port/hud_fade.h); 0x80 when off */
++
++    port_stats_track(); /* PC: extended stats' hits (port/include/port/stats.h); nothing while they are off */
++    Automap_Poll();     /* PC: the automap (port/include/port/automap.h); nothing while it is off */
+ 
+     Msg_Draw();
++    if (fade != 0x80) {
++        Text_DrawGlyphs(TEXT_GLYPHS_PLAIN); /* PC: the messages unfaded, before the HUD's alpha */
++    }
+     Ui_FlushSprites();
++    Hud_MarkWidescreen(PORT_WIDESCREEN_HUD_SIDES); /* PC: the gauges and the stance figure against the edges */
++    if (fade != 0x80) {
++        Ui_SetAlphaClamped(fade);
++    }
+     Hud_DrawStatus(list, groups);
+     Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
+     Ui_FlushSprites();
++    if (fade != 0x80) {
++        Ui_SetAlphaClamped(0x80);
++    }
++    Hud_MarkWidescreen(PORT_WIDESCREEN_2D);
+ }
+ 
+ static void Hud_DrawStatus(UiList *list, UiSpriteGroup *groups) {
+diff --git a/src/game/ui/hud_fade.c b/src/game/ui/hud_fade.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..9319a77a3b83ea3b71584945e17a3f48e27b912d
+--- /dev/null
++++ b/src/game/ui/hud_fade.c
+@@ -0,0 +1,70 @@
++/* hud_fade.c: PC-only. What wakes the faded HUD (port/include/port/hud_fade.h), as Holyland's game/hud_fade.c, read
++   from the game each frame it draws the HUD (Hud_DrawMain):
++   - an attack, a shot or a spell, and its gauge's lamps filling again: a gauge's lamps changing (for a gun they
++     are the magazine, which may stay part empty: a change wakes the HUD, not the lamps being short of full);
++   - HP or MP moving by more than a point in a frame: a hit, healing, an item, a spell's cost (one-point steps, as
++     of regeneration, are left out, or the HUD would never fade);
++   - the weapon not at rest: a gun raised, a swing or a reload under way (as Holyland's "the weapon still in
++     motion");
++   - the equipment changing (the game's own hand-change highlight, hud_hand_change_timer);
++   - the HUD drawn again after a gap (a load, a menu that stopped it). */
++#include "game/core.h"
++#include "game/mdl.h"
++#include "game/ui_types.h"
++#include "game/player.h"
++#include "game/ui.h"
++#include "port/hud_fade.h"
++#include "port/platform.h"
++
++#define GAP_VBLANKS 30 /* the HUD not drawn for half a second: play starts again */
++
++static struct {
++    u64 vblank; /* the last update (0: none yet) */
++    s32 hp, mp;
++    u32 gauges; /* the attack and magic gauges and their tops, one byte each */
++} last;
++
++static s32 HudFade_Moved(s32 a, s32 b) {
++    return a - b > 1 || b - a > 1;
++}
++
++static s32 HudFade_Woken(u64 now) {
++    PlayerData *pd = PlayerData_Get();
++    ActorCtl *ctl;
++    u32 gauges;
++    s32 wake = last.vblank == 0 || now > last.vblank + GAP_VBLANKS;
++
++    if (HudFade_Moved(pd->summary.hp, last.hp) || HudFade_Moved(pd->summary.mp, last.mp)) {
++        wake = 1;
++    }
++    if (hud_hand_change_timer > 0.0f) {
++        wake = 1;
++    }
++    if (Player_Exists()) {
++        ctl = &player_actor->body->ctl;
++        gauges = (u32)(u8)ctl->attack_gauge | ((u32)(u8)ctl->attack_gauge_max << 8) |
++                 ((u32)(u8)ctl->magic_gauge << 16) | ((u32)(u8)ctl->magic_gauge_max << 24);
++        if (gauges != last.gauges || ctl->arm_state != 0) { /* (0: player.c's PLAYER_ARM_IDLE) */
++            wake = 1;
++        }
++        last.gauges = gauges;
++    }
++    last.hp = pd->summary.hp;
++    last.mp = pd->summary.mp;
++    return wake;
++}
++
++/* (Hud_DrawMain) the HUD's alpha this frame, 0 to 0x80 (ui_alpha's scale); 0x80 with the fade off */
++s32 HudFade_Update(void) {
++    u64 now = port_vblank_count();
++
++    if (port_options.hud_fade == PORT_HUD_FADE_OFF) {
++        last.vblank = 0; /* turned on later: starts shown */
++        return 0x80;
++    }
++    if (HudFade_Woken(now)) {
++        port_hud_fade_wake();
++    }
++    last.vblank = now;
++    return (s32)(port_hud_fade_alpha() * 128.0f + 0.5f);
++}
 diff --git a/src/game/ui/item_menu_draw.c b/src/game/ui/item_menu_draw.c
 index ae19c918ca14806f15b82d5b33756035bf8f9905..19366d4e2748e3ad4b396c67f86477f13fed0e81 100644
 --- a/src/game/ui/item_menu_draw.c
@@ -461,10 +858,18 @@ index 5a77f7cd090cb2306153997b011489b7179530b9..c174c4f08cc9411ba8f5f5b33dea1a26
              char buf[16] = { 0 };
  
 diff --git a/src/game/ui/load_menu_slot.c b/src/game/ui/load_menu_slot.c
-index eeb85793538b2013302206e49563d0b34e474a97..eac832ea0744f69a89186857a03e0f6183d3c334 100644
+index eeb85793538b2013302206e49563d0b34e474a97..d79f132b0533c0f117ebd44c823e86ee402ddf73 100644
 --- a/src/game/ui/load_menu_slot.c
 +++ b/src/game/ui/load_menu_slot.c
-@@ -16,7 +16,7 @@ typedef struct {
+@@ -7,6 +7,7 @@
+ #include "sdk/stdio.h"
+ #include "game/sound.h"
+ #include "game/input_port.h"
++#include "port/automap.h"
+ 
+ /* The save slot each row of the slot list shows (-1: none). */
+ typedef struct {
+@@ -16,7 +17,7 @@ typedef struct {
  /* Defined at the end of this unit, after its users; its type is this unit's own. */
  extern SlotRows load_slot_rows_init;
  
@@ -473,7 +878,7 @@ index eeb85793538b2013302206e49563d0b34e474a97..eac832ea0744f69a89186857a03e0f61
  static void LoadMenu_LerpSlotRow(f32 *out_x, f32 *out_y, u8 *out_rgba, f32 pos);
  static void LoadMenu_HandleSlotInput(MenuEvent *ev);
  static void LoadMenu_ConfirmLoad(MenuEvent *ev);
-@@ -122,7 +122,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
+@@ -122,7 +123,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
                  Ui_DrawList(&elem, &groups[elem.group], LoadMenu_DrawSlotText, slot);
              }
  
@@ -482,7 +887,7 @@ index eeb85793538b2013302206e49563d0b34e474a97..eac832ea0744f69a89186857a03e0f61
              row++;
          } while (row < list->count);
      }
-@@ -135,7 +135,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
+@@ -135,7 +136,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
  
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
  
@@ -491,6 +896,14 @@ index eeb85793538b2013302206e49563d0b34e474a97..eac832ea0744f69a89186857a03e0f61
      Mtx2 xform = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
      PlayerSummary *summary = &card_options[SaveSys_GetPort()].slots[slot];
      s32 interrupted = Save_GetSlotInfo(0)[slot];
+@@ -481,6 +482,7 @@ static void LoadMenu_ReadSlot(MenuEvent *ev) {
+                 ev->dialog = MENU_DIALOG_OPEN;
+                 load_slot_menu.flags.f.b0 = 0;
+             } else {
++                port_automap_card_loaded(save_port, load_slot_menu.slot); /* PC: its explored maps back */
+                 MenuDialog_Init(&load_slot_dialog, MSG_LOAD_DONE, MENU_PROMPT_OK,
+                         LoadMenu_FinishLoad, 0, 1.0f);
+                 MenuDialog_Open(&load_slot_dialog);
 diff --git a/src/game/ui/loading.c b/src/game/ui/loading.c
 index f7c2fe29aaed39cba3ce1fa3d15ad74203cdfdb4..2cdc3d159dded8c865f0f49c0778ad7a02c5185e 100644
 --- a/src/game/ui/loading.c
@@ -627,6 +1040,63 @@ index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..64e86c8a137fffc3a88d6a047eda3991
  
      memcpy(dst + strlen(dst), src, len + 1);
  }
+diff --git a/src/game/ui/menu_sounds.c b/src/game/ui/menu_sounds.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..221012fdf03aacff36182e9541402e69f59c3e99
+--- /dev/null
++++ b/src/game/ui/menu_sounds.c
+@@ -0,0 +1,51 @@
++/* menu_sounds.c: PC-only. The game's menu sounds for the port's player menu (port/include/port/menu_sounds.h), as
++   Holyland's game/menu_sounds.c: a menu sound found as the game's own Snd_PlaySe finds it (Snd_StartRequest: the
++   sound's entry in snd_se_defs, its group's port; Se_SetVoiceParams: the port's driver channel) and played on the
++   effects mixer's menu slots (se_player_start_menu), at the volume Snd_Update gives a full-volume sound at the game's
++   sound effects option, centred (Se_CalcVoiceParam's pan for SND_OUTPUT_MONO). The game's own voices and channels
++   are not touched, so it can be called while the menu holds the game. Game thread only. */
++#include "game/sound.h"
++#include "port/menu_sounds.h"
++#include "port/se_player.h"
++
++#define CENTRE_PAN 0x100 /* Se_CalcVoiceParam's angle for a centred sound (Snd_Update's -0x100, negated) */
++
++static u32 MenuSound_Id(PortMenuSound sound) {
++    switch (sound) {
++    case PORT_MENU_SOUND_MOVE:
++        return SE_MENU_CURSOR;
++    case PORT_MENU_SOUND_BACK:
++        return SE_MENU_SWITCH;
++    case PORT_MENU_SOUND_REFUSED:
++        return SE_MENU_ERROR;
++    case PORT_MENU_SOUND_CLOSE:
++        return SE_MENU_CLOSE;
++    case PORT_MENU_SOUND_CONFIRM:
++    case PORT_MENU_SOUND_OPEN:
++    default:
++        return SE_MENU_SELECT;
++    }
++}
++
++int port_menu_sound(PortMenuSound sound) {
++    u32 id = MenuSound_Id(sound);
++    SndSeDef def;
++    s32 port;
++    s32 volume;
++
++    if (se_output.enabled == 0 || id >= SND_SE_MAX) {
++        return 0;
++    }
++    def = snd_se_defs[id];
++    if (def.word == -1 || !Snd_IsBankLoaded(def.group)) {
++        return 0; /* (not loaded yet, or being loaded again) */
++    }
++    /* (the group is 0 to 3: Snd_IsBankLoaded said so; the port is -1 when the group has none) */
++    port = snd_state.port[def.group] < 0 ? -1 : (s32)(u8)snd_state.port[def.group];
++    if (port < 0 || port >= 8 || se_state.ports[port].iop_addr == 0) {
++        return 0;
++    }
++    volume = SE_VOLUME_MAX * snd_state.se_volume / 127;
++    return se_player_start_menu(se_state.ports[port].channel & 0xF, (u8)def.unk_00, (u8)def.unk_01,
++                         volume * Se_Cos(CENTRE_PAN) / 127, volume * Se_Sin(CENTRE_PAN) / 127);
++}
 diff --git a/src/game/ui/merchant.c b/src/game/ui/merchant.c
 index 76289fc8fdfe48c1d40b3efde6ae101c73e03caf..83509c01275f69c5c2b1e7ba74a4060276a72c60 100644
 --- a/src/game/ui/merchant.c
@@ -1139,10 +1609,18 @@ index b80ba62d103596a0d875148f92bf028c4e472066..45f89dcda72232c7a485a511b3693d35
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
 diff --git a/src/game/ui/save_menu.c b/src/game/ui/save_menu.c
-index a2bd040248effb5f3cc6e4a3f553e825991590d4..39d0f80b4be050e6703d1890eca2bb7790dbc745 100644
+index a2bd040248effb5f3cc6e4a3f553e825991590d4..503af16236b078302fbc9738e44f88bb7c47ccfe 100644
 --- a/src/game/ui/save_menu.c
 +++ b/src/game/ui/save_menu.c
-@@ -112,7 +112,7 @@ void SaveMenu_DrawSlotList(MenuEvent *ev) {
+@@ -10,6 +10,7 @@
+ #include "game/sound.h"
+ #include "game/math.h"
+ #include "game/input_port.h"
++#include "port/automap.h"
+ 
+ Mtx2 save_slot_text_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
+ CardMenuState save_card_menu;
+@@ -112,7 +113,7 @@ void SaveMenu_DrawSlotList(MenuEvent *ev) {
                  }
              }
              row++;
@@ -1151,7 +1629,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..39d0f80b4be050e6703d1890eca2bb77
          } while (row < list->count);
      }
  
-@@ -134,7 +134,7 @@ static void SaveMenu_ConfirmFormat(MenuEvent *ev);
+@@ -134,7 +135,7 @@ static void SaveMenu_ConfirmFormat(MenuEvent *ev);
  
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
  
@@ -1160,7 +1638,15 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..39d0f80b4be050e6703d1890eca2bb77
      Mtx2 xform;
      UiColor color;
      PlayerSummary *summary;
-@@ -583,6 +583,15 @@ void SaveMenu_SetClearData(s32 clear) {
+@@ -490,6 +491,7 @@ static void SaveMenu_WriteSlot(MenuEvent *ev) {
+         Save_WriteOptions();
+         Save_StoreGame();
+         if (SaveSys_StartWriteFile(save_slot_menu.slot, Save_GetData(), sizeof(SaveData)) == 0) {
++            port_automap_card_saved(save_port, save_slot_menu.slot); /* PC: the explored maps kept with it */
+             save_slot_menu.step++;
+             break;
+         }
+@@ -583,6 +585,15 @@ void SaveMenu_SetClearData(s32 clear) {
      save_card_menu.flags.f.b1 = 1;
  }
  
@@ -1176,7 +1662,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..39d0f80b4be050e6703d1890eca2bb77
  void SaveMenu_DrawCardSelect(MenuEvent *ev) {
      u32 i;
      UiList *list;
-@@ -598,8 +607,13 @@ void SaveMenu_DrawCardSelect(MenuEvent *ev) {
+@@ -598,8 +609,13 @@ void SaveMenu_DrawCardSelect(MenuEvent *ev) {
  
      Ui_SetAlphaClamped(save_card_menu.alpha);
      for (i = 0; i < list->count; i++) {
@@ -1190,7 +1676,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..39d0f80b4be050e6703d1890eca2bb77
      }
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -680,7 +694,7 @@ static void SaveMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
+@@ -680,7 +696,7 @@ static void SaveMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
          *px = spr->left;
          *py = spr->top;
          color.w = (port == save_card_menu.port) ? 0x40808000 : 0x30808080;
@@ -1431,6 +1917,158 @@ index 785516a452e39ad0cddae8ea96996191234001f4..547cf2d821753ab23c7ebae456b6ecca
      }
  }
  
+diff --git a/src/game/ui/stats.c b/src/game/ui/stats.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..6a2d8b258db0312d898477a01513baf6cc5f63e3
+--- /dev/null
++++ b/src/game/ui/stats.c
+@@ -0,0 +1,146 @@
++/* stats.c: PC-only. Extended stats, the game's side (port/include/port/stats.h), as Holyland's game/stats.c: the
++   player's state read into a PortStatsSnapshot, and the creatures' and the player's HP watched once a game frame for
++   the hits. It only reads the game's state; it changes nothing. */
++#include "game/core.h"
++#include "game/enemy.h"
++#include "game/item.h"
++#include "game/mdl.h"
++#include "game/player.h"
++#include "game/ui_types.h"
++#include "game/ui.h"
++#include "sdk/string.h"
++#include "port/platform.h"
++#include "port/stats.h"
++
++#define GAP_VBLANKS 30 /* no game frame watched for half a second: a load or a menu, the HP read afresh */
++
++/* The text of the game's name for an item, cut to fit */
++static void Stats_CopyName(char *out, const char *name) {
++    s32 i = 0;
++
++    if (name != NULL) {
++        for (; i < PORT_STATS_NAME - 1 && name[i] != 0; i++) {
++            out[i] = name[i];
++        }
++    }
++    out[i] = 0;
++}
++
++static void Stats_SampleItem(PortStatsItem *out, s32 slot) {
++    s32 item = (s16)Equip_GetSlotItem(slot);
++    InventoryEntry *entry = Equip_GetSlotEntry(slot);
++    ItemDefinition *def;
++
++    memset(out, 0, sizeof(*out));
++    if (item <= 0) {
++        return;
++    }
++    def = &Item_GetTable()[item];
++    out->item = item;
++    Stats_CopyName(out->name, DbItem_GetName(item));
++    if (entry != NULL && (def->category == ITEM_CATEGORY_ARMOUR || def->category == ITEM_CATEGORY_WEAPON) &&
++            def->max_durability != 0) {
++        out->durability = entry->durability;
++        out->durability_max = def->max_durability;
++        out->wear = entry->wear;
++    }
++}
++
++int port_stats_sample(PortStatsSnapshot *out) {
++    PlayerData *pd;
++    ActorCtl *ctl;
++    s32 i;
++
++    memset(out, 0, sizeof(*out));
++    if (!Player_Exists()) {
++        return 0;
++    }
++    pd = PlayerData_Get();
++    ctl = &player_actor->body->ctl;
++    out->valid = 1;
++    out->hp = pd->summary.hp;
++    out->hp_max = pd->summary.hp_max;
++    out->mp = pd->summary.mp;
++    out->mp_max = pd->summary.mp_max;
++    for (i = 0; i < PORT_STATS_STATS; i++) {
++        out->base[i] = pd->stats[i];
++        out->stats[i] = ctl->stats[i];
++    }
++    for (i = 0; i < PORT_STATS_ATTACKS; i++) {
++        out->attack[i] = ctl->attack[i];
++    }
++    out->weight = ctl->weight;
++    out->weight_limit = ctl->weight_limit;
++    out->attack_gauge = (u8)ctl->attack_gauge; /* (counts: never below 0) */
++    out->attack_gauge_max = (u8)ctl->attack_gauge_max;
++    out->magic_gauge = (u8)ctl->magic_gauge;
++    out->magic_gauge_max = (u8)ctl->magic_gauge_max;
++    for (i = 0; i < PORT_STATS_AILMENTS; i++) {
++        out->ailments[i].level = (s32)(pd->status[i] >> 24);
++        out->ailments[i].frames = out->ailments[i].level != 0 ? (s32)(pd->status[i] & 0xFFFFFF) : 0;
++        out->ailments[i].immune_frames = pd->immunity[i] > 0 ? pd->immunity[i] : 0;
++        out->ailments[i].resist = (s32)ctl->resist[i]; /* (by StatusId: Stats_CalcBase's) */
++    }
++    for (i = 0; i < PORT_STATS_SLOTS; i++) {
++        Stats_SampleItem(&out->items[i], i); /* (EquipSlot's order) */
++    }
++    return 1;
++}
++
++/* ---- The hits ----------------------------------------------------------------------------------------------------- */
++static struct {
++    u64 vblank; /* the last frame watched (0: none) */
++    s32 player_hp;
++    Actor *actor[ACTOR_MAX]; /* each slot's actor when last seen, and its HP then */
++    s32 hp[ACTOR_MAX];
++    u32 serial[ACTOR_MAX];   /* counts the actors seen in the slot: the target's number with the slot */
++} watch;
++
++static void Stats_Hit(s32 kind, s32 amount, s32 left, s32 max, u32 target, u64 now) {
++    PortStatsHit hit;
++
++    hit.kind = kind;
++    hit.amount = amount;
++    hit.left = left > 0 ? left : 0;
++    hit.max = max;
++    hit.killed = kind == PORT_STATS_HIT_DEALT && left <= 0;
++    hit.vblank = now;
++    hit.target = target;
++    port_stats_hit_add(&hit);
++}
++
++void port_stats_track(void) {
++    u64 now = port_vblank_count();
++    s32 fresh = watch.vblank == 0 || now > watch.vblank + GAP_VBLANKS;
++    PlayerData *pd = PlayerData_Get();
++    s32 i, hp;
++
++    if (!port_options.extended_stats || !Player_Exists()) {
++        watch.vblank = 0;
++        return;
++    }
++    if (!fresh && pd->summary.hp < watch.player_hp) {
++        Stats_Hit(PORT_STATS_HIT_TAKEN, watch.player_hp - pd->summary.hp, pd->summary.hp, pd->summary.hp_max, 0,
++                now);
++    }
++    watch.player_hp = pd->summary.hp;
++    for (i = 1; i < ACTOR_MAX; i++) {
++        Actor **handle = actor_list.handles[i];
++        Actor *actor = handle != NULL ? *handle : NULL;
++
++        if (actor == NULL || actor->id == 0 || actor->body == NULL || actor->def == NULL) {
++            watch.actor[i] = NULL;
++            continue;
++        }
++        hp = actor->body->hp;
++        if (actor != watch.actor[i]) {
++            watch.actor[i] = actor;
++            watch.serial[i]++;
++        } else if (!fresh && hp < watch.hp[i]) {
++            Stats_Hit(PORT_STATS_HIT_DEALT, watch.hp[i] - hp, hp, actor->def->max_hp,
++                    (u32)i | (watch.serial[i] << 8), now);
++        }
++        watch.hp[i] = hp;
++    }
++    watch.vblank = now;
++}
 diff --git a/src/game/ui/title.c b/src/game/ui/title.c
 index 6ed96782f52b82576b547ec1d3f8cd478854d9a9..b8d4fd0fa042ebcce093668e0a0ed21fd5b291c6 100644
 --- a/src/game/ui/title.c

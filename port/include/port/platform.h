@@ -6,6 +6,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "port/screen_shader.h" /* PortScreenLook */
+
 /* ---- Start-up -------------------------------------------------------------------------------- */
 
 /* The game's main (src/game/core/game_main.c's main, renamed by the build). */
@@ -28,13 +30,31 @@ typedef struct {
     int ps2_scanout;         /* --ps2-scanout: the game's pictures for an interlaced TV (port_whole_frame() 0) */
     int vu1;                 /* --vu1: PORT_VU1_* */
     int native_draw;         /* --native-draw on|off: VU1's mesh batches to a renderer that takes them as meshes */
-    int frame_rate;          /* --frame-rate 30|60|120|180|240: pictures a second in play (PortGsRenderer::set_frame_rate) */
+    int frame_rate;          /* --frame-rate 30|60-360|screen: pictures a second in play (port/include/port/pacing.h;
+                                PORT_PACING_SCREEN the screen's) */
+    int vsync;               /* --vsync: the window waits for the screen's refresh */
+    int adaptive_sync;       /* --adaptive-sync: VSync, the rate under the top of a VRR screen's range */
+    int extended_stats;      /* --extended-stats: the panel (F6), the hit log, the creature's bar
+                                (port/include/port/stats.h) */
+    int hud_fade;            /* --hud-fade: the HUD's fade when idle, PORT_HUD_FADE_* (port/include/port/hud_fade.h) */
+    int game_speed_q;        /* --game-speed: the game's clock in play, in quarters (4 the PS2's 1x, 8 2x;
+                                port/include/port/game_speed.h) */
+    int pause_when_open;     /* the player menu holds the game while it is open (its Pause While Open row): 1 */
+    int quick_slot;          /* the slot the quick save keys use (the menu's Quick Save Slot row): 0 */
+    int setup_version;       /* the first-start setup gone through, settings.json's (port/ui/setup_model.hpp): 0 */
     int scale;               /* --scale 1|2|3: the scene renderer's pictures against the GS's size */
     const char *record_gs;   /* --record-gs FILE: what the GS is given, recorded (port/include/port/gs_stream.h) */
     long long record_from;   /* --record-from V: from vblank V (0) */
     int clock_fixed;         /* --clock: the drive's clock starts at clock_fields and runs with the EE's time */
     int clock_fields[6];     /* year, month (1-12), day, hour, minute, second */
     const char *dump_at;     /* --dump-at V,V,...: only these vblanks' pictures dumped (with --dump-frames) */
+    int widescreen;          /* --widescreen[=SHAPE]: PORT_SHAPE_* (port/include/port/widescreen.h); 0 off */
+    int widescreen_hud;      /* --widescreen-hud-centred: PORT_HUD_* (port/include/port/widescreen.h); 0 the edges */
+    int fov;                 /* --fov N: the 3D view's field across at 4:3, degrees (port/include/port/fov.h; 75) */
+    int antialias;           /* --antialias MODE: PORT_AA_* (port/include/port/antialias.h); 0 off */
+    int anisotropy;          /* --anisotropy N: 1 (off), 2, 4, 8 or 16 (port/include/port/anisotropy.h) */
+    int screen_shader;       /* --screen-shader NAME: PORT_SCREEN_* (port/include/port/screen_shader.h); 0 off */
+    PortScreenLook screen_look; /* its settings (settings.json's, by port_look_setting's table) */
 } PortOptions;
 enum {
     PORT_VU1_C,      /* the game's programs in C (port/platform/vu1_programs.c) */
@@ -92,6 +112,7 @@ void port_int_divide_init(void);
    the game's fibers switches to the host's mode around it (port_host_float_begin/end). */
 #define PORT_MXCSR_EE 0xFFC0u   /* exceptions masked, round toward zero, FTZ, DAZ */
 #define PORT_MXCSR_HOST 0x1F80u /* exceptions masked, round to nearest */
+#define PORT_MXCSR_FLAGS 0x003Fu /* the sticky exception flags (a save state keeps them, not the mode) */
 /* The MXCSR an EE thread's fiber starts with. */
 uint32_t port_ee_mxcsr(void);
 #if (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__)
@@ -188,6 +209,9 @@ extern uint64_t port_vu1_check_runs, port_vu1_check_differ, port_vu1_interpreted
 
 /* A GIF packet on PATH1, 2 or 3: whole qwords. */
 void port_gs_gif(int path, const void *data, size_t bytes);
+/* (VU1, port/platform/vu1.c) Whether the PATH1 kicks to come are 2D: the game's program at 0x786 kicks the packets
+   of Draw_*, the font and the menus as they are; the widescreen squeezes them (port/include/port/gs_squeeze.h) */
+void port_gs_kicks_2d(int is_2d);
 
 /* ---- What the kernel calls once a vblank (each defined where its part lives) ----------------- */
 /* --event VBLANK:ID (port/platform/dev_events.c): 1 when understood; the vblank hook asks for the events due */
@@ -195,11 +219,15 @@ int port_dev_event_add(const char *spec);
 /* --start-area N (port/platform/dev_events.c): a new game begins in map file N (the game's start_area_id; 10, the
    first area, by default) at its start, as Holyland's --teleport MAP does for a map's own start. Before the game. */
 void port_dev_set_start_area(int area_id);
+/* --place V:X,Y,Z[,YAW] (port/platform/dev_events.c): the player put at X,Y,Z facing YAW (radians, as the F8
+   recording's state.txt gives them) at vblank V or as soon after as there is a player. 1 when understood. */
+int port_dev_place_init(const char *spec);
 void port_dev_events_vblank(long long vblank);
 /* The developer menu's view of the game (port/platform/dev_events.c) */
 typedef struct {
     int present; /* 0 while there is no player (the title, a loading screen): the rest is 0 */
     float xyz[3];
+    float yaw; /* radians, the game's rot.y */
     int hp;
     uint32_t area_id; /* the area the player stands in */
 } PortPlayerView;
@@ -236,6 +264,22 @@ void port_gs_mesh_frame_piece(const void *data, size_t bytes);
    (30, 60, 120, 180 or 240) changes --frame-rate at any vblank. */
 int port_gs_makes_pictures_between(void);
 void port_gs_set_frame_rate(int pictures_a_second);
+/* The picture's options, live (the player menu's rows, port/ui/settings_rows.cpp): each sets port_options and tells
+   the renderer, from its next picture on; a renderer without it says so once asked for more than off */
+void port_gs_set_antialias(int method);
+/* The scale the renderer draws at (1 to PORT_GS_SCALE_MOST), from the next vblank: asked now, done at its start
+   (the window's pictures let go of, the renderer's made again). 1 when the renderer can change it live; 0 when it
+   draws at the scale it started with (nothing changed). */
+int port_gs_set_scale(int scale);
+/* 1 when the renderer changes its scale live (PortGsRenderer::set_scale) */
+int port_gs_scales_live(void);
+void port_gs_set_anisotropy(int taps);
+void port_gs_set_screen_shader(int shader);
+/* The renderer's GPU and driver for a problem report, a fact a line into out (size bytes, always ended): its
+   PortGsRenderer::describe, or its name only */
+void port_gs_describe(char *out, size_t size);
+/* The pictures a second now: port_options.frame_rate on this screen (port/include/port/pacing.h's port_pacing_rate) */
+int port_gs_frame_rate(void);
 /* The pacing's wait (port/platform/kernel.c): until the wall clock (port_wall_seconds) reaches due, the pictures due
    meanwhile shown at their times, and the vblank's own picture at the end (port/platform/gs.c's "Pictures at their
    times"). Those due later are shown between vblanks, as the GS is given packets. */

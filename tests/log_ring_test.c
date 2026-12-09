@@ -49,6 +49,13 @@ int main(void) {
     CHECK(strcmp(log_ring_line(LOG_RING_LINES - 1), text) == 0);
     CHECK(log_ring_total() == 3 + LOG_RING_LINES + 5);
 
+    /* the first lines ever added are kept through the clear and the ring's turning over */
+    CHECK(log_ring_first_count() == LOG_RING_FIRST_LINES);
+    CHECK(strcmp(log_ring_first_line(0), "first") == 0);
+    CHECK(strlen(log_ring_first_line(2)) == LOG_RING_LINE_BYTES - 1);
+    CHECK(strcmp(log_ring_first_line(3), "line 0") == 0);
+    CHECK(log_ring_first_line(LOG_RING_FIRST_LINES) == NULL);
+
     if (failures == 0) {
         printf("log_ring: ok\n");
     }

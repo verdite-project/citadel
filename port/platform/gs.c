@@ -20,16 +20,24 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
+#include "port/anisotropy.h"
+#include "port/antialias.h"
 #include "port/debug_at.h"
 #include "port/flash_recorder.h"
 #include "port/gs_backend.h"
+#include "port/gs_squeeze.h"
+#include "port/savestate.h"
 #include "port/gs_stream.h"
+#include "port/game_speed.h"
 #include "port/host.h"
+#include "port/pacing.h"
 #include "port/platform.h"
 #include "port/picture_shrink.h"
 #include "port/png.h"
 #include "port/vblank_list.h"
+#include "port/widescreen.h"
 #include "port/window.h"
 #include "port/zones.h"
 
@@ -48,6 +56,7 @@ static GsStreamWriter *recording; /* --record-gs */
 /* Pictures at their times: the vblank's own picture waiting for its time (the pacing's wait), and the count */
 static struct {
     int own_waiting;            /* the vblank's own is shown at the wait's end, with the window's events */
+    int own_left_out;           /* and it is over the host's rate at a game speed: taken, not shown */
     double next_s;              /* when the next picture handed out is shown (0: none, or not known) */
     unsigned long long between_shown, own_shown, passed;
 } timed;
@@ -114,6 +123,16 @@ static uint32_t *alloc_picture(void) {
     return p;
 }
 
+/* The renderer's scale across (Holyland's port_gs_native_scale_x): with widescreen on, the picture is the GS's frame
+   shown at its shape, so it is drawn with more pixels across than down (port_shape_scale_x: 16:9 at --scale 1, 2
+   across), so a GS pixel is never wider on the screen than a drawn pixel is tall; held to PORT_GS_SCALE_MOST, the
+   scene renderer's pictures being less than 2048 across (Citadel's, not Holyland's 6). The shape at the start. */
+static uint32_t scale_across(void) {
+    int x = port_widescreen() ? port_shape_scale_x(port_picture_shape(), port_options.scale) : port_options.scale;
+
+    return (uint32_t)(x > PORT_GS_SCALE_MOST ? PORT_GS_SCALE_MOST : x);
+}
+
 const PortGsDevice *port_gs_init(void) {
     if (port_options.compare_renderers) {
         renderer = port_options.renderer == PORT_RENDERER_SCENE ? &port_gs_scene : &port_gs_native;
@@ -128,12 +147,12 @@ const PortGsDevice *port_gs_init(void) {
         return NULL;
     }
     /* compared pictures must be the same vblank's */
-    if (!renderer->open(reference != NULL ? PORT_GS_PICTURE_SAME_VBLANK : PORT_GS_PICTURE_LATER,
+    if (!renderer->open(reference != NULL ? PORT_GS_PICTURE_SAME_VBLANK : PORT_GS_PICTURE_LATER, scale_across(),
                         (uint32_t)port_options.scale)) {
         renderer = NULL;
         PORT_FATAL("the renderer did not start (--renderer none runs without one)");
     }
-    if (reference != NULL && !reference->open(PORT_GS_PICTURE_SAME_VBLANK, (uint32_t)port_options.scale)) {
+    if (reference != NULL && !reference->open(PORT_GS_PICTURE_SAME_VBLANK, 1, 1)) {
         reference = NULL;
         PORT_FATAL("paraLLEl-GS did not start: nothing to compare with");
     }
@@ -143,8 +162,11 @@ const PortGsDevice *port_gs_init(void) {
         PORT_FATAL("atexit");
     }
     if (port_gs_makes_pictures_between()) {
-        renderer->set_frame_rate(port_options.frame_rate);
+        renderer->set_frame_rate(port_gs_frame_rate());
     }
+    port_gs_set_antialias(port_options.antialias);
+    port_gs_set_anisotropy(port_options.anisotropy);
+    port_gs_set_screen_shader(port_options.screen_shader);
     frame_pixels = alloc_picture();
     if (reference != NULL) {
         reference_pixels = alloc_picture();
@@ -181,7 +203,7 @@ static void show_own(void) {
     int zoned = port_zone_begin(port_zone_named(&zone, "window: the picture shown", ZONE_WORK));
 
     timed.own_waiting = 0;
-    if (renderer->take_picture(port_wall_seconds(), &frame.image, &timed.next_s)) {
+    if (renderer->take_picture(port_wall_seconds(), &frame.image, &timed.next_s) && !timed.own_left_out) {
         timed.own_shown++;
         port_window_present(&frame);
     } else {
@@ -216,6 +238,57 @@ void port_gs_wait_until(double due) {
     }
 }
 
+/* The widescreen's 2D squeezed (port/include/port/gs_squeeze.h) in a copy of the packets (the game's are its own, and
+   may be sent again); with widescreen off the packets go as they are, read all the same so the reader is never
+   caught in the middle of a tag when it is turned on */
+#define SQUEEZE_FRAME_OFFSET_X 0x6C00 /* the frame's left edge: 2048 - 320 pixels, as the game draws it */
+static GsSqueeze squeeze;
+static int squeeze_ready;
+static uint64_t *squeeze_copy;
+static size_t squeeze_copy_bytes;
+
+static int kicks_2d; /* (VU1's 2D program is running: port_gs_kicks_2d) */
+
+void port_gs_kicks_2d(int is_2d) {
+    kicks_2d = is_2d;
+}
+
+static const void *squeezed(int path, const void *data, size_t bytes) {
+    if (!squeeze_ready) {
+        gs_squeeze_init(&squeeze, SQUEEZE_FRAME_OFFSET_X, 640, 0);
+        squeeze_ready = 1;
+    }
+    squeeze.shape = port_picture_shape();
+    squeeze.hud_inset = port_widescreen_hud_inset();
+    squeeze.squeezed_paths = 1 << 2 | 1 << 3 | (kicks_2d ? 1 << 1 : 0);
+    if (!port_widescreen()) {
+        uint64_t scratch[2 * 64];
+        const uint8_t *at = data;
+
+        /* (read through a scratch copy, a piece at a time: nothing is changed, the state kept) */
+        for (size_t done = 0; done < bytes / 16;) {
+            size_t n = bytes / 16 - done < 64 ? bytes / 16 - done : 64;
+
+            memcpy(scratch, at + done * 16, n * 16);
+            gs_squeeze_gif(&squeeze, path, scratch, n);
+            done += n;
+        }
+        return data;
+    }
+    if (squeeze_copy_bytes < bytes) {
+        uint64_t *grown = realloc(squeeze_copy, bytes * 2);
+
+        if (grown == NULL) {
+            PORT_FATAL("out of memory for the widescreen's packets");
+        }
+        squeeze_copy = grown;
+        squeeze_copy_bytes = bytes * 2;
+    }
+    memcpy(squeeze_copy, data, bytes);
+    gs_squeeze_gif(&squeeze, path, squeeze_copy, bytes / 16);
+    return squeeze_copy;
+}
+
 void port_gs_gif(int path, const void *data, size_t bytes) {
     static ZoneId zone;
     int zoned;
@@ -223,6 +296,7 @@ void port_gs_gif(int path, const void *data, size_t bytes) {
     if (bytes == 0) {
         return;
     }
+    data = squeezed(path, data, bytes);
     if (renderer != NULL && renderer->take_picture != NULL) {
         show_due(port_wall_seconds());
     }
@@ -246,10 +320,93 @@ int port_gs_makes_pictures_between(void) {
     return renderer != NULL && renderer->set_frame_rate != NULL && reference == NULL;
 }
 
+static int scale_asked; /* (the game's thread) a scale to draw at from the next vblank; 0 none */
+
+int port_gs_scales_live(void) {
+    return renderer != NULL && renderer->set_scale != NULL && reference == NULL;
+}
+
+int port_gs_set_scale(int scale) {
+    if (scale < 1 || scale > PORT_GS_SCALE_MOST) {
+        return 0;
+    }
+    if (!port_gs_scales_live()) {
+        return 0; /* (port_options.scale is the running renderer's: the next start's is the developer menu's) */
+    }
+    scale_asked = scale;
+    return 1;
+}
+
+/* The scale asked for, taken at the vblank's start: the window lets go of the pictures, the renderer makes its own
+   again at the new size (its GS memory kept). The pictures waiting for their times go with them. */
+static void take_scale(void) {
+    int was = port_options.scale;
+
+    if (scale_asked == 0 || scale_asked == was) {
+        scale_asked = 0;
+        return;
+    }
+    port_options.scale = scale_asked;
+    scale_asked = 0;
+    port_window_forget_pictures();
+    timed.own_waiting = 0;
+    timed.next_s = 0;
+    if (!renderer->set_scale(scale_across(), (uint32_t)port_options.scale)) {
+        port_log("the renderer could not draw at %dx: it draws at %dx", port_options.scale, was);
+        port_options.scale = was;
+        return;
+    }
+    port_log("the renderer draws at %dx from now", port_options.scale);
+}
+
+void port_gs_set_antialias(int method) {
+    port_options.antialias = method;
+    if (renderer != NULL && renderer->set_antialias != NULL) {
+        renderer->set_antialias(method);
+    } else if (renderer != NULL && method != PORT_AA_OFF) {
+        port_log("the %s renderer has no anti-aliasing: the picture as drawn", renderer->name);
+    }
+}
+
+void port_gs_set_anisotropy(int taps) {
+    port_options.anisotropy = taps;
+    if (renderer != NULL && renderer->set_anisotropy != NULL) {
+        renderer->set_anisotropy(taps);
+    } else if (renderer != NULL && taps != PORT_ANISO_OFF) {
+        port_log("the %s renderer has no anisotropic filtering: the PS2's bilinear", renderer->name);
+    }
+}
+
+void port_gs_set_screen_shader(int shader) {
+    port_options.screen_shader = shader;
+    if (renderer != NULL && renderer->set_screen != NULL) {
+        renderer->set_screen(shader, &port_options.screen_look);
+    } else if (renderer != NULL && shader != PORT_SCREEN_OFF) {
+        port_log("the %s renderer has no screen shaders: the picture as drawn", renderer->name);
+    }
+}
+
+void port_gs_describe(char *out, size_t size) {
+    if (size == 0) {
+        return;
+    }
+    if (renderer == NULL) {
+        snprintf(out, size, "Renderer: none\n");
+    } else if (renderer->describe != NULL) {
+        renderer->describe(out, size);
+    } else {
+        snprintf(out, size, "Renderer: %s (it says nothing of its GPU)\n", renderer->name);
+    }
+}
+
+int port_gs_frame_rate(void) {
+    return port_pacing_rate(port_options.frame_rate, port_window_refresh_hz(), port_options.adaptive_sync);
+}
+
 void port_gs_set_frame_rate(int pictures_a_second) {
     port_options.frame_rate = pictures_a_second;
     if (port_gs_makes_pictures_between()) {
-        renderer->set_frame_rate(pictures_a_second);
+        renderer->set_frame_rate(port_gs_frame_rate());
     }
 }
 
@@ -333,6 +490,7 @@ static void compare(const PortGsFrame *drawn, const PortGsFrame *gs, int field) 
     const PortGsFrame *native = drawn;
     uint64_t off = 0, sum = 0, pixels;
 
+    /* (a picture drawn wider across than down is not shrunk: its sizes differ, and that is logged) */
     if (gs->width != 0 && drawn->width == gs->width * (uint32_t)port_options.scale && port_options.scale > 1 &&
         drawn->height == gs->height * (uint32_t)port_options.scale) {
         if (shrunk_pixels == NULL) {
@@ -408,17 +566,54 @@ static unsigned wanted(int dumping, int showing, int keeping) {
 }
 
 /* Above 60 a second: the moments between this vblank's picture (shown at own_s) and the next's offered to the renderer
-   (Holyland's gs.c offers its phases the same way), n - 1 of them at n pictures a vblank */
-static void offer_betweens(double own_s) {
-    int n = port_options.frame_rate / 60;
+   (Holyland's gs.c offers its phases the same way), at the rate's ticks; at the screen's rate with VSync, half a
+   refresh before each refresh (port/include/port/pacing.h) */
+/* The pictures' period on the host's clock at rate: a whole number a vblank at the PS2's 59.94, else the rate's own */
+static double picture_period_s(int rate) {
+    rate = rate < PORT_PACING_LEAST ? PORT_PACING_LEAST : rate;
+    return rate % PORT_PACING_LEAST == 0 ? VBLANK_SECONDS * PORT_PACING_LEAST / (double)rate : 1.0 / (double)rate;
+}
 
-    if (renderer->between == NULL || !port_gs_makes_pictures_between() || own_s <= 0) {
+/* The vblank's own picture at own_s shown: always at 1x; above it, while within the host's rate (Holyland's
+   port_interp_vblank_due) */
+static int own_shown(double own_s) {
+    if (port_game_speed_now_q() == PORT_GAME_SPEED_LEAST_Q || own_s <= 0) {
+        return 1;
+    }
+    return port_pacing_own_shown(own_s, port_vblank_wall_seconds(), 0.0, picture_period_s(port_gs_frame_rate()));
+}
+
+static void offer_betweens(double own_s) {
+    const int rate = port_gs_frame_rate();
+    const int sped = port_game_speed_now_q() != PORT_GAME_SPEED_LEAST_Q;
+    const double vblank_s = sped ? port_vblank_wall_seconds() : VBLANK_SECONDS;
+    float phases[PORT_PACING_MOMENTS_MOST];
+    double origin_s = 0.0, period_s = 1.0 / (double)rate;
+    double refresh_s, refresh_period_s;
+    int screen_hz = port_window_refresh_hz();
+    int n;
+
+    if (renderer->between == NULL || !port_gs_makes_pictures_between() || own_s <= 0 || rate < PORT_PACING_LEAST) {
         return;
     }
-    for (int i = 1; i < n; i++) {
-        float phase = (float)i / (float)n;
+    if (screen_hz > 0 && rate >= screen_hz - 1 && port_window_refresh(&refresh_s, &refresh_period_s)) {
+        double due_s[PORT_PACING_MOMENTS_MOST];
 
-        renderer->between(phase, own_s + (double)phase * VBLANK_SECONDS);
+        n = port_pacing_refresh_moments(own_s, vblank_s, refresh_s, refresh_period_s, phases, due_s,
+                                        PORT_PACING_MOMENTS_MOST);
+        for (int i = 0; i < n; i++) {
+            renderer->between(phases[i], due_s[i]);
+        }
+        return;
+    }
+    if (rate % PORT_PACING_LEAST == 0) {
+        /* (a whole number of pictures a vblank: at its fractions, as before; at a game speed, on the host's clock) */
+        origin_s = sped ? 0.0 : own_s;
+        period_s = picture_period_s(rate);
+    }
+    n = port_pacing_moments(own_s, vblank_s, origin_s, period_s, phases, PORT_PACING_MOMENTS_MOST);
+    for (int i = 0; i < n; i++) {
+        renderer->between(phases[i], own_s + (double)phases[i] * vblank_s);
     }
 }
 
@@ -437,6 +632,7 @@ void port_gs_vblank(void) {
     if (renderer == NULL) {
         return;
     }
+    take_scale();
     dumping = port_options.dump_frames != NULL &&
               (port_options.dump_at != NULL ? vblank_list_has(port_options.dump_at, vblanks)
                                             : port_options.dump_every > 0 && vblanks >= port_options.dump_from &&
@@ -467,6 +663,7 @@ void port_gs_vblank(void) {
     if (at_its_time) {
         offer_betweens(frame.shown_s);
         timed.own_waiting = 1;
+        timed.own_left_out = !own_shown(frame.shown_s);
         timed.next_s = 0;
         if (port_options.fast) {
             show_own();
@@ -482,4 +679,36 @@ void port_gs_vblank(void) {
         present(&frame);
     }
     port_zone_picture();
+}
+
+/* ---- Save states (port/include/port/savestate.h) ----------------------------------------------- */
+const char *port_gs_state_busy(void) {
+    if (renderer == NULL || renderer->state == NULL) {
+        return "this renderer takes no save states yet (scene and gs do)";
+    }
+    if (reference != NULL) {
+        return "renderers are being compared (--compare-renderers)";
+    }
+    return NULL;
+}
+
+/* The renderer's name, then its own state: a state loads only into the renderer that saved it */
+void port_gs_state(PortStateIo *io) {
+    char name[16] = {0};
+
+    snprintf(name, sizeof(name), "%s", renderer->name);
+    PORT_STATE(io, name);
+    if (io->loading && strncmp(name, renderer->name, sizeof(name)) != 0) {
+        PORT_FATAL("a save state of the %.16s renderer loaded into %s (port_state_host checks this first)", name,
+                   renderer->name);
+    }
+    PORT_STATE(io, vblanks); /* (the vsyncs counted: the dumps' and the recording's vblank numbers) */
+    if (io->loading) {
+        memset(&timed, 0, sizeof(timed)); /* (no picture of the run left waiting) */
+    }
+    renderer->state(io);
+}
+
+const char *port_gs_renderer_name(void) {
+    return renderer != NULL ? renderer->name : "none";
 }

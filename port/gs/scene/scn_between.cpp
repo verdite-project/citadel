@@ -213,6 +213,50 @@ std::vector<MeshMatrices> matrices_between(const FrameMeshes &before, const Scen
     return out;
 }
 
+namespace {
+
+// m times c (libvu0's layout, m[row * 4 + col]: a point is p m, then c)
+void times(float m[16], const float c[4][4]) {
+    float out[16];
+    for (int row = 0; row < 4; row++) {
+        for (int col = 0; col < 4; col++) {
+            double sum = 0;
+            for (int k = 0; k < 4; k++) {
+                sum += static_cast<double>(m[row * 4 + k]) * c[k][col];
+            }
+            out[row * 4 + col] = static_cast<float>(sum);
+        }
+    }
+    std::memcpy(m, out, sizeof(out));
+}
+
+} // namespace
+
+LeadCount turn_ahead(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &frame, MouseTurn ahead) {
+    LeadCount count;
+    float screen_turn[2][4][4], clip_turn[2][4][4];
+    bool can[2];
+    for (int which = 0; which < 2; which++) {
+        can[which] = mouse_lead_clip_turn(frame.view_screen[which], frame.view, ahead, screen_turn[which]) != 0 &&
+                     mouse_lead_clip_turn(frame.view_clip[which], frame.view, ahead, clip_turn[which]) != 0;
+    }
+    for (MeshMatrices &m : matrices) {
+        if (std::all_of(std::begin(m.screen), std::end(m.screen), [](float f) { return f == 0.0f; })) {
+            continue; // (a slot no vertex uses)
+        }
+        int which = mouse_lead_projection_of(&frame, m.screen, m.clip_test != 0 ? m.clip : nullptr);
+        if (which < 0 || !can[which]) {
+            count.other++;
+            continue;
+        }
+        times(m.screen, screen_turn[which]);
+        times(m.clip, clip_turn[which]);
+        m.flags |= mesh_turned;
+        count.turned++;
+    }
+    return count;
+}
+
 MeshInstance mesh_instance(std::span<const PortGsMeshVertex> vertices, uint32_t matrices) {
     // FNV-1a over 32-bit words: the position's bits and the matrix index of each vertex
     uint64_t h = 0xCBF29CE484222325ull;

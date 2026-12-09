@@ -4,6 +4,7 @@
 
 #include "port/ee_heap.h"
 #include "port/host.h"
+#include "port/savestate.h"
 
 #define MAX_BLOCKS 64
 
@@ -94,4 +95,10 @@ size_t ee_heap_largest_free(void) {
         }
     }
     return largest;
+}
+
+/* (a save state) the blocks in use */
+void port_ee_heap_state(PortStateIo *io) {
+    PORT_STATE(io, blocks);
+    PORT_STATE(io, block_count);
 }

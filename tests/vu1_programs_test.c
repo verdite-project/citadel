@@ -45,6 +45,10 @@ void port_gs_gif(int path, const void *bytes, size_t size) {
     path1_packets += path == 1;
 }
 
+void port_gs_kicks_2d(int is_2d) {
+    (void)is_2d;
+}
+
 int port_gs_takes_meshes(void) {
     return takes_meshes;
 }

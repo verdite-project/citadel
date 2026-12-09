@@ -3,8 +3,18 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "port/anisotropy.h"
+#include "port/antialias.h"
+#include "port/fov.h"
+#include "port/game_speed.h"
+#include "port/gs_backend.h"
+#include "port/hud_fade.h"
+#include "port/pacing.h"
 #include "port/platform.h"
+#include "port/quicksave.h"
+#include "port/screen_shader.h"
 #include "port/settings.h"
+#include "port/widescreen.h"
 
 static const struct {
     const char *name;
@@ -31,9 +41,21 @@ static int read_int(const cJSON *object, const char *key, Range range, int fallb
     return (int)item->valuedouble;
 }
 
+/* 1 to 2, to the nearest quarter: in quarters */
+static int read_game_speed(const cJSON *object, int fallback) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, "game_speed");
+    int quarters = cJSON_IsNumber(item) ? port_game_speed_quarters(item->valuedouble) : 0;
+    return quarters != 0 ? quarters : fallback;
+}
+
+/* A number (30, 60 to PORT_PACING_MOST) or "screen" */
 static int read_frame_rate(const cJSON *object, int fallback) {
-    int rate = read_int(object, "frame_rate", (Range){30, 240}, fallback);
-    return rate == 30 || rate % 60 == 0 ? rate : fallback;
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, "frame_rate");
+    if (cJSON_IsString(item) && strcmp(item->valuestring, "screen") == 0) {
+        return PORT_PACING_SCREEN;
+    }
+    int rate = read_int(object, "frame_rate", (Range){PORT_PACING_PS2, PORT_PACING_MOST}, fallback);
+    return port_pacing_valid(rate) ? rate : fallback;
 }
 
 static int read_renderer(const cJSON *object, int fallback) {
@@ -58,6 +80,33 @@ static const char *renderer_name(int renderer) {
     return "scene";
 }
 
+/* "automap": its own object, each key in its range (port_automap_clamped's), the others the fallback's */
+static PortAutomapSettings read_automap(const cJSON *object, PortAutomapSettings fallback) {
+    PortAutomapSettings s = fallback;
+
+    if (!cJSON_IsObject(object)) {
+        return fallback;
+    }
+    s.enabled = read_bool(object, "enabled", fallback.enabled);
+    s.minimap = read_bool(object, "minimap", fallback.minimap);
+    s.minimap_corner = read_int(object, "corner", (Range){0, 3}, fallback.minimap_corner);
+    s.minimap_size = read_int(object, "size", (Range){10, 45}, fallback.minimap_size);
+    s.minimap_zoom = read_int(object, "zoom", (Range){20, 120}, fallback.minimap_zoom);
+    s.opacity = read_int(object, "opacity", (Range){20, 100}, fallback.opacity);
+    return s;
+}
+
+static int write_automap(cJSON *root, const PortAutomapSettings *automap) {
+    cJSON *object = cJSON_AddObjectToObject(root, "automap");
+
+    return object != NULL && cJSON_AddBoolToObject(object, "enabled", automap->enabled) != NULL &&
+           cJSON_AddBoolToObject(object, "minimap", automap->minimap) != NULL &&
+           cJSON_AddNumberToObject(object, "corner", automap->minimap_corner) != NULL &&
+           cJSON_AddNumberToObject(object, "size", automap->minimap_size) != NULL &&
+           cJSON_AddNumberToObject(object, "zoom", automap->minimap_zoom) != NULL &&
+           cJSON_AddNumberToObject(object, "opacity", automap->opacity) != NULL;
+}
+
 PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     cJSON *root = json != NULL ? cJSON_Parse(json) : NULL;
     PortSettings s = fallback;
@@ -67,18 +116,72 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
         return fallback;
     }
     s.renderer = read_renderer(root, fallback.renderer);
-    s.scale = read_int(root, "scale", (Range){1, 3}, fallback.scale);
+    s.scale = read_int(root, "scale", (Range){1, PORT_GS_SCALE_MOST}, fallback.scale);
     s.frame_rate = read_frame_rate(root, fallback.frame_rate);
     s.native_draw = read_bool(root, "native_draw", fallback.native_draw);
     s.ps2_scanout = read_bool(root, "ps2_scanout", fallback.ps2_scanout);
+    s.vsync = read_bool(root, "vsync", fallback.vsync);
+    s.adaptive_sync = read_bool(root, "adaptive_sync", fallback.adaptive_sync);
+    s.game_speed_q = read_game_speed(root, fallback.game_speed_q);
+    {
+        const cJSON *fade = cJSON_GetObjectItemCaseSensitive(root, "hud_fade");
+        int chosen = cJSON_IsString(fade) ? port_hud_fade_from_name(fade->valuestring) : -1;
+
+        s.hud_fade = chosen >= 0 ? chosen : fallback.hud_fade;
+    }
     s.fullscreen = read_bool(root, "fullscreen", fallback.fullscreen);
     s.sharp = read_bool(root, "sharp", fallback.sharp);
+    s.extended_stats = read_bool(root, "extended_stats", fallback.extended_stats);
+    s.pause_when_open = read_bool(root, "pause_when_open", fallback.pause_when_open);
+    s.quick_slot = read_int(root, "quick_slot", (Range){0, PORT_QUICK_SLOTS - 1}, fallback.quick_slot);
+    s.setup_version = read_int(root, "setup_version", (Range){0, 1000000}, fallback.setup_version);
+    s.automap = read_automap(cJSON_GetObjectItemCaseSensitive(root, "automap"), fallback.automap);
+    {
+        const cJSON *shape = cJSON_GetObjectItemCaseSensitive(root, "widescreen");
+        int choice = cJSON_IsString(shape) ? port_shape_from_name(shape->valuestring) : -1;
+
+        s.widescreen = choice >= 0 ? choice : fallback.widescreen;
+    }
+    {
+        const cJSON *hud = cJSON_GetObjectItemCaseSensitive(root, "widescreen_hud");
+        int area = cJSON_IsString(hud) ? port_hud_area_from_name(hud->valuestring) : -1;
+
+        s.widescreen_hud = area >= 0 ? area : fallback.widescreen_hud;
+    }
+    s.fov = read_int(root, "fov", (Range){PORT_FOV_LEAST, PORT_FOV_MOST}, fallback.fov);
+    {
+        const cJSON *aa = cJSON_GetObjectItemCaseSensitive(root, "antialias");
+        int method = cJSON_IsString(aa) ? port_antialias_from_name(aa->valuestring) : -1;
+
+        s.antialias = method >= 0 ? method : fallback.antialias;
+    }
+    {
+        const cJSON *taps = cJSON_GetObjectItemCaseSensitive(root, "anisotropy");
+
+        s.anisotropy = cJSON_IsNumber(taps) && taps->valuedouble == (double)taps->valueint &&
+                               port_anisotropy_valid(taps->valueint)
+                           ? taps->valueint
+                           : fallback.anisotropy;
+    }
+    {
+        const cJSON *shader = cJSON_GetObjectItemCaseSensitive(root, "screen_shader");
+        int chosen = cJSON_IsString(shader) ? port_screen_shader_from_name(shader->valuestring) : -1;
+
+        s.screen_shader = chosen >= 0 ? chosen : fallback.screen_shader;
+    }
+    for (int i = 0; i < PORT_LOOK_COUNT; i++) {
+        const PortLookSetting *l = port_look_setting(i);
+
+        s.screen_look.value[i] = read_int(root, l->name, (Range){l->least, l->most}, fallback.screen_look.value[i]);
+    }
+    port_controls_from_json(cJSON_GetObjectItemCaseSensitive(root, "controls"), &s.controls);
     cJSON_Delete(root);
     return s;
 }
 
 char *port_settings_text(const PortSettings *settings) {
     cJSON *root = cJSON_CreateObject();
+    cJSON *controls;
     char *text;
 
     if (root == NULL) {
@@ -86,11 +189,55 @@ char *port_settings_text(const PortSettings *settings) {
     }
     if (cJSON_AddStringToObject(root, "renderer", renderer_name(settings->renderer)) == NULL ||
         cJSON_AddNumberToObject(root, "scale", settings->scale) == NULL ||
-        cJSON_AddNumberToObject(root, "frame_rate", settings->frame_rate) == NULL ||
+        (settings->frame_rate == PORT_PACING_SCREEN
+             ? cJSON_AddStringToObject(root, "frame_rate", "screen") == NULL
+             : cJSON_AddNumberToObject(root, "frame_rate", settings->frame_rate) == NULL) ||
+        cJSON_AddBoolToObject(root, "vsync", settings->vsync) == NULL ||
+        cJSON_AddBoolToObject(root, "adaptive_sync", settings->adaptive_sync) == NULL ||
+        cJSON_AddNumberToObject(root, "game_speed", (double)settings->game_speed_q / PORT_GAME_SPEED_LEAST_Q) == NULL ||
+        port_hud_fade_choice(settings->hud_fade) == NULL ||
+        cJSON_AddStringToObject(root, "hud_fade", port_hud_fade_choice(settings->hud_fade)->name) == NULL ||
         cJSON_AddBoolToObject(root, "native_draw", settings->native_draw) == NULL ||
         cJSON_AddBoolToObject(root, "ps2_scanout", settings->ps2_scanout) == NULL ||
         cJSON_AddBoolToObject(root, "fullscreen", settings->fullscreen) == NULL ||
-        cJSON_AddBoolToObject(root, "sharp", settings->sharp) == NULL) {
+        cJSON_AddBoolToObject(root, "sharp", settings->sharp) == NULL ||
+        cJSON_AddBoolToObject(root, "extended_stats", settings->extended_stats) == NULL ||
+        cJSON_AddBoolToObject(root, "pause_when_open", settings->pause_when_open) == NULL ||
+        cJSON_AddNumberToObject(root, "quick_slot", settings->quick_slot) == NULL ||
+        cJSON_AddNumberToObject(root, "setup_version", settings->setup_version) == NULL ||
+        cJSON_AddStringToObject(root, "widescreen",
+                                port_shape_choice(settings->widescreen) != NULL
+                                    ? port_shape_choice(settings->widescreen)->name
+                                    : "off") == NULL ||
+        cJSON_AddStringToObject(root, "widescreen_hud",
+                                port_hud_area(settings->widescreen_hud) != NULL
+                                    ? port_hud_area(settings->widescreen_hud)->name
+                                    : "corner") == NULL ||
+        cJSON_AddNumberToObject(root, "fov", settings->fov) == NULL ||
+        cJSON_AddStringToObject(root, "antialias",
+                                port_antialias(settings->antialias) != NULL ? port_antialias(settings->antialias)->name
+                                                                            : "off") == NULL ||
+        cJSON_AddNumberToObject(root, "anisotropy", settings->anisotropy) == NULL ||
+        cJSON_AddStringToObject(root, "screen_shader",
+                                port_screen_shader(settings->screen_shader) != NULL
+                                    ? port_screen_shader(settings->screen_shader)->name
+                                    : "off") == NULL) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    for (int i = 0; i < PORT_LOOK_COUNT; i++) {
+        if (cJSON_AddNumberToObject(root, port_look_setting(i)->name, settings->screen_look.value[i]) == NULL) {
+            cJSON_Delete(root);
+            return NULL;
+        }
+    }
+    if (!write_automap(root, &settings->automap)) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    controls = port_controls_to_json(&settings->controls);
+    if (controls == NULL || !cJSON_AddItemToObject(root, "controls", controls)) {
+        cJSON_Delete(controls); /* (NULL, or not taken) */
         cJSON_Delete(root);
         return NULL;
     }
@@ -101,10 +248,10 @@ char *port_settings_text(const PortSettings *settings) {
 
 int port_settings_kept(int argc, char **argv) {
     /* (the options a test or a developer's run gives: such a run is the same whatever the player chose) */
-    static const char *const tests[] = {"--headless",     "--press",       "--dump-frames", "--compare-renderers",
-                                        "--record-gs",    "--frames",      "--fast",        "--event",
-                                        "--debug-at",     "--dev-menu-shot", "--profile-at", "--start-area",
-                                        "--trace-player", "--trace-kernel"};
+    static const char *const tests[] = {"--headless",   "--press",        "--dump-frames",   "--compare-renderers",
+                                        "--record-gs",  "--frames",       "--teleport",      "--fast",
+                                        "--event",      "--debug-at",     "--dev-menu-shot", "--profile-at",
+                                        "--start-area", "--trace-player", "--trace-kernel", "--place"};
 
     for (int i = 1; i < argc; i++) {
         for (size_t t = 0; t < sizeof(tests) / sizeof(tests[0]); t++) {

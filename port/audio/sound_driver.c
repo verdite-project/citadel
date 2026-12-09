@@ -14,6 +14,7 @@
 #include "port/platform.h"
 #include "port/se_player.h"
 #include "port/sound_driver.h"
+#include "port/savestate.h"
 
 /* the targets and commands the answers depend on (include/game/sound.h) */
 #define TARGET_DRV 0
@@ -301,4 +302,12 @@ static void serve(uint32_t fno, const void *send, int ssize, void *recv, int rsi
 
 void port_sound_driver_init(void) {
     port_iop_register(0x101A, serve);
+}
+
+/* (a save state) the driver's buffer, the effects, the music and its stream */
+void port_sound_state(PortStateIo *io) {
+    PORT_STATE(io, heap_buffer);
+    se_player_state(io);
+    bgm_player_state(io);
+    music_stream_state(io);
 }

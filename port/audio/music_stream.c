@@ -5,6 +5,7 @@
 #include "port/ads.h"
 #include "port/audio_out.h"
 #include "port/music_stream.h"
+#include "port/savestate.h"
 #include "port/platform.h"
 
 #define SECTOR_BYTES 2048
@@ -116,4 +117,9 @@ void music_stream_vblank(void) {
         }
         stream.at_bytes = 0;
     }
+}
+
+/* (a save state, port_sound_state) the stream open and where it is: it reads on from there */
+void music_stream_state(PortStateIo *io) {
+    PORT_STATE(io, stream);
 }

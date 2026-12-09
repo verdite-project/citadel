@@ -16,11 +16,15 @@
 extern "C" {
 #include <port/audio_out.h>
 #include <port/ee_heap.h>
+#include <port/game_speed.h>
 #include <port/input.h>
 #include <port/log_ring.h>
+#include <port/pacing.h>
 #include <port/platform.h>
 #include <port/png.h>
+#include <port/problem_report.h>
 #include <port/settings.h>
+#include <port/teleport.h>
 #include <port/window.h>
 }
 
@@ -132,6 +136,20 @@ void run_tab(Session &s) {
     row_label("FPS Counter");
     ImGui::Checkbox("##show_fps", &s.show_fps);
     help("Pictures a second and the frame time in the window's top right corner, with the menu closed too.");
+
+    heading("Report a Problem");
+    row_label("Make a Report");
+    if (ImGui::Button("Make a Report##report")) {
+        port_report_start();
+    }
+    help("Saves a zip (the log, this PC's facts, the settings, the last picture, the saves) in the data folder's "
+         "reports/, and opens GitHub's issue form, filled in, with that folder: drag the zip into the form. The "
+         "names of your home folder, user and computer are taken out. The saves hold your character, and are "
+         "posted with the issue.");
+    const char *report_note = port_report_message();
+    if (report_note[0] != '\0') {
+        ImGui::TextWrapped("%s", report_note);
+    }
 }
 
 // ---- Game: the player and the game's menus --------------------------------------------------------------------------
@@ -149,6 +167,7 @@ const MenuId menu_ids[] = {
 
 void game_tab(Session &) {
     const PortPlayerView player = port_dev_player_view();
+    char label_buffer[32];
 
     heading("Player");
     if (!player.present) {
@@ -179,6 +198,31 @@ void game_tab(Session &) {
         port_options.trace_player_every = every;
     }
     help("Logs the player's position every N vblanks (--trace-player N); 0 is off. See the Log tab.");
+
+    heading("Teleport");
+    ImGui::TextColored(colour_dim, "Puts the player at a map's start, keeping the game's progress (a quick load).");
+    static int map_index;
+    row_label("Map");
+    ImGui::SetNextItemWidth(button_width() * 2.0f);
+    std::snprintf(label_buffer, sizeof label_buffer, "%d", port_teleport_map(map_index));
+    if (ImGui::BeginCombo("##teleport_map", label_buffer)) {
+        for (int i = 0; i < port_teleport_map_count(); i++) {
+            std::snprintf(label_buffer, sizeof label_buffer, "%d", port_teleport_map(i));
+            if (ImGui::Selectable(label_buffer, i == map_index)) {
+                map_index = i;
+            }
+            if (i == map_index) {
+                ImGui::SetItemDefaultFocus();
+            }
+        }
+        ImGui::EndCombo();
+    }
+    help("The map files on the disc (--teleport MAP). Area id / 10 is the region.");
+    ImGui::SameLine();
+    if (button("Go", "Asks for it: taken once the player is in control (close this menu or let the game run).")) {
+        const int map = port_teleport_map(map_index);
+        report(port_teleport_request(map) != 0, "Teleport to map %d asked", map);
+    }
 
     heading("Open a Game Menu");
     ImGui::TextColored(colour_dim, "As a map script asks for one (--event): the game refuses while it is busy.");
@@ -270,11 +314,12 @@ void input_tab(Session &) {
 }
 
 // ---- Audio: the output's lines -----------------------------------------------------------------------------------
-const char *const line_names[AUDIO_LINES] = {"Music and Movies", "Sound Effects", "Area Music"};
+const char *const line_names[AUDIO_LINES] = {"Music and Movies", "Sound Effects", "Area Music", "Menu Sounds"};
 const char *const line_helps[AUDIO_LINES] = {
     "The streamed music and the movies' sound (port/audio/music_stream.c).",
     "The sound effects (port/audio/se_player.c).",
     "The areas' music (port/audio/bgm_player.c).",
+    "The player menu's sounds (se_player_start_menu), heard while the menu holds the game.",
 };
 
 void audio_tab(Session &) {
@@ -409,8 +454,10 @@ void write_screenshot() {
 
 const Choice renderers[] = {{PORT_RENDERER_SCENE, "Scene"}, {PORT_RENDERER_NATIVE, "Native"},
                              {PORT_RENDERER_GS, "paraLLEl-GS"}};
-const Choice scales[] = {{1, "1x"}, {2, "2x"}, {3, "3x"}};
-const Choice frame_rates[] = {{30, "30 (as the PS2)"}, {60, "60"}, {120, "120"}, {180, "180"}, {240, "240"}};
+const Choice scales[] = {{1, "1x"}, {2, "2x"}, {3, "3x"}, {4, "4x"}, {5, "5x"}, {6, "6x"}};
+const Choice frame_rates[] = {{30, "30 (as the PS2)"}, {60, "60"},  {120, "120"}, {144, "144"},
+                              {180, "180"},           {240, "240"}, {PORT_PACING_SCREEN, "the screen's"}};
+const Choice game_speeds[] = {{4, "1x (the PS2's)"}, {5, "1.25x"}, {6, "1.5x"}, {7, "1.75x"}, {8, "2x"}};
 
 void picture_tab(Session &s) {
     const bool scene = port_options.renderer == PORT_RENDERER_SCENE;
@@ -421,12 +468,17 @@ void picture_tab(Session &s) {
     ImGui::TextUnformatted(renderer_name());
     help("--renderer scene|native|gs (scene is the default); --compare-renderers draws with paraLLEl-GS too.");
     row_label("Scale");
-    if (scene) {
+    if (scene && port_gs_scales_live()) {
+        int scale = port_options.scale;
+        if (choose("scale", scales, COUNT(scales), scale)) {
+            port_gs_set_scale(scale);
+        }
+    } else if (scene) {
         ImGui::Text("%dx", port_options.scale);
     } else {
         ImGui::TextColored(colour_dim, "1x (the scene renderer only)");
     }
-    help("--scale 1|2|3: the scene renderer draws at 1, 2 or 3 times the PS2's size.");
+    help("--scale 1-6: the scene renderer draws at 1 to 6 times the PS2's size; changed here from the next vblank.");
     row_label("Next Start");
     ImGui::BeginDisabled(port_settings_active() == 0);
     int next_renderer = port_settings_next_renderer(), next_scale = port_settings_next_scale();
@@ -463,7 +515,7 @@ void picture_tab(Session &s) {
         port_gs_set_frame_rate(rate);
     }
     ImGui::EndDisabled();
-    help("--frame-rate 30|60|120|180|240, kept in settings.json. The game draws 30 frames a second; at 60 the scene renderer draws a picture "
+    help("--frame-rate 30|60-360|screen, kept in settings.json. The game draws 30 frames a second; at 60 the scene renderer draws a picture "
          "between each two, the 3D moved half way (no added lag); above 60 more pictures between, as many as the "
          "game's thread and the GPU have time for. Needs Native Draws.");
     if (!between) {
@@ -473,6 +525,13 @@ void picture_tab(Session &s) {
         ImGui::SameLine();
         ImGui::TextColored(colour_bad, "needs Native Draws");
     }
+    row_label("Game Speed");
+    int speed_q = port_options.game_speed_q;
+    if (choose("game_speed", game_speeds, COUNT(game_speeds), speed_q)) {
+        port_options.game_speed_q = speed_q;
+    }
+    help("--game-speed 1-2, kept in settings.json: the game's clock in play, the player in control. Pauses, messages, "
+         "menus and movies, the music and the sounds keep the PS2's 1x. The pictures stay at the host's rate.");
     row_label("Native Draws");
     bool native = port_options.native_draw != 0;
     ImGui::BeginDisabled(!scene);

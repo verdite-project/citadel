@@ -5,23 +5,28 @@
    written. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
+#include "port/data_dir.h"
+#include "port/file_replace.h"
 #include "port/gs_backend.h"
+#include "port/host.h"
 #include "port/platform.h"
 #include "port/settings.h"
 #include "port/window.h"
 
-#define SETTINGS_PATH "settings.json"
 #define SETTINGS_MOST_BYTES ((size_t)64 * 1024)
 
 static struct {
     int active;         /* the run keeps settings (port_settings_load ran) */
+    int found;          /* and settings.json was there */
     int seen;           /* `last` taken (the first poll) */
     PortSettings kept;  /* what settings.json holds or will */
     PortSettings last;  /* the run's settings at the last poll */
 } settings;
 
-/* The run's settings now (the renderer and scale: this run's; the menu does not change them) */
+/* The run's settings now (the renderer: this run's, the menu does not change it; the scale: the menu's Resolution
+   changes it live) */
 static PortSettings now(void) {
     PortSettings s;
 
@@ -32,12 +37,68 @@ static PortSettings now(void) {
     s.ps2_scanout = port_options.ps2_scanout;
     s.fullscreen = port_window_is_open() ? port_window_fullscreen() : settings.kept.fullscreen;
     s.sharp = port_window_is_open() ? port_window_sharp() : settings.kept.sharp;
+    s.widescreen = port_options.widescreen;
+    s.widescreen_hud = port_options.widescreen_hud;
+    s.fov = port_options.fov;
+    s.antialias = port_options.antialias;
+    s.anisotropy = port_options.anisotropy;
+    s.screen_shader = port_options.screen_shader;
+    s.screen_look = port_options.screen_look;
+    s.vsync = port_options.vsync;
+    s.adaptive_sync = port_options.adaptive_sync;
+    s.game_speed_q = port_options.game_speed_q;
+    s.hud_fade = port_options.hud_fade;
+    s.extended_stats = port_options.extended_stats;
+    s.pause_when_open = port_options.pause_when_open;
+    s.quick_slot = port_options.quick_slot;
+    s.setup_version = port_options.setup_version;
+    s.automap = port_automap;
+    s.controls = *port_controls(); /* (the menu's Key Bindings change them) */
     return s;
+}
+
+static const char *read_env(const char *name) {
+    return getenv(name);
+}
+
+const char *port_data_dir(void) {
+    static char path[1024];
+
+    if (path[0] == 0 && !data_dir_resolve(data_dir_this_system(), read_env, path, sizeof(path))) {
+        PORT_FATAL("the data folder's path is too long (STA_DATA_DIR, APPDATA or HOME)");
+    }
+    return path;
+}
+
+/* "<data folder>/<name>" (made once, kept) */
+static const char *in_data_dir(char *path, size_t size, const char *name) {
+    if (path[0] == 0 && snprintf(path, size, "%s/%s", port_data_dir(), name) >= (int)size) {
+        PORT_FATAL("the data folder's path is too long for %s", name);
+    }
+    return path;
+}
+
+const char *port_settings_path(void) {
+    static char path[1100];
+
+    return in_data_dir(path, sizeof(path), "settings.json");
+}
+
+const char *port_saves_dir(void) {
+    static char path[1100];
+
+    return in_data_dir(path, sizeof(path), "saves");
+}
+
+const char *port_data_captures_dir(void) {
+    static char path[1100];
+
+    return in_data_dir(path, sizeof(path), "captures");
 }
 
 /* settings.json's text, read whole: the caller's to free; NULL when there is none or it is too big */
 static char *read_file(void) {
-    FILE *f = fopen(SETTINGS_PATH, "rb");
+    FILE *f = fopen(port_settings_path(), "rb");
     char *text;
     size_t got;
 
@@ -52,7 +113,7 @@ static char *read_file(void) {
     got = fread(text, 1, SETTINGS_MOST_BYTES + 1, f);
     fclose(f);
     if (got > SETTINGS_MOST_BYTES) {
-        port_log("settings: %s is more than %zu bytes: not read", SETTINGS_PATH, SETTINGS_MOST_BYTES);
+        port_log("settings: %s is more than %zu bytes: not read", port_settings_path(), SETTINGS_MOST_BYTES);
         free(text);
         return NULL;
     }
@@ -60,32 +121,87 @@ static char *read_file(void) {
     return text;
 }
 
+/* settings.json written whole, then put in place, so a crash never leaves half a file */
 static void write_file(void) {
     char *text = port_settings_text(&settings.kept);
+    char temporary[1200];
     FILE *f;
     int ok;
 
     if (text == NULL) {
-        port_log("settings: no memory to write %s", SETTINGS_PATH);
+        port_log("settings: no memory to write %s", port_settings_path());
         return;
     }
-    f = fopen(SETTINGS_PATH, "wb");
+    if (!data_dir_make_folders(port_data_dir())) {
+        port_log("settings: cannot make the data folder %s", port_data_dir());
+        free(text);
+        return;
+    }
+    snprintf(temporary, sizeof(temporary), "%s.new", port_settings_path());
+    f = fopen(temporary, "wb");
     ok = f != NULL && fputs(text, f) >= 0 && fputc('\n', f) != EOF;
     if (f != NULL && fclose(f) != 0) {
         ok = 0;
     }
+    if (ok && !port_replace_file(temporary, port_settings_path())) {
+        ok = 0;
+        remove(temporary);
+    }
     if (!ok) {
-        port_log("settings: %s not written", SETTINGS_PATH);
+        port_log("settings: %s not written", port_settings_path());
     }
     free(text);
 }
 
+/* the actions the player rebound, by name */
+static void log_controls(const PortControls *controls) {
+    PortControls defaults = port_controls_defaults();
+    char names[512] = "";
+    size_t used = 0;
+    int count = 0;
+
+    for (int action = 0; action < ACTION_COUNT; action++) {
+        if (memcmp(controls->bindings[action], defaults.bindings[action], sizeof(defaults.bindings[action])) != 0) {
+            int n = snprintf(names + used, sizeof(names) - used, "%s%s", count > 0 ? ", " : "",
+                             port_controls_action_id(action));
+            used = n > 0 && used + (size_t)n < sizeof(names) ? used + (size_t)n : used;
+            count++;
+        }
+    }
+    if (count > 0) {
+        port_log("settings: controls: %d actions rebound (%s)", count, names);
+    }
+}
+
 void port_settings_load(void) {
-    PortSettings defaults = {port_options.renderer, port_options.scale, port_options.frame_rate,
-                             port_options.native_draw, port_options.ps2_scanout, 0, 0};
+    PortSettings defaults = {port_options.renderer,
+                             port_options.scale,
+                             port_options.frame_rate,
+                             port_options.native_draw,
+                             port_options.ps2_scanout,
+                             0,
+                             0,
+                             port_options.widescreen,
+                             port_options.widescreen_hud,
+                             port_options.fov,
+                             port_options.antialias,
+                             port_options.anisotropy,
+                             port_options.screen_shader,
+                             port_options.screen_look,
+                             port_options.vsync,
+                             port_options.adaptive_sync,
+                             port_options.extended_stats,
+                             port_options.hud_fade,
+                             port_options.game_speed_q,
+                             port_automap,
+                             port_controls_defaults(),
+                             port_options.pause_when_open,
+                             port_options.quick_slot,
+                             port_options.setup_version};
     char *text = read_file();
 
     settings.kept = port_settings_parse(text, defaults);
+    settings.found = text != NULL;
     free(text);
     settings.active = 1;
     port_options.renderer = settings.kept.renderer;
@@ -93,6 +209,28 @@ void port_settings_load(void) {
     port_options.frame_rate = settings.kept.frame_rate;
     port_options.native_draw = settings.kept.native_draw;
     port_options.ps2_scanout = settings.kept.ps2_scanout;
+    port_options.widescreen = settings.kept.widescreen;
+    port_options.widescreen_hud = settings.kept.widescreen_hud;
+    port_options.fov = settings.kept.fov;
+    port_options.antialias = settings.kept.antialias;
+    port_options.anisotropy = settings.kept.anisotropy;
+    port_options.screen_shader = settings.kept.screen_shader;
+    port_options.screen_look = settings.kept.screen_look;
+    port_options.vsync = settings.kept.vsync;
+    port_options.adaptive_sync = settings.kept.adaptive_sync;
+    port_options.game_speed_q = settings.kept.game_speed_q;
+    port_options.hud_fade = settings.kept.hud_fade;
+    port_options.pause_when_open = settings.kept.pause_when_open;
+    port_options.quick_slot = settings.kept.quick_slot;
+    port_options.setup_version = settings.kept.setup_version;
+    port_options.extended_stats = port_options.extended_stats || settings.kept.extended_stats; /* (--extended-stats wins) */
+    {
+        int on = port_automap.enabled || settings.kept.automap.enabled; /* (--automap wins) */
+        port_automap = settings.kept.automap;
+        port_automap.enabled = on;
+    }
+    port_controls_set(&settings.kept.controls);
+    log_controls(&settings.kept.controls);
 }
 
 void port_settings_apply_window(void) {
@@ -116,11 +254,37 @@ static int take(int *kept, int was, int is) {
 static int take_changes(const PortSettings *was, const PortSettings *is) {
     int changed = 0;
 
+    changed |= take(&settings.kept.scale, was->scale, is->scale); /* (Graphics > Resolution, live) */
     changed |= take(&settings.kept.frame_rate, was->frame_rate, is->frame_rate);
     changed |= take(&settings.kept.native_draw, was->native_draw, is->native_draw);
     changed |= take(&settings.kept.ps2_scanout, was->ps2_scanout, is->ps2_scanout);
     changed |= take(&settings.kept.fullscreen, was->fullscreen, is->fullscreen);
     changed |= take(&settings.kept.sharp, was->sharp, is->sharp);
+    changed |= take(&settings.kept.widescreen, was->widescreen, is->widescreen);
+    changed |= take(&settings.kept.widescreen_hud, was->widescreen_hud, is->widescreen_hud);
+    changed |= take(&settings.kept.fov, was->fov, is->fov);
+    changed |= take(&settings.kept.antialias, was->antialias, is->antialias);
+    changed |= take(&settings.kept.anisotropy, was->anisotropy, is->anisotropy);
+    changed |= take(&settings.kept.screen_shader, was->screen_shader, is->screen_shader);
+    changed |= take(&settings.kept.vsync, was->vsync, is->vsync);
+    changed |= take(&settings.kept.adaptive_sync, was->adaptive_sync, is->adaptive_sync);
+    changed |= take(&settings.kept.game_speed_q, was->game_speed_q, is->game_speed_q);
+    changed |= take(&settings.kept.hud_fade, was->hud_fade, is->hud_fade);
+    changed |= take(&settings.kept.extended_stats, was->extended_stats, is->extended_stats);
+    changed |= take(&settings.kept.pause_when_open, was->pause_when_open, is->pause_when_open);
+    changed |= take(&settings.kept.quick_slot, was->quick_slot, is->quick_slot);
+    changed |= take(&settings.kept.setup_version, was->setup_version, is->setup_version);
+    if (!port_controls_same(&was->controls, &is->controls)) {
+        settings.kept.controls = is->controls; /* (the menu's Key Bindings and Controls rows) */
+        changed = 1;
+    }
+    if (memcmp(&was->automap, &is->automap, sizeof(is->automap)) != 0) {
+        settings.kept.automap = is->automap;
+        changed = 1;
+    }
+    for (int i = 0; i < PORT_LOOK_COUNT; i++) {
+        changed |= take(&settings.kept.screen_look.value[i], was->screen_look.value[i], is->screen_look.value[i]);
+    }
     return changed;
 }
 
@@ -128,12 +292,14 @@ int port_settings_active(void) {
     return settings.active;
 }
 
+int port_settings_found(void) { return settings.found; }
+
 void port_settings_set_next_start(int renderer, int scale) {
     if (!settings.active || (renderer == settings.kept.renderer && scale == settings.kept.scale)) {
         return;
     }
     settings.kept.renderer = renderer;
-    settings.kept.scale = scale < 1 ? 1 : scale > 3 ? 3 : scale;
+    settings.kept.scale = scale < 1 ? 1 : scale > PORT_GS_SCALE_MOST ? PORT_GS_SCALE_MOST : scale;
     write_file();
 }
 

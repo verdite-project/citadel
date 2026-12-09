@@ -1,12 +1,14 @@
 // The GS on paraLLEl-GS (third_party/parallel-gs): the GS rasteriser in Vulkan compute, behind the small C
-// interface of port/include/port/gs_backend.h, from Holyland's port/gs/gs_parallel.cpp without its save
-// states and debugging reads. --renderer gs: the accurate renderer, and the one the native renderer is
+// interface of port/include/port/gs_backend.h, from Holyland's port/gs/gs_parallel.cpp with its save
+// states, without its debugging reads. --renderer gs: the accurate renderer, and the one the native renderer is
 // checked against. Called on the game's thread only (port/platform/gs.c).
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <memory>
+#include <vector>
 
 #include "context.hpp"
 #include "device.hpp"
@@ -14,6 +16,7 @@
 
 extern "C" {
 #include "port/gs_backend.h"
+#include "port/savestate.h"
 }
 
 using namespace ParallelGS;
@@ -31,8 +34,9 @@ std::unique_ptr<Backend> backend;
 } // namespace
 
 // Its pictures are always the vblank's own (it waits for each one's read-back), whatever the pacing.
-static int parallel_open(PortGsPacing pacing, uint32_t scale) {
-    (void)scale; // (the GS's own size only)
+static int parallel_open(PortGsPacing pacing, uint32_t scale_x, uint32_t scale_y) {
+    (void)scale_x; // (the GS's own size only)
+    (void)scale_y;
     (void)pacing;
     if (!Context::init_loader(nullptr)) {
         fprintf(stderr, "[gs] no Vulkan loader\n");
@@ -137,4 +141,170 @@ static int parallel_vsync(const uint64_t *privileged, int field, PortGsFrame *fr
     return 1;
 }
 
-extern "C" const PortGsRenderer port_gs_parallel = {"gs", parallel_open, parallel_close, parallel_gif, parallel_vsync};
+// ---- Save states (Holyland's) ---------------------------------------------------------------------
+// VRAM and the registers, taken between vblanks, so no path is inside a packet. A load starts from the GS's reset
+// state (paths, vertex queue), then puts back VRAM and the registers and has paraLLEl-GS take them all as new.
+//
+// And what the scanout keeps from the last pictures, without which the first four after a load would differ from the
+// run that saved: the last four fields, which the deinterlacer weaves each picture from
+// (GSRenderer::vsync_last_fields), and the countdown that turns the non-progressive way on for four vblanks after a
+// complex SCANMSK (has_complex_scanmsk_timeout). Both are private: the functions below reach them through pointers to
+// members named in an explicit template instantiation, where C++ lets private names be used.
+// (gs_replay links this renderer without the port's port_fatal: a state that cannot go on stops here)
+[[noreturn]] static void state_failed(const char *what) {
+    fprintf(stderr, "[gs] paraLLEl-GS: %s\n", what);
+    abort();
+}
+
+static const size_t vram_bytes = 4 * 1024 * 1024; // GSOptions' vram_size, the GS's 4 MB
+static const int history_fields = 4;
+
+ImageHandle *gs_history(GSInterface &g);
+uint32_t &gs_scanmsk_timeout(GSInterface &g);
+
+template <typename RendererMember, RendererMember renderer_member, typename FieldsMember, FieldsMember fields_member,
+          typename TrackerMember, TrackerMember tracker_member>
+struct GSPrivate {
+    friend ImageHandle *gs_history(GSInterface &g) {
+        return (g.*renderer_member).*fields_member;
+    }
+    friend uint32_t &gs_scanmsk_timeout(GSInterface &g) {
+        return (g.*tracker_member).has_complex_scanmsk_timeout;
+    }
+};
+template struct GSPrivate<decltype(&GSInterface::renderer), &GSInterface::renderer,
+                          decltype(&GSRenderer::vsync_last_fields), &GSRenderer::vsync_last_fields,
+                          decltype(&GSInterface::state_tracker), &GSInterface::state_tracker>;
+
+// A field: the one before it that is the same image (or -1), its size, then (when new) its pixels
+struct FieldHeader {
+    int32_t same_as;
+    uint32_t width;
+    uint32_t height;
+    uint32_t present;
+};
+
+static FieldHeader field_header(const ImageHandle *fields, int i) {
+    FieldHeader h = {-1, 0, 0, 0};
+
+    if (!fields[i]) {
+        return h;
+    }
+    h.present = 1;
+    for (int j = 0; j < i; j++) {
+        if (fields[j] == fields[i]) {
+            h.same_as = j;
+        }
+    }
+    h.width = fields[i]->get_width();
+    h.height = fields[i]->get_height();
+    return h;
+}
+
+static void save_field(PortStateIo *io, const Image &image) {
+    Device &device = backend->device;
+    VkDeviceSize size = VkDeviceSize(image.get_width()) * image.get_height() * 4;
+    BufferCreateInfo buffer_info = {};
+    buffer_info.domain = BufferDomain::CachedHost;
+    buffer_info.size = size;
+    buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    BufferHandle buffer = device.create_buffer(buffer_info, nullptr);
+    if (!buffer) {
+        state_failed("no memory to read a field back for a save state");
+    }
+
+    auto cmd = device.request_command_buffer();
+    cmd->image_barrier(image, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_2_COPY_BIT,
+                       VK_ACCESS_2_TRANSFER_READ_BIT);
+    cmd->copy_image_to_buffer(*buffer, image, 0, {0, 0, 0}, {image.get_width(), image.get_height(), 1}, 0, 0,
+                              {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1});
+    cmd->image_barrier(image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL,
+                       VK_PIPELINE_STAGE_2_COPY_BIT, 0, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                       VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    cmd->barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                 VK_ACCESS_HOST_READ_BIT);
+    Fence fence;
+    device.submit(cmd, &fence);
+    fence->wait();
+    void *pixels = device.map_host_buffer(*buffer, MEMORY_ACCESS_READ_BIT);
+    if (pixels == nullptr) {
+        state_failed("a field read back for a save state could not be mapped");
+    }
+    port_state_bytes(io, pixels, size_t(size));
+    device.unmap_host_buffer(*buffer, MEMORY_ACCESS_READ_BIT);
+}
+
+static ImageHandle load_field(PortStateIo *io, uint32_t width, uint32_t height) {
+    std::vector<uint8_t> pixels(size_t(width) * height * 4);
+    port_state_bytes(io, pixels.data(), pixels.size());
+
+    auto image_info = ImageCreateInfo::immutable_2d_image(width, height, VK_FORMAT_R8G8B8A8_UNORM);
+    image_info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    image_info.misc |= IMAGE_MISC_MUTABLE_SRGB_BIT;
+    ImageInitialData initial = {pixels.data(), 0, 0};
+    return backend->device.create_image(image_info, &initial);
+}
+
+static void save_state(PortStateIo *io) {
+    GSInterface &gs = backend->gs;
+    ImageHandle *fields = gs_history(gs);
+
+    gs.flush();
+    port_state_bytes(io, const_cast<void *>(gs.map_vram_read(0, vram_bytes)), vram_bytes);
+    RegisterState registers = gs.get_register_state();
+    PrivRegisterState priv = gs.get_priv_register_state();
+    port_state_bytes(io, &registers, sizeof(registers));
+    port_state_bytes(io, &priv, sizeof(priv));
+    port_state_bytes(io, &gs_scanmsk_timeout(gs), sizeof(uint32_t));
+    for (int i = 0; i < history_fields; i++) {
+        FieldHeader h = field_header(fields, i);
+
+        port_state_bytes(io, &h, sizeof(h));
+        if (h.present && h.same_as < 0) {
+            save_field(io, *fields[i]);
+        }
+    }
+}
+
+static void load_state(PortStateIo *io) {
+    GSInterface &gs = backend->gs;
+    ImageHandle *fields = gs_history(gs);
+
+    gs.reset_context_state();
+    port_state_bytes(io, gs.map_vram_write(0, vram_bytes), vram_bytes);
+    gs.end_vram_write(0, vram_bytes);
+    port_state_bytes(io, &gs.get_register_state(), sizeof(RegisterState));
+    port_state_bytes(io, &gs.get_priv_register_state(), sizeof(PrivRegisterState));
+    gs.clobber_register_state();
+    gs.flush();
+    port_state_bytes(io, &gs_scanmsk_timeout(gs), sizeof(uint32_t));
+    for (int i = 0; i < history_fields; i++) {
+        FieldHeader h;
+
+        port_state_bytes(io, &h, sizeof(h));
+        if (!h.present) {
+            fields[i].reset();
+        } else if (h.same_as >= 0 && h.same_as < i) {
+            fields[i] = fields[h.same_as];
+        } else {
+            if (h.width == 0 || h.height == 0 || uint64_t(h.width) * h.height > PORT_GS_FRAME_PIXELS) {
+                state_failed("a save state's field has no size, or too great a one");
+            }
+            fields[i] = load_field(io, h.width, h.height);
+        }
+    }
+}
+
+static void parallel_state(PortStateIo *io) {
+    if (io->loading) {
+        load_state(io);
+    } else {
+        save_state(io);
+    }
+}
+
+// (C++14 here: the members in order; this renderer has no device to share, no meshes and no pictures between)
+extern "C" const PortGsRenderer port_gs_parallel = {"gs",    parallel_open, parallel_close, parallel_gif,
+                                                    parallel_vsync, nullptr, nullptr, nullptr,
+                                                    nullptr, nullptr, nullptr, parallel_state};

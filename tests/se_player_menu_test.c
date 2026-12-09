@@ -1,0 +1,164 @@
+/* The effects mixer's menu sounds (port/audio/se_player.c: se_player_start_menu, se_player_menu_mix), on a small
+   made-up bank (the layout of se_bank_test's): a menu sound mixed onto the menu's own line at its volumes, the game's
+   slots and line untouched, the oldest of the menu's slots given up, a sound that ends, and starts that find nothing.
+ */
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "port/audio_out.h"
+#include "port/iop.h"
+#include "port/platform.h"
+#include "port/se_player.h"
+
+static int failures;
+
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #cond);                                                 \
+            failures++;                                                                                                \
+        }                                                                                                              \
+    } while (0)
+
+/* ---- Stand-ins: the IOP's memory, and an output that keeps what each line was given ---- */
+static uint8_t iop_ram[IOP_RAM_SIZE];
+uint8_t *port_iop_ram(void) { return iop_ram; }
+
+static size_t put_frames[AUDIO_LINES];
+static int32_t put_left, put_right; /* the largest sample each side, over every put on the menu's line */
+
+int port_audio_out_open(void) { return 1; }
+int port_audio_out_is_open(void) { return 1; }
+size_t port_audio_out_queued_frames(AudioLine line) {
+    (void)line;
+    return 0;
+}
+void port_audio_out_put(AudioLine line, const int16_t *frames, size_t count) {
+    put_frames[line] += count;
+    for (size_t i = 0; line == AUDIO_LINE_MENU && i < count; i++) {
+        put_left = frames[2 * i] > put_left ? frames[2 * i] : put_left;
+        put_right = frames[2 * i + 1] > put_right ? frames[2 * i + 1] : put_right;
+    }
+}
+void port_audio_out_clear(AudioLine line) { (void)line; }
+float port_audio_out_gain(AudioLine line) {
+    (void)line;
+    return 1.0f;
+}
+void port_audio_out_set_gain(AudioLine line, float gain) {
+    (void)line;
+    (void)gain;
+}
+void port_audio_out_pause(int paused) { (void)paused; }
+void port_log(const char *format, ...) { (void)format; }
+
+/* ---- The bank ---- */
+#define SQ_IOP 0x1000u
+#define HD_IOP 0x2000u
+#define BD_IOP 0x3000u
+
+static void put16(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static void put32(uint8_t *p, uint32_t v) {
+    put16(p, v);
+    put16(p + 2, v >> 16);
+}
+
+/* Set 0, sequence 0: key 0 at full velocity, at once, then the end */
+static void make_sq(uint8_t *sq) {
+    static const uint8_t events[] = {0x00, 0x90, 0x00, 0x00, 0x7F, 0x00, 0xFF};
+
+    put32(sq + 0x28, 0x30);
+    put32(sq + 0x30 + 0x0C, 1);
+    sq[0x30 + 0x14] = 127;
+    sq[0x30 + 0x15] = 64;
+    put16(sq + 0x30 + 0x16, 1000);
+    put32(sq + 0x30 + 0x20, 0x40); /* set 0, at 0x70 */
+    put32(sq + 0x70, 1);
+    sq[0x70 + 8] = 127;
+    sq[0x70 + 9] = 64;
+    put32(sq + 0x70 + 0x10, 0x60); /* sequence 0, at 0x90 */
+    put32(sq + 0x90, 0x20);        /* its events at 0xB0 */
+    sq[0x90 + 4] = 127;
+    sq[0x90 + 5] = 64;
+    put32(sq + 0x90 + 8, sizeof(events));
+    memcpy(sq + 0xB0, events, sizeof(events));
+}
+
+/* One sample at the bank's start, 48 kHz; channel 0's one timbre covers key 0 */
+static void make_hd(uint8_t *hd) {
+    put32(hd + 0x30, 0x50);  /* the sample table */
+    put32(hd + 0x34, 0x100); /* the timbre chunk */
+    put32(hd + 0x50 + 0x0C, 0);
+    put32(hd + 0x50 + 0x10, 0x20);
+    put32(hd + 0x70, 0);
+    put16(hd + 0x70 + 4, 48000);
+    put32(hd + 0x100 + 0x0C, 0);
+    put32(hd + 0x100 + 0x10, 0x14); /* channel 0's set, at 0x114 */
+    put32(hd + 0x114, 0);
+    put32(hd + 0x114 + 4, 0x1C); /* timbre 0's list, at 0x11C */
+    hd[0x11C + 5] = 0;
+    hd[0x11C + 6] = 0;
+    put16(hd + 0x11C + 8, 0);
+}
+
+/* Four ADPCM blocks of a loud square (shift 0, no filter: each nibble times 4096), the last one ending */
+static void make_bd(uint8_t *bd) {
+    for (int b = 0; b < 4; b++) {
+        uint8_t *block = bd + (ptrdiff_t)16 * b;
+
+        block[0] = 0x00;
+        block[1] = b == 3 ? 0x01 : 0x00;
+        memset(block + 2, 0x77, 14);
+    }
+}
+
+static void load_bank(void) {
+    memset(iop_ram, 0, sizeof(iop_ram));
+    make_sq(iop_ram + SQ_IOP);
+    make_hd(iop_ram + HD_IOP);
+    make_bd(iop_ram + BD_IOP);
+    CHECK(se_player_load_samples(BD_IOP, 0, 64) == 64);
+    se_player_set_samples(0, 0, HD_IOP);
+    se_player_set_sequences(0, SQ_IOP);
+}
+
+static void test_menu(void) {
+    CHECK(se_player_start_menu(0, 0, 0, 0x3FFF, 0x3FFF) == 0); /* (no bank yet) */
+    load_bank();
+    CHECK(se_player_start_menu(0, 0, 1, 0x3FFF, 0x3FFF) == 0); /* (no such sequence) */
+    CHECK(se_player_start_menu(SE_PLAYER_CHANNELS, 0, 0, 0x3FFF, 0x3FFF) == 0);
+    CHECK(se_player_start_menu(-1, 0, 0, 0x3FFF, 0x3FFF) == 0);
+
+    CHECK(se_player_start_menu(0, 0, 0, 0x3FFF, 0) == 1); /* left only */
+    se_player_menu_mix();
+    CHECK(put_frames[AUDIO_LINE_MENU] == 800); /* (a 60th of a second at 48 kHz) */
+    CHECK(put_left > 1000 && put_right == 0);
+    CHECK(put_frames[AUDIO_LINE_EFFECTS] == 0 && se_player_playing(0) == 0); /* the game's slots see nothing */
+
+    se_player_vblank(); /* in play the vblank mixes the menu's sounds too; the sound (56 samples) has ended */
+    size_t frames = put_frames[AUDIO_LINE_MENU];
+    se_player_menu_mix();
+    CHECK(put_frames[AUDIO_LINE_MENU] == frames); /* ended: nothing more */
+
+    for (int i = 0; i < SE_PLAYER_MENU_SLOTS + 2; i++) {           /* more than the slots: the oldest give theirs up */
+        CHECK(se_player_start_menu(0, 0, 0, 0x7FFF, 0x2000) == 1); /* (volumes clamped) */
+    }
+    put_right = 0;
+    se_player_menu_mix();
+    CHECK(put_frames[AUDIO_LINE_MENU] == frames + 800 && put_right > 0);
+}
+
+int main(void) {
+    test_menu();
+    if (failures != 0) {
+        fprintf(stderr, "se_player_menu: %d failed\n", failures);
+        return 1;
+    }
+    printf("se_player_menu: all passed\n");
+    return 0;
+}

@@ -3,8 +3,10 @@
    48 kHz by linear interpolation. */
 #include <string.h>
 
+#include "port/game_speed.h"
 #include "port/audio_out.h"
 #include "port/bgm_player.h"
+#include "port/savestate.h"
 #include "port/spu_adpcm.h"
 
 #define FULL_VOLUME 0x3FFF
@@ -120,13 +122,13 @@ void bgm_player_vblank(void) {
     enum { MAX_FRAMES = AUDIO_OUT_RATE_HZ / 50 + 1 };
     static int32_t mix[2 * MAX_FRAMES];
     static int16_t out[2 * MAX_FRAMES];
-    uint32_t total = AUDIO_OUT_RATE_HZ * 100 + vblank_remainder;
-    size_t frames = total / VBLANK_HZ_X100;
+    /* (the host's share of a vblank: at a game speed the sound keeps its own, port/include/port/game_speed.h) */
+    size_t frames = port_game_speed_audio_frames(AUDIO_OUT_RATE_HZ, VBLANK_HZ_X100, port_game_speed_now_q(),
+                                                 &vblank_remainder);
     /* the fade, in 2^-14ths */
     int64_t fade = (int64_t)(fade_left > 0 ? fade_left : FADE_VBLANKS) * (1 << 14) / FADE_VBLANKS;
     int any = 0;
 
-    vblank_remainder = total % VBLANK_HZ_X100;
     if (status != BGM_STATUS_PLAYING) {
         return;
     }
@@ -163,4 +165,14 @@ void bgm_player_vblank(void) {
         out[i] = (int16_t)clamp(mix[i], -32768, 32767);
     }
     port_audio_out_put(AUDIO_LINE_AREA_MUSIC, out, frames);
+}
+
+/* (a save state, port_sound_state) the tracks and where each plays */
+void bgm_player_state(PortStateIo *io) {
+    PORT_STATE(io, ports);
+    PORT_STATE(io, status);
+    PORT_STATE(io, master_l);
+    PORT_STATE(io, master_r);
+    PORT_STATE(io, fade_left);
+    PORT_STATE(io, vblank_remainder);
 }

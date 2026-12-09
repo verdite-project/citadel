@@ -1,10 +1,11 @@
-// The F1 developer menu's shell (port/include/port/dev_menu.h, docs/DEV_MENU.md): Dear ImGui (third_party/imgui) with
+// The Shift+F1 developer menu's shell (port/include/port/dev_menu.h, docs/DEV_MENU.md): Dear ImGui (third_party/imgui) with
 // its SDL3 platform backend and its SDL_Renderer backend, drawn into the window's renderer over the game's picture.
 // The tabs are dev_menu_tabs.cpp's; this file opens and closes the menu, gives it the input, holds the game while it
 // is paused, and draws the window around the tabs: the tab bar, the help line and the footer. Modelled on Zeptar's
 // F1 menu (its port/ui/menu.cpp): the same looks, keys and layout.
 //
-// F1, or a controller's L3 + R3, opens and closes it; Escape, Start, or B with nothing open in the menu close it.
+// Shift+F1 opens and closes it (F1 and a controller's L3 + R3 are the player menu's, port/ui/player_menu.hpp, as in
+// Holyland); Escape, Start, or B with nothing open in the menu close it.
 // While it is open the game sees no input and the mouse, the keyboard and the controller move through it (Dear
 // ImGui's navigation: arrows / d-pad, Enter / A, Escape / B; Ctrl+Tab or L1 / R1 change tabs). The Pause key pauses
 // and resumes the game, the menu open or not.
@@ -187,23 +188,6 @@ bool is_input_event(Uint32 type) {
     }
 }
 
-// L3 pressed with R3 held, or R3 with L3
-bool is_sticks_chord(const SDL_Event &e) {
-    if (e.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-        return false;
-    }
-    SDL_GamepadButton other;
-    if (e.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_STICK) {
-        other = SDL_GAMEPAD_BUTTON_RIGHT_STICK;
-    } else if (e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
-        other = SDL_GAMEPAD_BUTTON_LEFT_STICK;
-    } else {
-        return false;
-    }
-    SDL_Gamepad *pad = SDL_GetGamepadFromID(e.gbutton.which);
-    return pad != nullptr && SDL_GetGamepadButton(pad, other);
-}
-
 // ---- The window -------------------------------------------------------------------------------------------------
 // Escape, B or Start: closed; L1 / R1, Ctrl+Tab: another tab. False: the menu closed.
 bool take_menu_keys() {
@@ -279,7 +263,7 @@ void draw_footer() {
     if (status[0] != 0 && SDL_GetTicksNS() < status_until_ns) {
         ImGui::TextColored(status_good ? colour_good : colour_bad, "%s", status);
     } else {
-        ImGui::TextColored(colour_dim, "F1 / Esc / Start: close    L1 / R1, Ctrl+Tab: tabs    Pause: pause the game");
+        ImGui::TextColored(colour_dim, "Shift+F1 / Esc / Start: close    L1 / R1, Ctrl+Tab: tabs    Pause: pause the game");
     }
 }
 
@@ -301,7 +285,7 @@ void draw_menu() {
     }
     bool keep = true;
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
-    if (ImGui::Begin("Citadel  -  Developer Menu (F1)", &keep, flags)) {
+    if (ImGui::Begin("Citadel  -  Developer Menu (Shift+F1)", &keep, flags)) {
         draw_tabs(em * 3.6f);
         draw_footer();
     }
@@ -339,7 +323,7 @@ void draw_fps_counter() {
 // the paused game's badge, at the left with the menu closed (the menu sits there when open)
 void draw_pause_badge() {
     if (session.paused && !is_open) {
-        draw_badge("Paused  (Pause: resume, F1: menu)", false, IM_COL32(255, 200, 120, 255));
+        draw_badge("Paused  (Pause: resume, Shift+F1: menu)", false, IM_COL32(255, 200, 120, 255));
     }
 }
 
@@ -531,7 +515,7 @@ extern "C" int dev_menu_event(const void *sdl_event) {
         return 0;
     }
     const bool key = e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP;
-    if (key && e->key.scancode == SDL_SCANCODE_F1) {
+    if (key && e->key.scancode == SDL_SCANCODE_F1 && ((e->key.mod & SDL_KMOD_SHIFT) != 0 || is_open)) {
         if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat) {
             set_open(!is_open);
         }
@@ -541,10 +525,6 @@ extern "C" int dev_menu_event(const void *sdl_event) {
         if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat) {
             set_paused(!session.paused);
         }
-        return 1;
-    }
-    if (is_sticks_chord(*e)) {
-        set_open(!is_open);
         return 1;
     }
     if (!is_open) {

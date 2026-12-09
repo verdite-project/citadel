@@ -1,0 +1,31 @@
+/* The "how to open" hint (port/ui/menu_hint.hpp), as Holyland's: a small plate in the top right corner, on a soft
+   dark box. menu.rcss gives the key and controller pictures their look. */
+body.hint {
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+
+#hint {
+	position: absolute;
+	top: 18dp;
+	right: 18dp;
+	padding: 8dp 14dp;
+	font-size: 18dp;
+	color: #dde3ec;
+	background-color: #0b0e13c8;
+	border: 1dp #2a303a;
+	white-space: nowrap;
+}
+
+#hint pad {
+	color: #c8d6ea;
+	position: relative;
+	top: -4dp;
+	margin-right: 0;
+}
+
+#hint span.plus {
+	margin: 0 3dp;
+	color: #8790a0;
+}

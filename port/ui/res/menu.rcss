@@ -1,0 +1,576 @@
+/* The player menu's look (menu.rml, F1): Holyland's player menu (its port/ui/res/kf4.rcss) in its layout and
+   palette, cold iron and ice: a sidebar with the name and the sections, the section's rows, the focused row's help,
+   the keys along the bottom. Without King's Field's own art and Mincho: Citadel's one face (Barlow Semi Condensed)
+   and plain borders. Laid out for 1260 x 780 dp (overlay.cpp fits the dp to the window).
+
+   Colours:  window #0f1114 to #060708   sidebar #121418 to #08090b   frame #5a6474 / #22272f   ice #a8c4e8
+             text #dde3ec   dim #8790a0   off #555d6b   key #3e4654   ember #c46a4a   chosen #a8c4e8 glow */
+
+/* (RmlUi has no default style sheet: every element is inline until it says otherwise) */
+div, h2, p {
+	display: block;
+}
+
+body {
+	display: block;
+	font-family: Barlow;
+	font-weight: normal;
+	font-size: 18dp;
+	color: #dde3ec;
+	width: 100%;
+	height: 100%;
+}
+
+#shade {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	decorator: vertical-gradient(#000000a8 #000000d8);
+}
+
+#window {
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	width: 1200dp;
+	height: 740dp;
+	margin-left: -600dp;
+	margin-top: -370dp;
+}
+
+#rule-outer {
+	width: 100%;
+	height: 100%;
+	box-sizing: border-box;
+	border: 2dp #5a6474;
+	padding: 4dp;
+	decorator: vertical-gradient(#0f1114f4 #060708f7);
+}
+
+#rule-inner {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	height: 100%;
+	box-sizing: border-box;
+	border: 1dp #2f3540;
+	border-top-color: #3c4452;
+	padding-bottom: 10dp;
+	decorator: vertical-gradient(#ffffff08 #ffffff00);
+}
+
+#main {
+	display: flex;
+	flex-direction: row;
+	flex: 1;
+	min-height: 0;
+}
+
+/* ---- The sidebar: the name, the sections, the version -------------------------------------------------------------- */
+#sidebar {
+	display: flex;
+	flex-direction: column;
+	width: 250dp;
+	box-sizing: border-box;
+	padding: 26dp 0 12dp 0;
+	border-right: 1dp #22272f;
+	decorator: vertical-gradient(#121418c8 #08090bc8);
+}
+
+#crest {
+	text-align: center;
+	padding: 0 18dp 14dp 18dp;
+	margin-bottom: 12dp;
+	border-bottom: 1dp #22272f;
+}
+
+#title {
+	font-size: 34dp;
+	letter-spacing: 6dp;
+	color: #a8c4e8;
+}
+
+#subtitle {
+	font-size: 14dp;
+	color: #8790a0;
+	margin-top: 4dp;
+	letter-spacing: 2dp;
+}
+
+#tabs {
+	flex: 1;
+	overflow-y: auto;
+}
+
+tab {
+	display: block;
+	font-size: 19dp;
+	letter-spacing: 1dp;
+	color: #8790a0;
+	padding: 7dp 18dp 7dp 26dp;
+}
+
+tab:hover {
+	color: #dde3ec;
+}
+
+tab.selected {
+	color: #f0f4fa;
+	decorator: horizontal-gradient(#a8c4e830 #a8c4e800);
+}
+
+#version {
+	font-size: 13dp;
+	color: #555d6b;
+	padding: 8dp 18dp 0 26dp;
+}
+
+/* ---- The section: its title and rows ------------------------------------------------------------------------------- */
+#content {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-width: 0;
+	padding: 20dp 12dp 0 26dp;
+}
+
+#heading {
+	font-size: 30dp;
+	color: #a8c4e8;
+	letter-spacing: 2dp;
+	padding-bottom: 4dp;
+	margin-bottom: 18dp;
+}
+
+#rows {
+	flex: 1;
+	overflow-y: auto;
+	padding-right: 10dp;
+}
+
+row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	height: 36dp;
+	padding: 0 12dp 0 15dp;
+}
+
+row label {
+	flex: 1;
+	white-space: nowrap;
+}
+
+row.focused {
+	decorator: horizontal-gradient(#a8c4e830 #a8c4e800);
+}
+
+row.disabled {
+	color: #555d6b;
+}
+
+row.heading {
+	height: 30dp;
+	margin-top: 10dp;
+	padding-left: 2dp;
+	font-size: 16dp;
+	letter-spacing: 1dp;
+	color: #8fb0d8;
+	border-bottom: 1dp #22272f;
+}
+
+row.heading.first {
+	margin-top: 0;
+}
+
+value {
+	display: block;
+	text-align: right;
+	color: #e4ecf6;
+	white-space: nowrap;
+}
+
+row.disabled value {
+	color: #555d6b;
+}
+
+value.off {
+	color: #8790a0;
+}
+
+row.action value {
+	color: #8790a0;
+}
+
+/* the arrows either side of a choice's or a number's value, on the focused row */
+arrow {
+	display: inline-block;
+	width: 22dp;
+	text-align: center;
+	color: #a8c4e8;
+}
+
+arrow.end {
+	color: #00000000;
+}
+
+arrow:hover {
+	color: #ffffff;
+}
+
+/* a binding's four slots: two keys, two controller buttons */
+row.binding label {
+	flex: 0 0 120dp;
+	white-space: nowrap;
+	overflow: hidden;
+}
+
+value.slots {
+	flex: 1 1 auto;
+}
+
+/* (as wide as the widest key's picture: Space, 3 U, 84dp at slot keycap's 28dp a U; key_pictures.h) */
+slot {
+	display: inline-block;
+	width: 88dp;
+	margin-left: 4dp;
+	font-size: 15dp;
+	white-space: nowrap;
+	padding: 2dp 4dp;
+	text-align: center;
+	color: #c8d2e0;
+	background-color: #1a1e25;
+	border: 1dp #2a303a;
+	overflow: hidden;
+}
+
+slot.chosen {
+	border-color: #a8c4e8;
+	color: #ffffff;
+}
+
+slot.listening {
+	background-color: #3a4a62;
+	color: #ffffff;
+}
+
+slot:hover {
+	border-color: #8fb0d8;
+}
+
+/* a number's place in its range */
+bar {
+	display: inline-block;
+	width: 110dp;
+	height: 3dp;
+	margin-right: 10dp;
+	vertical-align: middle;
+	background-color: #22272f;
+}
+
+fill {
+	display: block;
+	height: 3dp;
+	background-color: #a8c4e8;
+}
+
+/* an open choice's list, under its row */
+list {
+	display: block;
+	margin: 0 12dp 6dp 40dp;
+	border: 1dp #5a6474;
+	padding: 2dp;
+	background-color: #0a0b0df8;
+}
+
+choice {
+	display: block;
+	padding: 4dp 12dp;
+}
+
+choice.chosen {
+	color: #a8c4e8;
+}
+
+choice.highlighted {
+	decorator: horizontal-gradient(#a8c4e830 #a8c4e800);
+}
+
+choice.dimmed {
+	color: #555d6b;
+}
+
+/* ---- Help ---------------------------------------------------------------------------------------------------------- */
+#help {
+	width: 290dp;
+	padding: 26dp 22dp 0 20dp;
+	border-left: 1dp #22272f;
+	overflow-y: auto;
+}
+
+#help h2 {
+	font-size: 21dp;
+	color: #a8c4e8;
+	padding-bottom: 6dp;
+	border-bottom: 1dp #22272f;
+	margin-bottom: 10dp;
+}
+
+#help p {
+	font-size: 16dp;
+	line-height: 1.4;
+	color: #b4bccb;
+	margin-bottom: 8dp;
+}
+
+#help p.note {
+	color: #c46a4a;
+}
+
+/* ---- What the keys do ---------------------------------------------------------------------------------------------- */
+#prompts {
+	text-align: center;
+	font-size: 15dp;
+	color: #8790a0;
+	padding-top: 9dp;
+	border-top: 1dp #22272f;
+}
+
+key {
+	display: inline-block;
+	font-size: 14dp;
+	color: #dde3ec;
+	border: 1dp #3e4654;
+	padding: 0 6dp;
+	margin-left: 14dp;
+	margin-right: 5dp;
+}
+
+key + key {
+	margin-left: 0;
+}
+
+/* ---- A key or mouse button, as its picture (key_glyphs.hpp), as Holyland's: the image is as tall as set here ---- */
+keycap {
+	display: inline-block;
+	vertical-align: middle;
+	margin-right: 3dp;
+}
+
+keycap img {
+	height: 32dp;
+}
+
+#prompts keycap,
+legend keycap,
+#hint keycap {
+	position: relative;
+	top: -4dp; /* (centred on the words' capitals) */
+}
+
+#prompts keycap + keycap,
+#hint keycap,
+slot keycap {
+	margin-right: 0;
+}
+
+slot keycap {
+	margin: -6dp 0 -6dp 0; /* (its slot as tall as one with words: the key reaching over its padding) */
+}
+
+slot keycap img {
+	height: 28dp;
+}
+
+/* ---- A controller's button, as its picture (pad_glyphs.hpp): Kenney's fonts, one for each family (Holyland's) ---- */
+pad {
+	display: inline-block;
+	font-size: 38dp; /* (Kenney's pictures fill about half the letter's height) */
+	line-height: 14dp;
+	vertical-align: middle;
+	margin-right: 5dp;
+}
+
+#prompts pad {
+	color: #c8d6ea;
+	position: relative;
+	top: -4dp; /* (centred on the words' capitals, not their x-height) */
+}
+
+pad.xbox {
+	font-family: pad-xbox;
+}
+
+pad.playstation {
+	font-family: pad-playstation;
+}
+
+pad.nintendo {
+	font-family: pad-nintendo;
+}
+
+slot pad {
+	font-size: 32dp;
+	vertical-align: -3dp;
+	margin-right: 0;
+}
+
+/* ---- Scrollbars (Holyland's): without a width RmlUi's takes the list's whole width ------------------------------- */
+scrollbarvertical {
+	width: 5dp;
+	margin-left: 4dp;
+}
+
+scrollbarvertical slidertrack {
+	background-color: #00000000;
+}
+
+scrollbarvertical sliderbar {
+	background-color: #3e4654;
+}
+
+scrollbarvertical sliderbar:hover {
+	background-color: #5a6474;
+}
+
+/* ---- The first-start setup (body.setup: port/ui/setup_view.hpp) ----------------------------------------------------
+   The same window: the steps down the sidebar in place of the sections, the page's title and its few words, its rows
+   (the Welcome's cards are its action rows), as Holyland's, and in the help column the page's preview over the focused row's help. */
+body.setup #help {
+	width: 340dp;
+}
+
+#heading intro {
+	display: block;
+	font-size: 15dp;
+	line-height: 1.4;
+	letter-spacing: 0;
+	color: #8790a0;
+	margin-top: 8dp;
+}
+
+/* the steps: those not reached yet dim, the current one lit (tab.selected) */
+tab.step {
+	color: #555d6b;
+}
+
+tab.step.reached {
+	color: #b4bccb;
+}
+
+tab.step.selected {
+	color: #f0f4fa;
+}
+
+/* the Welcome's cards: larger lines, framed; the one the settings match lit in ice */
+body.setup row.card {
+	height: 50dp;
+	font-size: 20dp;
+	letter-spacing: 1dp;
+	margin-bottom: 6dp;
+	border: 1dp #22272f;
+	border-left-width: 3dp;
+}
+
+body.setup row.card.lit {
+	border-color: #5a6474;
+	border-left-color: #a8c4e8;
+}
+
+body.setup row.card.lit label {
+	color: #a8c4e8;
+}
+
+/* Continue and Start: apart from the rows above, in ice */
+body.setup row.next {
+	margin-top: 14dp;
+}
+
+body.setup row.next label {
+	color: #a8c4e8;
+	letter-spacing: 1dp;
+}
+
+/* ---- The previews: a screen of the monitor's shape, the game's picture in it, and marks where things show --------- */
+preview {
+	display: block;
+	margin-bottom: 18dp;
+}
+
+monitor {
+	display: block;
+	position: relative;
+	width: 100%;
+	height: 191dp; /* (16:9 of the column's width, 340dp: body.setup #help) */
+	background-color: #000000;
+	border: 1dp #3e4654;
+}
+
+picture {
+	display: block;
+	position: absolute;
+	decorator: vertical-gradient(#1c2532 #0b0f15);
+}
+
+mark {
+	display: block;
+	position: absolute;
+}
+
+mark.gauges {
+	background-color: #8fb0d855;
+}
+
+caption {
+	display: block;
+	font-size: 13dp;
+	line-height: 1.4;
+	color: #8790a0;
+	margin-top: 8dp;
+}
+
+/* the Controls page: what the sticks and keys do */
+legend {
+	display: block;
+	height: 30dp;
+	font-size: 15dp;
+	color: #b4bccb;
+}
+
+legend pad {
+	color: #c8d6ea;
+	position: relative;
+	top: -4dp;
+}
+
+legend what {
+	margin-left: 8dp;
+}
+
+/* the last page: each page's choices */
+preview.summary h3 {
+	display: block;
+	font-size: 14dp;
+	letter-spacing: 1dp;
+	color: #8fb0d8;
+	border-bottom: 1dp #22272f;
+	margin-top: 8dp;
+	margin-bottom: 3dp;
+}
+
+preview.summary line {
+	display: flex;
+	flex-direction: row;
+	font-size: 13dp;
+	color: #8790a0;
+}
+
+preview.summary line label {
+	flex: 1;
+}
+
+preview.summary line value {
+	color: #dde3ec;
+}

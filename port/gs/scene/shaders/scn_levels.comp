@@ -1,0 +1,35 @@
+#version 450
+// A texture's next smaller level (scn_vulkan.cpp's make_levels, for anisotropic filtering), as Holyland's
+// mip_chain.cpp: each texel the 2 x 2 above it (1 x 2 or 2 x 1 at a side of 1), its colour weighted by alpha so the
+// transparent texels' colour (often black) does not bleed into a cut-out's edge; the alpha the four's mean.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 6) uniform sampler2D above; // (one level, read by texel)
+layout(set = 0, binding = 8, rgba8) uniform writeonly image2D below;
+
+layout(push_constant) uniform Levels {
+    uvec2 size;       // the level made's
+    uvec2 above_size; // the level above's
+} pc;
+
+uvec4 texel(uint x, uint y) {
+    return uvec4(round(texelFetch(above, ivec2(x, y), 0) * 255.0));
+}
+
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= pc.size.x || p.y >= pc.size.y) {
+        return;
+    }
+    uvec2 lo = min(2u * p, pc.above_size - 1u), hi = min(2u * p + 1u, pc.above_size - 1u);
+    uvec4 four[4] = uvec4[](texel(lo.x, lo.y), texel(hi.x, lo.y), texel(lo.x, hi.y), texel(hi.x, hi.y));
+    uint alpha_sum = 0u;
+    uvec3 weighted = uvec3(0u), plain = uvec3(0u);
+    for (int i = 0; i < 4; i++) {
+        alpha_sum += four[i].a;
+        weighted += four[i].rgb * four[i].a;
+        plain += four[i].rgb;
+    }
+    uvec3 rgb = alpha_sum != 0u ? (weighted + alpha_sum / 2u) / alpha_sum : (plain + 2u) / 4u;
+    imageStore(below, ivec2(p), vec4(uvec4(rgb, (alpha_sum + 2u) / 4u)) / 255.0);
+}

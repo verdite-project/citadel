@@ -67,6 +67,12 @@ uvec4 sample_texture() {
     } else {
         uv = v_stq.xy / v_stq.z * pc.tex_size;
     }
+    if ((pc.flags & DRAW_GRAZING) != 0u) {
+        // anisotropic (scn_vulkan.cpp's grazing reads): the GPU's own filter, along the pixel's footprint, at the level
+        // it wants of the texture's levels (made by scn_levels.comp)
+        vec2 at = uv * pc.image_inv;
+        return uvec4(textureGrad(tex, at, dFdx(at), dFdy(at)) * 255.0 + 0.5);
+    }
     if ((pc.flags & DRAW_REPEAT_U) != 0u) {
         uv.x = mod(uv.x, pc.tex_size.x);
     }
@@ -124,7 +130,7 @@ void main() {
     default: s = s * (1.0 - c); break;
     }
     if ((pc.flags & DRAW_DITHER) != 0u) {
-        uvec2 p = uvec2(gl_FragCoord.xy / pc.scale) & 3u;
+        uvec2 p = uvec2(gl_FragCoord.xy / vec2(pc.scale_x, pc.scale_y)) & 3u;
         uint at = p.y * 16u + p.x * 4u;
         uint raw = at < 32u ? bits(pc.dimx.x, at, 3u) : bits(pc.dimx.y, at - 32u, 3u);
         s += float(int(raw) - (raw >= 4u ? 8 : 0));

@@ -1,4 +1,4 @@
-# The F1 developer menu
+# The Shift+F1 developer menu
 
 An overlay over the game for working on the port: pause and step the game, see the player and ask for the game's
 menus, watch the pad as the game reads it, mix the sound lines, list the EE threads, take a screenshot, and read the
@@ -9,11 +9,14 @@ menu (Zeptar's docs/F1_MENU.md). Only with a window: headless runs have none.
 The other developer keys: Shift+P, the profiler (docs/PROFILING.md, in RmlUi), and F8, the flash recorder
 (docs/FLASH_RECORDER.md).
 
+F1 and a controller's L3 + R3 open the player menu (docs/PLAYER_MENU.md), as in Holyland; this menu moved to
+Shift+F1 (2026-12-09) and has no controller chord now.
+
 ## 1. Use
 
 | Input | Does |
 | --- | --- |
-| F1, or a controller's L3 + R3 together | open / close |
+| Shift+F1 (F1 too while it is open) | open / close |
 | Escape, Start, or B (with no list open) | close |
 | Pause | pause / resume the game, the menu open or not |
 | mouse | click, drag, scroll; the menu's window can be moved and resized |
@@ -41,6 +44,7 @@ Run > Step lets 1, 3 (one of the game's 20 Hz ticks) or 60 vblanks through, then
 | | Timing | the vblank and the game's time; pictures a second, mean and worst frame time, a graph of the last 240 |
 | | Overlays | FPS counter (top right, the menu closed too) |
 | Game | Player | the area, the position (Copy: to the clipboard), HP; Trace Every (`--trace-player N`, live) |
+| | Teleport | a map, Go: the player put at its start, keeping progress (`--teleport`, docs/QUICK_SAVES.md) |
 | | Open a Game Menu | a menu id of `include/game/ui_types.h` asked for as a map script does (`--event`); refused while the game is busy |
 | Input | | the keyboard and controller now, and the pad as the game last read it (with `--press`), buttons and sticks |
 | Audio | | each output line (music and movies, effects, area music): its volume, mute, and the sound queued |

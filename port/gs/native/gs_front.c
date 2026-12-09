@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "gs_front.h"
+#include "port/savestate.h"
 #include "gs_swizzle.h"
 
 /* the registers (GS User's Manual 7) */
@@ -491,4 +492,11 @@ void gs_front_gif(GsFront *front, int path_number, const void *data, size_t byte
             path->active = 0;
         }
     }
+}
+
+void gs_front_state(GsFront *front, struct PortStateIo *io) {
+    GsBackEnd back = front->back; /* (the host's: this run's, whatever the state holds) */
+
+    port_state_bytes(io, front, sizeof(*front));
+    front->back = back;
 }

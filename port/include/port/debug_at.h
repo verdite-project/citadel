@@ -7,6 +7,12 @@
      slowest    Shift+U in the profiler: its timeline's picture the slowest, or the newest again
      save       Shift+B in the profiler: the profile run saved to the captures folder
      shot       the window as shown, overlays and all, to the captures folder: shot_<vblank>_<time>.png
+     report     a problem report made (port/include/port/problem_report.h)
+     automap    M: the automap's full map shown, or hidden (port/include/port/automap.h)
+     stats      F6: extended stats' panel shown, or hidden (port/include/port/stats.h)
+     menu       the player menu opened (the game going on, for pictures), or closed (port/include/port/overlay.h)
+     menu-down, menu-right, menu-next, menu-confirm
+                the menu's Down, Right, the next section, Enter
 
    port/platform/debug_at.c. The game's thread. */
 #ifndef PORT_DEBUG_AT_H

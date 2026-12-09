@@ -1,0 +1,173 @@
+# The player menu
+
+F1, or a controller's L3 + R3 together, opens the player's settings over the game: the sections down a sidebar,
+the section's rows, the focused row's help, and the keys along the bottom. Ported from Holyland's player UI (its
+docs/port/PLAYER_UI.md): the same rows-as-data, the same moving about, the same layout and palette; drawn in RmlUi
+with Citadel's overlays (the profiler's and the notices' context, `port/ui/overlay.cpp`).
+
+While it is open the game sees no input and stands still (the sound too), unless Gameplay's Pause While Open is off
+(settings.json's `"pause_when_open"`, Holyland's name): then the game goes on under it, the menu still taking the
+keys and the controller. A button or key still held as it closes is
+the game's again only once let go, so the Enter or Circle that closed it does not reach the game.
+
+## Keys
+
+| Keyboard | Controller | Does |
+| --- | --- | --- |
+| F1 | L3 + R3, Start | open / close |
+| Up / Down, W / S | d-pad, left stick | the row before / after (held: repeats) |
+| Left / Right, A / D | d-pad, left stick | the value before / after |
+| Enter, Space | Cross (A) | open a choice's list, turn a toggle over, do an action |
+| Esc, Backspace | Circle (B) | close the list, then the menu |
+| Delete | Square (X) | a key binding's slot emptied |
+| Q / E, Tab / Shift+Tab, Page Up / Down | L1 / R1 | the section before / after |
+
+The mouse: a row under it takes the focus, a click is Enter, the arrows either side of a value step it, a click on a
+section shows it, the right button is Back, the wheel scrolls; a click on a key binding's slot waits for its key.
+
+**Key Bindings**, as Holyland's: a row for each action with its four slots (two keys or mouse buttons, then two
+controller buttons, a trigger or an extra button SDL gives). Left / Right choose the slot; Enter (or a click) waits
+for the next key or button pressed into it, F1 or five seconds stop the waiting, Delete (Square) empties it, and the
+keys along the bottom say so. Reset to Defaults puts every slot back. A change works at once and settings.json keeps
+it.
+
+**Controller pictures**, as Holyland's: once a controller is used, the keys along the bottom show its buttons as
+pictures, in its own family's look: PlayStation's (Cross, Circle, L1), Xbox's (A, B, LB; also any other controller) or
+a Switch's (B, A, L, where SDL's south, east and left shoulder sit). The Key Bindings' controller slots always show
+pictures, of the controller last used, or the first one open when the menu opens (Xbox's when there is none). The
+family comes from SDL's type of the controller; the pictures are Kenney's Input Prompts fonts (CC0,
+`third_party/kenney_input_prompts`), and `port/ui/pad_glyphs.hpp` holds each family's table.
+
+**Key pictures**, as Holyland's: the keyboard's keys and the mouse's buttons are drawn as pictures wherever the menu
+shows them (the keys along the bottom, the Key Bindings slots, the hint, the setup's Controls preview): a black key
+seen a little from above, as wide as on a real keyboard (Return 2.25 keys, Space 3), its label in Barlow (ESC, SHIFT,
+arrows for the arrow keys); a mouse button as a mouse with that button lit. `port/ui/key_pictures.h` draws them (into
+an image the size the menu asks for), `key_letters.h` holds Barlow's letters as pictures
+(`tools/make_key_letters.py` writes `key_letters_data.h` from `third_party/barlow`), and `key_glyphs.hpp` names each
+key's image in the RML (`keycap/<the key's name in hex>.tex`), which the overlays' renderer loads through its
+`ImageSource` (`ui_render.hpp`).
+
+**Sounds**, as Holyland's, in Shadow Tower Abyss's own menu sounds and at its sound effects volume: the cursor's
+(`SE_MENU_CURSOR`) for a move, a list's highlight, a section or a value that changed; the choice's (`SE_MENU_SELECT`)
+for opening the menu or a list, a choice, a toggle, an action, a slot listened for; backing out's (`SE_MENU_SWITCH`)
+for closing a list and emptying a slot; the pause menu's close (`SE_MENU_CLOSE`) for closing the menu; the refusal
+(`SE_MENU_ERROR`) for Enter on a row with nothing to do and a click on a dimmed row. Nothing when nothing changed.
+`work/src/game/ui/menu_sounds.c` finds the sound as the game's `Snd_PlaySe` does and plays it on the effects mixer's
+own menu slots (`se_player_start_menu`), mixed into an audio line of its own that plays on while the menu holds the
+game (the other lines are taken off the device, keeping what they queued). Nothing plays before the game has loaded
+the bank that holds it. The test pictures' presses make no sound; `--debug-at menu-sound` plays one and logs it.
+
+**The hint**, as Holyland's: at each start, until the player opens the menu, a small plate in the top right corner
+shows its keys and "Settings", on a soft dark box: F1 for the keyboard, or L3 + R3 as the controller's own pictures.
+It follows the input in use while it shows (a key: F1; a controller's button: that controller's). It shows for 8 s
+from the start of play (two seconds of the game's clock, 120 vblanks, so during the opening), with the controller's
+keys if one is connected, and for 5 s whenever a controller is connected later. Opening the menu hides it for the
+rest of the run; the next start shows it again. Not under a pad script (`--press`), so test runs' pictures are as they
+were. Its own small page, `port/ui/res/hint.rml`; `port/ui/menu_hint.hpp` decides when and what.
+
+The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
+
+## The sections
+
+| Section | Rows | Sets |
+| --- | --- | --- |
+| Display | Fullscreen, Widescreen, HUD Placement, Field of View, Sharp Pixels | `docs/WIDESCREEN.md`, `docs/FIELD_OF_VIEW.md` |
+| Graphics | Resolution (1x to 6x, live), Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, PS2 Scanout, Screen Shader; with Hyllian CRT its CRT rows, with Retro its Retro and VHS rows | `docs/PACING.md`, `docs/SCENE_RENDERER.md` |
+| Interface | HUD Fade, Extended Stats, Automap and the minimap's rows | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md`, `docs/AUTOMAP.md` |
+| Controls | Controller: Invert Right Stick X / Y, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis | `docs/CONTROLS.md` |
+| Key Bindings | Reset to Defaults; each action's four slots, under The Controller's Buttons, The Sticks, The Port's Own | `docs/CONTROLS.md` |
+| Gameplay | Game Speed; Quick Save: Quick Save Slot, Quick Save, Quick Load, Earlier Save, Load Earlier Save; Menu: Pause While Open | `docs/PACING.md` |
+| Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |
+
+Every row changes the game at once and sets what the command line and the developer menu set (`port_options`, the
+window's and the renderer's setters), so `settings.json` keeps it as it keeps theirs. A row that cannot apply is
+dimmed, a note in its help saying so: HUD Placement without Widescreen; Frame Rate without the scene renderer's pictures
+between (native draws); Resolution and the picture's filters without the scene renderer.
+
+## The first-start setup
+
+As Holyland's (its docs/port/PLAYER_UI.md, "The first-start setup"): presets as starting points, then a page per
+subject the player walks to the end, in the menu's own window (`body.setup`).
+
+- **When**: at the start of play (the hint's moment, in place of the hint) while settings.json's `"setup_version"` is
+  below `SETUP_VERSION` (`port/ui/setup_model.hpp`, 1 now). A missing key is 0, so a player with settings from before
+  sees it once too. Raise `SETUP_VERSION` to show it to everyone again. `STA_SETUP=1` shows it regardless. Never in a
+  run that keeps no settings (the test options: `--press`, `--frames`, `--headless`, ...), so test pictures stay as
+  they were. The game is held still while it shows, whatever Pause While Open says, and F1 does not close it.
+- **Again**: Display, Run Setup Again. Its Welcome then has Cancel, which puts back every setting the setup can touch
+  as it was when it opened (Esc on the Welcome does the same).
+- **The pages** (`port/ui/setup_pages.cpp`, a table): Welcome (the cards), Controls (Input Device, which only chooses
+  the rows shown: the controller's Invert Right Stick X and Y, the keyboard's Mouse Look, Mouse Sensitivity, Invert Y
+  Axis), Display (Frame Rate, Widescreen, HUD Placement, Field of View, Anti-Aliasing), Finish. Their rows are the
+  menu's own, found by section id and label (`find_setting_row`), so a row behaves and is saved as in the menu and
+  each change shows at once behind. The player menu logs `ui: setup: ...` at load for a table naming a row that is
+  not there or a value its row cannot hold.
+- **The cards** set their preset's values and the settings everyone gets, then go to the next page. Current Settings
+  (offered when there was a settings.json) goes on with nothing changed; Skip (first start only) gives only what
+  everyone gets. The card the settings match is lit.
+
+| row | Original | Balanced | Modern |
+|---|---|---|---|
+| frame rate | 30 | the screen's | the screen's |
+| widescreen | off | off | Fill Screen |
+| anti-aliasing | FXAA | SMAA | SMAA |
+| field of view | 75 | 75 | 75 |
+
+- **Given to everyone, never asked**: full screen, VSync on, anisotropic 16x.
+- **Previews** (`port/ui/setup_view.cpp`) over the focused row's help: what the keys or the sticks do (Controls), a
+  16:9 screen with the picture at its shape and the gauges where the HUD's placement puts them (Display), each
+  page's choices (Finish).
+- `--debug-at setup@V` opens it on its Welcome, as at a first start (the game goes on under it, as with `menu`).
+
+## Code
+
+- `port/ui/settings_rows.hpp`: a row as data (label, help, kind, choices or range, get / set / act / describe,
+  shown / enabled). `settings_rows.cpp` holds Citadel's tabs and rows; `setting_row.cpp` one row's functions
+  (Holyland's, less its pictures). The Key Bindings rows are made from the action list (`binding_groups`): a binding
+  row names its `action`; `row_slot_text` and `row_slot_listening` give its slots.
+- `port/ui/menu_model.hpp`: the moving about (Holyland's, unchanged): the focus, the open list, the cue a step makes.
+- `port/ui/rows_rml.hpp`: the rows and the help written as RML.
+- `port/ui/player_menu.hpp`: the keys, the controller and the mouse into the model; the page written where it
+  changed. `port/ui/res/menu.rml`, `menu.rcss`: the page and its look.
+- `port/include/port/overlay.h`: `port_overlay_holds_input`, `port_overlay_holds_game` (the window's input and
+  `hold_game`); `port_overlay_menu_show`, `port_overlay_menu_press` (`--debug-at`).
+- New live setters for the rows: `port_gs_set_antialias`, `port_gs_set_anisotropy`, `port_gs_set_screen_shader`
+  (`port/include/port/platform.h`), `port_window_set_vsync` (`port/include/port/window.h`).
+- `port/ui/menu_hint.hpp`: the hint's clock and keys (`MenuHint`); `PlayerMenu::update_hint` each frame, before the
+  overlays decide whether to draw.
+- `port/ui/pad_glyphs.hpp` (Holyland's): a controller type's family, a binding's button, the button's picture as RML.
+- Tests: `ui_menu` (the model, Holyland's), `ui_rows` (one row's functions and the RML, the binding slots),
+  `ui_key_glyphs` (Holyland's key tests: widths, labels, the letters; a key's image name and back, others refused,
+  premultiplied), `ui_menu_hint` (the hint's start, its 8 s and 5 s, its keys, found, scripted), `ui_pad_glyphs` (Holyland's: the families, each family's face buttons against SDL's own labels, the bindings),
+  `settings` (the rebinding: a slot set, a slot waiting, Delete and F1).
+
+A new setting is a new `SettingRow` in its tab's table; a new section a new `SettingTab`.
+
+## Checking it
+
+`--debug-at menu@V` opens the menu at vblank V (and closes it if open); `menu-down`, `menu-right`, `menu-next`,
+`menu-confirm` press its keys; `shot@V` takes a picture of the window with it. Opened this way the game goes on
+under it, so later `--debug-at` entries still come. For example, in play:
+
+    --debug-at menu@6000,menu-down@6002,menu-confirm@6004,shot@6006
+
+opens the Widescreen row's list and takes its picture. `menu-playstation` shows the prompts as if a PlayStation
+controller were used.
+
+## Not yet (later rounds), and where it differs from Holyland's
+
+- No mods page (Citadel has no mods). The hint is a page of its own (Holyland's is the menu's document with
+  `body.closed`).
+- The setup: no Gameplay, Quick Slots or Emulator Saves pages (King's Field IV's options; Citadel imports no
+  emulator saves), no Language row, no SMAA T2x.
+  The sidebar has no section keys to draw as pictures (Holyland's shows L1 / R1 there).
+- Key Bindings: every action is shown (Holyland shows those in use), the help stays in its column (Holyland's page
+  has no help column and the intro under the title), a button with no picture (the guide, a paddle) says "Pad button 12" and the like, and a
+  right click is still Back (Holyland's empties the slot).
+- Sounds: STA's own (Holyland's are King's Field IV's se_com programs); played by the port's mixer from the game's
+  bank rather than through the game's sound driver (Citadel's driver is the game's, and runs only in game frames).
+  A key that fills a binding's slot makes no sound of its own (its event is the controls', not the menu's).
+- Opened by `--debug-at menu`, the menu never holds the game, whatever Pause While Open says (test runs go on).
+- Citadel's own look in Holyland's layout: no King's Field art or Mincho face (Citadel has one face, Barlow Semi
+  Condensed), "CITADEL" in place of the logo.
+- Holyland has no developer menu; Citadel keeps its own on Shift+F1.

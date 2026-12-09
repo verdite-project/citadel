@@ -94,8 +94,8 @@ int main(int argc, char **argv) {
     f.rgba = malloc((size_t)PORT_GS_FRAME_PIXELS * 4);
     g.rgba = malloc((size_t)PORT_GS_FRAME_PIXELS * 4);
     f.want = g.want = PORT_GS_PIXELS; /* the scene renderer reads a picture back only when asked */
-    if (in == NULL || f.rgba == NULL || g.rgba == NULL || !r->open(PORT_GS_PICTURE_SAME_VBLANK, scale) ||
-        (other != NULL && !other->open(PORT_GS_PICTURE_SAME_VBLANK, scale))) {
+    if (in == NULL || f.rgba == NULL || g.rgba == NULL || !r->open(PORT_GS_PICTURE_SAME_VBLANK, scale, scale) ||
+        (other != NULL && !other->open(PORT_GS_PICTURE_SAME_VBLANK, scale, scale))) {
         free(f.rgba);
         free(g.rgba);
         return 1;

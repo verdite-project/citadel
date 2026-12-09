@@ -1,9 +1,17 @@
 /* port/platform/settings_json.c: settings.json read and written, and which runs keep it */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "port/platform.h"
+#include "port/hud_fade.h"
 #include "port/settings.h"
+#include "port/anisotropy.h"
+#include "port/antialias.h"
+#include "port/pacing.h"
+#include "port/screen_shader.h"
+#include "port/fov.h"
+#include "port/widescreen.h"
 
 static int failures;
 
@@ -15,16 +23,174 @@ static int failures;
         }                                                                                                              \
     } while (0)
 
-static const PortSettings defaults = {PORT_RENDERER_SCENE, 1, 60, 1, 0, 0, 0};
+static PortSettings defaults;
 
 static int same(PortSettings a, PortSettings b) {
-    return a.renderer == b.renderer && a.scale == b.scale && a.frame_rate == b.frame_rate &&
-           a.native_draw == b.native_draw && a.ps2_scanout == b.ps2_scanout && a.fullscreen == b.fullscreen &&
-           a.sharp == b.sharp;
+    return a.renderer == b.renderer && a.scale == b.scale && a.frame_rate == b.frame_rate && a.vsync == b.vsync &&
+           a.adaptive_sync == b.adaptive_sync && a.game_speed_q == b.game_speed_q && a.hud_fade == b.hud_fade &&
+           a.extended_stats == b.extended_stats && a.pause_when_open == b.pause_when_open &&
+           a.quick_slot == b.quick_slot && a.setup_version == b.setup_version &&
+           memcmp(&a.automap, &b.automap, sizeof(a.automap)) == 0 && a.native_draw == b.native_draw &&
+           a.ps2_scanout == b.ps2_scanout && a.fullscreen == b.fullscreen && a.sharp == b.sharp &&
+           a.widescreen == b.widescreen && a.widescreen_hud == b.widescreen_hud && a.fov == b.fov &&
+           a.antialias == b.antialias && a.anisotropy == b.anisotropy && a.screen_shader == b.screen_shader &&
+           memcmp(&a.screen_look, &b.screen_look, sizeof(a.screen_look)) == 0 &&
+           port_controls_same(&a.controls, &b.controls);
 }
 
+#ifdef CITADEL_TEST_CONTROLS
+#include <SDL3/SDL.h>
+
+/* port/platform/controls_sdl.c and controls_json.c: the bindings' text, and "controls" read and written */
+static void controls(void) {
+    static const char *const texts[] = {"key:Space", "key:F2", "mouse:left", "mouse:x2", "pad:a", "pad:paddle1",
+                                        "trigger:lefttrigger", "joy:12", "none"};
+    static const char *const bad[] = {"key:", "key:NoSuchKey", "mouse:x9", "pad:nothing", "trigger:leftx",
+                                      "joy:256", "joy:-1", "joy:", "joy:1x", "space", ""};
+    char out[64];
+    int binding;
+
+    for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+        CHECK(port_controls_binding_parse(texts[i], &binding));
+        port_controls_binding_text(binding, out, sizeof(out));
+        CHECK(strcmp(out, texts[i]) == 0);
+        port_controls_binding_label(binding, out, sizeof(out));
+        CHECK(out[0] != 0 && out[0] != '?');
+    }
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        binding = 7;
+        CHECK(!port_controls_binding_parse(bad[i], &binding) && binding == BINDING_NONE);
+    }
+    for (int action = 0; action < ACTION_COUNT; action++) {
+        CHECK(port_controls_action_from_id(port_controls_action_id(action)) == action);
+    }
+    CHECK(port_controls_action_from_id("jump") == -1);
+
+    /* a changed table written and read back the same; only the changed actions written */
+    PortSettings chosen = defaults;
+    chosen.controls.bindings[ACTION_CROSS][1] = BINDING_MOUSE | 1;
+    chosen.controls.bindings[ACTION_L2][3] = BINDING_JOY | 200;
+    chosen.controls.bindings[ACTION_GAME_SAVE][0] = BINDING_NONE;
+    chosen.controls.trigger_press = 20;
+    chosen.controls.invert_stick_y = 1;
+    chosen.controls.mouse_look = 0;
+    chosen.controls.mouse_sensitivity = 2.5;
+    chosen.controls.invert_y = 1;
+    char *text = port_settings_text(&chosen);
+    CHECK(text != NULL && strstr(text, "\"cross\"") != NULL && strstr(text, "\"circle\"") == NULL);
+    CHECK(same(port_settings_parse(text, defaults), chosen));
+    free(text);
+
+    /* each action's slots: those given, the rest none; a wrong one left as it was; out of range not taken */
+    PortSettings s = port_settings_parse("{\"controls\": {\"trigger_press\": 100, \"invert_stick_x\": true,"
+                                         " \"bindings\": {\"square\": [\"key:G\"], \"jump\": [\"key:J\"],"
+                                         " \"triangle\": [\"key:Nope\", \"key:H\", \"pad:y\", \"none\", \"key:X\"]}}}",
+                                         defaults);
+    CHECK(s.controls.trigger_press == PORT_TRIGGER_PRESS_DEFAULT && s.controls.invert_stick_x == 1);
+    CHECK(port_controls_binding_parse("key:G", &binding) && s.controls.bindings[ACTION_SQUARE][0] == binding);
+    CHECK(s.controls.bindings[ACTION_SQUARE][1] == BINDING_NONE && s.controls.bindings[ACTION_SQUARE][2] == BINDING_NONE);
+    CHECK(s.controls.bindings[ACTION_TRIANGLE][0] == defaults.controls.bindings[ACTION_TRIANGLE][0]); /* (kept) */
+    CHECK(port_controls_binding_parse("key:H", &binding) && s.controls.bindings[ACTION_TRIANGLE][1] == binding);
+    CHECK(memcmp(s.controls.bindings[ACTION_CROSS], defaults.controls.bindings[ACTION_CROSS],
+                 sizeof(defaults.controls.bindings[ACTION_CROSS])) == 0);
+    s = port_settings_parse("{\"controls\": {\"mouse_sensitivity\": 50, \"mouse_look\": 1}}", defaults);
+    CHECK(s.controls.mouse_sensitivity == 1.0 && s.controls.mouse_look == 1); /* (out of range; not a bool) */
+    s = port_settings_parse("{\"controls\": {\"mouse_sensitivity\": 0.5, \"mouse_look\": false}}", defaults);
+    CHECK(s.controls.mouse_sensitivity == 0.5 && s.controls.mouse_look == 0);
+}
+
+/* controls_sdl.c's rebinding: a slot set, and a slot waiting for the next key or button */
+static void rebinding(void) {
+    SDL_Event event;
+    int action = -1, slot = -1;
+
+    port_controls_set_binding(ACTION_CROSS, 1, BINDING_KEY | SDL_SCANCODE_X);
+    CHECK(port_controls()->bindings[ACTION_CROSS][1] == (BINDING_KEY | SDL_SCANCODE_X));
+    port_controls_set_binding(ACTION_COUNT, 0, BINDING_NONE); /* (no such action, no such slot: nothing) */
+    port_controls_set_binding(ACTION_CROSS, BINDING_SLOTS, BINDING_NONE);
+    port_controls_set_binding(-1, -1, BINDING_NONE);
+
+    memset(&event, 0, sizeof(event));
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.scancode = SDL_SCANCODE_K;
+    CHECK(!port_controls_listening(NULL, NULL) && port_controls_event(&event) == 0); /* (not waiting: not taken) */
+    port_controls_listen(ACTION_CROSS, 0);
+    CHECK(port_controls_listening(&action, &slot) && action == ACTION_CROSS && slot == 0);
+    CHECK(port_controls_event(&event) == 1 && !port_controls_listening(NULL, NULL));
+    CHECK(port_controls()->bindings[ACTION_CROSS][0] == (BINDING_KEY | SDL_SCANCODE_K));
+
+    port_controls_listen(ACTION_CROSS, BINDING_PAD_SLOT); /* a controller's slot: a key is taken, not bound */
+    CHECK(port_controls_event(&event) == 1 && port_controls_listening(NULL, NULL));
+    event.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    event.gbutton.button = SDL_GAMEPAD_BUTTON_NORTH;
+    CHECK(port_controls_event(&event) == 1);
+    CHECK(port_controls()->bindings[ACTION_CROSS][BINDING_PAD_SLOT] == (BINDING_PAD | SDL_GAMEPAD_BUTTON_NORTH));
+
+    port_controls_listen(ACTION_CROSS, 1); /* Delete empties the slot; F1 stops, the slot as it was */
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.scancode = SDL_SCANCODE_DELETE;
+    CHECK(port_controls_event(&event) == 1 && port_controls()->bindings[ACTION_CROSS][1] == BINDING_NONE);
+    port_controls_listen(ACTION_CROSS, 0);
+    event.key.scancode = SDL_SCANCODE_F1;
+    CHECK(port_controls_event(&event) == 1 && !port_controls_listening(NULL, NULL));
+    CHECK(port_controls()->bindings[ACTION_CROSS][0] == (BINDING_KEY | SDL_SCANCODE_K));
+    port_controls_listen(ACTION_CROSS, 0); /* a release passes; the cancel stops */
+    event.type = SDL_EVENT_KEY_UP;
+    CHECK(port_controls_event(&event) == 0 && port_controls_listening(NULL, NULL));
+    port_controls_listen_cancel();
+    CHECK(!port_controls_listening(NULL, NULL));
+    port_controls_listen(ACTION_COUNT, 0); /* (no such action: nothing waits) */
+    CHECK(!port_controls_listening(NULL, NULL));
+}
+#endif
+
 int main(void) {
-    PortSettings chosen = {PORT_RENDERER_NATIVE, 3, 240, 0, 1, 1, 1};
+    defaults = (PortSettings){PORT_RENDERER_SCENE,
+                              1,
+                              60,
+                              1,
+                              0,
+                              0,
+                              0,
+                              PORT_SHAPE_4_3,
+                              PORT_HUD_EDGES,
+                              PORT_FOV_GAME,
+                              PORT_AA_OFF,
+                              PORT_ANISO_OFF,
+                              PORT_SCREEN_OFF,
+                              port_screen_look_defaults(),
+                              0,
+                              0,
+                              0,
+                              PORT_HUD_FADE_OFF,
+                              4,
+                              {0, 1, 0, 28, 40, 85},
+                              port_controls_defaults(),
+                              1};
+    PortSettings chosen = {PORT_RENDERER_NATIVE,
+                           3,
+                           240,
+                           0,
+                           1,
+                           1,
+                           1,
+                           PORT_SHAPE_21_9,
+                           PORT_HUD_16_9,
+                           90,
+                           PORT_AA_FXAA,
+                           8,
+                           PORT_SCREEN_CRT_HYLLIAN,
+                           port_screen_look_defaults(),
+                           1,
+                           1,
+                           1,
+                           PORT_HUD_FADE_HIDE,
+                           6,
+                           {1, 0, 3, 40, 100, 60},
+                           port_controls_defaults(),
+                           0};
+    chosen.screen_look.value[PORT_LOOK_RETRO_TINT] = PORT_RETRO_TINT_AMBER;
+    chosen.screen_look.value[PORT_LOOK_CRT_SCANLINES] = 40;
     char *text = port_settings_text(&chosen);
 
     /* written and read back the same */
@@ -41,12 +207,98 @@ int main(void) {
     /* each value of its kind and range taken, the others the defaults' */
     PortSettings s = port_settings_parse("{\"scale\": 2, \"frame_rate\": 120, \"sharp\": true}", defaults);
     CHECK(s.scale == 2 && s.frame_rate == 120 && s.sharp == 1 && s.renderer == PORT_RENDERER_SCENE);
-    s = port_settings_parse("{\"scale\": 9, \"frame_rate\": 100, \"renderer\": \"vulkan\", \"native_draw\": 0,"
+    s = port_settings_parse("{\"scale\": 9, \"frame_rate\": 400, \"renderer\": \"vulkan\", \"native_draw\": 0,"
                             " \"fullscreen\": \"yes\", \"scale\": 2.5}",
                             defaults);
     CHECK(same(s, defaults));
     s = port_settings_parse("{\"renderer\": \"gs\", \"frame_rate\": 30}", defaults);
     CHECK(s.renderer == PORT_RENDERER_GS && s.frame_rate == 30);
+    s = port_settings_parse("{\"widescreen\": \"fill\"}", defaults);
+    CHECK(s.widescreen == PORT_SHAPE_FILL);
+    s = port_settings_parse("{\"widescreen\": \"16x9\"}", defaults);
+    CHECK(s.widescreen == PORT_SHAPE_4_3);
+    s = port_settings_parse("{\"widescreen_hud\": \"centred\"}", defaults);
+    CHECK(s.widescreen_hud == PORT_HUD_CENTRED);
+    s = port_settings_parse("{\"widescreen_hud\": \"middle\"}", defaults);
+    CHECK(s.widescreen_hud == PORT_HUD_EDGES);
+    /* the automap's own object: each key in its range, the rest kept */
+    s = port_settings_parse("{\"automap\": {\"enabled\": true, \"size\": 30, \"zoom\": 500, \"corner\": 2}}", defaults);
+    CHECK(s.automap.enabled == 1 && s.automap.minimap_size == 30 && s.automap.minimap_zoom == 40 &&
+          s.automap.minimap_corner == 2 && s.automap.opacity == 85);
+    s = port_settings_parse("{\"automap\": true}", defaults);
+    CHECK(memcmp(&s.automap, &defaults.automap, sizeof(s.automap)) == 0);
+    s = port_settings_parse("{\"pause_when_open\": false}", defaults);
+    CHECK(s.pause_when_open == 0);
+    s = port_settings_parse("{\"pause_when_open\": 7}", defaults); /* (not a bool: the default) */
+    CHECK(s.pause_when_open == 1);
+    s = port_settings_parse("{\"quick_slot\": 7}", defaults);
+    CHECK(s.quick_slot == 7);
+    s = port_settings_parse("{\"quick_slot\": 10}", defaults); /* (past the last slot: the default) */
+    CHECK(s.quick_slot == 0);
+    s = port_settings_parse("{\"setup_version\": 1}", defaults);
+    CHECK(s.setup_version == 1);
+    s = port_settings_parse("{\"setup_version\": -3}", defaults); /* (below 0: the default, and it shows) */
+    CHECK(s.setup_version == 0);
+    s = port_settings_parse("{\"fov\": 100}", defaults);
+    CHECK(s.fov == 100);
+    s = port_settings_parse("{\"fov\": 150}", defaults);
+    CHECK(s.fov == PORT_FOV_GAME);
+    s = port_settings_parse("{\"antialias\": \"fxaa\"}", defaults);
+    CHECK(s.antialias == PORT_AA_FXAA);
+    s = port_settings_parse("{\"antialias\": \"msaa\"}", defaults);
+    CHECK(s.antialias == PORT_AA_OFF);
+    s = port_settings_parse("{\"antialias\": 1}", defaults);
+    CHECK(s.antialias == PORT_AA_OFF);
+
+    s = port_settings_parse("{\"anisotropy\": 16}", defaults);
+    CHECK(s.anisotropy == 16);
+    s = port_settings_parse("{\"anisotropy\": 3}", defaults);
+    CHECK(s.anisotropy == PORT_ANISO_OFF);
+    s = port_settings_parse("{\"anisotropy\": 4.5}", defaults);
+    CHECK(s.anisotropy == PORT_ANISO_OFF);
+    s = port_settings_parse("{\"anisotropy\": 32}", defaults);
+    CHECK(s.anisotropy == PORT_ANISO_OFF);
+    CHECK(port_anisotropy_valid(1) && port_anisotropy_valid(2) && port_anisotropy_valid(16));
+    CHECK(!port_anisotropy_valid(0) && !port_anisotropy_valid(6) && !port_anisotropy_valid(-2) &&
+          !port_anisotropy_valid(1L << 40));
+
+    s = port_settings_parse("{\"screen_shader\": \"retro\", \"retro_bits\": 3, \"crt_mask\": 99}", defaults);
+    CHECK(s.screen_shader == PORT_SCREEN_RETRO && s.screen_look.value[PORT_LOOK_RETRO_BITS] == 3 &&
+          s.screen_look.value[PORT_LOOK_CRT_MASK] == defaults.screen_look.value[PORT_LOOK_CRT_MASK]);
+    s = port_settings_parse("{\"screen_shader\": \"vhs\"}", defaults);
+    CHECK(s.screen_shader == PORT_SCREEN_OFF);
+
+    s = port_settings_parse("{\"frame_rate\": \"screen\", \"vsync\": true}", defaults);
+    CHECK(s.frame_rate == PORT_PACING_SCREEN && s.vsync == 1 && s.adaptive_sync == 0);
+    s = port_settings_parse("{\"hud_fade\": \"dim\"}", defaults);
+    CHECK(s.hud_fade == PORT_HUD_FADE_DIM);
+    s = port_settings_parse("{\"hud_fade\": \"fog\"}", defaults);
+    CHECK(s.hud_fade == defaults.hud_fade);
+    s = port_settings_parse("{\"hud_fade\": 2}", defaults);
+    CHECK(s.hud_fade == defaults.hud_fade);
+    s = port_settings_parse("{\"game_speed\": 1.75}", defaults);
+    CHECK(s.game_speed_q == 7);
+    s = port_settings_parse("{\"game_speed\": 3}", defaults);
+    CHECK(s.game_speed_q == defaults.game_speed_q);
+    s = port_settings_parse("{\"frame_rate\": 144}", defaults);
+    CHECK(s.frame_rate == 144);
+    s = port_settings_parse("{\"frame_rate\": 45}", defaults);
+    CHECK(s.frame_rate == defaults.frame_rate);
+    {
+        PortSettings screen = defaults;
+        screen.frame_rate = PORT_PACING_SCREEN;
+        char *written = port_settings_text(&screen);
+        CHECK(written != NULL && strstr(written, "\"frame_rate\":\t\"screen\"") != NULL);
+        CHECK(same(port_settings_parse(written, defaults), screen));
+        free(written);
+    }
+
+    /* the methods by name and back */
+    for (int m = 0; m < PORT_AA_COUNT; m++) {
+        CHECK(port_antialias_from_name(port_antialias(m)->name) == m);
+    }
+    CHECK(port_antialias(PORT_AA_COUNT) == NULL && port_antialias(-1) == NULL);
+    CHECK(port_antialias_from_name(NULL) == -1 && port_antialias_from_name("FXAA") == -1);
 
     /* a test's options keep none */
     char *player[] = {"citadel", "--disc", "x.iso", "--frame-rate", "120"};
@@ -55,6 +307,10 @@ int main(void) {
     CHECK(port_settings_kept(5, player));
     CHECK(!port_settings_kept(5, test));
     CHECK(!port_settings_kept(2, headless));
+#ifdef CITADEL_TEST_CONTROLS
+    controls();
+    rebinding();
+#endif
     if (failures != 0) {
         fprintf(stderr, "settings_test: %d failed\n", failures);
         return 1;

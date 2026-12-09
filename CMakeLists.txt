@@ -238,6 +238,30 @@ add_library(sta_port STATIC
     port/platform/picture_shrink.c
     port/platform/settings.c
     port/platform/settings_json.c
+    port/platform/controls_json.c
+    port/platform/mouse_look.c
+    port/platform/widescreen.c
+    port/platform/fov.c
+    port/platform/pacing.c
+    port/platform/game_speed.c
+    port/platform/hud_fade.c
+    port/platform/stats.c
+    port/platform/automap.c
+    port/platform/automap_files.c
+    port/platform/adaptive_sync.c
+    port/platform/refresh_clock.c
+    port/platform/gs_squeeze.c
+    port/platform/data_dir.c
+    port/platform/crash_note.c
+    port/platform/file_replace.c
+    port/platform/lz4_block.c
+    port/platform/savestate.c
+    port/platform/quicksave.c
+    port/platform/teleport.c
+    port/platform/quick_info.c
+    port/platform/quick_history.c
+    port/platform/quick_history_rules.c
+    ${CMAKE_BINARY_DIR}/version.c
     third_party/cjson/cJSON.c
     port/platform/input.c
     port/platform/dev_events.c
@@ -267,14 +291,29 @@ add_library(sta_port STATIC
     port/movie/movie_player.c
     port/movie/pss.c)
 target_include_directories(sta_port PUBLIC port/include)
+# The build's version (port/include/port/version.h): the release's from STA_VERSION, and the source's git commit
+# written into build_rev.h at every build (tools/build_rev.cmake), as Holyland's
+set(STA_VERSION "" CACHE STRING "The release's version (0.1.0); empty for a developer's build")
+if(NOT STA_VERSION MATCHES "^([0-9]+(\\.[0-9]+)*)?$")
+    message(FATAL_ERROR "STA_VERSION must be dotted numbers (0.1.0), not '${STA_VERSION}'")
+endif()
+configure_file(port/platform/version.c.in ${CMAKE_BINARY_DIR}/version.c @ONLY)
+add_custom_target(sta_build_rev
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${CMAKE_BINARY_DIR}/build_rev.h -DVERSION=${STA_VERSION}
+        -P ${CMAKE_SOURCE_DIR}/tools/build_rev.cmake
+    BYPRODUCTS ${CMAKE_BINARY_DIR}/build_rev.h)
+add_dependencies(sta_port sta_build_rev)
+target_include_directories(sta_port PRIVATE ${CMAKE_BINARY_DIR})
 target_include_directories(sta_port PRIVATE third_party/cjson) # settings.json (port/platform/settings_json.c)
 find_package(Threads REQUIRED)
 target_link_libraries(sta_port PRIVATE Threads::Threads) # the flash recorder's writer (port/platform/flash_recorder.c)
+target_link_libraries(sta_port PUBLIC sta_mouse_lead)
 # The profiler (docs/PROFILING.md), as Holyland's: its counters and the zones' rings (port/include/port/profile.h,
 # zones.h) a library of their own, which the native renderer adds to as well; the frames worked out from the rings on
 # a thread of their own (port/include/port/zone_record.hpp, frame_profiler.h); the function profiler
 # (port/include/port/sampler.h), with liblzma naming the functions of stripped libraries.
-add_library(sta_profile STATIC port/platform/profile.c port/platform/zones.c port/platform/thread_name.c)
+add_library(sta_profile STATIC port/platform/profile.c port/platform/zones.c port/platform/thread_name.c
+    port/platform/play_priority.c)
 target_include_directories(sta_profile PUBLIC port/include)
 target_compile_options(sta_profile PRIVATE -Wall -Wextra -Wshadow)
 add_library(sta_zone_record STATIC port/platform/zone_record.cpp port/platform/frame_profiler.cpp)
@@ -335,25 +374,39 @@ target_link_libraries(sta_native PRIVATE granite-volk granite-volk-headers sta_p
 # uses the native renderer's front end, memory layout, GPU timing and its upload and copy shaders.
 set(scene_shader_dir ${CMAKE_SOURCE_DIR}/port/gs/scene/shaders)
 set(scene_shader_headers)
-foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_spill.comp scn_decode.comp scn_scan.comp
-               scn_filter_check.comp)
+foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_spill.comp scn_decode.comp scn_scan.comp scn_fxaa.comp
+               scn_smaa_edges.comp scn_smaa_weights.comp scn_smaa_blend.comp scn_levels.comp scn_filter_check.comp
+               scn_screen_scanlines.comp scn_screen_crt.comp scn_screen_crt_curved.comp scn_screen_hyllian_lines.comp
+               scn_screen_hyllian.comp scn_screen_retro.comp)
     string(REPLACE "." "_" name ${shader})
     set(header ${CMAKE_BINARY_DIR}/scene_shaders/${name}_spv.h)
     add_custom_command(OUTPUT ${header}
-        COMMAND ${STA_GLSLANG} -V --target-env vulkan1.3 --vn ${name}_spv -o ${header} ${scene_shader_dir}/${shader}
-        DEPENDS ${scene_shader_dir}/${shader} ${scene_shader_dir}/scn_constants.glsl ${scene_shader_dir}/scn_filter.glsl
+        COMMAND ${STA_GLSLANG} -V --target-env vulkan1.3 -I${CMAKE_SOURCE_DIR}/third_party/smaa --vn ${name}_spv -o ${header}
+                ${scene_shader_dir}/${shader}
+        DEPENDS ${scene_shader_dir}/${shader} ${scene_shader_dir}/scn_constants.glsl ${scene_shader_dir}/scn_filter.glsl ${scene_shader_dir}/scn_fxaa.glsl
+                ${scene_shader_dir}/scn_smaa.glsl ${CMAKE_SOURCE_DIR}/third_party/smaa/SMAA.hlsl
+                ${scene_shader_dir}/screen.glsl ${scene_shader_dir}/screen_main.glsl
+                ${scene_shader_dir}/screen_crt_lottes.glsl ${scene_shader_dir}/screen_hyllian.glsl
                 ${native_shader_dir}/common.glsl
         COMMENT "scene renderer: ${shader}")
     list(APPEND scene_shader_headers ${header})
 endforeach()
+# instant mouse look (port/include/port/mouse_lead.h): fed by the port's mouse look and the game, read by the scene
+# renderer's pictures
+add_library(sta_mouse_lead STATIC port/platform/mouse_lead.c)
+target_include_directories(sta_mouse_lead PUBLIC port/include)
+target_link_libraries(sta_mouse_lead PUBLIC m Threads::Threads)
 add_library(sta_scene_core STATIC port/gs/scene/scn_memory.cpp port/gs/scene/scn_blocks.cpp
-    port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c)
+    port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c
+    port/platform/screen_shader.c)
 target_include_directories(sta_scene_core PUBLIC port/gs/scene port/gs/native port/include)
+target_link_libraries(sta_scene_core PUBLIC sta_mouse_lead)
 set_target_properties(sta_scene_core PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(sta_scene_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wshadow>)
 add_library(sta_scene STATIC port/gs/scene/scn_vulkan.cpp ${scene_shader_headers})
 target_include_directories(sta_scene PRIVATE port/include port/gs/native ${CMAKE_BINARY_DIR}/native_shaders
     ${CMAKE_BINARY_DIR}/scene_shaders)
+target_include_directories(sta_scene SYSTEM PRIVATE third_party/smaa) # (SMAA's lookup textures)
 set_target_properties(sta_scene PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(sta_scene PRIVATE -Wall -Wextra -Wshadow -Wno-missing-field-initializers) # ({sType} structs)
 add_dependencies(sta_scene sta_native)
@@ -364,17 +417,30 @@ add_library(sta_gs_stream STATIC port/platform/gs_stream.c)
 target_include_directories(sta_gs_stream PUBLIC port/include)
 target_compile_options(sta_gs_stream PRIVATE -Wall -Wextra -Wshadow)
 add_executable(gs_census tools/gs_census.c port/gs/native/gs_front.c port/gs/native/gs_swizzle.c)
-target_include_directories(gs_census PRIVATE port/gs/native)
+target_include_directories(gs_census PRIVATE port/gs/native port/include)
 target_link_libraries(gs_census PRIVATE sta_gs_stream)
 
 target_link_libraries(sta_port PRIVATE sta_chdr sta_gs sta_native sta_scene sta_gs_stream)
+# the problem report (port/include/port/problem_report.h, docs/PROBLEM_REPORTS.md): Holyland's port/report, its zip
+# deflated by libchdr's miniz
+add_library(sta_report STATIC port/report/problem_report.cpp port/report/system_facts.cpp port/report/pc_facts.cpp
+    port/report/report_bundle.cpp port/report/report_text.cpp port/report/zip_archive.cpp)
+target_include_directories(sta_report PRIVATE port/include port/report third_party/libchdr)
+set_target_properties(sta_report PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(sta_report PRIVATE -Wall -Wextra -Wshadow)
+# (it calls back into the port: the facts, the log, the window; CMake repeats the two static libraries)
+target_link_libraries(sta_report PRIVATE sta_chdr sta_port)
+if(WIN32)
+    target_link_libraries(sta_report PRIVATE psapi)
+endif()
+target_link_libraries(sta_port PRIVATE sta_report)
 if(WIN32)
     target_link_libraries(sta_port PRIVATE winmm pdh powrprof) # timeBeginPeriod (host_time.c); pdh, powrprof (host_load.c)
 endif()
 # the window, keyboard and gamepad on SDL3 (without it: headless only)
 find_package(SDL3 CONFIG)
 if(SDL3_FOUND)
-    target_sources(sta_port PRIVATE port/platform/window_sdl.c port/audio/audio_out_sdl.c)
+    target_sources(sta_port PRIVATE port/platform/window_sdl.c port/platform/controls_sdl.c port/audio/audio_out_sdl.c)
     target_link_libraries(sta_port PRIVATE SDL3::SDL3)
     # the F1 developer menu (port/ui, docs/DEV_MENU.md): Dear ImGui (third_party/imgui, as released) with its SDL3
     # and SDL_Renderer backends, over the window's picture
@@ -394,7 +460,8 @@ if(SDL3_FOUND)
     set_target_properties(sta_ui PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
     target_compile_options(sta_ui PRIVATE -Wall -Wextra)
     target_link_libraries(sta_port PRIVATE sta_ui)
-    # the overlays (port/ui, port/include/port/overlay.h): the profiler (Shift+P) and the notices, in RmlUi
+    # the overlays (port/ui, port/include/port/overlay.h): the player menu (F1), the profiler (Shift+P) and the
+    # notices, in RmlUi
     # (third_party/rmlui, with FreeType) drawn on the window's SDL_Renderer, their files (port/ui/res) carried inside
     include(cmake/rmlui.cmake)
     set(STA_UI_RES ${CMAKE_SOURCE_DIR}/port/ui/res)
@@ -406,18 +473,27 @@ if(SDL3_FOUND)
                 -P ${CMAKE_SOURCE_DIR}/cmake/ui_assets.cmake
         DEPENDS ${STA_UI_FILE_PATHS} ${CMAKE_SOURCE_DIR}/cmake/ui_assets.cmake
         COMMENT "the overlays' files (port/ui/res)" VERBATIM)
+    # The keyboard's keys and the mouse's buttons as pictures, as Holyland's (port/ui/key_pictures.h, key_glyphs.hpp)
+    add_library(sta_key_pictures STATIC port/ui/key_pictures.cpp port/ui/key_letters.cpp port/ui/key_glyphs.cpp)
+    target_include_directories(sta_key_pictures PUBLIC port/ui)
+    set_target_properties(sta_key_pictures PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     add_library(sta_overlay STATIC port/ui/overlay.cpp port/ui/ui_render.cpp port/ui/ui_ties.cpp
         port/ui/profiler_overlay.cpp port/ui/profiler_charts.cpp port/ui/frame_snapshot.cpp port/ui/run_snapshot.cpp
+        port/ui/player_menu.cpp port/ui/menu_model.cpp port/ui/settings_rows.cpp port/ui/setting_row.cpp
+        port/ui/setup_model.cpp port/ui/setup_pages.cpp port/ui/setup_view.cpp
+        port/ui/rows_rml.cpp port/ui/stats_overlay.cpp port/ui/stats_text.cpp
+        port/ui/automap_view.cpp port/ui/automap_draw.cpp port/ui/pad_glyphs.cpp port/ui/menu_hint.cpp
         ${CMAKE_BINARY_DIR}/ui_assets.cpp)
     target_include_directories(sta_overlay PRIVATE port/include port/ui)
     # (it calls back into the port: the host's load, the profile run, the log; CMake repeats the two static libraries)
-    target_link_libraries(sta_overlay PRIVATE sta_rmlui SDL3::SDL3 sta_zone_record sta_sampler sta_port)
-    set_target_properties(sta_overlay PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+    target_link_libraries(sta_overlay PRIVATE sta_rmlui SDL3::SDL3 sta_zone_record sta_sampler sta_port sta_key_pictures)
+    set_target_properties(sta_overlay PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON) # (the menu's std::span)
     target_compile_options(sta_overlay PRIVATE -Wall -Wextra -Wshadow)
     target_link_libraries(sta_port PRIVATE sta_overlay)
 else()
     message(STATUS "SDL3 not found: no window (headless only)")
-    target_sources(sta_port PRIVATE port/platform/window_none.c port/audio/audio_out_none.c)
+    target_sources(sta_port PRIVATE port/platform/window_none.c port/platform/controls_none.c
+                   port/audio/audio_out_none.c)
 endif()
 
 # ---- The program --------------------------------------------------------------------------------
@@ -428,7 +504,19 @@ set(STA_OBJECTS)
 foreach(target ${STA_GAME_TARGETS} ${STA_SDK_TARGETS})
     list(APPEND STA_OBJECTS $<TARGET_OBJECTS:${target}>)
 endforeach()
-add_executable(citadel port/platform/main_host.c ${STA_OBJECTS})
+# Save states (port/platform/savestate.c) copy the globals of the game and of the SDK built from the decomp as one
+# block of the program's image: their objects are linked between two markers, which the linker keeps in that order.
+# The program is linked at a fixed address (no ASLR), so that a state's pointers to the program's code and data hold
+# in the next run of the same build.
+add_library(sta_state_begin OBJECT port/platform/state_begin.c)
+add_library(sta_state_end OBJECT port/platform/state_end.c)
+add_executable(citadel port/platform/main_host.c $<TARGET_OBJECTS:sta_state_begin> ${STA_OBJECTS}
+    $<TARGET_OBJECTS:sta_state_end>)
+if(WIN32)
+    target_link_options(citadel PRIVATE -Wl,--disable-dynamicbase)
+else()
+    target_link_options(citadel PRIVATE -no-pie)
+endif()
 target_link_libraries(citadel PRIVATE sta_port m)
 
 # ---- Tests ------------------------------------------------------------------------------------------
@@ -436,17 +524,143 @@ enable_testing()
 add_executable(ads_test tests/ads_test.c port/audio/ads.c)
 target_include_directories(ads_test PRIVATE port/include)
 add_test(NAME ads COMMAND ads_test)
+add_executable(file_replace_test tests/file_replace_test.c port/platform/file_replace.c)
+target_include_directories(file_replace_test PRIVATE port/include)
+add_test(NAME file_replace COMMAND file_replace_test)
+add_executable(widescreen_test tests/widescreen_test.c)
+target_include_directories(widescreen_test PRIVATE port/include)
+add_test(NAME widescreen COMMAND widescreen_test)
+add_executable(mouse_look_test tests/mouse_look_test.c port/platform/mouse_look.c port/platform/mouse_lead.c)
+target_include_directories(mouse_look_test PRIVATE port/include)
+target_link_libraries(mouse_look_test PRIVATE m Threads::Threads)
+add_test(NAME mouse_look COMMAND mouse_look_test)
+add_executable(gs_squeeze_test tests/gs_squeeze_test.c port/platform/gs_squeeze.c)
+target_include_directories(gs_squeeze_test PRIVATE port/include)
+add_test(NAME gs_squeeze COMMAND gs_squeeze_test)
+add_executable(fov_test tests/fov_test.c port/platform/fov.c)
+target_include_directories(fov_test PRIVATE port/include)
+target_link_libraries(fov_test PRIVATE m)
+add_test(NAME fov COMMAND fov_test)
+add_executable(screen_shader_test tests/screen_shader_test.c port/platform/screen_shader.c)
+target_include_directories(screen_shader_test PRIVATE port/include)
+add_test(NAME screen_shader COMMAND screen_shader_test)
+add_executable(pacing_test tests/pacing_test.c port/platform/pacing.c port/platform/adaptive_sync.c)
+target_include_directories(pacing_test PRIVATE port/include)
+target_link_libraries(pacing_test PRIVATE m)
+add_test(NAME pacing COMMAND pacing_test)
+add_executable(game_speed_test tests/game_speed_test.c port/platform/game_speed.c tests/game_speed_stubs.c)
+target_include_directories(game_speed_test PRIVATE port/include)
+target_link_libraries(game_speed_test PRIVATE m)
+add_test(NAME game_speed COMMAND game_speed_test)
+add_executable(hud_fade_test tests/hud_fade_test.c port/platform/hud_fade.c)
+target_include_directories(hud_fade_test PRIVATE port/include)
+target_link_libraries(hud_fade_test PRIVATE m)
+add_test(NAME hud_fade COMMAND hud_fade_test)
+add_executable(stats_test tests/stats_test.c port/platform/stats.c)
+target_include_directories(stats_test PRIVATE port/include)
+add_test(NAME stats COMMAND stats_test)
+add_executable(automap_test tests/automap_test.c port/platform/automap.c)
+target_include_directories(automap_test PRIVATE port/include)
+target_link_libraries(automap_test PRIVATE m)
+add_test(NAME automap COMMAND automap_test)
+add_executable(teleport_test tests/teleport_test.c port/platform/teleport.c)
+target_include_directories(teleport_test PRIVATE port/include)
+target_compile_options(teleport_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME teleport COMMAND teleport_test)
+add_executable(mouse_lead_test tests/mouse_lead_test.c port/platform/mouse_lead.c port/math/libvu0.c)
+target_include_directories(mouse_lead_test PRIVATE port/include)
+target_compile_options(mouse_lead_test PRIVATE -Wall -Wextra -Wshadow)
+target_link_libraries(mouse_lead_test PRIVATE m Threads::Threads)
+add_test(NAME mouse_lead COMMAND mouse_lead_test)
+# the problem report's parts (port/report/report_text.hpp, zip_archive.hpp, report_bundle.hpp): redaction, the issue
+# link and its cutting, a log's start and end, a zip read back, a bundle's redaction and saves budget
+add_executable(report_test tests/report_test.cpp port/report/report_text.cpp port/report/zip_archive.cpp
+               port/report/report_bundle.cpp)
+target_include_directories(report_test PRIVATE port/report third_party/libchdr)
+target_link_libraries(report_test PRIVATE sta_chdr)
+set_target_properties(report_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(report_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME report COMMAND report_test)
+# the player menu's moving about (port/ui/menu_model.hpp): Holyland's, with its test
+add_executable(ui_menu_test tests/ui_menu_test.cpp port/ui/menu_model.cpp)
+target_include_directories(ui_menu_test PRIVATE port/ui)
+set_target_properties(ui_menu_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(ui_menu_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME ui_menu COMMAND ui_menu_test)
+if(SDL3_FOUND) # (SDL's controller types and labels)
+    add_executable(ui_pad_glyphs_test tests/ui_pad_glyphs_test.cpp port/ui/pad_glyphs.cpp)
+    target_include_directories(ui_pad_glyphs_test PRIVATE port/ui port/include)
+    target_link_libraries(ui_pad_glyphs_test PRIVATE SDL3::SDL3)
+    set_target_properties(ui_pad_glyphs_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    target_compile_options(ui_pad_glyphs_test PRIVATE -Wall -Wextra -Wshadow)
+    add_test(NAME ui_pad_glyphs COMMAND ui_pad_glyphs_test)
+    add_executable(ui_menu_hint_test tests/ui_menu_hint_test.cpp port/ui/menu_hint.cpp port/ui/pad_glyphs.cpp)
+    target_include_directories(ui_menu_hint_test PRIVATE port/ui port/include)
+    target_link_libraries(ui_menu_hint_test PRIVATE SDL3::SDL3 sta_key_pictures)
+    add_executable(ui_key_glyphs_test tests/ui_key_glyphs_test.cpp)
+    target_link_libraries(ui_key_glyphs_test PRIVATE sta_key_pictures)
+    set_target_properties(ui_key_glyphs_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    target_compile_options(ui_key_glyphs_test PRIVATE -Wall -Wextra -Wshadow)
+    add_test(NAME ui_key_glyphs COMMAND ui_key_glyphs_test)
+    set_target_properties(ui_menu_hint_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    target_compile_options(ui_menu_hint_test PRIVATE -Wall -Wextra -Wshadow)
+    add_test(NAME ui_menu_hint COMMAND ui_menu_hint_test)
+endif()
+add_executable(ui_rows_test tests/ui_rows_test.cpp port/ui/menu_model.cpp port/ui/setting_row.cpp port/ui/rows_rml.cpp
+               port/platform/controls_none.c)
+target_include_directories(ui_rows_test PRIVATE port/ui port/include)
+set_target_properties(ui_rows_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(ui_rows_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME ui_rows COMMAND ui_rows_test)
+add_executable(ui_setup_test tests/ui_setup_test.cpp port/ui/setup_model.cpp port/ui/setup_pages.cpp
+               port/ui/menu_model.cpp port/ui/setting_row.cpp port/platform/controls_none.c)
+target_include_directories(ui_setup_test PRIVATE port/ui port/include)
+set_target_properties(ui_setup_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(ui_setup_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME ui_setup COMMAND ui_setup_test)
+add_executable(ui_stats_test tests/ui_stats_test.cpp port/ui/stats_text.cpp port/ui/rows_rml.cpp)
+target_include_directories(ui_stats_test PRIVATE port/ui port/include)
+set_target_properties(ui_stats_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(ui_stats_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME ui_stats COMMAND ui_stats_test)
+add_executable(ui_automap_test tests/ui_automap_test.cpp port/ui/automap_draw.cpp)
+target_include_directories(ui_automap_test PRIVATE port/ui port/include)
+set_target_properties(ui_automap_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(ui_automap_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME ui_automap COMMAND ui_automap_test)
+add_executable(adaptive_sync_test tests/adaptive_sync_test.c port/platform/adaptive_sync.c)
+target_include_directories(adaptive_sync_test PRIVATE port/include)
+add_test(NAME adaptive_sync COMMAND adaptive_sync_test)
+add_executable(refresh_clock_test tests/refresh_clock_test.c port/platform/refresh_clock.c)
+target_include_directories(refresh_clock_test PRIVATE port/include)
+target_link_libraries(refresh_clock_test PRIVATE m)
+add_test(NAME refresh_clock COMMAND refresh_clock_test)
+add_executable(quick_history_test tests/quick_history_test.c port/platform/quick_history_rules.c)
+target_include_directories(quick_history_test PRIVATE port/include)
+add_test(NAME quick_history COMMAND quick_history_test)
+add_executable(quick_info_test tests/quick_info_test.c port/platform/quick_info.c)
+target_include_directories(quick_info_test PRIVATE port/include)
+add_test(NAME quick_info COMMAND quick_info_test)
+add_executable(data_dir_test tests/data_dir_test.c port/platform/data_dir.c)
+target_include_directories(data_dir_test PRIVATE port/include)
+add_test(NAME data_dir COMMAND data_dir_test)
 add_executable(se_bank_test tests/se_bank_test.c port/audio/se_bank.c port/audio/spu_adpcm.c)
 target_include_directories(se_bank_test PRIVATE port/include)
 add_test(NAME se_bank COMMAND se_bank_test)
+add_executable(se_player_menu_test tests/se_player_menu_test.c port/audio/se_player.c port/audio/se_bank.c
+    port/audio/spu_adpcm.c port/platform/game_speed.c tests/game_speed_stubs.c)
+target_include_directories(se_player_menu_test PRIVATE port/include)
+target_link_libraries(se_player_menu_test PRIVATE m)
+add_test(NAME se_player_menu COMMAND se_player_menu_test)
 add_executable(bgm_player_test tests/bgm_player_test.c port/audio/bgm_player.c port/audio/spu_adpcm.c
-    port/audio/audio_out_none.c)
+    port/audio/audio_out_none.c port/platform/game_speed.c tests/game_speed_stubs.c)
 target_include_directories(bgm_player_test PRIVATE port/include)
+target_link_libraries(bgm_player_test PRIVATE m)
 add_test(NAME bgm_player COMMAND bgm_player_test)
 # the native renderer's front end and memory layout (the layout checked against paraLLEl-GS's, which only the
 # test includes)
 add_executable(gs_front_test tests/gs_front_test.c port/gs/native/gs_front.c port/gs/native/gs_swizzle.c)
-target_include_directories(gs_front_test PRIVATE port/gs/native)
+target_include_directories(gs_front_test PRIVATE port/gs/native port/include)
 add_test(NAME gs_front COMMAND gs_front_test)
 add_executable(gs_swizzle_test tests/gs_swizzle_test.cpp port/gs/native/gs_swizzle.c)
 target_include_directories(gs_swizzle_test PRIVATE port/gs/native third_party/parallel-gs/gs
@@ -509,8 +723,19 @@ add_test(NAME vblank_list COMMAND vblank_list_test)
 add_executable(picture_shrink_test tests/picture_shrink_test.c port/platform/picture_shrink.c)
 target_include_directories(picture_shrink_test PRIVATE port/include)
 add_test(NAME picture_shrink COMMAND picture_shrink_test)
-add_executable(settings_test tests/settings_test.c port/platform/settings_json.c third_party/cjson/cJSON.c)
+add_executable(settings_test tests/settings_test.c port/platform/settings_json.c port/platform/screen_shader.c
+    port/platform/pacing.c port/platform/adaptive_sync.c port/platform/game_speed.c tests/game_speed_stubs.c
+    port/platform/controls_json.c
+               third_party/cjson/cJSON.c)
 target_include_directories(settings_test PRIVATE port/include third_party/cjson)
+target_link_libraries(settings_test PRIVATE m) # (pacing.c)
+if(SDL3_FOUND) # the controls' names are SDL's
+    target_sources(settings_test PRIVATE port/platform/controls_sdl.c)
+    target_link_libraries(settings_test PRIVATE SDL3::SDL3)
+    target_compile_definitions(settings_test PRIVATE CITADEL_TEST_CONTROLS=1)
+else()
+    target_sources(settings_test PRIVATE port/platform/controls_none.c)
+endif()
 add_test(NAME settings COMMAND settings_test)
 add_executable(vu1_programs_test tests/vu1_programs_test.c ${vu1_sources} port/platform/vif1.c)
 target_include_directories(vu1_programs_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)

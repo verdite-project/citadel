@@ -1,0 +1,82 @@
+# Quick saves
+
+Holyland's quick saves (its port/platform/quicksave.c and game/quicksave.c), in Citadel: **F2** saves the game's
+progress anywhere in play, **F4** loads it, in play or on the title screen. A quick save is the game's own save
+image, the one a save point writes to the memory card, so unlike a save state (docs/SAVE_STATES.md, F5/F7) it loads
+in every build of Citadel.
+
+F1's menu has them too, as Holyland's, under Gameplay's Quick Save heading: Quick Save Slot (the slot the keys and
+the rows use, 0 to 9, kept in settings.json as `"quick_slot"`; each says the HP and play time it holds), Quick
+Save, Quick Load (dimmed with the slot empty), Earlier Save (the history's saves, newest first, by how long ago; its
+HP, MP and play time under the help) and Load Earlier Save. The rows ask, as the keys do; the game takes the
+request once the menu closes.
+
+## What it keeps
+
+Exactly what a save point's save keeps: the area, the player's place and heading, HP and MP, stats, items and
+equipment, the play time; each map's flags, kills and the items lying in it; the bestiary; the merchant's stock.
+Loading restarts the session from it as a card load does: the area is set up afresh, so its enemies are back where
+the game puts them, as after loading a card save. The options and the memory card's saves are not touched.
+
+Each quick save also takes an exact save state beside it (`quick<N>.stastate`, at the end of the same vblank). A
+load in the build that made it uses that instead: everything comes back as it was, the enemies where they stood. In
+another build (after an update) the state no longer loads, and the save image is loaded as above. A save removes
+the old state first, so a state is never older than its image; a state older than its quick save is not used.
+
+## The history
+
+Each quick save to a slot is also kept as a file of its own in `<data folder>/quicksaves/history/`
+(`history-<n>.staquick`, with a copy of its exact state beside it), so a quick save taken at a bad moment never
+leaves the player with no way back. As Holyland's (`port/include/port/quick_history.h`): it keeps the newest three,
+the newest of each of the last six ten-minute spans of play, and the last save in an area before a save in another
+for the last four of those; at most 13 files, fewer in practice. Pressing F2 again and again replaces only the
+newest few. A history file loads from the menu's Earlier Save rows, or with `--quick-load FILE`.
+
+## How
+
+- The game's side is the patched game's `src/game/core/quicksave.c` (in `patches/game/core.patch`), called once a
+  frame by the main loop (in play) and the menu loop (the title screen), from `Quick_Frame`.
+- Saving, in play only (the player there and alive, the HUD up, no menu or event): `Save_StoreGame` builds the image
+  into the card's buffer; it is written out, and the buffer and the player data are put back as they were, so the
+  game goes on exactly as without the save (the pictures after it are the same byte for byte).
+- Loading: the file's hash and the image's chunk headers (each the same as the game's own) are checked first; then,
+  as the title menu's card load ends (`Menu_UpdateExitFade`), `Save_ParseGameImage` and `Game_RequestLoadedGame`.
+  The first frame of play that knows the player's area again (the game sets it to 0 until it finds the floor under
+  him) checks where the player is against the file ("as saved", "a step from where it
+  was saved": the game puts the player back to the unit, and may drop him onto the ground).
+- A key's request the game cannot take within a second is dropped with a message (in the log: `[port] quick:`).
+
+## The file
+
+`<data folder>/quicksaves/quick<N>.staquick`: a 40-byte header ("STAQUICK", versions, sizes, an FNV-1a hash), a
+56-byte PC block (when, the area, place, heading, HP, MP, cunes, play time) and the 31,776-byte save image. The
+layout is in `port/platform/quicksave.c`; the PC block is packed by `port/platform/quick_info.c`.
+
+## Options and checks
+
+- `--quick-save-at V[:SLOT],...` saves as soon as the game is in play from vblank V; `--quick-load [V:]SLOT,...`
+  loads as soon as the game can from vblank V. Slots 0 to 9; the keys use the menu's Quick Save Slot (0 unless changed).
+- `tools/quick_test.py --disc ISO` runs the walk plain, with a quick save (written; the pictures after it the same as
+  the plain run's), with a load in play (exact: the state), loads from the title screen (exact), takes five quick
+  saves in a row (the history keeps the newest three, each with its state) and loads the history's newest (exact),
+  and loads the slot with its state removed (the save image: the player back where saved).
+
+## Not yet (Holyland has them)
+
+The live world of the two map slots (KF4's; STA's areas may need their own), teleports, and choosing the slot or
+a history save in a menu (with the player menu, backlog 13).
+
+## Teleport (developers)
+
+As Holyland's (its port/include/port/teleport.h): the player put at any map's start, keeping the game's progress.
+It is a quick load of the game as it is now with the map changed: the session restarts on that map as a load does,
+and the game puts the player at the map's own start (`Player_LoadStartPos`, where `--start-area`'s new game begins).
+`--teleport [V:]MAP` asks for it at vblank V (0 by default), taken once the player is in control; the Shift+F1
+developer menu's Game tab has a Teleport row (a map, then Go). The log says when it is taken and where the player
+arrived ("teleport: in map 22 at its start (-2624, -946, -16999)"). The maps are the 28 map files on the disc a
+session can start in (10 to 92; `port_teleport_map`).
+
+Where it differs from Holyland's: only a map's start (Holyland also offers the map's items and its largest floors,
+read from the map files; STA's map files are not read by the port yet), and the maps are a list found by trying
+them (Holyland reads the disc's). Holyland's way into a dead-end map (one whose records never ask for a neighbour)
+is not needed: each of the 28 starts a session on its own (`--start-area`).

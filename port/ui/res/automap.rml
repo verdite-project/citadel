@@ -1,0 +1,15 @@
+<rml>
+<head>
+	<title>Citadel automap</title>
+	<link type="text/rcss" href="automap.rcss"/>
+</head>
+<!-- The automap (port/include/port/automap.h, port/ui/automap_view.cpp): the minimap in a corner (#mini, its corner
+     a class), the full map over the whole picture on M (#full) -->
+<body>
+	<automap-plan id="mini" mode="mini"/>
+	<div id="full">
+		<div id="heading"><span id="title"></span><span id="legend"><key class="item"></key>Item<key class="remains"></key>Remains<key class="container"></key>Holds something<key class="way"></key>Way out<key class="done"></key>Done</span><span id="keys">M to close</span></div>
+		<automap-plan id="full-plan" mode="full"/>
+	</div>
+</body>
+</rml>

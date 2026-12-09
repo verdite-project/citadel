@@ -22,7 +22,7 @@ index 57bd41e8a8001394ea51c6e322da0e722cf95d0c..65f7926410a3d4cd3aca1bbc2541447a
  /* A file chunk's FOURCC: the four characters as the little-endian u32 the file stores. */
  #define CHUNK_ID(a, b, c, d) ((a) | ((b) << 8) | ((c) << 16) | ((d) << 24))
 diff --git a/include/game/core.h b/include/game/core.h
-index 9b32dd20a0f9216d428d5370ed514621b865c4c6..004472963cb9e40f04ae97097b3562a68bf67620 100644
+index 9b32dd20a0f9216d428d5370ed514621b865c4c6..2aa24430e44e39b1a2ec525e0261d2dd128272da 100644
 --- a/include/game/core.h
 +++ b/include/game/core.h
 @@ -100,8 +100,8 @@ typedef struct {
@@ -69,6 +69,17 @@ index 9b32dd20a0f9216d428d5370ed514621b865c4c6..004472963cb9e40f04ae97097b3562a6
      MovieReadBuf *read_buf; /* the file read ring */
      s32 unk_2C;
  } MovieBufs;
+@@ -637,6 +637,10 @@ s32 Game_IsPaused(void);
+ u64 Game_IsSplatterEnabled(void);
+ void Game_RequestExit(s32 out);
+ void Game_RequestLoadedGame(void);
++/* PC: quick saves (src/game/core/quicksave.c, port/include/port/quicksave.h): a request taken, once a frame by the
++   main loop (in_play 1) and the menu loop (0) */
++void Quick_Frame(s32 in_play);
++s32 Quick_TakeTeleportStart(void); /* PC: a teleport's load puts the player at the map's start (once) */
+ void Game_RequestNewGame(void);
+ void Game_RequestTitle(void);
+ s32 Game_SetBusy(s32 busy);
 diff --git a/include/game/dma.h b/include/game/dma.h
 index b3b716b2d584e6850877feff116ad72cf6ab001f..fd253fdc990f7f224d5f3013b13fd848a989e9c0 100644
 --- a/include/game/dma.h
@@ -200,6 +211,26 @@ index 6c7b42555de1b5cb764fc30864f11ce55567ae7d..5e0f9ad27a02cdfc6d7368827b99de62
  
  /* An MdlInst holds two frames back to back after its header, each of bone_count + 1 bones. */
  #define MDL_FRAME_SIZE(n) ((n) * sizeof(MdlBone) + sizeof(MdlFrame))
+diff --git a/include/game/player.h b/include/game/player.h
+index 6dc85909e4e21a7b9af0f2a5ae11148d52aa3995..add8bf49b0bb0a451ea34f70c0200e2907520480 100644
+--- a/include/game/player.h
++++ b/include/game/player.h
+@@ -5,6 +5,7 @@
+ #include "common.h"
+ #include "game/fx.h"
+ #include "game/save.h"
++#include "port/mouse_lead.h"
+ 
+ #define STAT_MAX 999 /* player stat, damage and weight cap */
+ #define SURFACE_WATER 0x10 /* ActorCtl.surface's water pseudo-value (landing and footstep SEs) */
+@@ -124,6 +125,7 @@ void Attack_TriggerSfxEvent(FxParticle *o, s32 id);
+ void Camera_SetLookAt(Vec *target, f32 speed);
+ void Camera_StartShake(f32 amp_x, f32 amp_y, f32 decay, f32 frames);
+ void Camera_Update(Mtx *view);
++s32 Camera_LeadView(MouseLeadView *out); /* PC: the angles Camera_Update builds the view from (port/include/port/mouse_lead.h) */
+ s32 Equip_AddWear(s16 id, s32 wear);
+ void Equip_Assign(s16 *slots, s32 slot, s16 id);
+ void Equip_CalcStatBars(u16 *bonus, u16 *damage, u16 *bonus_diff, u16 *damage_diff, s32 item_id);
 diff --git a/include/game/sound.h b/include/game/sound.h
 index 4627d23e326d1da5ab2d70834b1ee947a031fd31..ce615b8f241c99ac4c85ce58e0565c9a1a080dc0 100644
 --- a/include/game/sound.h
@@ -243,7 +274,7 @@ index a39d4183b5b8c32c37a9127d75415d26eb1ace27..b4d37969d5e6772f5e8d7a77fe79f16d
      s32 track_size;
      u16 vol_r;
 diff --git a/include/game/ui.h b/include/game/ui.h
-index be8ad95da629ed0d0cb245618238a1b34b7c9019..3a158234f7e3f5de3ac7b6d0aed5c38dc2f639bd 100644
+index be8ad95da629ed0d0cb245618238a1b34b7c9019..accd4a21d04eb7511de5e20e63a28eb74693d5d8 100644
 --- a/include/game/ui.h
 +++ b/include/game/ui.h
 @@ -243,7 +243,11 @@ extern s32 option_key_assign_id;
@@ -267,7 +298,16 @@ index be8ad95da629ed0d0cb245618238a1b34b7c9019..3a158234f7e3f5de3ac7b6d0aed5c38d
  void DbCharProc_Place(s32 row, UiAnimDraw *draw, UiAnimList *list);
  void DbChar_CalcStatBars(
          u16 *stats, u16 *damage, u16 *stats_diff, u16 *damage_diff, DbCharEntry *entry);
-@@ -551,7 +555,7 @@ void SaveMenu_CloseNotice(MenuEvent *ev);
+@@ -439,6 +443,8 @@ void GameOver_Update(MenuEvent *ev);
+ void Hud_AddSplatter(Vec *pos, s32 kind);
+ void Hud_ClearPipFades(void);
+ void Hud_DrawMain(MenuEvent *ev);
++s32 HudFade_Update(void); /* PC: hud_fade.c */
++void Automap_Poll(void); /* PC: the automap's game side (port/include/port/automap.h), each HUD frame */
+ void Hud_DrawOverlay(void);
+ void Hud_DrawQuad(s32 x0, s32 y0, s32 x1, s32 y1, u32 color, s32 blend, Texture *tex);
+ void Hud_DrawSplatter(void);
+@@ -551,7 +557,7 @@ void SaveMenu_CloseNotice(MenuEvent *ev);
  void SaveMenu_ConfirmQuit(MenuEvent *ev);
  void SaveMenu_DrawCardSelect(MenuEvent *ev);
  void SaveMenu_DrawSlotList(MenuEvent *ev);

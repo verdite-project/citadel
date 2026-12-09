@@ -7,6 +7,7 @@
 #include "port/host.h"
 #include "port/libc_ps2.h"
 #include "port/platform.h"
+#include "port/savestate.h"
 #include "sdk/libcdvd.h"
 
 #define SCECD_COMPLETE 2
@@ -150,4 +151,9 @@ int sceCdStRead(int sectors, void *buf, int mode, int *err) {
     }
     stream_lsn += (uint32_t)sectors;
     return sectors;
+}
+
+/* (a save state) where the movie stream reads next */
+void port_cdvd_state(PortStateIo *io) {
+    PORT_STATE(io, stream_lsn);
 }

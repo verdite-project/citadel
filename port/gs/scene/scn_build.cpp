@@ -138,7 +138,7 @@ constexpr size_t written_most = 32;
 } // namespace
 
 struct Builder::State {
-    uint32_t scale;
+    uint32_t scale_x, scale_y;
     Memory mem;
     Blocks books;
     Scene scene;
@@ -180,7 +180,7 @@ struct Builder::State {
     } last;
     struct Sampled;
 
-    explicit State(uint32_t s) : scale(s) {}
+    State(uint32_t x, uint32_t y) : scale_x(x), scale_y(y) {}
 
     // ---- Surfaces ---------------------------------------------------------------------------
     Holder holder(uint32_t index) const { return surface_holder(index); }
@@ -709,11 +709,15 @@ struct Builder::State {
     }
 };
 
-Builder::Builder(uint32_t scale) : s_(std::make_unique<State>(scale)) {}
+Builder::Builder(uint32_t scale_x, uint32_t scale_y) : s_(std::make_unique<State>(scale_x, scale_y)) {}
 Builder::~Builder() = default;
 
-uint32_t Builder::scale() const {
-    return s_->scale;
+uint32_t Builder::scale_x() const {
+    return s_->scale_x;
+}
+
+uint32_t Builder::scale_y() const {
+    return s_->scale_y;
 }
 
 const BuildStats &Builder::stats() const {
@@ -918,7 +922,7 @@ uint32_t place_matrices(Scene &scene, const PortGsMesh &mesh, const GsPrim &p) {
         m[k].offset[0] = static_cast<float>(p.xyoffset[0]) / 16.0f;
         m[k].offset[1] = static_cast<float>(p.xyoffset[1]) / 16.0f;
         m[k].clip_test = mesh.clip_test ? 1u : 0u;
-        m[k].pad = 0;
+        m[k].flags = 0;
     }
     size_t n = scene.mesh_matrices.size();
     if (n >= 4 && std::equal(m, m + 4, scene.mesh_matrices.end() - 4)) {
@@ -1051,7 +1055,8 @@ void Builder::draw(const GsPrim &prim) {
     DrawConstants &c = d.constants;
     c.target_size[0] = static_cast<float>(s.surfaces[colour].desc.width);
     c.target_size[1] = static_cast<float>(s.surfaces[colour].desc.height);
-    c.scale = static_cast<float>(s.scale);
+    c.scale_x = static_cast<float>(s.scale_x);
+    c.scale_y = static_cast<float>(s.scale_y);
     c.depth_scale = 1.0f / static_cast<float>(depth_max(zpsm));
     uint32_t flags = 0;
     if (p.flags & GS_PRIM_TME) {
@@ -1069,6 +1074,7 @@ void Builder::draw(const GsPrim &prim) {
         d.texture = tex.texture;
         bool linear = State::linear_filter(p);
         d.filter = linear ? Filter::linear : Filter::nearest;
+        d.grazing = linear && tex.source == TextureSource::texture && p.type == GS_TRIANGLE;
         d.clamp_u = field(clamp, 0, 2) != 0;
         d.clamp_v = field(clamp, 2, 2) != 0;
         if (tex.source != TextureSource::texture) {
@@ -1161,6 +1167,7 @@ void Builder::draw(const GsPrim &prim) {
             same = b.colour == n.colour && b.depth == n.depth && b.shown == n.shown && b.pipeline == n.pipeline &&
                    b.constants == n.constants && b.source == n.source && b.texture == n.texture &&
                    b.filter == n.filter && b.clamp_u == n.clamp_u && b.clamp_v == n.clamp_v &&
+                   b.grazing == n.grazing &&
                    std::equal(std::begin(b.scissor), std::end(b.scissor), std::begin(n.scissor));
         }
         if (same) {
@@ -1295,6 +1302,62 @@ void Builder::load_clut(uint64_t tex0, uint64_t texclut) {
     std::span<const uint16_t> clut = s.mem.clut();
     s.clut_hash = hash_bytes(std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(clut.data()), clut.size() * 2),
                              0xC1u);
+}
+
+void Builder::spill_for_state(Scene &out) {
+    State &s = *s_;
+    std::vector<uint32_t> blocks;
+
+    for (uint32_t b = 0; b < block_count; b++) {
+        if (!s.books.in_sync(cpu_holder, b) && !s.books.in_sync(gpu_holder, b)) {
+            blocks.push_back(b);
+        }
+    }
+    s.gpu_in_sync(blocks);
+    s.end_batch();
+    out.clear();
+    std::swap(out, s.scene);
+}
+
+bool Builder::state(PortStateIo *io, std::span<const uint8_t> gpu_copy) {
+    State &s = *s_;
+    std::vector<uint8_t> image(GS_VRAM_BYTES);
+    std::vector<uint16_t> clut(s.mem.clut().begin(), s.mem.clut().end());
+    uint64_t upload_bytes = s.upload_data.size();
+    uint8_t uploading = s.uploading ? 1 : 0;
+
+    if (!io->loading) {
+        for (uint32_t b = 0; b < block_count; b++) {
+            std::span<const uint8_t> from = s.mem.block(b);
+            if (!s.books.in_sync(cpu_holder, b)) {
+                if (!s.books.in_sync(gpu_holder, b) || gpu_copy.size() != GS_VRAM_BYTES) {
+                    return false; // (spill_for_state and the drawer's read-back first)
+                }
+                from = gpu_copy.subspan(size_t(b) * 256, 256);
+            }
+            std::memcpy(image.data() + size_t(b) * 256, from.data(), from.size());
+        }
+    }
+    port_state_bytes(io, image.data(), image.size());
+    port_state_bytes(io, clut.data(), clut.size() * sizeof(uint16_t));
+    PORT_STATE(io, uploading);
+    PORT_STATE(io, s.upload_regs);
+    PORT_STATE(io, upload_bytes);
+    if (upload_bytes > GS_VRAM_BYTES) {
+        return false; // (a transfer is never more than the GS's memory)
+    }
+    s.upload_data.resize(upload_bytes);
+    port_state_bytes(io, s.upload_data.data(), s.upload_data.size());
+    if (io->loading) {
+        s.uploading = uploading != 0;
+        if (!s.mem.restore(image, clut)) {
+            return false;
+        }
+        std::span<const uint16_t> restored = s.mem.clut();
+        s.clut_hash = hash_bytes(
+            std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(restored.data()), restored.size() * 2), 0xC1u);
+    }
+    return true;
 }
 
 void Builder::vblank(const uint64_t *privileged, Scene &out, Scanout &scan) {

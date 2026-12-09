@@ -39,10 +39,14 @@ struct MeshMatrices {
     float fog[4];     // VU1's fog constants
     float offset[2];  // XYOFFSET, pixels
     uint32_t clip_test; // 1: clipped against clip, fog by its w; 0: neither, fog by the screen's w
-    uint32_t pad;
+    uint32_t flags;     // mesh_turned: the matrices turned by instant mouse look (scn_between.h's turn_ahead)
     bool operator==(const MeshMatrices &) const = default;
 };
 static_assert(sizeof(MeshMatrices) == 160);
+// MeshMatrices::flags: the batch's view turned after VU1 tested its triangles (instant mouse look), so VU1's "inside"
+// no longer holds: scn_mesh.vert has the GPU clip every triangle (a vertex the turn took behind the eye placed as the
+// GS would read it threw the triangle across the screen)
+constexpr uint32_t mesh_turned = 1u;
 
 // A mesh batch drawn: its shape, to find it again in the next game frame, and its matrices (the four in
 // Scene::mesh_matrices from `matrices`). For the pictures between (scn_between.h).
@@ -73,6 +77,7 @@ enum : uint32_t {
     DRAW_BLEND_DOWN = 1u << 16, // the blend unit adds the source (add, subtract): it lowered to truncate, not round
     DRAW_BLEND_UP = 1u << 17,   // ... subtracts it (reverse subtract): it raised
     DRAW_FILTER_UNIT = 1u << 18, // (the drawer's) linear by the GPU's filter, where it was found exact (scn_filter.glsl)
+    DRAW_GRAZING = 1u << 19,     // (the drawer's) anisotropic: the GPU's own filter along the footprint, at its level
 };
 
 // The push constants of a draw (scn_draw.vert, scn_draw.frag): 64 bytes
@@ -80,14 +85,15 @@ struct DrawConstants {
     float target_size[2]; // the surface's GS pixels
     float tex_size[2];    // the texture's texels (1 << TW, 1 << TH): S/Q and T/Q are in units of it
     float image_inv[2];   // 1 / the image's texels (the texture's own size, or a surface's GS pixels)
-    float scale;          // the renderer's scale
+    float scale_x;        // the renderer's scale across
     uint32_t flags;       // DRAW_*
     uint32_t tex;         // TFX (bits 0-1), ATST (2-4), AREF (8-15), the blend's source scale (16-17), C (18-19), FIX (24-31)
     uint32_t fogcol;
     uint32_t dimx[2];
     float depth_scale;    // 1 / the depth format's largest Z
     uint32_t texa;        // TA0 (bits 0-7), TA1 (8-15), AEM (16)
-    uint32_t pad[2];
+    float scale_y;        // and down
+    uint32_t pad;
     bool operator==(const DrawConstants &) const = default;
 };
 static_assert(sizeof(DrawConstants) == 64);
@@ -125,6 +131,7 @@ struct Draw {
     uint32_t texture = no_texture;
     Filter filter = Filter::nearest;
     bool clamp_u = false, clamp_v = false;
+    bool grazing = false; // a triangle's texture read bilinear (the 3D's): read anisotropic when that is on
     int32_t scissor[4] = {}; // x0, y0, x1, y1 inclusive, GS pixels
     uint32_t first_vertex = 0, vertex_count = 0;
 };

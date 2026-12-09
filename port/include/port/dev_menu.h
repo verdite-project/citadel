@@ -1,4 +1,4 @@
-/* The F1 developer menu (port/ui/dev_menu.cpp, docs/DEV_MENU.md): Dear ImGui over the game's picture, in the window's
+/* The Shift+F1 developer menu (port/ui/dev_menu.cpp, docs/DEV_MENU.md): Dear ImGui over the game's picture, in the window's
    SDL_Renderer, for working on the port: pausing and stepping the game, the player and the game's menus, the pad as the
    game reads it, the sound lines, the EE threads, the picture, and the log. Modelled on Zeptar's F1 menu.
 
@@ -25,8 +25,8 @@ int dev_menu_init(void *sdl_window, void *sdl_renderer);
 /* Before the renderer and the window go. */
 void dev_menu_shutdown(void);
 
-/* The window's event loop gives every event here first: 1 when the menu took it. F1 (or a controller's L3 + R3)
-   opens and closes it, Pause pauses and resumes the game; while it is open it takes every key, mouse and controller
+/* The window's event loop gives every event here first: 1 when the menu took it. Shift+F1 opens
+   and closes it (F1 while it is open too: F1 alone and L3 + R3 are the player menu's), Pause pauses and resumes the game; while it is open it takes every key, mouse and controller
    event. */
 int dev_menu_event(const void *sdl_event);
 

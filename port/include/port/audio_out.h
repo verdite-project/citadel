@@ -10,9 +10,10 @@
 #define AUDIO_OUT_RATE_HZ 48000
 
 typedef enum {
-    AUDIO_LINE_MUSIC,   /* the streamed music and the movies' sound */
-    AUDIO_LINE_EFFECTS, /* the sound effects (port/audio/se_player.c) */
+    AUDIO_LINE_MUSIC,      /* the streamed music and the movies' sound */
+    AUDIO_LINE_EFFECTS,    /* the sound effects (port/audio/se_player.c) */
     AUDIO_LINE_AREA_MUSIC, /* the areas' music (port/audio/bgm_player.c) */
+    AUDIO_LINE_MENU,       /* the player menu's sounds (se_player_start_menu): plays on while the rest are paused */
     AUDIO_LINES
 } AudioLine;
 
@@ -29,7 +30,8 @@ void port_audio_out_clear(AudioLine line);
 /* The line's volume: 1 as the game makes it, 0 silent (the developer menu's mixer). 1 when there is no output. */
 float port_audio_out_gain(AudioLine line);
 void port_audio_out_set_gain(AudioLine line, float gain);
-/* 1: the output stops where it is, keeping every line's queue (the game paused); 0: it plays on. */
+/* 1: the output stops where it is, keeping every line's queue (the game paused), but for AUDIO_LINE_MENU, which plays
+   on; 0: it plays on. */
 void port_audio_out_pause(int paused);
 
 #endif

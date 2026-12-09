@@ -8,7 +8,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct PortStateIo;
+struct PortScreenLook; /* port/include/port/screen_shader.h */
+
 #define PORT_GS_FRAME_PIXELS (2048u * 2048u)
+#define PORT_GS_SCALE_MOST 6 /* the most a renderer draws a GS pixel across or down (a 640-wide picture: 3840) */
 
 /* What a vsync is asked for of its picture, and what it gave (bits) */
 enum {
@@ -99,7 +103,7 @@ typedef struct {
     /* Starts the renderer on a Vulkan device; 0 when there is none it can use (it says why on stderr). A renderer
        may give its pictures at the same vblank whatever the pacing asks. scale: the pictures' size against the GS's,
        1 to 3 (--scale); a renderer that draws only at the GS's own size draws at 1 whatever it is asked. */
-    int (*open)(PortGsPacing pacing, uint32_t scale);
+    int (*open)(PortGsPacing pacing, uint32_t scale_x, uint32_t scale_y);
     /* Takes it down (before exit). Nothing may call it after, and nothing may still use its device. */
     void (*close)(void);
     /* A GIF packet on PATH1, 2 or 3: whole qwords. */
@@ -137,6 +141,28 @@ typedef struct {
        triangle marked PORT_GS_MESH_BETWEEN_ONLY, which the pictures between draw whole and moved. NULL when the
        renderer takes no meshes. */
     void (*frame_piece)(const void *data, size_t bytes);
+    /* Save states (port/include/port/savestate.h): the GS as the renderer holds it (its memory with every buffer's
+       newest pixels, its registers, what the scanout keeps of the last pictures) written into a state or read back
+       from one through io, between vblanks. NULL: the renderer takes no save states. */
+    void (*state)(struct PortStateIo *io);
+    /* The picture's anti-aliasing from now on: PORT_AA_* (port/include/port/antialias.h). NULL: the renderer has
+       none (its picture as drawn). */
+    void (*set_antialias)(int method);
+    /* Anisotropic filtering from the next scene on: up to taps reads along a pixel's footprint (port/anisotropy.h;
+       1 off). NULL: the renderer has none. */
+    void (*set_anisotropy)(int taps);
+    /* The screen shader from the next picture on: PORT_SCREEN_* and its settings (port/include/port/screen_shader.h),
+       copied. NULL: the renderer has none (its picture as drawn). */
+    void (*set_screen)(int shader, const struct PortScreenLook *look);
+    /* (the game's thread, between vblanks) Draws at scale_x across and scale_y down from the next vblank on (1 to
+       PORT_GS_SCALE_MOST): its GS memory kept, every surface and picture image made again at the new size, the
+       pictures handed out and not yet taken let go of. Returns once done: 1, or 0 when it could not (it draws as
+       before). The window must have let go of the renderer's picture images first (port_window_forget_pictures).
+       NULL: the scale is the one it opened with. */
+    int (*set_scale)(uint32_t scale_x, uint32_t scale_y);
+    /* Its GPU and driver for a problem report (port/include/port/problem_report.h), a fact a line into out (size
+       bytes, always ended). Any thread, from open to close. NULL: the renderer says nothing of it. */
+    void (*describe)(char *out, size_t size);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

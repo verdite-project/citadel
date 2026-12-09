@@ -3,7 +3,7 @@
 
    A switch is a few instructions of our own (port_fiber_swap below): it pushes the registers the
    host's ABI keeps across a call, leaves the stack pointer in the fiber, and pops the other fiber's.
-   From Holyland's port/platform/fiber.c, without its save states. The stacks keep its fixed region
+   From Holyland's port/platform/fiber.c, with its save states (port_fiber_state). The stacks keep its fixed region
    (FIBER_REGION), each fiber in its own slot with an uncommitted gap below, so an overflow faults. */
 #include <stdint.h>
 #include <stdio.h>
@@ -12,6 +12,7 @@
 #include "port/host.h"
 #include "port/platform.h"
 #include "port/sanitize.h"
+#include "port/savestate.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -411,4 +412,44 @@ void port_fiber_switch(PortFiber *from, PortFiber *to) {
 #endif
     port_fiber_swap(&from->sp, to->sp);
 #endif
+}
+
+/* (a save state, port/platform/savestate.c) Each fiber's bookkeeping and the live part of its stack, from its saved
+   stack pointer up: everything below is dead. The host's own fiber is not in a state: it is the one doing it. */
+void port_fiber_state(PortStateIo *io) {
+    for (int slot = 0; slot < MAX_FIBERS; slot++) {
+        PortFiber *fiber = &fibers[slot];
+
+        PORT_STATE(io, fiber->used);
+        PORT_STATE(io, fiber->sp);
+        PORT_STATE(io, fiber->stack_size);
+        PORT_STATE(io, fiber->entry);
+        PORT_STATE(io, fiber->arg);
+        if (!fiber->used) {
+            continue;
+        }
+        unsigned char *top = slot_top(slot);
+        unsigned char *sp = fiber->sp;
+
+        if (fiber->stack_size > FIBER_SLOT_SIZE - FIBER_GAP || sp < top - fiber->stack_size || sp > top) {
+            PORT_FATAL("a state's fiber %d has its stack pointer outside its stack", slot);
+        }
+        if (io->loading) {
+            commit_stack(slot, fiber->stack_size);
+#if PORT_ASAN
+            asan_fresh_stack(fiber, top);
+#endif
+            /* below the live part, what a fresh stack has, whatever this run left there */
+            memset(top - fiber->stack_size, 0, (size_t)(sp - (top - fiber->stack_size)));
+        }
+        port_state_bytes(io, sp, (size_t)(top - sp));
+        if (io->loading) {
+            /* the float mode this run asked for, whichever the state was saved with */
+            uint32_t mxcsr;
+
+            memcpy(&mxcsr, sp + SWAP_MXCSR_AT, 4);
+            mxcsr = (mxcsr & PORT_MXCSR_FLAGS) | port_ee_mxcsr();
+            memcpy(sp + SWAP_MXCSR_AT, &mxcsr, 4);
+        }
+    }
 }

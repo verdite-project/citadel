@@ -257,7 +257,7 @@ static void test_blend() {
 
 // The builder: a texture uploaded and drawn as a sprite into a frame buffer, then shown
 static void test_builder() {
-    Builder builder(1);
+    Builder builder(1, 1);
     std::vector<uint8_t> texels(16 * 16 * 4, 0x7F);
     GsUpload u{bitbltbuf(4000, 1, GS_PSMCT32), trxpos(0, 0), trxreg(16, 16), 0, texels.data(), texels.size()};
     builder.upload(u);
@@ -324,10 +324,88 @@ static void test_builder() {
 }
 
 
+// A save state's io over a vector (port/include/port/savestate.h): appends when saving, reads in turn when loading
+struct VectorIo {
+    PortStateIo io{};
+    std::vector<uint8_t> bytes;
+    size_t at = 0;
+    bool overrun = false;
+};
+
+static void vector_bytes(PortStateIo *io, void *data, size_t size) {
+    VectorIo *v = reinterpret_cast<VectorIo *>(io);
+    if (!io->loading) {
+        const uint8_t *from = static_cast<const uint8_t *>(data);
+        v->bytes.insert(v->bytes.end(), from, from + size);
+        return;
+    }
+    if (v->bytes.size() - v->at < size) {
+        v->overrun = true;
+        return;
+    }
+    std::memcpy(data, v->bytes.data() + v->at, size);
+    v->at += size;
+}
+
+// The builder's save state: what only a surface holds spilled first (no state without it), the GPU's copy taken
+// for those blocks; loaded into a fresh builder, which saves the same bytes again with no GPU copy at all
+static void test_builder_state() {
+    Builder builder(1, 1);
+    std::vector<uint8_t> texels(size_t(16) * 16 * 4, 0x7F);
+    GsUpload u{bitbltbuf(4000, 1, GS_PSMCT32), trxpos(0, 0), trxreg(16, 16), 0, texels.data(), texels.size()};
+    builder.upload(u);
+    GsPrim p;
+    std::memset(&p, 0, sizeof(p));
+    p.type = GS_SPRITE;
+    p.flags = GS_PRIM_TME | GS_PRIM_FST;
+    p.v[1].x = 64 << 4;
+    p.v[1].y = 32 << 4;
+    p.v[1].uv = (16u << 4) | (16u << 4) << 16;
+    p.ctx.frame = 10ull << 16;
+    p.ctx.scissor = 639ull << 16 | 447ull << 48;
+    p.ctx.tex0 = 4000ull | 1ull << 14 | 4ull << 26 | 4ull << 30;
+    builder.draw(p);
+    // a transfer under way, its first half in
+    std::vector<uint8_t> half(size_t(8) * 16 * 4, 0x33);
+    builder.upload(GsUpload{bitbltbuf(5000, 1, GS_PSMCT32), trxpos(0, 0), trxreg(16, 16), 0, half.data(), half.size()});
+
+    VectorIo early;
+    early.io.bytes = vector_bytes;
+    CHECK(!builder.state(&early.io, {})); // (the sprite's blocks only its surface holds)
+
+    Scene spill;
+    builder.spill_for_state(spill);
+    // (the vblank's work so far, the sprite's draw, then the spill)
+    CHECK(!spill.steps.empty() && spill.steps.back().kind == Step::Kind::spill && spill.draws.size() == 1);
+    std::vector<uint8_t> gpu_copy(GS_VRAM_BYTES, 0xAB); // (the drawer's read-back: the sprite's pixels)
+    VectorIo saved;
+    saved.io.bytes = vector_bytes;
+    CHECK(builder.state(&saved.io, gpu_copy));
+    CHECK(saved.bytes.size() > GS_VRAM_BYTES);
+    CHECK(saved.bytes[0] == 0xAB);                         // block 0: the frame's, from the GPU's copy
+    CHECK(saved.bytes[size_t(4000) * 256] == 0x7F);        // the texture's, from the CPU's copy
+    CHECK(saved.bytes[size_t(100) * 256] == 0);            // untouched
+
+    Builder loaded(1, 1);
+    VectorIo in;
+    in.io.bytes = vector_bytes;
+    in.io.loading = 1;
+    in.bytes = saved.bytes;
+    CHECK(loaded.state(&in.io, {}) && !in.overrun && in.at == saved.bytes.size());
+    VectorIo again;
+    again.io.bytes = vector_bytes;
+    CHECK(loaded.state(&again.io, {}));
+    CHECK(again.bytes == saved.bytes);
+    // the transfer goes on where it was: its second half completes it
+    loaded.upload(GsUpload{bitbltbuf(5000, 1, GS_PSMCT32), trxpos(0, 0), trxreg(16, 16), uint32_t(half.size()),
+                           half.data(), half.size()});
+    CHECK(loaded.stats().uploads_done == 1);
+}
+
 // A texture decoded on the GPU (its blocks drawn into by a surface, read in another format) decoded once while its
 // blocks stand, again once the surface draws there again
 static void test_gpu_texture_reused() {
-    Builder builder(1);
+    Builder builder(1, 1);
     GsPrim fill;
     std::memset(&fill, 0, sizeof(fill));
     fill.type = GS_SPRITE;
@@ -712,6 +790,7 @@ int main() {
     test_blocks();
     test_blend();
     test_builder();
+    test_builder_state();
     test_gpu_texture_reused();
     test_between();
     test_budget();

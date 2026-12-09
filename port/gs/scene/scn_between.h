@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "port/gs_backend.h"
+#include "port/mouse_lead.h"
 #include "scn_scene.h"
 
 namespace scn {
@@ -53,6 +54,17 @@ bool is_cut(const MeshMatrices &a, const MeshMatrices &b);
 // the nearest by its first clip matrix, each taken once) moved t of the way from there
 std::vector<MeshMatrices> matrices_between(const FrameMeshes &before, const Scene &frame, float t,
                                            BetweenCount &count);
+
+// What turn_ahead did with the matrices
+struct LeadCount {
+    uint32_t turned = 0; // drawn through one of the frame's projections: turned
+    uint32_t other = 0;  // through neither (not the player's view): drawn as they are
+};
+
+// Instant mouse look (port/include/port/mouse_lead.h): each of `matrices` drawn as if the frame's view were turned on
+// by `ahead` about the eye, its screen and clip matrices each multiplied by that projection's C
+// (mouse_lead_clip_turn), the projection found by mouse_lead_projection_of
+LeadCount turn_ahead(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &frame, MouseTurn ahead);
 
 // A batch as the scene keeps it (its matrices the four from `matrices`): the shape of its vertices (object space, and
 // the matrix that places each), and which matrices they use

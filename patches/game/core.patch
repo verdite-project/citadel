@@ -128,10 +128,142 @@ index 972d20f7be135b09296aedab6ccf7d139f4183bf..8406ce760bcdab6ae5fcadda17676064
  
  void Dma_ClearBuffer(void) {
 diff --git a/src/game/core/game_main.c b/src/game/core/game_main.c
-index c6a37a2c65f560b0544fd88c95e51b9449ea672d..df0274dd5d1622eb501c8d88de41b328af5b7b4f 100644
+index c6a37a2c65f560b0544fd88c95e51b9449ea672d..d9dc4fbe5f9438daa8ddbb5720956ce759c18038 100644
 --- a/src/game/core/game_main.c
 +++ b/src/game/core/game_main.c
-@@ -992,7 +992,11 @@ static void Game_Boot(void) {
+@@ -15,6 +15,10 @@
+ #include "sdk/libdev.h"
+ #include "sdk/libsdr.h"
+ #include "sdk/libdma.h"
++#include "port/fov.h"
++#include "port/widescreen.h"
++#include "port/mouse_lead.h"
++#include "port/mouse_look.h"
+ 
+ static void Frame_FlushN(s32 count);
+ static void Frame_RenderLoading(void);
+@@ -195,6 +199,8 @@ static void Mtx_BuildProjection(Mtx *view_screen, Mtx *view_clip, Mtx *clip_scre
+ }
+ 
+ static void Camera_UpdateView(void) {
++    MouseLeadView lead_view; /* PC: instant mouse look's frame (port/include/port/mouse_lead.h) */
++    s32 lead_given = 0;
+     Qword fwd;
+     Qword up;
+     Mtx rot;
+@@ -202,6 +208,7 @@ static void Camera_UpdateView(void) {
+     f32 aspect;
+     s32 clip_h;
+     f32 scale_y;
++    f32 wide;
+ 
+     fov = game_settings.fov;
+     switch (game_settings.camera_mode) {
+@@ -216,14 +223,19 @@ static void Camera_UpdateView(void) {
+     case CAMERA_MODE_UPDATE:
+         if (Player_Exists()) {
+             Camera_Update(&view_matrix);
++            lead_given = port_mouse_look_lead() && Camera_LeadView(&lead_view); /* PC: instant mouse look */
+         }
+ 
+         break;
+     }
+ 
++    /* the port's widescreen (port/include/port/widescreen.h): the projections squeezed across by the picture's shape
++       (3/4 at 16:9), their clip regions as wide on the screen as before. The game's own Screen Ratio is held at 4:3
++       while it is on (Game_*). */
++    wide = port_widescreen_squeeze();
+     aspect = (game_settings.screen_ratio == 1) ? 0.622222245f : 1.0f;
+     fov = PI * fov / 360.0f;
+-    proj_focal = aspect * (128.0f * (1.0f / tanf(fov)));
++    proj_focal = aspect * (128.0f * (1.0f / tanf(fov))) * port_fov_scale(); /* PC: --fov (port/include/port/fov.h) */
+     if (game_settings.screen_ratio == 1) {
+         Mtx_BuildProjection(&proj_vu1_view_screen, &proj_vu1_view_clip, &proj_vu1_clip_screen,
+                 proj_focal, 1.42857146f, 2.22996521f, 2048.0f, 2048.0f, 650.0f, 564.0f,
+@@ -238,13 +250,13 @@ static void Camera_UpdateView(void) {
+         }
+ 
+         Mtx_BuildProjection(&proj_vu1_view_screen, &proj_vu1_view_clip, &proj_vu1_clip_screen,
+-                proj_focal, 1.0f, scale_y, 2048.0f, 2048.0f, 929.0f, (f32)clip_h, (f32)proj_z_min,
++                proj_focal, wide, scale_y, 2048.0f, 2048.0f, 929.0f / wide, (f32)clip_h, (f32)proj_z_min,
+                 (f32)proj_z_max, proj_near, proj_far);
+     }
+ 
+     letterbox_height = 0.0f;
+     aspect = (game_settings.screen_ratio == 1) ? 1.24444449f : 1.0f;
+-    proj_focal = aspect * (320.0f * (1.0f / tanf(fov)));
++    proj_focal = aspect * (320.0f * (1.0f / tanf(fov))) * port_fov_scale(); /* PC: --fov */
+     game_settings.unk_34 = 0.933300018f;
+     if (game_settings.screen_ratio == 1) {
+         Mtx_BuildProjection(&proj_view_screen, &proj_view_clip, &proj_clip_screen, proj_focal,
+@@ -252,8 +264,8 @@ static void Camera_UpdateView(void) {
+                 (f32)proj_z_max, proj_near, proj_far);
+         game_settings.unk_34 = 1.01980102f;
+     } else {
+-        Mtx_BuildProjection(&proj_view_screen, &proj_view_clip, &proj_clip_screen, proj_focal, 1.0f,
+-                1.0f, 2048.0f, 2048.0f, 1089.0f, 993.0f, (f32)proj_z_min, (f32)proj_z_max,
++        Mtx_BuildProjection(&proj_view_screen, &proj_view_clip, &proj_clip_screen, proj_focal, wide,
++                1.0f, 2048.0f, 2048.0f, 1089.0f / wide, 993.0f, (f32)proj_z_min, (f32)proj_z_max,
+                 proj_near, proj_far);
+     }
+ 
+@@ -278,6 +290,17 @@ static void Camera_UpdateView(void) {
+     vu1_depth_params[0] = 15000.0f;
+     vu1_depth_params[1] = 32000.0f;
+     vu1_depth_params[2] = 0.499999493f;
++    { /* PC: instant mouse look's frame (port/include/port/mouse_lead.h): the projections its batches go through */
++        float lead_screen[2][4][4];
++        float lead_clip[2][4][4];
++
++        memcpy(lead_screen[0], &proj_view_screen, sizeof(lead_screen[0]));
++        memcpy(lead_screen[1], &proj_vu1_view_screen, sizeof(lead_screen[1]));
++        memcpy(lead_clip[0], &proj_view_clip, sizeof(lead_clip[0]));
++        memcpy(lead_clip[1], &proj_vu1_view_clip, sizeof(lead_clip[1]));
++        port_mouse_lead_frame(lead_given ? &lead_view : NULL, (const float(*)[4][4])lead_screen,
++                              (const float(*)[4][4])lead_clip);
++    }
+ }
+ 
+ static void Mdl_InitMaterial(MdlMaterial *mat) {
+@@ -517,7 +540,7 @@ static void Frame_UpdateGame(f32 dt) {
+         ScreenFx_SetEnabled(0);
+         Vibe_Enable(0);
+         Vibe_Update(Option_GetVibration(), dt);
+-        game_settings.screen_ratio = Option_GetScreenRatio();
++        game_settings.screen_ratio = port_widescreen() ? 0 : Option_GetScreenRatio();
+     } else {
+         start = Timer_GetTicks();
+         if (Game_IsAreaActiveInline(map_areas[0])) {
+@@ -665,6 +688,8 @@ static void Loading_Loop(s32 area_id) {
+                     if ((u8)Save_GetNewGamePlus() == 1) {
+                         Player_LoadStartPos(*map_areas[map_slot]);
+                         Player_SetNewGamePlus(2);
++                    } else if (Quick_TakeTeleportStart()) { /* PC: a teleport (port/include/port/teleport.h) */
++                        Player_LoadStartPos(*map_areas[map_slot]);
+                     }
+                 } else {
+                     Player_LoadStartPos(*map_areas[map_slot]);
+@@ -809,6 +834,7 @@ static s32 Game_MainLoop(s32 area_id) {
+         Gfx_SendPacket();
+         Frame_UpdateGame(0.033333335f);
+         Player_StorePosition();
++        Quick_Frame(1); /* PC: quick saves, taken in play (src/game/core/quicksave.c) */
+         if (Game_IsAreaActiveInline(map_areas[0])) {
+             Map_BuildLights(*map_areas[0]);
+         }
+@@ -970,9 +996,10 @@ static s32 Game_MenuLoop(s32 menu) {
+         sceVu0MulMatrix(&camera_screen_matrix, &frame_mtx.view_screen, &camera);
+         sceVu0MulMatrix(&camera_clip_matrix, &frame_view_clip, &camera);
+         Menu_Update();
++        Quick_Frame(0); /* PC: a quick load from the title screen (src/game/core/quicksave.c) */
+         Pool_PlanCompact(&game_pool, -1);
+         Pool_PlanCompact(&menu_pool, -1);
+-        game_settings.screen_ratio = Option_GetScreenRatio();
++        game_settings.screen_ratio = port_widescreen() ? 0 : Option_GetScreenRatio();
+         Frame_RenderLoading();
+         frame_counter++;
+     }
+@@ -992,7 +1019,11 @@ static void Game_Boot(void) {
      Dma_ClearBuffer();
      Mem_Init();
      Game_InitSaveIcon();
@@ -537,6 +669,213 @@ index 8304bff94bb9a205ab5582e2686bf3fcb680e566..ca40608da2dfe13a647ff941e028bfe8
          capacity = list->size / esz;
          if (capacity == list->list.count) {
              capacity *= 2;
+diff --git a/src/game/core/quicksave.c b/src/game/core/quicksave.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e107e7c7cac
+--- /dev/null
++++ b/src/game/core/quicksave.c
+@@ -0,0 +1,201 @@
++/* Quick saves, the game's side (port/include/port/quicksave.h; the host's side is port/platform/quicksave.c), as
++   Holyland's game/quicksave.c: a save takes the image a save point's save writes (Save_StoreGame) and puts back
++   everything that made, so the game goes on as if nothing had happened; a load checks the image's chunks against the
++   game's own and takes it in as the title menu's card load does (Menu_UpdateExitFade): Save_ParseGameImage, then
++   Game_RequestLoadedGame, which restarts the session from it. A load whose exact save state this build can take
++   (port_quick_load_exact) leaves it all to that. */
++#include "game/core.h"
++#include "game/player.h"
++#include "game/save.h"
++#include "game/sound.h"
++#include "game/ui.h"
++#include "sdk/string.h"
++#include "port/game_speed.h"
++#include "port/problem_report.h"
++#include "port/teleport.h"
++#include "port/quicksave.h"
++
++/* Saving changes save_data (the card's buffer) and the player data's play time: kept here meanwhile */
++static SaveData quick_kept_save;
++static PlayerData quick_kept_player;
++/* The image read for a load */
++static SaveData quick_image;
++/* A load taken: the first frames of play after it check where the player is (1 and up: the frames waited, plus 1) */
++static s32 quick_check_pending;
++/* A teleport taken (port/include/port/teleport.h): the session's load puts the player at the map's start
++   (Quick_TakeTeleportStart), then the first frames of play log where (the map, -1: none pending) */
++static s32 quick_teleport_start;
++static s32 quick_teleport_map = -1;
++
++/* The player's info as the player data holds it now (Player_StorePosition's place) */
++static void Quick_Info(const PlayerData *pd, PortQuickInfo *info) {
++    memset(info, 0, sizeof(*info));
++    info->area = pd->summary.location;
++    info->position[0] = pd->pos[0];
++    info->position[1] = pd->pos[1];
++    info->position[2] = pd->pos[2];
++    info->rotation[0] = (f32)pd->rot[0] / 4096.0f;
++    info->rotation[1] = (f32)pd->rot[1] / 4096.0f;
++    info->hp = pd->summary.hp;
++    info->hp_max = pd->summary.hp_max;
++    info->mp = pd->summary.mp;
++    info->mp_max = pd->summary.mp_max;
++    info->cunes = pd->summary.cunes;
++    info->play_seconds = pd->play_time.second + 60u * (pd->play_time.minute + 60u * pd->play_time.hour) +
++                         356400u * pd->play_time.day;
++}
++
++/* save_data made by Save_StoreGame from the player as he is, and what it changed kept to be put back */
++static void Quick_StoreGame(void) {
++    memcpy(&quick_kept_save, save_data, sizeof(SaveData));
++    memcpy(&quick_kept_player, PlayerData_Get(), sizeof(PlayerData));
++    Save_StoreGame();
++}
++
++static void Quick_PutBack(void) {
++    memcpy(save_data, &quick_kept_save, sizeof(SaveData));
++    memcpy(PlayerData_Get(), &quick_kept_player, sizeof(PlayerData));
++}
++
++/* In play: the player there and alive, no menu, event or loading */
++static s32 Quick_InPlay(void) {
++    return Player_Exists() && Player_GetHp() > 0 && Game_GetBusy() == 0 && hud_world_active &&
++           menu_current == MENU_HUD;
++}
++
++static void Quick_Save(void) {
++    PortQuickInfo info;
++
++    if (!Quick_InPlay()) {
++        port_quick_refuse("not in play (a menu, an event or a loading screen; quick saves are taken in play)");
++        return;
++    }
++    Quick_StoreGame();
++    Quick_Info(&save_data->player, &info);
++    port_quick_write((const u8 *)save_data, sizeof(SaveData), &info);
++    Quick_PutBack();
++}
++
++/* The image's chunk headers are the game's own (as Save_StoreGame writes them): then Save_ParseGameImage copies
++   only what fits */
++static s32 Quick_ImageIsTheGames(const SaveData *image) {
++    s32 same;
++
++    Quick_StoreGame();
++    same = memcmp(&image->player_chunk, &save_data->player_chunk, sizeof(SaveChunk)) == 0 &&
++           memcmp(&image->map_chunk, &save_data->map_chunk, sizeof(SaveChunk)) == 0 &&
++           memcmp(&image->enemy_chunk, &save_data->enemy_chunk, sizeof(SaveChunk)) == 0 &&
++           memcmp(&image->item_chunk, &save_data->item_chunk, sizeof(SaveChunk)) == 0 &&
++           memcmp(&image->stock_chunk, &save_data->stock_chunk, sizeof(SaveChunk)) == 0 &&
++           memcmp(&image->end_chunk, &save_data->end_chunk, sizeof(SaveChunk)) == 0;
++    Quick_PutBack();
++    return same;
++}
++
++/* The player in control: no event, message or menu holds the play (quick loads are taken then; --game-speed runs) */
++static s32 Quick_InControl(void) {
++    return Player_Exists() && Game_GetBusy() == 0 && hud_world_active && menu_current == MENU_HUD;
++}
++
++static void Quick_Load(s32 in_play) {
++    PortQuickInfo info;
++
++    if (in_play ? !Quick_InControl()
++                : !(menu_current == MENU_TITLE || menu_current == MENU_PRESS_START)) {
++        port_quick_refuse("the game cannot load from here (quick loads are taken in play and on the title screen)");
++        return;
++    }
++    if (port_quick_load_exact()) {
++        return; /* (the whole game comes back at this vblank's end: its save state) */
++    }
++    if (!port_quick_read((u8 *)&quick_image, sizeof(SaveData), &info)) {
++        return;
++    }
++    if (!Quick_ImageIsTheGames(&quick_image)) {
++        port_quick_loaded(0);
++        return;
++    }
++    /* as the card load's end (Menu_UpdateExitFade) */
++    menu_stack_depth = 0;
++    Save_ParseGameImage(&quick_image.player_chunk);
++    Game_RequestLoadedGame();
++    Strm_Stop();
++    quick_check_pending = 1;
++    port_quick_loaded(1);
++}
++
++/* The game as it is now, with the map changed, taken in as a load (Quick_Load's way): the session restarts on that
++   map, and the player is put at its start (game_main.c's load asks Quick_TakeTeleportStart) */
++static void Quick_Teleport(s32 map) {
++    Quick_StoreGame();
++    memcpy(&quick_image, save_data, sizeof(SaveData));
++    Quick_PutBack();
++    quick_image.player.summary.location = (u8)map;
++    menu_stack_depth = 0;
++    Save_ParseGameImage(&quick_image.player_chunk);
++    Game_RequestLoadedGame();
++    Strm_Stop();
++    quick_teleport_start = 1;
++    quick_teleport_map = map;
++}
++
++s32 Quick_TakeTeleportStart(void) {
++    s32 start = quick_teleport_start;
++
++    quick_teleport_start = 0;
++    return start;
++}
++
++void Quick_Frame(s32 in_play) {
++    PortQuickInfo now;
++
++    /* the game's clock: at --game-speed's while the player is in control, the PS2's 1x otherwise
++       (port/include/port/game_speed.h) */
++    if (in_play && Quick_InControl()) {
++        port_clock_played();
++    } else {
++        port_clock_stopped();
++    }
++    /* where the player stands, for a problem report's "Where in the game" (port/include/port/problem_report.h) */
++    if (in_play && Player_Exists() && port_report_wants_place()) {
++        Quick_Info(PlayerData_Get(), &now);
++        port_report_place(&now);
++    }
++
++    /* the check once the game knows the player's area again (0 until it finds the floor under him: Map_Unload, then
++       the player's update), or after five seconds of play */
++    if (in_play && quick_check_pending && Player_Exists()) {
++        Quick_Info(PlayerData_Get(), &now);
++        quick_check_pending++;
++        if (now.area != 0 || quick_check_pending > 150) {
++            quick_check_pending = 0;
++            port_quick_placed(&now);
++        }
++    }
++    if (in_play && quick_teleport_map >= 0 && Player_Exists()) {
++        Quick_Info(PlayerData_Get(), &now);
++        if (now.area == quick_teleport_map) {
++            port_teleport_arrived(quick_teleport_map, now.position);
++            quick_teleport_map = -1;
++        }
++    }
++    if (in_play && Quick_InControl() && quick_teleport_map < 0) {
++        s32 map = port_teleport_take();
++        if (map >= 0) {
++            Quick_Teleport(map);
++            return;
++        }
++    }
++    switch (port_quick_wanted()) {
++    case PORT_QUICK_SAVE:
++        if (in_play) {
++            Quick_Save();
++        }
++        break;
++    case PORT_QUICK_LOAD:
++        Quick_Load(in_play);
++        break;
++    default:
++        break;
++    }
++}
 diff --git a/src/game/core/timer.c b/src/game/core/timer.c
 index c247291f3671dc1481f5c2a0b9b0424edbc2266f..68415fd9642a9e22dd5299ada8e0f7bfa2cccf53 100644
 --- a/src/game/core/timer.c

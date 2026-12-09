@@ -52,6 +52,7 @@
 #include <string.h>
 
 #include "port/host.h"
+#include "port/savestate.h"
 #include "port/platform.h"
 #include "port/zones.h"
 #include "vu1_internal.h"
@@ -1281,6 +1282,8 @@ static void check_run(uint32_t pc, uint32_t top, uint32_t itop) {
     }
 }
 
+#define VU1_PRIM_ENTRY 0x786 /* STA's program's 2D: a packet kicked as it is (vu1_prim.c) */
+
 static void run(uint32_t pc, uint32_t top, uint32_t itop) {
     int saved_round = fegetround();
 
@@ -1294,6 +1297,7 @@ static void run(uint32_t pc, uint32_t top, uint32_t itop) {
     run_csr = _mm_getcsr();
     _mm_setcsr(run_csr | MXCSR_DAZ);
 #endif
+    port_gs_kicks_2d(program_in_c && pc == VU1_PRIM_ENTRY);
     if (program_in_c && port_options.vu1 == PORT_VU1_CHECK) {
         check_run(pc, top, itop);
     } else if (!program_in_c || port_options.vu1 == PORT_VU1_INTERP) {
@@ -1302,6 +1306,7 @@ static void run(uint32_t pc, uint32_t top, uint32_t itop) {
         port_vu1_interpreted++; /* a run the programs in C leave to the interpreter */
         interpret(pc, top, itop);
     }
+    port_gs_kicks_2d(0);
 #if VU_DAZ
     _mm_setcsr(run_csr);
 #endif
@@ -1340,4 +1345,16 @@ void port_vu1_start(uint32_t address, uint32_t top, uint32_t itop) {
 
 void port_vu1_continue(uint32_t top, uint32_t itop) {
     run_zoned(vu.pc, top, itop);
+}
+
+/* (a save state) VU1's registers and pipeline; micro and data memory are in the register pages
+   (port_memory_state). The decode is made again from the micro memory loaded. */
+void port_vu1_state(PortStateIo *io) {
+    PORT_STATE(io, vu);
+    if (io->loading) {
+        /* (a state loaded before the game reset VU1 finds these unset) */
+        micro = ee_hw_ptr(0x11008000);
+        data = ee_hw_ptr(0x1100C000);
+        vu.decoded = 0;
+    }
 }

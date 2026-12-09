@@ -15,7 +15,8 @@ layout(location = 1) noperspective out vec3 v_stq;
 layout(location = 2) noperspective out float v_fog;
 
 void main() {
-    vec2 at = (in_pos.xy * pc.scale + 0.5) / (pc.target_size * pc.scale);
+    vec2 scale = vec2(pc.scale_x, pc.scale_y);
+    vec2 at = (in_pos.xy * scale + 0.5) / (pc.target_size * scale);
     gl_Position = vec4(at * 2.0 - 1.0, in_pos.z * pc.depth_scale, 1.0);
     v_rgba = vec4(in_rgba);
     v_stq = in_stqf.xyz;

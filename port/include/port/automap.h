@@ -1,0 +1,183 @@
+/* The automap (docs/AUTOMAP.md), as Holyland's (its port/include/port/automap.h): a floor plan of the area the player
+   is in, made from the area's own collision meshes, that fills in as the player explores (the fog of war), drawn over
+   the game by the overlay as a full map (M) and as a corner minimap. Off by default.
+
+   Three parts:
+   - work/src/game/ui/automap.c, the game's side: reads the player's area's collision meshes (its floors and walls)
+     once, as the player comes into it, and the player once a game frame (Automap_Poll, from Hud_DrawMain), and
+     hands them to the plan;
+   - port/platform/automap.c: the settings and the switch; the plan, built from the triangles (each area's kept
+     while the game runs, with what of it was seen); whether the full map is open;
+   - port/ui/automap_view.cpp: the drawing (an RmlUi element that makes its own rectangles).
+   Everything runs on the game's thread (the overlay draws at the vblank), so nothing is locked.
+
+   STA streams its areas into one world, shifted as the player goes (recenter_offset); the plan and the player here
+   are in the area's own frame (the world less MapObjArea.offset), which does not move. */
+#ifndef PORT_AUTOMAP_H
+#define PORT_AUTOMAP_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- Settings (settings.json, the player menu's Interface tab) ------------------------------------------------- */
+typedef struct {
+    int enabled;        /* off by default */
+    int minimap;        /* the corner minimap while playing */
+    int minimap_corner; /* 0 top right, 1 bottom right, 2 top left, 3 bottom left */
+    int minimap_size;   /* its side, percent of the picture's height (10 to 45) */
+    int minimap_zoom;   /* world units from its centre to its edge, in hundreds (20 to 120) */
+    int opacity;        /* the minimap's opacity, percent (20 to 100) */
+} PortAutomapSettings;
+extern PortAutomapSettings port_automap;
+
+/* the settings' defaults (enabled off) */
+PortAutomapSettings port_automap_defaults(void);
+/* turned on or off (the menu, the command line): off closes the full map */
+void port_automap_set_on(int on);
+
+/* ---- The full map ------------------------------------------------------------------------------------------------ */
+int port_automap_full_open(void);
+/* opens only with the automap on and a plan built */
+void port_automap_set_full_open(int open);
+void port_automap_toggle_full(void); /* M (ACTION_AUTOMAP) */
+/* (--debug-at automap) shown or hidden as M does, but the game runs on under it, for scripted pictures */
+void port_automap_toggle_full_for_tools(void);
+/* the game is held while the full map is open (not when opened for tools) */
+int port_automap_holds_game(void);
+
+/* ---- The plan (port/platform/automap.c) -------------------------------------------------------------------------- */
+#define PORT_AUTOMAP_CELL 100.0f  /* world units a cell of the floor plan */
+#define PORT_AUTOMAP_LAYERS 4     /* floors one above the other in a cell, at most */
+#define PORT_AUTOMAP_NO_Y 0x7FFF
+#define PORT_AUTOMAP_MAX_CELLS 640 /* cells a side, at most: an area wider is cut to its middle */
+#define PORT_AUTOMAP_SAME_FLOOR 150 /* floors in a cell closer than this in height are one */
+
+/* what a layer is */
+enum {
+    PORT_AUTOMAP_NONE,
+    PORT_AUTOMAP_FLOOR,
+};
+#define PORT_AUTOMAP_WALL 1   /* layer flag: a wall rises from this floor here */
+#define PORT_AUTOMAP_WALKED 2 /* layer flag: the player has stood here */
+
+typedef struct {
+    int16_t y;    /* the floor's height (y grows downward); PORT_AUTOMAP_NO_Y: no layer */
+    uint8_t kind; /* PORT_AUTOMAP_FLOOR ... */
+    uint8_t flags;
+} PortAutomapLayer;
+
+typedef struct {
+    int map;                        /* the area's number (MapObjArea.id), -1: none */
+    float x0, z0;                   /* the corner of cell (0, 0): cell (i, j) covers x0 + i * CELL ... */
+    int width, height;              /* cells */
+    const PortAutomapLayer *layers; /* width * height * PORT_AUTOMAP_LAYERS, the layers of each cell from the highest
+                                       (the least y) */
+    const uint8_t *seen;            /* width * height: a bit per layer seen */
+    unsigned version;               /* changes whenever any of it does */
+} PortAutomapPlan;
+
+/* NULL until a plan is built (off, or not in play yet) */
+const PortAutomapPlan *port_automap_plan(void);
+
+/* The build, by the game's side, as the player comes into an area not built yet: begin with the area and its floors'
+   extent (x, z in its frame), each floor and wall triangle (x, y, z corners), then end, which makes it the shown plan.
+   An area built before is shown again by port_automap_show, with what of it was seen. */
+void port_automap_build_begin(int map, float x_min, float z_min, float x_max, float z_max);
+void port_automap_build_floor(const float corners[3][3]);
+void port_automap_build_wall(const float corners[3][3]);
+void port_automap_build_end(void);
+/* 1: `map` was built and is now the shown plan; 0: not built yet */
+int port_automap_show(int map);
+/* every plan forgotten (a new game, the title) */
+void port_automap_forget(void);
+
+/* ---- Markers (from the game's side, a few times a second) -----------------------------------------------------------
+   What the player's area holds, as Holyland's markers, in STA's kinds. Shown on the map where their cell was seen.
+   The ways out are apart (below): STA's area links (MapPart.area_link) are wide stretches of floor that stream the
+   next area in, not doorways (docs/AUTOMAP.md). */
+enum {
+    PORT_AUTOMAP_MARK_ITEM,      /* an item placed in the area, still lying there */
+    PORT_AUTOMAP_MARK_REMAINS,   /* a corpse that can be searched (MAP_OBJ_CORPSE) */
+    PORT_AUTOMAP_MARK_CONTAINER, /* something that breaks open with an item in it (MAP_OBJ_BREAKABLE, MAP_OBJ_CONTAINER) */
+    PORT_AUTOMAP_MARK_KINDS
+};
+#define PORT_AUTOMAP_MARK_DONE 1 /* searched, broken open */
+#define PORT_AUTOMAP_MARKERS 512 /* kept at most, an area */
+
+typedef struct {
+    int kind;
+    int flags;
+    float x, y, z; /* where, in the area's frame */
+} PortAutomapMarker;
+
+/* the markers of area `map` now (count at most PORT_AUTOMAP_MARKERS: the rest left out) */
+void port_automap_set_markers(int map, const PortAutomapMarker *list, int count);
+/* the shown plan's markers: their count (0 when the markers are another area's) */
+int port_automap_markers(const PortAutomapMarker **list);
+
+/* ---- Ways between areas ---------------------------------------------------------------------------------------------
+   Holyland marks its doorways from the map's data; STA has none to mark (its links are wide stretches of floor), so a
+   way is where the player walked from one area into the next: the game's side tells the crossing as the player's
+   area changes while the one it left is still loaded, with where the player is in each area's frame. Taken only
+   when the player walked there (the point in the area left within PORT_AUTOMAP_WAY_STEP of where the player was last
+   seen in it): a load, a warp or a death is not a way. A way is put on its own area's nearest floor (the crossing is
+   where the player already stands on the next one's). Each area keeps its ways (one to the same area within
+   PORT_AUTOMAP_WAY_NEAR of another is the same way), with the fog (port_automap_serialize). */
+#define PORT_AUTOMAP_WAYS 16         /* kept at most, an area */
+#define PORT_AUTOMAP_WAY_STEP 400.0f /* world units a walked crossing moves the player, at most */
+#define PORT_AUTOMAP_WAY_NEAR 600.0f /* a way to the same area this near another is the same way */
+typedef struct {
+    int to;        /* the area it leads to (MapObjArea.id) */
+    float x, y, z; /* where, in the area's frame */
+} PortAutomapWay;
+/* the player went from area `from_map` (now at `from`, in its frame) into `to_map` (at `to`, in its frame) */
+void port_automap_crossed(int from_map, const float from[3], int to_map, const float to[3]);
+/* the shown plan's ways: their count */
+int port_automap_ways(const PortAutomapWay **list);
+
+/* ---- The player -------------------------------------------------------------------------------------------------- */
+/* the player, in the area's frame; heading: the yaw (ActorCtl.rot.y, radians) */
+typedef struct {
+    float x, y, z, heading;
+    int map;
+    int in_play; /* handed over a moment ago (port_automap_player: 0 after 10 vblanks without) */
+} PortAutomapPlayer;
+/* from the game's side each game frame: the cells about the player are seen, where it stands walked */
+void port_automap_set_player(const PortAutomapPlayer *player);
+void port_automap_player(PortAutomapPlayer *out);
+#define PORT_AUTOMAP_SIGHT 1500.0f /* how far about the player is seen, world units */
+#define PORT_AUTOMAP_SIGHT_UP 600  /* how far above or below the player's floor a layer is seen */
+
+/* ---- The fog kept (port/platform/automap.c) ----------------------------------------------------------------------
+   What was seen of each area, and where the player walked, as bytes: the areas' sizes and their seen and walked
+   bits, in runs. A plan built again later (the same triangles: the same cells) takes its area's back. */
+/* the bytes, the caller's to free; 0 (and *out NULL) when out of memory */
+size_t port_automap_serialize(uint8_t **out);
+/* every area's fog from the bytes, replacing what there was: 1; 0 when they are not this format or are damaged
+   (nothing changed) */
+int port_automap_deserialize(const uint8_t *data, size_t size);
+/* changes whenever any area's fog does (to know when to write it) */
+unsigned port_automap_fog_version(void);
+
+/* ---- The files (port/platform/automap_files.c), as Holyland's ------------------------------------------------------
+   The fog is kept in the data folder's automap/live.bin (written 5 s after a change, and at the end), read as the
+   automap first runs; a copy beside each quick save (its file's name and ".automap") and with each memory card save
+   (automap/card<port>_<slot>.bin). Loading a save brings its copy back (a save made with the automap off has none:
+   the fog stays as it is); a new game forgets every area's. All quietly nothing while the automap is off. */
+void port_automap_files_poll(void);                     /* each game frame, from the game's side */
+void port_automap_new_game(void);                       /* Save_StartNewGame */
+void port_automap_card_saved(int port, int slot);       /* the save menu writes GAMEDATA<slot> */
+void port_automap_card_loaded(int port, int slot);      /* the load menu read it well */
+void port_automap_beside_saved(const char *quick_path); /* port/platform/quicksave.c wrote a quick save */
+void port_automap_beside_loaded(const char *quick_path); /* ... is loading one */
+void port_automap_beside_removed(const char *quick_path); /* port/platform/quick_history.c removed one */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

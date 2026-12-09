@@ -1,0 +1,17 @@
+#version 450
+// SMAA's first pass (scn_smaa.glsl): the picture's edges by luma, into the edges image
+#extension GL_GOOGLE_include_directive : require
+#include "scn_smaa.glsl"
+layout(set = 0, binding = 6) uniform sampler2D drawn; // the picture as the scanout made it (linear, clamped)
+layout(set = 0, binding = 8, rgba8) uniform writeonly image2D edges;
+
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= pc.size.x || p.y >= pc.size.y) {
+        return;
+    }
+    vec2 texcoord = smaa_texcoord(p);
+    vec4 offset[3];
+    SMAAEdgeDetectionVS(texcoord, offset);
+    imageStore(edges, ivec2(p), vec4(SMAALumaEdgeDetectionPS(texcoord, offset, drawn), 0.0, 0.0));
+}

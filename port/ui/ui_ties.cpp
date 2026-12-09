@@ -9,6 +9,7 @@
 #include <cstring>
 #include <string>
 
+#include "pad_glyphs.hpp"
 #include "ui_assets.hpp"
 
 
@@ -127,6 +128,15 @@ bool load_fonts() {
         if (file == nullptr ||
             !Rml::LoadFontFace(Rml::Span<const Rml::byte>(file->data, file->size), face.family, face.style, face.weight)) {
             std::fprintf(stderr, "[ui] the font %s did not load\n", face.path);
+            return false;
+        }
+    }
+    // Kenney's controller fonts, one family each (pad_glyphs.hpp)
+    for (const PadFont &font : pad_fonts) {
+        const UiAsset *file = ui_asset(font.path);
+        if (file == nullptr || !Rml::LoadFontFace(Rml::Span<const Rml::byte>(file->data, file->size), font.family,
+                                                  Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Normal)) {
+            std::fprintf(stderr, "[ui] the font %s did not load\n", font.path);
             return false;
         }
     }

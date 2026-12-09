@@ -1,0 +1,22 @@
+#version 450
+// SMAA's second pass (scn_smaa.glsl): each edge's blending weights from its length and shape, into the weights image;
+// a column and a row past the picture too, where there are no edges (none: the blend reads them there)
+#extension GL_GOOGLE_include_directive : require
+#include "scn_smaa.glsl"
+layout(set = 0, binding = 6) uniform sampler2D edges;  // (linear, clamped: SMAA reads two edges in one sample)
+layout(set = 0, binding = 7) uniform sampler2D area;   // AreaTex (RG8, linear, clamped)
+layout(set = 0, binding = 9) uniform sampler2D search; // SearchTex (R8, nearest, clamped)
+layout(set = 0, binding = 8, rgba8) uniform writeonly image2D weights;
+
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x > pc.size.x || p.y > pc.size.y) {
+        return;
+    }
+    vec2 texcoord = smaa_texcoord(p);
+    vec2 pixcoord;
+    vec4 offset[3];
+    SMAABlendingWeightCalculationVS(texcoord, pixcoord, offset);
+    imageStore(weights, ivec2(p),
+               SMAABlendingWeightCalculationPS(texcoord, pixcoord, offset, edges, area, search, vec4(0.0)));
+}

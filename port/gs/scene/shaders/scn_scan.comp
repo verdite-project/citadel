@@ -15,7 +15,7 @@ struct Circuit {
 };
 
 layout(push_constant) uniform Scan {
-    uint width, height, pmode, bgcolor, scale, pad0, pad1, pad2;
+    uint width, height, pmode, bgcolor, scale_x, scale_y, pad1, pad2;
     Circuit c[2];
 } sc;
 
@@ -25,14 +25,14 @@ uint bits(uint v, uint lo, uint n) {
 
 vec4 read_circuit(uint i, uvec2 p, out bool inside) {
     Circuit c = sc.c[i];
-    uvec2 out_at = uvec2(c.out_x, c.out_y) * sc.scale;
+    uvec2 out_at = uvec2(c.out_x, c.out_y) * uvec2(sc.scale_x, sc.scale_y);
     inside = c.enabled != 0u && p.x >= out_at.x && p.y >= out_at.y;
     if (!inside) {
         return vec4(0.0);
     }
     uvec2 q = p - out_at;
     q.y >>= c.y_shift;
-    ivec2 at = ivec2(uvec2(c.dbx, c.dby) * sc.scale + q);
+    ivec2 at = ivec2(uvec2(c.dbx, c.dby) * uvec2(sc.scale_x, sc.scale_y) + q);
     vec4 v = i == 0u ? texelFetch(circuit1, at, 0) : texelFetch(circuit2, at, 0);
     v *= 255.0;
     if (c.kind == 1u) {

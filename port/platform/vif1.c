@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "port/host.h"
+#include "port/savestate.h"
 #include "port/platform.h"
 
 #define VU1_QWORDS 1024
@@ -397,4 +398,10 @@ void port_vif1_feed(const uint32_t *words, size_t count) {
             }
         }
     }
+}
+
+/* (a save state) VIF1's registers and the command being read */
+void port_vif1_state(PortStateIo *io) {
+    PORT_STATE(io, vif);
+    PORT_STATE(io, pending);
 }

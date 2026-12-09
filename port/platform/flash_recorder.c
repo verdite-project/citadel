@@ -151,7 +151,9 @@ void port_flash_keep(const PortGsFrame *picture, uint64_t vblank) {
     slot = flash_ring_push(&flash.order);
     kept = &flash.pictures[slot];
     kept->vblank = vblank;
-    kept->seconds = port_wall_seconds();
+    /* (when it is due on the screen: the time it was read back lags by the renderer's work, more on a game frame's
+       vblank, and made even vblanks look uneven) */
+    kept->seconds = picture->shown_s > 0 ? picture->shown_s : port_wall_seconds();
     kept->width = picture->width;
     kept->height = picture->height;
     memcpy(flash.pixels + (size_t)slot * flash.slot_pixels, picture->rgba, (size_t)pixels * sizeof(uint32_t));
@@ -189,6 +191,7 @@ static const char *renderer_name(void) {
     switch (port_options.renderer) {
     case PORT_RENDERER_NATIVE: return "native";
     case PORT_RENDERER_GS: return "paraLLEl-GS";
+    case PORT_RENDERER_SCENE: return "scene";
     default: return "none";
     }
 }
@@ -204,9 +207,9 @@ static char *state_text(void) {
     if (player.present) {
         snprintf(text, 1024,
                  "vblank %llu\nrenderer %s\nflash seconds %.1f\nplayer area %u\nplayer position %.1f %.1f %.1f\n"
-                 "player hp %d\n",
+                 "player yaw %.4f\nplayer hp %d\n",
                  (unsigned long long)port_vblank_count(), renderer_name(), (double)flash.seconds, player.area_id,
-                 (double)player.xyz[0], (double)player.xyz[1], (double)player.xyz[2], player.hp);
+                 (double)player.xyz[0], (double)player.xyz[1], (double)player.xyz[2], (double)player.yaw, player.hp);
     } else {
         snprintf(text, 1024, "vblank %llu\nrenderer %s\nflash seconds %.1f\nplayer none\n",
                  (unsigned long long)port_vblank_count(), renderer_name(), (double)flash.seconds);

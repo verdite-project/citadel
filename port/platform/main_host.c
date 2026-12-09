@@ -6,24 +6,40 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/anisotropy.h"
+#include "port/antialias.h"
 #include "port/audio_out.h"
+#include "port/automap.h"
 #include "port/captures.h"
+#include "port/crash_note.h"
+#include "port/data_dir.h"
 #include "port/debug_at.h"
-#include "port/settings.h"
-#include "port/vblank_list.h"
 #include "port/dev_menu.h"
 #include "port/ee_heap.h"
 #include "port/flash_recorder.h"
+#include "port/fov.h"
 #include "port/frame_profiler.h"
+#include "port/game_speed.h"
 #include "port/host.h"
+#include "port/hud_fade.h"
 #include "port/input.h"
 #include "port/log_ring.h"
+#include "port/pacing.h"
 #include "port/platform.h"
+#include "port/play_priority.h"
 #include "port/profile_run.h"
-#include "port/thread_name.h"
-#include "port/window.h"
+#include "port/quicksave.h"
 #include "port/sanitize.h"
+#include "port/savestate.h"
+#include "port/screen_shader.h"
+#include "port/settings.h"
 #include "port/sound_driver.h"
+#include "port/teleport.h"
+#include "port/thread_name.h"
+#include "port/vblank_list.h"
+#include "port/version.h"
+#include "port/widescreen.h"
+#include "port/window.h"
 
 #if PORT_ASAN
 /* ASan's defaults for this program (ASAN_OPTIONS overrides them): no fake stacks, which would keep
@@ -55,48 +71,88 @@ void port_log(const char *fmt, ...) {
 }
 
 static void usage(void) {
-    fputs("usage: citadel --disc PATH [--frames N] [--fast] [--headless] [--renderer scene|native|gs|none]\n"
-          "               [--dump-frames DIR [--dump-every N] [--dump-from V]] [--trace-kernel]\n"
-          "  --disc PATH        your Shadow Tower Abyss disc (SLPS-25217) as an .iso or .chd\n"
-          "  --frames N         stop after N vblanks\n"
-          "  --fast             do not hold the game to 59.94 vblanks a second\n"
-          "  --headless         no window\n"
-          "  --renderer NAME    scene: the scene renderer, Vulkan 1.3's rasteriser (the default); native: the\n"
-          "                     port's Vulkan 1.1 compute renderer; gs: paraLLEl-GS, the reference; none: draw nothing\n"
-          "  --scale 1|2|3      with --renderer scene: draw at 1, 2 or 3 times the PS2's size (1)\n"
-          "  --compare-renderers draw with the renderer chosen and paraLLEl-GS; --dump-frames writes each one's\n"
-          "                     picture and says how they differ\n"
-          "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every, from\n"
-          "                     vblank V with --dump-from)\n"
-          "  --dump-at V,V,...  with --dump-frames: only these vblanks' pictures\n"
-          "  --clock YYYY-MM-DDTHH:MM:SS  the PS2's clock starts there and runs with the game (a run is the same\n"
-          "                     every time); the host's time by default\n"
-          "  --saves DIR        the memory card is the folder DIR/mc0 (saves/mc0)\n"
-          "  --ps2-scanout      draw for an interlaced TV, as the PS2 did (the even-line shift as the view turns)\n"
-          "  --vu1 c|interp|check  (developers) VU1's programs in C (the default), interpreted, or both,\n"
-          "                     compared run by run\n"
-          "  --native-draw on|off  with --renderer scene: VU1's mesh batches drawn from their vertices and matrices\n"
-          "                     by the GPU, not from the strips VU1 makes of them (on)\n"
-          "  --frame-rate 30|60|120|180|240 with --renderer scene and --native-draw on: 60 draws a picture between\n"
-          "                     each two of the game's frames, its 3D moved half way (60); above 60 more pictures\n"
-          "                     between, as many as fit; 30 shows each frame twice, as the PS2\n"
-          "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
-          "  --trace-player N   (developers) log the player's position every N vblanks\n"
-          "  --start-area N     (developers) a new game begins in map file N, at its start (10, the first area)\n"
-          "  --record-gs FILE   (developers) record what the GS is given (from vblank V with --record-from V), for\n"
-          "                     gs_replay and gs_census\n"
-          "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n"
-          "  --dev-menu-shot TAB@V[,...] (developers) open the F1 menu on TAB at vblank V and write the window to\n"
-          "                     dev_TAB_V.png\n"
-          "  --captures DIR     where F8's folders, profile runs and shots go (captures)\n"
-          "  --flash-recorder off|on|SECONDS  F8 writes the last SECONDS of pictures (2 with a window, else off)\n"
-          "  --profile-at V:S:FILE (developers) a profile run from vblank V for S seconds, saved to FILE\n"
-          "  --debug-at WHAT@V[,...] (developers) at vblank V as if a key were pressed: flash (F8), profiler\n"
-          "                     (Shift+P), run, slowest, save (its Shift+H, U, B), shot (the window to a PNG)\n"
-          "In the window, F1 opens the developer menu (docs/DEV_MENU.md), Pause pauses the game, Shift+P shows the\n"
-          "profiler (docs/PROFILING.md) and F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md).\n"
-          "STA_PROFILE=1, STA_PROFILE_OUT=FILE and STA_PROFILE_SPIKE=MS record the frame profiler without the window.\n",
-            stderr);
+    fputs(
+        "usage: citadel --disc PATH [--frames N] [--fast] [--headless] [--renderer scene|native|gs|none]\n"
+        "               [--dump-frames DIR [--dump-every N] [--dump-from V]] [--trace-kernel]\n"
+        "  --disc PATH        your Shadow Tower Abyss disc (SLPS-25217) as an .iso or .chd\n"
+        "  --frames N         stop after N vblanks\n"
+        "  --fast             do not hold the game to 59.94 vblanks a second\n"
+        "  --headless         no window\n"
+        "  --renderer NAME    scene: the scene renderer, Vulkan 1.3's rasteriser (the default); native: the\n"
+        "                     port's Vulkan 1.1 compute renderer; gs: paraLLEl-GS, the reference; none: draw nothing\n"
+        "  --scale 1-6        with --renderer scene: draw at 1 to 6 times the PS2's size (1; the menu's Resolution,\n"
+        "                     live)\n"
+        "  --compare-renderers draw with the renderer chosen and paraLLEl-GS; --dump-frames writes each one's\n"
+        "                     picture and says how they differ\n"
+        "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every, from\n"
+        "                     vblank V with --dump-from)\n"
+        "  --dump-at V,V,...  with --dump-frames: only these vblanks' pictures\n"
+        "  --clock YYYY-MM-DDTHH:MM:SS  the PS2's clock starts there and runs with the game (a run is the same\n"
+        "                     every time); the host's time by default\n"
+        "  --saves DIR        the memory card is the folder DIR/mc0 (the data folder's saves/mc0)\n"
+        "  --ps2-scanout      draw for an interlaced TV, as the PS2 did (the even-line shift as the view turns)\n"
+        "  --vu1 c|interp|check  (developers) VU1's programs in C (the default), interpreted, or both,\n"
+        "                     compared run by run\n"
+        "  --native-draw on|off  with --renderer scene: VU1's mesh batches drawn from their vertices and matrices\n"
+        "                     by the GPU, not from the strips VU1 makes of them (on)\n"
+        "  --frame-rate 30|60-360|screen with --renderer scene and --native-draw on: 60 draws a picture between\n"
+        "                     each two of the game's frames, its 3D moved half way (60); above 60 more pictures\n"
+        "                     between, as many as fit; screen, as many as the screen shows; 30 shows each frame\n"
+        "                     twice, as the PS2 (docs/PACING.md)\n"
+        "  --vsync            the window waits for the screen's refresh (off: shown at once, may tear); with\n"
+        "                     --frame-rate screen the pictures between are timed by the refreshes\n"
+        "  --adaptive-sync    for a VRR screen: VSync, the rate kept under the top of the screen's range\n"
+        "  --game-speed N     the game's clock in play, 1 (the PS2's, the default) to 2 in quarters: 1.5 runs the\n"
+        "                     play half again as fast; pauses, menus and movies, the music and sounds keep 1\n"
+        "  --hud-fade WHAT    the HUD's fade when idle: off (the default, the PS2's), dim or hide; an attack,\n"
+        "                     a spell, a hit or healing brings it back (docs/HUD_FADE.md)\n"
+        "  --automap          a map of the area that fills in as you explore: M for the whole map, a minimap in\n"
+        "                     a corner (docs/AUTOMAP.md)\n"
+        "  --extended-stats   what the game keeps and never shows: F6's panel, the hit log, the health bar of the\n"
+        "                     creature last hit (docs/EXTENDED_STATS.md)\n"
+        "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
+        "  --trace-player N   (developers) log the player's position every N vblanks\n"
+        "  --place V:X,Y,Z[,YAW] (developers) the player put at X,Y,Z facing YAW at vblank V (an F8 recording's\n"
+        "                     state.txt position)\n"
+        "  --start-area N     (developers) a new game begins in map file N, at its start (10, the first area)\n"
+        "  --record-gs FILE   (developers) record what the GS is given (from vblank V with --record-from V), for\n"
+        "                     gs_replay and gs_census\n"
+        "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n"
+        "  --dev-menu-shot TAB@V[,...] (developers) open the F1 menu on TAB at vblank V and write the window to\n"
+        "                     dev_TAB_V.png\n"
+        "  --captures DIR     where F8's folders, profile runs and shots go (the data folder's captures)\n"
+        "  --flash-recorder off|on|SECONDS  F8 writes the last SECONDS of pictures (2 with a window, else off)\n"
+        "  --profile-at V:S:FILE (developers) a profile run from vblank V for S seconds, saved to FILE\n"
+        "  --debug-at WHAT@V[,...] (developers) at vblank V as if a key were pressed: flash (F8), profiler\n"
+        "                     (Shift+P), run, slowest, save (its Shift+H, U, B), shot (the window to a PNG),\n"
+        "                     scale1 to scale6 (the menu's Resolution)\n"
+        "  --state-save-at V[:SLOT],...  save a state at vblank V (to slot SLOT, 0 by default; docs/SAVE_STATES.md)\n"
+        "  --state-load [V:]SLOT  load slot SLOT's state before the game starts (or at vblank V)\n"
+        "  --quick-save-at V[:SLOT],...  a quick save at vblank V, or as soon after as the game is in play (slot 0 by\n"
+        "                     default; docs/QUICK_SAVES.md)\n"
+        "  --quick-load [V:]SLOT|FILE,...  a quick load (a slot, or a file such as the history's), as soon as the\n"
+        "                     game can (on the title screen or in play)\n"
+        "  --teleport [V:]MAP (developers) the player put at map file MAP's start at vblank V (0) or as soon after as\n"
+        "                     the player is in control, keeping the game's progress (docs/QUICK_SAVES.md, Teleport)\n"
+        "  --widescreen[=SHAPE]  a wider picture: 16:9 (bare), off, 16:10, 21:9, 32:9 or fill (the window's\n"
+        "                     shape); the 3D world seen wider, as Holyland's (docs/WIDESCREEN.md)\n"
+        "  --widescreen-hud-centred  with --widescreen, the HUD in the 4:3 middle, not at the picture's edges\n"
+        "  --fov N            the 3D view's field across at 4:3, 30 to 120 degrees (75, the game's own; wider\n"
+        "                     sees more at the sides, narrower zooms in; docs/FIELD_OF_VIEW.md)\n"
+        "  --antialias MODE   the picture's anti-aliasing with the scene renderer: off (the default, the picture\n"
+        "                     as drawn), fxaa or smaa (docs/ANTI_ALIASING.md)\n"
+        "  --anisotropy N     anisotropic filtering with the scene renderer: up to N reads (1, off, the default:\n"
+        "                     the PS2's bilinear; 2, 4, 8 or 16) along a pixel's footprint on a texture, for\n"
+        "                     floors and walls at a grazing angle (docs/ANTI_ALIASING.md)\n"
+        "  --screen-shader NAME  the picture drawn like a CRT or a tape shows it, with the scene renderer: off\n"
+        "                     (the default), scanlines, crt, crt_curved, crt_hyllian or retro; their settings in\n"
+        "                     settings.json (docs/SCREEN_SHADERS.md)\n"
+        "In the window, F1 opens the developer menu (docs/DEV_MENU.md), Pause pauses the game, Shift+P shows the\n"
+        "profiler (docs/PROFILING.md), F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md), F5 saves\n"
+        "a state and F7 loads it (docs/SAVE_STATES.md), F2 quick saves and F4 loads (docs/QUICK_SAVES.md); the\n"
+        "game's keys and these are rebound in settings.json (docs/CONTROLS.md).\n"
+        "STA_PROFILE=1, STA_PROFILE_OUT=FILE and STA_PROFILE_SPIKE=MS record the frame profiler without the window.\n",
+        stderr);
 }
 
 int port_whole_frame(void) {
@@ -105,6 +161,10 @@ int port_whole_frame(void) {
 
 static float flash_asked = -1.0f; /* --flash-recorder's seconds (-1: not given) */
 static int start_area = -1;       /* --start-area (-1: not given) */
+static const char *state_save_at; /* --state-save-at (NULL: not given) */
+static const char *state_load;    /* --state-load (NULL: not given) */
+static const char *quick_save_at; /* --quick-save-at (NULL: not given) */
+static const char *quick_load;    /* --quick-load (NULL: not given) */
 
 /* --clock YYYY-MM-DDTHH:MM:SS (Holyland's parse_clock): exactly that shape, digits where they go */
 static int parse_clock(const char *text) {
@@ -139,8 +199,15 @@ static int parse_clock(const char *text) {
 static void set_defaults(void) {
     port_options.renderer = PORT_RENDERER_SCENE;
     port_options.scale = 1;
+    port_options.fov = PORT_FOV_GAME;
+    port_options.anisotropy = PORT_ANISO_OFF;
+    port_options.screen_look = port_screen_look_defaults();
     port_options.native_draw = 1;
     port_options.frame_rate = 60;
+    port_options.game_speed_q = PORT_GAME_SPEED_LEAST_Q;
+    port_options.hud_fade = PORT_HUD_FADE_OFF;
+    port_options.pause_when_open = 1;
+    port_automap = port_automap_defaults();
     port_options.dump_every = 1;
 }
 
@@ -186,6 +253,51 @@ static void parse_options(int argc, char **argv) {
                 usage();
                 exit(2);
             }
+        } else if (strcmp(arg, "--widescreen") == 0) {
+            port_options.widescreen = PORT_SHAPE_16_9;
+        } else if (strcmp(arg, "--fov") == 0 && i + 1 < argc) {
+            char *end = NULL;
+            long fov = strtol(argv[++i], &end, 10);
+
+            if (end == argv[i] || *end != '\0' || fov < PORT_FOV_LEAST || fov > PORT_FOV_MOST) {
+                fprintf(stderr, "--fov wants %d to %d degrees, not %s\n", PORT_FOV_LEAST, PORT_FOV_MOST, argv[i]);
+                exit(2);
+            }
+            port_options.fov = (int)fov;
+        } else if (strcmp(arg, "--screen-shader") == 0 && i + 1 < argc) {
+            int shader = port_screen_shader_from_name(argv[++i]);
+
+            if (shader < 0) {
+                fprintf(stderr, "--screen-shader wants off, scanlines, crt, crt_curved, crt_hyllian or retro, not %s\n",
+                        argv[i]);
+                exit(2);
+            }
+            port_options.screen_shader = shader;
+        } else if (strcmp(arg, "--anisotropy") == 0 && i + 1 < argc) {
+            char *end = NULL;
+            long taps = strtol(argv[++i], &end, 10);
+
+            if (end == argv[i] || *end != '\0' || !port_anisotropy_valid(taps)) {
+                fprintf(stderr, "--anisotropy wants 1, 2, 4, 8 or 16, not %s\n", argv[i]);
+                exit(2);
+            }
+            port_options.anisotropy = (int)taps;
+        } else if (strcmp(arg, "--antialias") == 0 && i + 1 < argc) {
+            int method = port_antialias_from_name(argv[++i]);
+
+            if (method < 0) {
+                fprintf(stderr, "--antialias wants off, fxaa or smaa, not %s\n", argv[i]);
+                exit(2);
+            }
+            port_options.antialias = method;
+        } else if (strcmp(arg, "--widescreen-hud-centred") == 0) {
+            port_options.widescreen_hud = PORT_HUD_CENTRED;
+        } else if (strncmp(arg, "--widescreen=", 13) == 0) {
+            port_options.widescreen = port_shape_from_name(arg + 13);
+            if (port_options.widescreen < 0) {
+                usage();
+                exit(2);
+            }
         } else if (strcmp(arg, "--native-draw") == 0 && i + 1 < argc) {
             const char *value = argv[++i];
 
@@ -197,17 +309,45 @@ static void parse_options(int argc, char **argv) {
             }
         } else if (strcmp(arg, "--scale") == 0 && i + 1 < argc) {
             port_options.scale = (int)strtol(argv[++i], NULL, 10);
-            if (port_options.scale < 1 || port_options.scale > 3) {
+            if (port_options.scale < 1 || port_options.scale > PORT_GS_SCALE_MOST) {
                 usage();
                 exit(2);
             }
         } else if (strcmp(arg, "--frame-rate") == 0 && i + 1 < argc) {
-            port_options.frame_rate = (int)strtol(argv[++i], NULL, 10);
-            if (port_options.frame_rate != 30 && (port_options.frame_rate % 60 != 0 || port_options.frame_rate < 60 ||
-                                                  port_options.frame_rate > 240)) {
-                usage();
+            char *end = NULL;
+            long rate = strcmp(argv[++i], "screen") == 0 ? PORT_PACING_SCREEN : strtol(argv[i], &end, 10);
+
+            if ((end != NULL && (end == argv[i] || *end != '\0')) || !port_pacing_valid(rate)) {
+                fprintf(stderr, "--frame-rate wants 30, 60 to %d or screen, not %s\n", PORT_PACING_MOST, argv[i]);
                 exit(2);
             }
+            port_options.frame_rate = (int)rate;
+        } else if (strcmp(arg, "--game-speed") == 0 && i + 1 < argc) {
+            char *end = NULL;
+            double speed = strtod(argv[++i], &end);
+            int quarters = end != argv[i] && *end == '\0' ? port_game_speed_quarters(speed) : 0;
+
+            if (quarters == 0) {
+                fprintf(stderr, "--game-speed wants 1 to 2 (in quarters), not %s\n", argv[i]);
+                exit(2);
+            }
+            port_options.game_speed_q = quarters;
+        } else if (strcmp(arg, "--hud-fade") == 0 && i + 1 < argc) {
+            int fade = port_hud_fade_from_name(argv[++i]);
+
+            if (fade < 0) {
+                fprintf(stderr, "--hud-fade wants off, dim or hide, not %s\n", argv[i]);
+                exit(2);
+            }
+            port_options.hud_fade = fade;
+        } else if (strcmp(arg, "--automap") == 0) {
+            port_automap.enabled = 1;
+        } else if (strcmp(arg, "--extended-stats") == 0) {
+            port_options.extended_stats = 1;
+        } else if (strcmp(arg, "--vsync") == 0) {
+            port_options.vsync = 1;
+        } else if (strcmp(arg, "--adaptive-sync") == 0) {
+            port_options.adaptive_sync = 1;
         } else if (strcmp(arg, "--compare-renderers") == 0) {
             port_options.compare_renderers = 1;
         } else if (strcmp(arg, "--dump-frames") == 0 && i + 1 < argc) {
@@ -276,10 +416,30 @@ static void parse_options(int argc, char **argv) {
             }
         } else if (strcmp(arg, "--record-gs") == 0 && i + 1 < argc) {
             port_options.record_gs = argv[++i];
+        } else if (strcmp(arg, "--state-save-at") == 0 && i + 1 < argc) {
+            state_save_at = argv[++i];
+        } else if (strcmp(arg, "--state-load") == 0 && i + 1 < argc) {
+            state_load = argv[++i];
+        } else if (strcmp(arg, "--quick-save-at") == 0 && i + 1 < argc) {
+            quick_save_at = argv[++i];
+        } else if (strcmp(arg, "--quick-load") == 0 && i + 1 < argc) {
+            quick_load = argv[++i];
+        } else if (strcmp(arg, "--teleport") == 0 && i + 1 < argc) {
+            if (!port_teleport_init(argv[++i])) {
+                fprintf(stderr,
+                        "--teleport %s: not [VBLANK:]MAP with a map on the disc (10 to 92: docs/QUICK_SAVES.md)\n",
+                        argv[i]);
+                exit(2);
+            }
         } else if (strcmp(arg, "--record-from") == 0 && i + 1 < argc) {
             port_options.record_from = strtoll(argv[++i], NULL, 10);
         } else if (strcmp(arg, "--trace-kernel") == 0) {
             port_options.trace_kernel = 1;
+        } else if (strcmp(arg, "--place") == 0 && i + 1 < argc) {
+            if (!port_dev_place_init(argv[++i])) {
+                fprintf(stderr, "--place %s: not V:X,Y,Z[,YAW]\n", argv[i]);
+                exit(2);
+            }
         } else if (strcmp(arg, "--trace-player") == 0 && i + 1 < argc) {
             port_options.trace_player_every = strtoll(argv[++i], NULL, 10);
         } else {
@@ -289,8 +449,92 @@ static void parse_options(int argc, char **argv) {
     }
 }
 
+#ifdef _WIN32
+#include <windows.h>
+/* A crash on Windows says where it was (Holyland's crash_report): `llvm-addr2line -f -e citadel.exe ADDRESS` names
+   the place. A crash in a driver or a Vulkan layer is not in citadel.exe: "module+offset" says which module. */
+static void crash_where(const void *address, char *out, size_t size) {
+    HMODULE module = NULL;
+    char path[MAX_PATH] = "?";
+    const char *name;
+
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCSTR)address, &module) &&
+        module != NULL) {
+        GetModuleFileNameA(module, path, sizeof(path));
+    }
+    name = strrchr(path, '\\');
+    snprintf(out, size, "%s+0x%llx", name != NULL ? name + 1 : path,
+             (unsigned long long)((const char *)address - (const char *)module));
+}
+
+/* the callers, unwound from each module's .pdata (no symbols here: llvm-addr2line names citadel.exe's) */
+static void crash_callers(const CONTEXT *crashed) {
+#if defined(_M_X64) || defined(__x86_64__)
+    CONTEXT context = *crashed;
+    char where[MAX_PATH + 32];
+
+    for (int depth = 0; depth < 32 && context.Rip != 0; depth++) {
+        DWORD64 base = 0;
+        PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &base, NULL);
+
+        if (function == NULL) {
+            context.Rip = *(DWORD64 *)context.Rsp; /* a leaf: the return address is on the stack */
+            context.Rsp += 8;
+        } else {
+            void *handler_data = NULL;
+            DWORD64 frame = 0;
+
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, context.Rip, function, &context, &handler_data, &frame, NULL);
+        }
+        if (context.Rip == 0) {
+            break;
+        }
+        crash_where((const void *)context.Rip, where, sizeof(where));
+        fprintf(stderr, "[port]   called from %p (%s)\n", (void *)context.Rip, where);
+    }
+#else
+    (void)crashed;
+#endif
+}
+
+static LONG WINAPI crash_report(EXCEPTION_POINTERS *e) {
+    char where[MAX_PATH + 32];
+
+    crash_where(e->ExceptionRecord->ExceptionAddress, where, sizeof(where));
+    fprintf(stderr, "[port] crashed: exception 0x%08lx at %p (%s)\n", (unsigned long)e->ExceptionRecord->ExceptionCode,
+            e->ExceptionRecord->ExceptionAddress, where);
+    fprintf(stderr, "[port] on thread %lu%s%s\n", (unsigned long)GetCurrentThreadId(),
+            port_crash_note()[0] ? ", which was " : " (no note of what it was doing)", port_crash_note());
+    if (e->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e->ExceptionRecord->NumberParameters >= 2) {
+        fprintf(stderr, "[port] (a %s of %p)\n", e->ExceptionRecord->ExceptionInformation[0] ? "write" : "read",
+                (void *)e->ExceptionRecord->ExceptionInformation[1]);
+    }
+    crash_callers(e->ContextRecord);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
+static const char *read_env(const char *name) {
+    return getenv(name);
+}
+
+/* the log's first line: which build this is, and where the player's files are */
+static void log_build(void) {
+    port_log("Citadel %s%s(%s)%s; data folder %s", port_version, port_version[0] ? " " : "", port_build_rev,
+             port_build_optimized ? "" : ", NOT OPTIMIZED: slow, a developer's Debug build", port_data_dir());
+}
+
 int main(int argc, char **argv) {
     port_name_thread("citadel"); /* (the game's thread: the frame profiler's lane) */
+    port_play_process();         /* (Windows: out of power throttling; elsewhere nothing) */
+    port_play_thread();          /* (the game's thread, in Windows's "Games" scheduling) */
+#ifdef _WIN32
+    SetUnhandledExceptionFilter(crash_report);
+#endif
+    /* settings.json and saves/ of the working folder (where they were until 2026-12-09) into a new data folder */
+    data_dir_take_working_folder(data_dir_this_system(), read_env, ".");
+    log_build();
     set_defaults();
     if (port_settings_kept(argc, argv)) {
         port_settings_load(); /* (the player's settings.json over the defaults; the command line over both) */
@@ -310,6 +554,7 @@ int main(int argc, char **argv) {
     if (!port_options.headless && port_options.renderer != PORT_RENDERER_NONE) {
         if (port_window_open(gpu)) {
             port_settings_apply_window();
+            port_gs_set_frame_rate(port_options.frame_rate); /* (the screen's rate known now: --frame-rate screen) */
             port_audio_out_open(); /* sound with the window only: a headless run is silent */
         } else {
             port_log("no window: running headless");
@@ -321,5 +566,7 @@ int main(int argc, char **argv) {
         port_dev_set_start_area(start_area);
     }
     port_kernel_init();
+    port_state_init(state_save_at, state_load);
+    port_quick_init(quick_save_at, quick_load);
     return port_kernel_run(sta_game_main);
 }

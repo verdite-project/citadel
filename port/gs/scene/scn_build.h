@@ -8,9 +8,11 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 
 #include "gs_front.h"
 #include "port/gs_backend.h"
+#include "port/savestate.h"
 #include "scn_scene.h"
 
 namespace scn {
@@ -47,8 +49,8 @@ struct BuildStats {
 
 class Builder {
 public:
-    // scale: the surfaces' size against the GS's (1: the GS's own)
-    explicit Builder(uint32_t scale);
+    // scale_x, scale_y: the surfaces' size against the GS's across and down (1: the GS's own)
+    Builder(uint32_t scale_x, uint32_t scale_y);
     ~Builder();
     Builder(const Builder &) = delete;
     Builder &operator=(const Builder &) = delete;
@@ -73,8 +75,19 @@ public:
     // handed over in `out` (which is cleared first) and a new one begun
     void vblank(const uint64_t *privileged, Scene &out, Scanout &scan);
 
+    // Save states (port/include/port/savestate.h), between vblanks.
+    // Saving, first: every block whose newest content only a surface holds spilled into the GPU's copy; the steps
+    // that do it handed over in `out` (cleared first) after the vblank's work so far, for the drawer to run before
+    // the GPU's copy is read back.
+    void spill_for_state(Scene &out);
+    // Then the state: the GS's 4 MB as its newest (the CPU's copy where in sync, else `gpu_copy`, the GPU's read
+    // back), the CLUT and a transfer under way. Loading, into a fresh builder (gpu_copy empty): all of it put back,
+    // the CPU's copy in sync with every block. False when the state is not one this builder can take.
+    bool state(PortStateIo *io, std::span<const uint8_t> gpu_copy);
+
     // The surfaces' descriptions by number (for the drawer; a number is never used again)
-    uint32_t scale() const;
+    uint32_t scale_x() const;
+    uint32_t scale_y() const;
     const BuildStats &stats() const;
 
 private:

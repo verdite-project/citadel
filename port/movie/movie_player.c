@@ -14,6 +14,7 @@
 #include "port/movie.h"
 #include "port/platform.h"
 #include "port/pss.h"
+#include "port/savestate.h"
 
 #define SECTOR_BYTES 2048
 #define READ_SECTORS 16
@@ -343,6 +344,13 @@ static void free_player(Player *p) {
     free(p);
 }
 
+/* a movie is playing (port_movie_state_busy): its decoder and the disc file it reads are the host's, not in a state */
+static int playing;
+
+const char *port_movie_state_busy(void) {
+    return playing ? "a movie is playing" : NULL;
+}
+
 PortMovieResult port_movie_play(const char *path, int (*cancel)(void), int volume) {
     size_t picture_bytes = (size_t)MPEG2_MAX_WIDTH * MPEG2_MAX_HEIGHT * 4;
     size_t transfer_bytes = (size_t)5 * 16 + picture_bytes + (picture_bytes / 16 / GIF_MAX_NLOOP + 1) * 16;
@@ -371,7 +379,9 @@ PortMovieResult port_movie_play(const char *path, int (*cancel)(void), int volum
     }
     mpeg2_init(&p->decoder, read_video, p);
     port_log("movie: %s", path);
+    playing = 1;
     result = play(p, cancel);
+    playing = 0;
     port_audio_out_clear(AUDIO_LINE_MUSIC);
     free_player(p);
     return result;

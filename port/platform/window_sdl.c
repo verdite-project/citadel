@@ -1,26 +1,38 @@
 /* The window on SDL3 (port/include/port/window.h): the scanned-out picture drawn 4:3 and letterboxed, and the
-   keyboard and first gamepad as the DualShock 2 (port/include/port/input.h). On the renderer's Vulkan device (the
+   keyboard, the mouse's buttons and the first gamepad as the DualShock 2 (port/include/port/input.h), through the
+   player's bindings (port/include/port/controls.h). On the renderer's Vulkan device (the
    scene renderer's) SDL's Vulkan renderer draws the picture from the renderer's own image, wrapped as a texture;
-   otherwise the picture's pixels go into a streaming texture. The bindings
-   are tables: a new one is a new row. The developer menu (port/include/port/dev_menu.h) gets every event first,
+   otherwise the picture's pixels go into a streaming texture. The port's
+   own keys are a table: a new one is a new row. The developer menu (port/include/port/dev_menu.h) gets every event first,
    draws over the picture, filters the pad while it is open, and holds the game here while it is paused. The overlays
    (port/include/port/overlay.h: the profiler, the notices) get the events after it and draw under it; F8 is the flash
    recorder's (port/include/port/flash_recorder.h). */
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
+#include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "port/audio_out.h"
+#include "port/automap.h"
 #include "port/captures.h"
+#include "port/controls.h"
 #include "port/dev_menu.h"
 #include "port/flash_recorder.h"
-#include "port/overlay.h"
 #include "port/host.h"
 #include "port/input.h"
+#include "port/mouse_look.h"
+#include "port/overlay.h"
 #include "port/platform.h"
 #include "port/png.h"
+#include "port/quicksave.h"
+#include "port/refresh_clock.h"
+#include "port/savestate.h"
+#include "port/se_player.h"
+#include "port/stats.h"
+#include "port/widescreen.h"
 #include "port/window.h"
 
 #define WINDOW_WIDTH 1280
@@ -38,6 +50,18 @@ static struct {
     SDL_Texture *texture;
 } wrapped[WRAPPED_MOST];
 static SDL_Texture *shown;   /* the picture's texture: texture or a wrapped image; NULL: none yet */
+
+/* Every wrapped picture image's texture destroyed; nothing shown until the next picture */
+static void forget_wrapped(void) {
+    for (int i = 0; i < WRAPPED_MOST; i++) {
+        if (wrapped[i].texture != NULL) {
+            SDL_DestroyTexture(wrapped[i].texture);
+        }
+        wrapped[i].texture = NULL;
+        wrapped[i].image = 0;
+    }
+    shown = NULL;
+}
 static SDL_FRect shown_part; /* the picture in it */
 static int sharp; /* the textures' scale mode: nearest (1) or linear (0) */
 static PortGsFrame last_picture; /* the last picture shown: its pixels the caller's, or none when shown from an image */
@@ -48,6 +72,13 @@ static int shot_wanted;          /* port_window_request_shot: at the next show *
 static double shown_at[SHOWN_TIMES];
 static unsigned shown_count;
 static SDL_Gamepad *gamepad;
+static int waits_for_screen; /* --vsync or --adaptive-sync, and SDL took it: each present waits for a refresh */
+static int screen_hz;        /* the screen's rate as the system names it, rounded; 0 not known */
+static double screen_named_hz; /* and as named (119.88, say) */
+static RefreshClock refresh;  /* the screen's refreshes, from the presents' times (waits_for_screen) */
+#define HELD_PRESENTS 8       /* presents held back this many times running: the window stops waiting (held_back) */
+static int held_count;        /* presents held back running */
+static int held_back;         /* the compositor held the presents back (a covered window): no waiting until shown */
 static void (*lock_queue)(void), (*unlock_queue)(void); /* the renderer's queue, shared (PortGsDevice) */
 
 /* SDL's rendering on the renderer's device holds its queue (the scene renderer submits from a thread of its own) */
@@ -62,49 +93,6 @@ static void free_queue(void) {
         unlock_queue();
     }
 }
-
-/* Keyboard: a key held holds a button */
-static const struct {
-    SDL_Scancode key;
-    uint16_t button;
-} key_buttons[] = {
-    {SDL_SCANCODE_UP, PAD_UP},         {SDL_SCANCODE_DOWN, PAD_DOWN},    {SDL_SCANCODE_LEFT, PAD_LEFT},
-    {SDL_SCANCODE_RIGHT, PAD_RIGHT},   {SDL_SCANCODE_RETURN, PAD_CIRCLE}, {SDL_SCANCODE_BACKSPACE, PAD_CROSS},
-    {SDL_SCANCODE_T, PAD_TRIANGLE},    {SDL_SCANCODE_F, PAD_SQUARE},     {SDL_SCANCODE_Q, PAD_L1},
-    {SDL_SCANCODE_E, PAD_R1},          {SDL_SCANCODE_Z, PAD_L2},         {SDL_SCANCODE_C, PAD_R2},
-    {SDL_SCANCODE_ESCAPE, PAD_START},  {SDL_SCANCODE_TAB, PAD_SELECT},   {SDL_SCANCODE_LSHIFT, PAD_L3},
-    {SDL_SCANCODE_RSHIFT, PAD_R3},
-};
-
-/* Keyboard: keys that push a stick to its edge */
-enum { STICK_LX, STICK_LY, STICK_RX, STICK_RY };
-static const struct {
-    SDL_Scancode key;
-    int axis;
-    int direction; /* -1 left/up, 1 right/down */
-} key_sticks[] = {
-    {SDL_SCANCODE_A, STICK_LX, -1}, {SDL_SCANCODE_D, STICK_LX, 1}, {SDL_SCANCODE_W, STICK_LY, -1},
-    {SDL_SCANCODE_S, STICK_LY, 1},  {SDL_SCANCODE_J, STICK_RX, -1}, {SDL_SCANCODE_L, STICK_RX, 1},
-    {SDL_SCANCODE_I, STICK_RY, -1}, {SDL_SCANCODE_K, STICK_RY, 1},
-};
-
-/* Gamepad: SDL's standard layout, the DualShock's names (south is cross) */
-static const struct {
-    SDL_GamepadButton pad_button;
-    uint16_t button;
-} gamepad_buttons[] = {
-    {SDL_GAMEPAD_BUTTON_SOUTH, PAD_CROSS},        {SDL_GAMEPAD_BUTTON_EAST, PAD_CIRCLE},
-    {SDL_GAMEPAD_BUTTON_WEST, PAD_SQUARE},        {SDL_GAMEPAD_BUTTON_NORTH, PAD_TRIANGLE},
-    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, PAD_L1},   {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, PAD_R1},
-    {SDL_GAMEPAD_BUTTON_LEFT_STICK, PAD_L3},      {SDL_GAMEPAD_BUTTON_RIGHT_STICK, PAD_R3},
-    {SDL_GAMEPAD_BUTTON_START, PAD_START},        {SDL_GAMEPAD_BUTTON_BACK, PAD_SELECT},
-    {SDL_GAMEPAD_BUTTON_DPAD_UP, PAD_UP},         {SDL_GAMEPAD_BUTTON_DPAD_DOWN, PAD_DOWN},
-    {SDL_GAMEPAD_BUTTON_DPAD_LEFT, PAD_LEFT},     {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, PAD_RIGHT},
-};
-
-static const SDL_GamepadAxis gamepad_sticks[4] = {SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY,
-                                                  SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY};
-#define TRIGGER_PRESSED 16384 /* of 32767 */
 
 /* The window with SDL's Vulkan renderer on the renderer's device: 1 when made, else nothing is left made */
 static int open_on_device(const PortGsDevice *gpu) {
@@ -166,6 +154,157 @@ fail:
     return 0;
 }
 
+/* Each present waits for a refresh (wait 1) or not (0); 1 when SDL took it. The refresh clock starts again. */
+static int wait_for_screen(int wait) {
+    held_count = 0;
+    refresh_clock_init(&refresh, screen_named_hz);
+    if (!SDL_SetRenderVSync(renderer, wait)) {
+        port_log("window: VSync not %s: %s", wait ? "on" : "off", SDL_GetError());
+        return 0;
+    }
+    return 1;
+}
+
+/* The screen's rate, and VSync where asked for (--vsync, --adaptive-sync): each present waits for a refresh, and its
+   time feeds the refresh clock */
+static void learn_screen(void) {
+    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+
+    screen_named_hz = mode != NULL && mode->refresh_rate > 0.0f ? (double)mode->refresh_rate : 0.0;
+    screen_hz = (int)(screen_named_hz + 0.5);
+    refresh_clock_init(&refresh, screen_named_hz);
+    if (port_options.vsync || port_options.adaptive_sync) {
+        waits_for_screen = wait_for_screen(1);
+    }
+    port_log("window: the screen at %d a second (%s)%s", screen_hz, mode != NULL ? "the system's" : "not known",
+             waits_for_screen ? port_options.adaptive_sync ? ", adaptive sync" : ", VSync" : "");
+}
+
+/* A present that began at began_s returned: with VSync, at a refresh (give or take). The presents are the game's
+   thread's, so one held back holds the game: a compositor holds a covered window's back (KDE's Wayland, 50 ms each,
+   2026-12-09), and after HELD_PRESENTS running past 2.5 refreshes the window stops waiting for the screen until it
+   is shown again (show_again_waiting) */
+static void presented(double began_s) {
+    const double now = port_wall_seconds();
+    const double refresh_s = 1.0 / (screen_hz > 0 ? (double)screen_hz : 60.0);
+
+    if (!waits_for_screen) {
+        return;
+    }
+    held_count = now - began_s > 2.5 * refresh_s ? held_count + 1 : 0;
+    if (held_count < HELD_PRESENTS) {
+        refresh_clock_add(&refresh, now);
+        return;
+    }
+    port_log("window: the screen holds the pictures back (a covered window?): not waiting for it until shown");
+    waits_for_screen = 0;
+    held_back = 1;
+    wait_for_screen(0);
+}
+
+/* The window shown, restored or focused: waiting for the screen again, where it was held back */
+static void show_again_waiting(void) {
+    if (!held_back) {
+        return;
+    }
+    held_back = 0;
+    waits_for_screen = wait_for_screen(1);
+}
+
+/* (port_window_facts) a line's printf into out at *used, kept within size */
+static void add_fact(char *out, size_t size, size_t *used, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
+static void add_fact(char *out, size_t size, size_t *used, const char *fmt, ...) {
+    va_list args;
+    int n;
+
+    if (*used >= size) {
+        return;
+    }
+    va_start(args, fmt);
+    n = vsnprintf(out + *used, size - *used, fmt, args);
+    va_end(args);
+    *used = n < 0 ? size : *used + (size_t)n < size ? *used + (size_t)n : size;
+}
+
+void port_window_facts(char *out, size_t size) {
+    const int version = SDL_GetVersion();
+    const char *video = SDL_GetCurrentVideoDriver();
+    const char *sound = SDL_GetCurrentAudioDriver();
+    SDL_DisplayID *displays;
+    SDL_JoystickID *pads;
+    size_t used = 0;
+    int count = 0;
+
+    if (size == 0) {
+        return;
+    }
+    out[0] = '\0';
+    add_fact(out, size, &used, "SDL: %d.%d.%d (%s)\nVideo driver: %s\n", SDL_VERSIONNUM_MAJOR(version),
+             SDL_VERSIONNUM_MINOR(version), SDL_VERSIONNUM_MICRO(version), SDL_GetRevision(),
+             video != NULL ? video : "none");
+    displays = SDL_GetDisplays(&count);
+    for (int k = 0; displays != NULL && k < count; k++) {
+        const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(displays[k]);
+        const char *name = SDL_GetDisplayName(displays[k]);
+
+        add_fact(out, size, &used, "Display %d: %s", k + 1, name != NULL ? name : "?");
+        if (mode != NULL) {
+            add_fact(out, size, &used, ", %d x %d at %.2f Hz", mode->w, mode->h, (double)mode->refresh_rate);
+        }
+        add_fact(out, size, &used, ", scale %.2f%s\n", (double)SDL_GetDisplayContentScale(displays[k]),
+                 displays[k] == SDL_GetPrimaryDisplay() ? " (primary)" : "");
+    }
+    SDL_free(displays);
+    if (window != NULL) {
+        int w = 0, h = 0, pw = 0, ph = 0;
+
+        if (!SDL_GetWindowSize(window, &w, &h) || !SDL_GetWindowSizeInPixels(window, &pw, &ph)) {
+            port_log("window: %s", SDL_GetError());
+        }
+        add_fact(out, size, &used, "Window: %d x %d (%d x %d pixels), %s, SDL's %s renderer%s; VSync %s\n", w, h, pw,
+                 ph, (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) ? "fullscreen" : "windowed",
+                 SDL_GetRendererName(renderer), shared_surface != 0 ? " on the renderer's device" : "",
+                 waits_for_screen ? "on" : held_back ? "held back (a covered window)" : "off");
+    } else {
+        add_fact(out, size, &used, "Window: none (headless)\n");
+    }
+    add_fact(out, size, &used, "Sound driver: %s\n", sound != NULL ? sound : "none");
+    count = 0;
+    pads = SDL_GetGamepads(&count);
+    for (int k = 0; pads != NULL && k < count; k++) {
+        const char *name = SDL_GetGamepadNameForID(pads[k]);
+
+        add_fact(out, size, &used, "Controller %d: %s (%s, %04x:%04x)\n", k + 1, name != NULL ? name : "?",
+                 SDL_GetGamepadStringForType(SDL_GetGamepadTypeForID(pads[k])),
+                 (unsigned)SDL_GetJoystickVendorForID(pads[k]), (unsigned)SDL_GetJoystickProductForID(pads[k]));
+    }
+    if (pads == NULL || count == 0) {
+        add_fact(out, size, &used, "Controllers: none\n");
+    }
+    SDL_free(pads);
+}
+
+int port_window_open_url(const char *url) {
+    if (!SDL_OpenURL(url)) {
+        port_log("window: %s did not open: %s", url, SDL_GetError());
+        return 0;
+    }
+    return 1;
+}
+
+int port_window_refresh_hz(void) {
+    return window != NULL ? screen_hz : 0;
+}
+
+int port_window_refresh(double *at_s, double *period_s) {
+    if (window == NULL || !waits_for_screen || !refresh_clock_locked(&refresh)) {
+        return 0;
+    }
+    *period_s = refresh_clock_period_s(&refresh);
+    *at_s = refresh_clock_next_s(&refresh, port_wall_seconds());
+    return 1;
+}
+
 int port_window_open(const PortGsDevice *gpu) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         port_log("window: SDL did not start: %s", SDL_GetError());
@@ -184,6 +323,7 @@ int port_window_open(const PortGsDevice *gpu) {
     }
     port_log("window: SDL's %s renderer%s", SDL_GetRendererName(renderer),
              shared_surface != 0 ? ", on the renderer's device (pictures shown from the GPU)" : "");
+    learn_screen();
     if (dev_menu_init(window, renderer) != 0) {
         port_log("window: no developer menu");
     }
@@ -216,14 +356,7 @@ void port_window_close(void) {
         SDL_DestroyTexture(texture);
         texture = NULL;
     }
-    for (int i = 0; i < WRAPPED_MOST; i++) {
-        if (wrapped[i].texture != NULL) {
-            SDL_DestroyTexture(wrapped[i].texture);
-        }
-        wrapped[i].texture = NULL;
-        wrapped[i].image = 0;
-    }
-    shown = NULL;
+    forget_wrapped();
     SDL_DestroyRenderer(renderer);
     if (shared_surface != 0) {
         SDL_Vulkan_DestroySurface(shared_instance, shared_surface, NULL);
@@ -240,20 +373,77 @@ void port_window_close(void) {
     SDL_Quit();
 }
 
+/* The port's own actions (port/include/port/controls.h: F2, F4, F5, F7, F8, F11 unless rebound) */
+static void state_save(void) {
+    port_state_request_save(0); /* the quick save state, as Holyland's (port/include/port/savestate.h) */
+}
+
+static void state_load(void) {
+    port_state_request_load(0);
+}
+
+static void game_save(void) {
+    /* quick saves in the game's own format (port/include/port/quicksave.h), to the menu's Quick Save Slot */
+    port_quick_request_save(port_options.quick_slot);
+}
+
+static void game_load(void) { port_quick_request_load(port_options.quick_slot); }
+
+static void toggle_fullscreen(void) {
+    port_window_set_fullscreen(!port_window_fullscreen());
+}
+
+static void (*const host_actions[ACTION_COUNT - PORT_ACTION_HOST_FIRST])(void) = {
+    [ACTION_STATE_SAVE - PORT_ACTION_HOST_FIRST] = state_save,
+    [ACTION_STATE_LOAD - PORT_ACTION_HOST_FIRST] = state_load,
+    [ACTION_GAME_SAVE - PORT_ACTION_HOST_FIRST] = game_save,
+    [ACTION_GAME_LOAD - PORT_ACTION_HOST_FIRST] = game_load,
+    [ACTION_FLASH_RECORD - PORT_ACTION_HOST_FIRST] = port_flash_record,
+    [ACTION_FULLSCREEN - PORT_ACTION_HOST_FIRST] = toggle_fullscreen,
+    [ACTION_STATS_PANEL - PORT_ACTION_HOST_FIRST] = port_stats_toggle_panel,
+    [ACTION_AUTOMAP - PORT_ACTION_HOST_FIRST] = port_automap_toggle_full,
+};
+
+/* The window holds the mouse for mouse look while the game is in play, the window has the keyboard and the developer
+   menu is shut (port/include/port/mouse_look.h) */
+static int mouse_held;
+
+static void hold_mouse_for_look(void) {
+    int want = port_mouse_look_wanted() && SDL_GetKeyboardFocus() == window && !dev_menu_holds_input() &&
+               !dev_menu_holds_game() && !port_overlay_holds_input();
+
+    if (want == mouse_held) {
+        return;
+    }
+    if (!SDL_SetWindowRelativeMouseMode(window, want)) {
+        port_log("window: the mouse not %s: %s", want ? "held" : "let go", SDL_GetError());
+        return;
+    }
+    mouse_held = want;
+    if (!want) {
+        port_mouse_look_released();
+    }
+}
+
 static void handle_events(void) {
     SDL_Event event;
 
     while (SDL_PollEvent(&event)) {
-        if (dev_menu_event(&event) || port_overlay_event(&event)) {
+        int action;
+
+        if (port_controls_event(&event) || dev_menu_event(&event) || port_overlay_event(&event)) {
             continue;
         }
+        action = port_controls_host_action(&event);
+        if (action >= PORT_ACTION_HOST_FIRST && host_actions[action - PORT_ACTION_HOST_FIRST] != NULL) {
+            host_actions[action - PORT_ACTION_HOST_FIRST]();
+        }
         switch (event.type) {
-        case SDL_EVENT_KEY_DOWN:
-            if (event.key.scancode == SDL_SCANCODE_F8 && !event.key.repeat) {
-                port_flash_record();
-            }
-            if (event.key.scancode == SDL_SCANCODE_F11 && !event.key.repeat) {
-                port_window_set_fullscreen(!port_window_fullscreen());
+        case SDL_EVENT_MOUSE_MOTION:
+            if (mouse_held) {
+                port_mouse_look_motion(event.motion.xrel, event.motion.yrel,
+                                       port_mouse_look_event_s(event.motion.timestamp, SDL_GetTicksNS(),
+                                                               port_wall_seconds()));
             }
             break;
         case SDL_EVENT_QUIT:
@@ -268,6 +458,11 @@ static void handle_events(void) {
                 }
             }
             break;
+        case SDL_EVENT_WINDOW_SHOWN:
+        case SDL_EVENT_WINDOW_RESTORED:
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            show_again_waiting();
+            break;
         case SDL_EVENT_GAMEPAD_REMOVED:
             if (gamepad != NULL && SDL_GetGamepadID(gamepad) == event.gdevice.which) {
                 SDL_CloseGamepad(gamepad);
@@ -278,21 +473,26 @@ static void handle_events(void) {
             break;
         }
     }
+    hold_mouse_for_look();
 }
 
-/* the largest 4:3 rectangle in the window, centred */
+/* the largest rectangle of the picture's shape (4:3, or the widescreen's: port/include/port/widescreen.h) in the
+   window, centred */
 static SDL_FRect picture_rect(void) {
     int width = WINDOW_WIDTH, height = WINDOW_HEIGHT;
+    PortShape shape;
     SDL_FRect rect;
 
     if (!SDL_GetRenderOutputSize(renderer, &width, &height)) {
         port_log("window: %s", SDL_GetError());
     }
+    port_widescreen_window_size(width, height);
+    shape = port_picture_shape();
     rect.w = (float)width;
-    rect.h = (float)width * 3.0f / 4.0f;
+    rect.h = (float)width * (float)shape.down / (float)shape.across;
     if (rect.h > (float)height) {
         rect.h = (float)height;
-        rect.w = (float)height * 4.0f / 3.0f;
+        rect.w = (float)height * (float)shape.across / (float)shape.down;
     }
     rect.x = ((float)width - rect.w) / 2.0f;
     rect.y = ((float)height - rect.h) / 2.0f;
@@ -319,6 +519,18 @@ int port_window_sharp(void) {
 void port_window_set_sharp(int value) {
     sharp = value != 0;
     apply_scale_mode();
+}
+
+void port_window_set_vsync(int vsync) {
+    const int wait = vsync != 0 || port_options.adaptive_sync != 0;
+
+    port_options.vsync = vsync != 0;
+    held_back = 0; /* (the player's choice from now on, held back or not) */
+    if (renderer == NULL || wait == waits_for_screen) {
+        return;
+    }
+    waits_for_screen = wait_for_screen(wait) ? wait : 0;
+    port_log("window: %s", waits_for_screen ? port_options.adaptive_sync ? "adaptive sync" : "VSync" : "no VSync");
 }
 
 int port_window_fullscreen(void) {
@@ -395,9 +607,11 @@ static void show(void) {
     if (shot_wanted) {
         write_shot();
     }
+    const double began_s = port_wall_seconds();
     if (!SDL_RenderPresent(renderer)) {
         port_log("window: %s", SDL_GetError());
     }
+    presented(began_s);
     free_queue();
 }
 
@@ -412,16 +626,23 @@ static void show_again(void) {
     }
     port_overlay_draw_again();
     dev_menu_draw_again();
+    const double began_s = port_wall_seconds();
     if (!SDL_RenderPresent(renderer)) {
         port_log("window: %s", SDL_GetError());
     }
+    presented(began_s);
     free_queue();
 }
 
-/* While the developer menu holds the game: the picture and the menu shown about 60 times a second, the sound
-   stopped where it is. The kernel's pacing starts over once the game goes on (it fell behind). */
+/* The developer menu (paused) or the player menu (open) holds the game */
+static int game_held(void) {
+    return dev_menu_holds_game() || port_overlay_holds_game();
+}
+
+/* While a menu holds the game: the picture and the menu shown about 60 times a second, the sound stopped where it
+   is. The kernel's pacing starts over once the game goes on (it fell behind). */
 static void hold_game(void) {
-    if (!dev_menu_holds_game()) {
+    if (!game_held()) {
         return;
     }
     port_audio_out_pause(1);
@@ -430,9 +651,10 @@ static void hold_game(void) {
         if (window == NULL) {
             return;
         }
+        se_player_menu_mix(); /* (the menu's sounds play on: AUDIO_LINE_MENU) */
         show();
         port_sleep(1.0 / 60.0);
-    } while (dev_menu_holds_game());
+    } while (game_held());
     port_audio_out_pause(0);
 }
 
@@ -458,7 +680,8 @@ static int upload(const PortGsFrame *frame) {
     return 1;
 }
 
-/* The renderer's picture image as a texture (wrapped once, kept until the window closes); NULL when it cannot be */
+/* The renderer's picture image as a texture (wrapped once, kept until the window closes or the renderer makes its
+   images again); NULL when it cannot be */
 static SDL_Texture *wrap(const PortGsImage *image) {
     SDL_PropertiesID props;
     SDL_Texture *t;
@@ -552,6 +775,18 @@ void port_window_poll(void) {
     }
 }
 
+void port_window_forget_pictures(void) {
+    if (renderer == NULL) {
+        return;
+    }
+    hold_queue();
+    if (!SDL_FlushRenderer(renderer)) {
+        port_log("window: %s", SDL_GetError());
+    }
+    forget_wrapped();
+    free_queue();
+}
+
 void port_window_present_later(const PortGsImage *image) {
     PortGsFrame frame = {0, 0, NULL, PORT_GS_IMAGE, *image, 0};
 
@@ -619,58 +854,30 @@ const PortGsFrame *port_window_picture(void) {
     return read_current ? &read_picture : NULL;
 }
 
-static uint8_t stick_byte(int16_t value) {
-    return (uint8_t)((value + 32768) >> 8);
-}
-
 PortPadState port_input_devices(void) {
-    PortPadState state = {0, 0x80, 0x80, 0x80, 0x80};
-    uint8_t *sticks[4] = {&state.lx, &state.ly, &state.rx, &state.ry};
-    const bool *keys;
-    size_t i;
+    PortPadState none = {0, 0x80, 0x80, 0x80, 0x80};
 
     if (window == NULL) {
-        return state;
+        return none;
     }
-    if (SDL_GetKeyboardFocus() == window) {
-        keys = SDL_GetKeyboardState(NULL);
-        for (i = 0; i < sizeof(key_buttons) / sizeof(key_buttons[0]); i++) {
-            if (keys[key_buttons[i].key]) {
-                state.buttons |= key_buttons[i].button;
-            }
-        }
-        for (i = 0; i < sizeof(key_sticks) / sizeof(key_sticks[0]); i++) {
-            if (keys[key_sticks[i].key]) {
-                *sticks[key_sticks[i].axis] = key_sticks[i].direction < 0 ? 0x00 : 0xFF;
-            }
-        }
-    }
-    if (gamepad != NULL) {
-        for (i = 0; i < sizeof(gamepad_buttons) / sizeof(gamepad_buttons[0]); i++) {
-            if (SDL_GetGamepadButton(gamepad, gamepad_buttons[i].pad_button)) {
-                state.buttons |= gamepad_buttons[i].button;
-            }
-        }
-        if (SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_PRESSED) {
-            state.buttons |= PAD_L2;
-        }
-        if (SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_PRESSED) {
-            state.buttons |= PAD_R2;
-        }
-        for (i = 0; i < 4; i++) {
-            int16_t value = SDL_GetGamepadAxis(gamepad, gamepad_sticks[i]);
-
-            if (value < -8000 || value > 8000) { /* past the dead zone the gamepad's value wins */
-                *sticks[i] = stick_byte(value);
-            }
-        }
-    }
-    return state;
+    return port_controls_read(SDL_GetKeyboardFocus() == window, gamepad);
 }
+
+/* The buttons held as the player menu closed: the game's again once let go (Enter or Circle closing the menu does not
+   reach the game as a press) */
+static uint16_t held_as_menu_closed;
 
 PortPadState port_input_host_state(void) {
     PortPadState state = port_input_devices();
 
+    if (port_overlay_holds_input()) {
+        PortPadState none = {0, 0x80, 0x80, 0x80, 0x80};
+
+        held_as_menu_closed = state.buttons;
+        return none;
+    }
+    held_as_menu_closed &= state.buttons;
+    state.buttons &= (uint16_t)~held_as_menu_closed;
     if (dev_menu_holds_input()) {
         PortPadState none = {0, 0x80, 0x80, 0x80, 0x80};
 

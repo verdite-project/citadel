@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "port/host.h"
+#include "port/savestate.h"
 #include "port/platform.h"
 #include "port/zones.h"
 
@@ -268,4 +269,13 @@ uint32_t port_dmac_ends(uint32_t wanted) {
     ends = ended & wanted;
     ended &= ~wanted;
     return ends;
+}
+
+/* (a save state) the channels' ends not yet told; the registers are in the register pages (port_memory_state). A
+   state is taken at a vblank, never inside a transfer (running is 0 there). */
+void port_dmac_state(PortStateIo *io) {
+    PORT_STATE(io, ended);
+    if (io->loading) {
+        running = 0;
+    }
 }

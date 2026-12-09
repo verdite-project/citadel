@@ -10,10 +10,11 @@ layout(std430, binding = 3) readonly buffer Mask { uint mask[]; };
 layout(set = 0, binding = 6) uniform sampler2D surface;
 
 layout(push_constant) uniform Spill {
-    uint base, width_64, psm, scale;
+    uint base, width_64, psm, scale_x;
     float depth_max;
     uint depth, width, height;
     uint x0, y0; // (the dispatch's first pixel: it covers only the pages its blocks are in)
+    uint scale_y;
 } sp;
 
 void main() {
@@ -26,7 +27,7 @@ void main() {
     if ((mask[block >> 5] & (1u << (block & 31u))) == 0u) {
         return;
     }
-    vec4 v = texelFetch(surface, ivec2(p * sp.scale), 0);
+    vec4 v = texelFetch(surface, ivec2(p * uvec2(sp.scale_x, sp.scale_y)), 0);
     uint raw;
     if (sp.depth != 0u) {
         raw = uint(clamp(v.r * sp.depth_max + 0.5, 0.0, sp.depth_max));

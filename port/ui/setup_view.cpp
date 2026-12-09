@@ -1,0 +1,180 @@
+// The first-start setup's page as RML (port/ui/setup_view.hpp), as Holyland's. The previews are boxes the style sheet
+// draws (menu.rcss: preview, monitor, picture, mark): a 16:9 screen with the game's picture in it at its shape, and
+// on it the gauges where the HUD's placement puts them; what the keys or the sticks do; each page's choices.
+#include "setup_view.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <span>
+
+#include "key_glyphs.hpp"
+#include "rows_rml.hpp"
+
+extern "C" {
+#include "port/controls.h"
+#include "port/platform.h"
+#include "port/widescreen.h"
+}
+
+namespace ui {
+
+namespace {
+
+// a box placed in its parent, in percent of it
+std::string placed(const char *element, const char *classes, float left, float top, float width, float height,
+                   const std::string &inner = {}) {
+    char style[160];
+    std::snprintf(style, sizeof(style), "left: %.2f%%; top: %.2f%%; width: %.2f%%; height: %.2f%%;", double(left),
+                  double(top), double(width), double(height));
+    return std::string("<") + element + " class=\"" + classes + "\" style=\"" + style + "\">" + inner + "</" + element +
+           ">";
+}
+
+std::string caption(const char *text) {
+    std::string out = "<caption>";
+    rml_escaped(out, text);
+    return out + "</caption>";
+}
+
+float aspect(PortShape shape) { return shape.down > 0 ? float(shape.across) / float(shape.down) : 4.0f / 3.0f; }
+
+// The game's picture in a 16:9 screen, in percent of the screen: as wide as its shape, centred (a shape wider than
+// 16:9 shown whole across)
+struct Picture {
+    float left, width;
+};
+Picture picture() {
+    const float width = std::min(100.0f, 100.0f * aspect(port_picture_shape()) * 9.0f / 16.0f);
+    return Picture{(100.0f - width) / 2.0f, width};
+}
+
+// The gauges' place: the picture's top left, or the HUD area's (centred in the picture) with another placement
+std::string gauges() {
+    const Picture p = picture();
+    float area = 1.0f; // (the HUD area's width, a share of the picture's)
+    const PortHudArea *hud = port_hud_area(port_options.widescreen_hud);
+    if (hud != nullptr && hud->shape.down > 0) {
+        area = std::min(1.0f, aspect(hud->shape) / aspect(port_picture_shape()));
+    }
+    const float left = p.left + p.width * (1.0f - area) / 2.0f + 3.0f;
+    return placed("mark", "gauges", left, 4.0f, 22.0f, 5.0f);
+}
+
+std::string screen_preview() {
+    const Picture p = picture();
+    const char *text = port_options.widescreen != PORT_SHAPE_4_3
+                           ? "Shows more at the sides. Menus and messages stay 4:3."
+                           : "4:3 with black bars at the sides.";
+    return "<preview><monitor>" + placed("picture", "", p.left, 0.0f, p.width, 100.0f, gauges()) + "</monitor>" +
+           caption(text) + "</preview>";
+}
+
+// The key bound to an action (its first slot) as its picture; a dash when none is
+std::string key_of(int action) {
+    char text[32] = "";
+    port_controls_binding_label(port_controls()->bindings[action][0], text, sizeof(text));
+    if (text[0] == 0) {
+        return "-";
+    }
+    return key_glyph_rml(text);
+}
+
+void line(std::string &out, const std::string &keys, const char *what) {
+    out += "<legend>" + keys + "<what>";
+    rml_escaped(out, what);
+    out += "</what></legend>";
+}
+
+// What the sticks or the keys do, with the choices on the page
+std::string controls_preview(const SetupFlow &flow, PadFamily family) {
+    std::string out = "<preview class=\"legend\">";
+    if (flow.device() == SetupDevice::pad) {
+        line(out, pad_glyph_rml(family, PadButton::left_stick), "Move and Turn");
+        line(out, pad_glyph_rml(family, PadButton::right_stick), "Look and Turn");
+        line(out, pad_glyph_rml(family, PadButton::south), "Interact");
+    } else {
+        line(out,
+             key_of(ACTION_LEFT_STICK_UP) + key_of(ACTION_LEFT_STICK_LEFT) + key_of(ACTION_LEFT_STICK_DOWN) +
+                 key_of(ACTION_LEFT_STICK_RIGHT),
+             "Move and Turn");
+        line(out, port_controls()->mouse_look != 0 ? key_glyph_rml("Mouse") : key_of(ACTION_RIGHT_STICK_UP), "Look");
+        line(out, key_of(ACTION_CROSS), "Interact");
+    }
+    out += caption("Rebind keys and buttons in F1 > Key Bindings.");
+    return out + "</preview>";
+}
+
+// Each page's choices, as they are now
+std::string summary(const SetupFlow &flow) {
+    std::string out = "<preview class=\"summary\">";
+    const std::span<const SetupPage> pages = setup_pages();
+    const SetupRows &rows = flow.rows();
+    for (int page = 1; page + 1 < int(pages.size()); page++) {
+        std::string lines;
+        for (int row = 0; row < rows.row_count(page); row++) {
+            const RowKind kind = rows.shape(page, row).kind;
+            if (kind == RowKind::action || kind == RowKind::heading) {
+                continue;
+            }
+            lines += "<line><label>";
+            rml_escaped(lines, rows.row(page, row).label);
+            lines += "</label><value>";
+            rml_escaped(lines, rows.value_text(page, row));
+            lines += "</value></line>";
+        }
+        if (lines.empty()) {
+            continue;
+        }
+        out += "<h3>";
+        rml_escaped(out, pages[size_t(page)].title);
+        out += "</h3>" + lines;
+    }
+    return out + "</preview>";
+}
+
+std::string preview(const SetupFlow &flow, PadFamily family) {
+    switch (setup_pages()[size_t(flow.page())].preview) {
+    case PreviewKind::controls:
+        return controls_preview(flow, family);
+    case PreviewKind::screen:
+        return screen_preview();
+    case PreviewKind::summary:
+        return summary(flow);
+    case PreviewKind::none:
+        break;
+    }
+    return {};
+}
+
+} // namespace
+
+std::string setup_steps_rml(const SetupFlow &flow) {
+    std::string out;
+    const std::span<const SetupPage> pages = setup_pages();
+    for (int page = 0; page < int(pages.size()); page++) {
+        out += "<tab data-page=\"" + std::to_string(page) + "\" class=\"step";
+        out += page == flow.page() ? " selected" : "";
+        out += page <= flow.pages_reached() ? " reached" : "";
+        out += "\">";
+        rml_escaped(out, pages[size_t(page)].title);
+        out += "</tab>";
+    }
+    return out;
+}
+
+std::string setup_heading_rml(const SetupFlow &flow) {
+    const SetupPage &page = setup_pages()[size_t(flow.page())];
+    std::string out;
+    rml_escaped(out, page.title);
+    out += "<intro>";
+    rml_escaped(out, page.intro);
+    return out + "</intro>";
+}
+
+std::string setup_rows_rml(const SetupFlow &flow) { return rows_rml(flow.rows(), flow.model()); }
+
+std::string setup_help_rml(const SetupFlow &flow, PadFamily family) {
+    return preview(flow, family) + help_rml(flow.rows(), flow.model());
+}
+
+} // namespace ui
