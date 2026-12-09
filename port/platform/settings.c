@@ -5,13 +5,17 @@
    written. */
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
+#include "port/data_dir.h"
 #include "port/gs_backend.h"
+#include "port/host.h"
 #include "port/platform.h"
 #include "port/settings.h"
 #include "port/window.h"
 
-#define SETTINGS_PATH "settings.json"
 #define SETTINGS_MOST_BYTES ((size_t)64 * 1024)
 
 static struct {
@@ -35,9 +39,57 @@ static PortSettings now(void) {
     return s;
 }
 
+static const char *read_env(const char *name) {
+    return getenv(name);
+}
+
+const char *port_data_dir(void) {
+    static char path[1024];
+
+    if (path[0] == 0 && !data_dir_resolve(data_dir_this_system(), read_env, path, sizeof(path))) {
+        PORT_FATAL("the data folder's path is too long (STA_DATA_DIR, APPDATA or HOME)");
+    }
+    return path;
+}
+
+/* "<data folder>/<name>" (made once, kept) */
+static const char *in_data_dir(char *path, size_t size, const char *name) {
+    if (path[0] == 0 && snprintf(path, size, "%s/%s", port_data_dir(), name) >= (int)size) {
+        PORT_FATAL("the data folder's path is too long for %s", name);
+    }
+    return path;
+}
+
+const char *port_settings_path(void) {
+    static char path[1100];
+
+    return in_data_dir(path, sizeof(path), "settings.json");
+}
+
+const char *port_saves_dir(void) {
+    static char path[1100];
+
+    return in_data_dir(path, sizeof(path), "saves");
+}
+
+const char *port_data_captures_dir(void) {
+    static char path[1100];
+
+    return in_data_dir(path, sizeof(path), "captures");
+}
+
+/* `temporary` put in `path`'s place, whole: 1 when it was */
+static int replace_file(const char *temporary, const char *path) {
+#ifdef _WIN32
+    return MoveFileExA(temporary, path, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    return rename(temporary, path) == 0;
+#endif
+}
+
 /* settings.json's text, read whole: the caller's to free; NULL when there is none or it is too big */
 static char *read_file(void) {
-    FILE *f = fopen(SETTINGS_PATH, "rb");
+    FILE *f = fopen(port_settings_path(), "rb");
     char *text;
     size_t got;
 
@@ -52,7 +104,7 @@ static char *read_file(void) {
     got = fread(text, 1, SETTINGS_MOST_BYTES + 1, f);
     fclose(f);
     if (got > SETTINGS_MOST_BYTES) {
-        port_log("settings: %s is more than %zu bytes: not read", SETTINGS_PATH, SETTINGS_MOST_BYTES);
+        port_log("settings: %s is more than %zu bytes: not read", port_settings_path(), SETTINGS_MOST_BYTES);
         free(text);
         return NULL;
     }
@@ -60,22 +112,34 @@ static char *read_file(void) {
     return text;
 }
 
+/* settings.json written whole, then put in place, so a crash never leaves half a file */
 static void write_file(void) {
     char *text = port_settings_text(&settings.kept);
+    char temporary[1200];
     FILE *f;
     int ok;
 
     if (text == NULL) {
-        port_log("settings: no memory to write %s", SETTINGS_PATH);
+        port_log("settings: no memory to write %s", port_settings_path());
         return;
     }
-    f = fopen(SETTINGS_PATH, "wb");
+    if (!data_dir_make_folders(port_data_dir())) {
+        port_log("settings: cannot make the data folder %s", port_data_dir());
+        free(text);
+        return;
+    }
+    snprintf(temporary, sizeof(temporary), "%s.new", port_settings_path());
+    f = fopen(temporary, "wb");
     ok = f != NULL && fputs(text, f) >= 0 && fputc('\n', f) != EOF;
     if (f != NULL && fclose(f) != 0) {
         ok = 0;
     }
+    if (ok && !replace_file(temporary, port_settings_path())) {
+        ok = 0;
+        remove(temporary);
+    }
     if (!ok) {
-        port_log("settings: %s not written", SETTINGS_PATH);
+        port_log("settings: %s not written", port_settings_path());
     }
     free(text);
 }

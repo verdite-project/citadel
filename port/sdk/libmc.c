@@ -23,6 +23,7 @@
 #include "port/host.h"
 #include "port/mc_path.h"
 #include "port/platform.h"
+#include "port/settings.h"
 #include "sdk/libmc.h"
 
 #define MC_OK 0
@@ -106,7 +107,7 @@ static int host_path_of(const char *name, char *card_path, char *host_path) {
 }
 
 int sceMcInit(void) {
-    const char *saves = port_options.saves != NULL ? port_options.saves : "saves";
+    const char *saves = port_options.saves != NULL ? port_options.saves : port_saves_dir();
     int n = snprintf(card_folder, sizeof(card_folder), "%s/mc0", saves);
 
     if (n < 0 || (size_t)n >= sizeof(card_folder)) {

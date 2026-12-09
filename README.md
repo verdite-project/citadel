@@ -7,3 +7,12 @@ It follows the design of [Holyland](https://github.com/Voicedrew11/holyland), th
 **Status:** early work in progress. Not playable yet.
 
 No game data is in this repository. Running the port needs your own disc image of the game.
+
+## Where your files are
+
+Settings (`settings.json`), the memory card (`saves/mc0`) and captures (`captures/`) live in the data folder:
+`~/.local/share/citadel` on Linux (`$XDG_DATA_HOME/citadel` when that is set), `%APPDATA%\citadel` on Windows.
+`STA_DATA_DIR=<folder>` uses another one for a run; `--saves` and `--captures` still override their folders. The
+first start that makes the data folder copies `settings.json` and `saves/` from the working folder, where Citadel kept
+them before, into it (nothing is moved or removed). The log's first line names the build (`git describe`, and the
+release's version in a release build) and the data folder.

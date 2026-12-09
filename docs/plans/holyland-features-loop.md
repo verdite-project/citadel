@@ -54,3 +54,22 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
 ## For the owner
 
 ## Log
+
+### Round 1 (2026-12-09 03:00): data folder, version, crash note (backlog 1, done)
+
+- `port/platform/data_dir.c` + header: Holyland's rule table cut to Citadel (STA_DATA_DIR, %APPDATA%\citadel,
+  $XDG_DATA_HOME/citadel, ~/.local/share/citadel, "citadel"). settings.json (now written whole then renamed, as
+  Holyland), the memory card (`--saves` default) and captures (`--captures` default) live there.
+- Deviations: no launcher, builds folder, macOS or old-name moves (Citadel has none of them). Instead of Holyland's
+  move of old folders, the first start that makes the data folder *copies* the working folder's settings.json and
+  saves/ into it (Citadel kept them there until now; a copy loses nothing). `data_dir_make_folders` is public (the
+  settings and captures make the folder with it).
+- `port/include/port/version.h`, `version.c.in`, `tools/build_rev.cmake`: STA_VERSION and `git describe`; the log's
+  first line names the build, says when it is not optimized, and names the data folder.
+- `crash_note.c` + header and the Windows crash report (SetUnhandledExceptionFilter, module+offset, the callers
+  unwound) as Holyland's. Nothing sets a note yet (Holyland's notes are in its PC renderer's pipeline compiles).
+- Checks: build clean, ctest 26/26 (new data_dir test: rules, the copy once, nothing under STA_DATA_DIR), a game run
+  with a fake HOME (copied, log line right), the same under ASan+UBSan (no reports), clang-tidy bugprone/analyzer on
+  the new files (one stream warning fixed) and the changed files (only old findings, not on changed lines).
+  Not run: the Windows build and its crash report (no Windows here); pictures not compared (no rendering touched).
+- Next: backlog 2, save states and quick save.

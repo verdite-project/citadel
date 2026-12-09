@@ -1,6 +1,6 @@
 /* Where the developers' captures go: the flash recorder's folders (F8, port/include/port/flash_recorder.h), the
    profile runs (Shift+P's Shift+B, port/include/port/profile_run.h) and the overlay's pictures (--debug-at shot@V).
-   --captures DIR, or "captures" in the working folder. port/platform/captures.c.
+   --captures DIR, or captures/ in the data folder (port_data_dir). port/platform/captures.c.
 
    Any thread may call these; the folder is set once, before the game starts. */
 #ifndef PORT_CAPTURES_H
@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-/* The folder (--captures; "captures" until set). folder is kept, not copied: the command line's. */
+/* The folder (--captures; the data folder's captures/ until set). folder is kept, not copied: the command line's. */
 void port_captures_set_folder(const char *folder);
 const char *port_captures_folder(void);
 

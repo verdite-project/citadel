@@ -1,5 +1,5 @@
 /* The player's picture settings (Holyland's port/include/port/settings.h, cut to what Citadel's developer menu
-   changes): kept in settings.json in the working folder, beside saves/ and captures/. At the start they take the
+   changes): kept in settings.json in the data folder (port_data_dir), beside saves/ and captures/. At the start they take the
    place of the defaults, and the command line wins over them for its run. A run that is headless or presses buttons
    by script (--press, --dump-frames, --compare-renderers, --record-gs: a test) reads and writes none, so tests are
    the same whatever the player chose. Written when one changes (port_settings_poll, once a vblank) and at exit. */
@@ -27,6 +27,14 @@ typedef struct {
 PortSettings port_settings_parse(const char *json, PortSettings fallback);
 /* The settings as settings.json's text: the caller's to free. NULL when out of memory. */
 char *port_settings_text(const PortSettings *settings);
+
+/* The data folder (port/include/port/data_dir.h: STA_DATA_DIR, or ~/.local/share/citadel, or %APPDATA%\citadel),
+   and settings.json, saves/ (the memory card's folder unless --saves) and captures/ (unless --captures) in it.
+   Made when first written to. */
+const char *port_data_dir(void);
+const char *port_settings_path(void);
+const char *port_saves_dir(void);
+const char *port_data_captures_dir(void);
 
 /* (main, before the command line is read) Whether this run keeps settings: not headless, no test options in argv. */
 int port_settings_kept(int argc, char **argv);

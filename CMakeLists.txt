@@ -238,6 +238,9 @@ add_library(sta_port STATIC
     port/platform/picture_shrink.c
     port/platform/settings.c
     port/platform/settings_json.c
+    port/platform/data_dir.c
+    port/platform/crash_note.c
+    ${CMAKE_BINARY_DIR}/version.c
     third_party/cjson/cJSON.c
     port/platform/input.c
     port/platform/dev_events.c
@@ -267,6 +270,19 @@ add_library(sta_port STATIC
     port/movie/movie_player.c
     port/movie/pss.c)
 target_include_directories(sta_port PUBLIC port/include)
+# The build's version (port/include/port/version.h): the release's from STA_VERSION, and the source's git commit
+# written into build_rev.h at every build (tools/build_rev.cmake), as Holyland's
+set(STA_VERSION "" CACHE STRING "The release's version (0.1.0); empty for a developer's build")
+if(NOT STA_VERSION MATCHES "^([0-9]+(\\.[0-9]+)*)?$")
+    message(FATAL_ERROR "STA_VERSION must be dotted numbers (0.1.0), not '${STA_VERSION}'")
+endif()
+configure_file(port/platform/version.c.in ${CMAKE_BINARY_DIR}/version.c @ONLY)
+add_custom_target(sta_build_rev
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${CMAKE_BINARY_DIR}/build_rev.h -DVERSION=${STA_VERSION}
+        -P ${CMAKE_SOURCE_DIR}/tools/build_rev.cmake
+    BYPRODUCTS ${CMAKE_BINARY_DIR}/build_rev.h)
+add_dependencies(sta_port sta_build_rev)
+target_include_directories(sta_port PRIVATE ${CMAKE_BINARY_DIR})
 target_include_directories(sta_port PRIVATE third_party/cjson) # settings.json (port/platform/settings_json.c)
 find_package(Threads REQUIRED)
 target_link_libraries(sta_port PRIVATE Threads::Threads) # the flash recorder's writer (port/platform/flash_recorder.c)
@@ -436,6 +452,9 @@ enable_testing()
 add_executable(ads_test tests/ads_test.c port/audio/ads.c)
 target_include_directories(ads_test PRIVATE port/include)
 add_test(NAME ads COMMAND ads_test)
+add_executable(data_dir_test tests/data_dir_test.c port/platform/data_dir.c)
+target_include_directories(data_dir_test PRIVATE port/include)
+add_test(NAME data_dir COMMAND data_dir_test)
 add_executable(se_bank_test tests/se_bank_test.c port/audio/se_bank.c port/audio/spu_adpcm.c)
 target_include_directories(se_bank_test PRIVATE port/include)
 add_test(NAME se_bank COMMAND se_bank_test)

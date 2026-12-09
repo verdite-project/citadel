@@ -8,6 +8,8 @@
 
 #include "port/audio_out.h"
 #include "port/captures.h"
+#include "port/crash_note.h"
+#include "port/data_dir.h"
 #include "port/debug_at.h"
 #include "port/settings.h"
 #include "port/vblank_list.h"
@@ -21,6 +23,7 @@
 #include "port/platform.h"
 #include "port/profile_run.h"
 #include "port/thread_name.h"
+#include "port/version.h"
 #include "port/window.h"
 #include "port/sanitize.h"
 #include "port/sound_driver.h"
@@ -71,7 +74,7 @@ static void usage(void) {
           "  --dump-at V,V,...  with --dump-frames: only these vblanks' pictures\n"
           "  --clock YYYY-MM-DDTHH:MM:SS  the PS2's clock starts there and runs with the game (a run is the same\n"
           "                     every time); the host's time by default\n"
-          "  --saves DIR        the memory card is the folder DIR/mc0 (saves/mc0)\n"
+          "  --saves DIR        the memory card is the folder DIR/mc0 (the data folder's saves/mc0)\n"
           "  --ps2-scanout      draw for an interlaced TV, as the PS2 did (the even-line shift as the view turns)\n"
           "  --vu1 c|interp|check  (developers) VU1's programs in C (the default), interpreted, or both,\n"
           "                     compared run by run\n"
@@ -88,7 +91,7 @@ static void usage(void) {
           "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n"
           "  --dev-menu-shot TAB@V[,...] (developers) open the F1 menu on TAB at vblank V and write the window to\n"
           "                     dev_TAB_V.png\n"
-          "  --captures DIR     where F8's folders, profile runs and shots go (captures)\n"
+          "  --captures DIR     where F8's folders, profile runs and shots go (the data folder's captures)\n"
           "  --flash-recorder off|on|SECONDS  F8 writes the last SECONDS of pictures (2 with a window, else off)\n"
           "  --profile-at V:S:FILE (developers) a profile run from vblank V for S seconds, saved to FILE\n"
           "  --debug-at WHAT@V[,...] (developers) at vblank V as if a key were pressed: flash (F8), profiler\n"
@@ -289,8 +292,90 @@ static void parse_options(int argc, char **argv) {
     }
 }
 
+#ifdef _WIN32
+#include <windows.h>
+/* A crash on Windows says where it was (Holyland's crash_report): `llvm-addr2line -f -e citadel.exe ADDRESS` names
+   the place. A crash in a driver or a Vulkan layer is not in citadel.exe: "module+offset" says which module. */
+static void crash_where(const void *address, char *out, size_t size) {
+    HMODULE module = NULL;
+    char path[MAX_PATH] = "?";
+    const char *name;
+
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCSTR)address, &module) &&
+        module != NULL) {
+        GetModuleFileNameA(module, path, sizeof(path));
+    }
+    name = strrchr(path, '\\');
+    snprintf(out, size, "%s+0x%llx", name != NULL ? name + 1 : path,
+             (unsigned long long)((const char *)address - (const char *)module));
+}
+
+/* the callers, unwound from each module's .pdata (no symbols here: llvm-addr2line names citadel.exe's) */
+static void crash_callers(const CONTEXT *crashed) {
+#if defined(_M_X64) || defined(__x86_64__)
+    CONTEXT context = *crashed;
+    char where[MAX_PATH + 32];
+
+    for (int depth = 0; depth < 32 && context.Rip != 0; depth++) {
+        DWORD64 base = 0;
+        PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &base, NULL);
+
+        if (function == NULL) {
+            context.Rip = *(DWORD64 *)context.Rsp; /* a leaf: the return address is on the stack */
+            context.Rsp += 8;
+        } else {
+            void *handler_data = NULL;
+            DWORD64 frame = 0;
+
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, context.Rip, function, &context, &handler_data, &frame, NULL);
+        }
+        if (context.Rip == 0) {
+            break;
+        }
+        crash_where((const void *)context.Rip, where, sizeof(where));
+        fprintf(stderr, "[port]   called from %p (%s)\n", (void *)context.Rip, where);
+    }
+#else
+    (void)crashed;
+#endif
+}
+
+static LONG WINAPI crash_report(EXCEPTION_POINTERS *e) {
+    char where[MAX_PATH + 32];
+
+    crash_where(e->ExceptionRecord->ExceptionAddress, where, sizeof(where));
+    fprintf(stderr, "[port] crashed: exception 0x%08lx at %p (%s)\n", (unsigned long)e->ExceptionRecord->ExceptionCode,
+            e->ExceptionRecord->ExceptionAddress, where);
+    fprintf(stderr, "[port] on thread %lu%s%s\n", (unsigned long)GetCurrentThreadId(),
+            port_crash_note()[0] ? ", which was " : " (no note of what it was doing)", port_crash_note());
+    if (e->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e->ExceptionRecord->NumberParameters >= 2) {
+        fprintf(stderr, "[port] (a %s of %p)\n", e->ExceptionRecord->ExceptionInformation[0] ? "write" : "read",
+                (void *)e->ExceptionRecord->ExceptionInformation[1]);
+    }
+    crash_callers(e->ContextRecord);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
+static const char *read_env(const char *name) {
+    return getenv(name);
+}
+
+/* the log's first line: which build this is, and where the player's files are */
+static void log_build(void) {
+    port_log("Citadel %s%s(%s)%s; data folder %s", port_version, port_version[0] ? " " : "", port_build_rev,
+             port_build_optimized ? "" : ", NOT OPTIMIZED: slow, a developer's Debug build", port_data_dir());
+}
+
 int main(int argc, char **argv) {
     port_name_thread("citadel"); /* (the game's thread: the frame profiler's lane) */
+#ifdef _WIN32
+    SetUnhandledExceptionFilter(crash_report);
+#endif
+    /* settings.json and saves/ of the working folder (where they were until 2026-12-09) into a new data folder */
+    data_dir_take_working_folder(data_dir_this_system(), read_env, ".");
+    log_build();
     set_defaults();
     if (port_settings_kept(argc, argv)) {
         port_settings_load(); /* (the player's settings.json over the defaults; the command line over both) */

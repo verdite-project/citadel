@@ -1,0 +1,13 @@
+/* Written by CMake from port/platform/version.c.in (STA_VERSION) and tools/build_rev.cmake: port/include/port/version.h */
+#include "port/version.h"
+
+#include "build_rev.h"
+
+const char port_version[] = "@STA_VERSION@";
+const char port_build_rev[] = STA_BUILD_REV;
+
+#ifdef __OPTIMIZE__
+const int port_build_optimized = 1;
+#else
+const int port_build_optimized = 0;
+#endif
