@@ -19,6 +19,14 @@ extern "C" {
 void port_state_request_save(int slot);
 void port_state_request_load(int slot);
 
+/* The same with a file of its own, at the next safe point (the quick saves' states beside their files,
+   port/include/port/quicksave.h): the game's thread only; path is copied. A save to a file replaces it whole. */
+void port_state_request_save_file(const char *path);
+void port_state_request_load_file(const char *path);
+/* NULL when `path` holds a state this program can load (this build, this disc, this renderer), with when it was
+   written in *time (seconds since 1970); else why not */
+const char *port_state_file_usable(const char *path, long long *time);
+
 /* Whether `slot` has a state, and when it was written (seconds since 1970, 0 if none). */
 int port_state_exists(int slot);
 long long port_state_time(int slot);

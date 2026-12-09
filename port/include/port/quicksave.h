@@ -8,7 +8,11 @@
    merchant's stock), with a small PC header. Loading puts that image where the title menu's card load puts it and
    restarts the session from it (Game_RequestLoadedGame), as a card load does. The game's own saves on the memory
    card are not touched either way, and neither are the options. As with a card save, the enemies of the area come
-   back as the game sets it up afresh. */
+   back as the game sets it up afresh.
+
+   A quick save also takes an exact save state beside it (port/include/port/savestate.h), and a load uses that when
+   the build that made it loads it (port_quick_load_exact): everything comes back as it was, the enemies where they
+   stood, an event half played. After an update the state no longer loads, and the image is loaded instead. */
 #ifndef PORT_QUICKSAVE_H
 #define PORT_QUICKSAVE_H
 
@@ -58,6 +62,10 @@ void port_quick_vblank(void);
 
 /* What is asked for now (PORT_QUICK_) */
 int port_quick_wanted(void);
+/* (PORT_QUICK_LOAD, before the game's own load) The slot's exact state (quick<N>.stastate), taken at the vblank
+   after its image: when this build made it, after the image, the load is handed to the save states (at this vblank's
+   end) and this returns 1; else 0, and the game loads the image. */
+int port_quick_load_exact(void);
 /* The game cannot do it now: why. A key's request is dropped; the command line's waits. */
 void port_quick_refuse(const char *why);
 /* Writes the save image and its info as the requested slot: 1 when written */

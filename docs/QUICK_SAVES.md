@@ -12,6 +12,11 @@ equipment, the play time; each map's flags, kills and the items lying in it; the
 Loading restarts the session from it as a card load does: the area is set up afresh, so its enemies are back where
 the game puts them, as after loading a card save. The options and the memory card's saves are not touched.
 
+Each quick save also takes an exact save state beside it (`quick<N>.stastate`, at the end of the same vblank). A
+load in the build that made it uses that instead: everything comes back as it was, the enemies where they stood. In
+another build (after an update) the state no longer loads, and the save image is loaded as above. A save removes
+the old state first, so a state is never older than its image; a state older than its quick save is not used.
+
 ## How
 
 - The game's side is the patched game's `src/game/core/quicksave.c` (in `patches/game/core.patch`), called once a
@@ -36,10 +41,10 @@ layout is in `port/platform/quicksave.c`; the PC block is packed by `port/platfo
 - `--quick-save-at V[:SLOT],...` saves as soon as the game is in play from vblank V; `--quick-load [V:]SLOT,...`
   loads as soon as the game can from vblank V. Slots 0 to 9; the keys use slot 0.
 - `tools/quick_test.py --disc ISO` runs the walk plain, with a quick save (written; the pictures after it the same as
-  the plain run's), with a load in play, and loads from the title screen (the player back where saved).
+  the plain run's), with a load in play (exact: the state), loads from the title screen (exact), and again with the
+  state removed (the save image: the player back where saved).
 
 ## Not yet (Holyland has them)
 
-The exact save state kept beside each quick save (a load in the same build then brings back everything, the enemies
-where they stood), the quick save history, the live world of the two map slots, teleports, and choosing the slot in
+The quick save history, the live world of the two map slots, teleports, and choosing the slot in
 a menu.

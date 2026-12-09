@@ -4,9 +4,11 @@
 1. plain, dumping pictures after SAVE_AT;
 2. the same with a quick save at SAVE_AT: it must be written, and the pictures the same as the plain run's byte for
    byte (a quick save leaves no trace in the game);
-3. the same again, loading the quick save in play LOAD_AT vblanks later: the player must come back where it was
-   saved (the game puts him within a step);
-then a fourth run loads it from the title screen. Each run's log is in the work folder.
+3. the same again, loading the quick save in play 100 vblanks later: this build made its exact save state, so the
+   load must be exact (the state);
+then a fourth run loads it from the title screen (exact again), and a fifth, with the state removed, loads the save
+image from the title screen: the player must come back where saved (the game puts him within a step). Each run's
+log is in the work folder.
 
     tools/quick_test.py --disc ISO [--build out/linux-clang] [--save-at 5600] [--work out/quick_test] [--keep]
 """
@@ -37,7 +39,7 @@ def run(args, work, name, frames, presses, extra, dump_at=()):
     with open(dump + ".log", "w") as log:
         log.write(result.stderr)
     lines = [line for line in result.stderr.splitlines()
-             if "quick:" in line or "fatal" in line or "runtime error" in line or "AddressSanitizer" in line]
+             if "quick:" in line or "state:" in line or "fatal" in line or "runtime error" in line or "AddressSanitizer" in line]
     for line in lines:
         print("  " + line)
     bad = result.returncode != 0 or any("runtime error" in l or "AddressSanitizer" in l for l in lines)
@@ -76,12 +78,17 @@ def main():
     print(f"loaded in play at {args.save_at + 100}")
     lines, bad = run(args, work, "in_play", frames, WALK,
                      ["--quick-save-at", str(args.save_at), "--quick-load", f"{args.save_at + 100}:0"])
-    if bad or not any("quick: loaded: " in l and "not area" not in l for l in lines):
-        failed.append("the load in play did not put the player back")
+    if bad or not any("exactly (its save state)" in l for l in lines) or not any("state: loaded" in l for l in lines):
+        failed.append("the load in play was not exact")
     print("loaded from the title screen")
     lines, bad = run(args, work, "title", 2600, TITLE, ["--quick-load", "0"])
+    if bad or not any("exactly (its save state)" in l for l in lines) or not any("state: loaded" in l for l in lines):
+        failed.append("the load from the title screen was not exact")
+    print("loaded from the title screen, its exact state removed: the save image")
+    os.remove(os.path.join(work, "data", "quicksaves", "quick0.stastate"))
+    lines, bad = run(args, work, "title_image", 2600, TITLE, ["--quick-load", "0"])
     if bad or not any("quick: loaded: " in l and "not area" not in l for l in lines):
-        failed.append("the load from the title screen did not put the player back")
+        failed.append("the save image's load from the title screen did not put the player back")
 
     for f in failed:
         print("FAIL: " + f)

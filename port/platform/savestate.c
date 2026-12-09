@@ -115,6 +115,9 @@ enum { REQUEST_NONE, REQUEST_SAVE, REQUEST_LOAD };
 
 static volatile int request; /* from any thread: what the next safe point does */
 static volatile int request_slot;
+/* A request with a file of its own (the game's thread only) */
+static int file_request;
+static char file_request_path[PATH_BYTES];
 
 typedef struct {
     uint64_t vblank;
@@ -162,6 +165,16 @@ void port_state_request_load(int slot) {
     __atomic_store_n(&request, REQUEST_LOAD, __ATOMIC_RELEASE);
 }
 
+void port_state_request_save_file(const char *path) {
+    snprintf(file_request_path, sizeof(file_request_path), "%s", path);
+    file_request = REQUEST_SAVE;
+}
+
+void port_state_request_load_file(const char *path) {
+    snprintf(file_request_path, sizeof(file_request_path), "%s", path);
+    file_request = REQUEST_LOAD;
+}
+
 const char *port_state_message(void) {
     return message;
 }
@@ -169,7 +182,7 @@ const char *port_state_message(void) {
 int port_state_wanted(void) {
     uint64_t vblank = port_vblank_count();
 
-    return __atomic_load_n(&request, __ATOMIC_ACQUIRE) != REQUEST_NONE ||
+    return __atomic_load_n(&request, __ATOMIC_ACQUIRE) != REQUEST_NONE || file_request != REQUEST_NONE ||
            (save_at_next < save_at_count && save_at[save_at_next].vblank <= vblank) ||
            (load_pending && load_at_vblank && load_vblank <= vblank);
 }
@@ -522,7 +535,7 @@ static const char *read_state(const char *path, StateHeader *header, StateBuffer
    the write, so it is ended once. The writer touches only its Write until it sets `done`. */
 typedef struct {
     char path[PATH_BYTES];
-    int slot;
+    char name[PATH_BYTES + 16]; /* "slot N", or the file */
     int threaded; /* written by the writer thread (else here: no thread could be started) */
     StateBuffer buffer;
     StateHeader header;
@@ -595,7 +608,7 @@ static void finish_write(int until_written) {
     if (!w->ok) {
         set_message("cannot write the state to %s", w->path);
     } else {
-        set_message("saved to slot %d at vblank %llu (%.1f MB; the game waited %.0f ms, written in %.0f ms)", w->slot,
+        set_message("saved to %s at vblank %llu (%.1f MB; the game waited %.0f ms, written in %.0f ms)", w->name,
                     (unsigned long long)w->header.vblank, (double)w->buffer.size / 1048576.0, w->taken_ms,
                     w->written_ms);
     }
@@ -635,20 +648,26 @@ static void start_write(Write *w) {
 }
 
 /* ---- Saving and loading, on the host's fiber ------------------------------------------------------ */
-/* 1 when done (or given up), 0 when it has to wait for a later vblank */
-static int save(int slot) {
+/* 1 when done (or given up), 0 when it has to wait for a later vblank. path NULL: slot's. */
+static int save(int slot, const char *path) {
     const char *why = unavailable();
     double start = port_wall_seconds();
     StateBuffer buffer;
+    char name[PATH_BYTES + 16];
     Write *w;
 
+    if (path != NULL) {
+        snprintf(name, sizeof(name), "%s", path);
+    } else {
+        snprintf(name, sizeof(name), "slot %d", slot);
+    }
     if (why != NULL) {
         set_message("%s", why);
         return 1;
     }
     why = busy();
     if (why != NULL) {
-        set_message("waiting to save to slot %d: %s", slot, why);
+        set_message("waiting to save to %s: %s", name, why);
         return 0;
     }
     finish_write(1); /* (one write at a time: the memory of two states is not held) */
@@ -660,13 +679,14 @@ static int save(int slot) {
     spare.capacity = 0;
     sync_all(&buffer.io);
     w = calloc(1, sizeof(*w));
-    if (w == NULL || !slot_path(w->path, sizeof(w->path), slot, 1)) {
-        set_message("cannot save to slot %d: %s", slot, w == NULL ? "out of memory" : "no states folder");
+    if (w == NULL || (path == NULL && !slot_path(w->path, sizeof(w->path), slot, 1)) ||
+        (path != NULL && snprintf(w->path, sizeof(w->path), "%s", path) >= (int)sizeof(w->path))) {
+        set_message("cannot save to %s: %s", name, w == NULL ? "out of memory" : "no states folder");
         keep_spare(&buffer);
         free(w);
         return 1;
     }
-    w->slot = slot;
+    memcpy(w->name, name, sizeof(w->name));
     w->buffer = buffer;
     w->header = header_now(buffer.size);
     w->taken_ms = (port_wall_seconds() - start) * 1000.0;
@@ -674,26 +694,32 @@ static int save(int slot) {
     return 1;
 }
 
-/* 1 when the state was loaded */
-static int load(int slot) {
-    char path[PATH_BYTES];
+/* 1 when the state was loaded. file NULL: slot's. */
+static int load(int slot, const char *file) {
+    char path[PATH_BYTES], name[PATH_BYTES + 16];
     const char *why = unavailable();
     double start = port_wall_seconds();
     StateHeader header;
     StateBuffer buffer;
 
+    if (file != NULL) {
+        snprintf(name, sizeof(name), "%s", file);
+    } else {
+        snprintf(name, sizeof(name), "slot %d", slot);
+    }
     if (why != NULL) {
         set_message("%s", why);
         return 0;
     }
     why = busy();
     if (why != NULL) {
-        set_message("cannot load slot %d now: %s", slot, why);
+        set_message("cannot load %s now: %s", name, why);
         return 0;
     }
     finish_write(1); /* (it may be this very file) */
-    if (!slot_path(path, sizeof(path), slot, 0)) {
-        set_message("cannot load slot %d: the path is too long", slot);
+    if ((file == NULL && !slot_path(path, sizeof(path), slot, 0)) ||
+        (file != NULL && snprintf(path, sizeof(path), "%s", file) >= (int)sizeof(path))) {
+        set_message("cannot load %s: the path is too long", name);
         return 0;
     }
     memset(&buffer, 0, sizeof(buffer));
@@ -701,7 +727,7 @@ static int load(int slot) {
     buffer.io.loading = 1;
     why = read_state(path, &header, &buffer);
     if (why != NULL) {
-        set_message("cannot load slot %d: %s", slot, why);
+        set_message("cannot load %s: %s", name, why);
         return 0;
     }
     sync_all(&buffer.io);
@@ -716,9 +742,24 @@ static int load(int slot) {
     while (save_at_next < save_at_count && save_at[save_at_next].vblank < port_vblank_count()) {
         save_at_next++;
     }
-    set_message("loaded slot %d, saved at vblank %llu (%.0f ms)", slot, (unsigned long long)header.vblank,
+    set_message("loaded %s, saved at vblank %llu (%.0f ms)", name, (unsigned long long)header.vblank,
                 (port_wall_seconds() - start) * 1000.0);
     return 1;
+}
+
+const char *port_state_file_usable(const char *path, long long *time) {
+    StateHeader header;
+    const char *why;
+
+    *time = 0;
+    if (!read_header(path, &header)) {
+        return "there is no state there";
+    }
+    why = header_refused(&header);
+    if (why == NULL) {
+        *time = (long long)header.time;
+    }
+    return why;
 }
 
 void port_state_host(void) {
@@ -729,26 +770,32 @@ void port_state_host(void) {
         started = 1;
         if (load_pending && !load_at_vblank) {
             load_pending = 0;
-            if (!load(load_slot)) {
+            if (!load(load_slot, NULL)) {
                 exit(2);
             }
         }
     }
     if (load_pending && load_at_vblank && load_vblank <= port_vblank_count()) {
         load_pending = 0;
-        load(load_slot);
+        load(load_slot, NULL);
+    }
+    if (file_request == REQUEST_LOAD) {
+        file_request = REQUEST_NONE;
+        load(0, file_request_path);
+    } else if (file_request == REQUEST_SAVE && save(0, file_request_path)) {
+        file_request = REQUEST_NONE;
     }
     kind = __atomic_load_n(&request, __ATOMIC_ACQUIRE);
     if (kind == REQUEST_LOAD) {
         __atomic_store_n(&request, REQUEST_NONE, __ATOMIC_RELEASE);
-        load(__atomic_load_n(&request_slot, __ATOMIC_RELAXED));
+        load(__atomic_load_n(&request_slot, __ATOMIC_RELAXED), NULL);
     } else if (kind == REQUEST_SAVE) {
-        if (save(__atomic_load_n(&request_slot, __ATOMIC_RELAXED))) {
+        if (save(__atomic_load_n(&request_slot, __ATOMIC_RELAXED), NULL)) {
             __atomic_compare_exchange_n(&request, &kind, REQUEST_NONE, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
         }
     }
     while (save_at_next < save_at_count && save_at[save_at_next].vblank <= port_vblank_count()) {
-        if (!save(save_at[save_at_next].slot)) {
+        if (!save(save_at[save_at_next].slot, NULL)) {
             break;
         }
         save_at_next++;

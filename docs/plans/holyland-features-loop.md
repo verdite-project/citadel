@@ -130,3 +130,15 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   file refused, clang-tidy bugprone/analyzer on the new files and changed lines (5 fixed).
   Not run: Windows; the game's F2/F4 in a window (the keys only call the same requests).
 - Next: the exact state beside each quick save (save states to files), then the quick save history.
+
+### Round 5 (2026-12-09 04:10): quick saves, part 2: the exact state beside each (backlog 2, under way)
+
+- Save states take files of their own (`port_state_request_save_file`, `_load_file`, `port_state_file_usable`), as
+  Holyland's; `save`/`load` take a slot or a path.
+- A quick save removes the old `quick<N>.stastate` and asks for a state at that vblank's end; a quick load asks
+  `port_quick_load_exact` first: when this build made the state, and it is not older than the image, the whole game
+  comes back from it; otherwise the save image is loaded as before. As Holyland's.
+- Checks: build clean, ctest 28/28, `tools/quick_test.py` (now five runs: the load in play and from the title screen
+  exact, the image loaded when the state is removed; a quick save's run still byte-identical to a plain one), the
+  same under ASan+UBSan (no reports), clang-tidy on changed lines (clean). Not run: Windows.
+- Next: the quick save history (Holyland's quick_history.c), then game restart if STA has a clean way.

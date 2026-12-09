@@ -555,15 +555,16 @@ index 8304bff94bb9a205ab5582e2686bf3fcb680e566..ca40608da2dfe13a647ff941e028bfe8
              capacity *= 2;
 diff --git a/src/game/core/quicksave.c b/src/game/core/quicksave.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..570d418f73defc8f93027d909fa082dfa106c426
+index 0000000000000000000000000000000000000000..f6d6930b425762ce9c2804b51cac638f3cb4c971
 --- /dev/null
 +++ b/src/game/core/quicksave.c
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,135 @@
 +/* Quick saves, the game's side (port/include/port/quicksave.h; the host's side is port/platform/quicksave.c), as
 +   Holyland's game/quicksave.c: a save takes the image a save point's save writes (Save_StoreGame) and puts back
 +   everything that made, so the game goes on as if nothing had happened; a load checks the image's chunks against the
 +   game's own and takes it in as the title menu's card load does (Menu_UpdateExitFade): Save_ParseGameImage, then
-+   Game_RequestLoadedGame, which restarts the session from it. */
++   Game_RequestLoadedGame, which restarts the session from it. A load whose exact save state this build can take
++   (port_quick_load_exact) leaves it all to that. */
 +#include "game/core.h"
 +#include "game/player.h"
 +#include "game/save.h"
@@ -652,6 +653,9 @@ index 0000000000000000000000000000000000000000..570d418f73defc8f93027d909fa082df
 +                : !(menu_current == MENU_TITLE || menu_current == MENU_PRESS_START)) {
 +        port_quick_refuse("the game cannot load from here (quick loads are taken in play and on the title screen)");
 +        return;
++    }
++    if (port_quick_load_exact()) {
++        return; /* (the whole game comes back at this vblank's end: its save state) */
 +    }
 +    if (!port_quick_read((u8 *)&quick_image, sizeof(SaveData), &info)) {
 +        return;
