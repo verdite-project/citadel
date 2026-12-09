@@ -160,6 +160,8 @@ void describe_frame_rate(int rate, char *out, size_t size) {
         std::snprintf(out, size, "The Screen's (%d)", port_gs_frame_rate());
     }
 }
+int get_ps2_scanout() { return port_options.ps2_scanout; }
+void set_ps2_scanout(int on) { port_options.ps2_scanout = on != 0 ? 1 : 0; }
 int get_vsync() { return port_options.vsync; }
 void set_vsync(int on) { port_window_set_vsync(on); }
 int get_adaptive_sync() { return port_options.adaptive_sync; }
@@ -315,6 +317,14 @@ const SettingRow graphics_rows[] = {
      nullptr,
      nullptr,
      scene_renderer},
+    {"PS2 Scanout",
+     "The picture made for an interlaced TV, as the PS2 did: as the view turns, the last frame shows on every other "
+     "line. On a PC screen it looks like hatching.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_ps2_scanout,
+     set_ps2_scanout},
     {"Screen Shader",
      "The picture as an old screen would show it: scanlines, a CRT's mask, or a tape's look.",
      RowKind::choice,
