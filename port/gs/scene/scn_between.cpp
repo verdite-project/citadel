@@ -251,6 +251,7 @@ LeadCount turn_ahead(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &
         }
         times(m.screen, screen_turn[which]);
         times(m.clip, clip_turn[which]);
+        m.flags |= mesh_turned;
         count.turned++;
     }
     return count;

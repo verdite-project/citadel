@@ -39,10 +39,14 @@ struct MeshMatrices {
     float fog[4];     // VU1's fog constants
     float offset[2];  // XYOFFSET, pixels
     uint32_t clip_test; // 1: clipped against clip, fog by its w; 0: neither, fog by the screen's w
-    uint32_t pad;
+    uint32_t flags;     // mesh_turned: the matrices turned by instant mouse look (scn_between.h's turn_ahead)
     bool operator==(const MeshMatrices &) const = default;
 };
 static_assert(sizeof(MeshMatrices) == 160);
+// MeshMatrices::flags: the batch's view turned after VU1 tested its triangles (instant mouse look), so VU1's "inside"
+// no longer holds: scn_mesh.vert has the GPU clip every triangle (a vertex the turn took behind the eye placed as the
+// GS would read it threw the triangle across the screen)
+constexpr uint32_t mesh_turned = 1u;
 
 // A mesh batch drawn: its shape, to find it again in the next game frame, and its matrices (the four in
 // Scene::mesh_matrices from `matrices`). For the pictures between (scn_between.h).

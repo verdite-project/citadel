@@ -57,6 +57,15 @@ static void readings(void) {
     CHECK(near(ahead.yaw_rad, 0.05, 1e-9) && near(ahead.pitch_rad, -0.025, 1e-9));
     ahead = port_mouse_lead_ahead(a, a, 1, 11);
     CHECK(near(ahead.yaw_rad, 0, 1e-9));
+    /* a turn ahead past the culling's margin held to it: the game drew nothing beyond */
+    {
+        MouseTurn flick = {1.0, -0.8};
+
+        port_mouse_lead_moved(flick, 10.5);
+        ahead = port_mouse_lead_ahead(none, none, 0.5, 10.5 + d);
+        CHECK(near(ahead.yaw_rad, MOUSE_LEAD_MARGIN_RAD, 1e-9) && near(ahead.pitch_rad, -MOUSE_LEAD_MARGIN_RAD, 1e-9));
+        port_mouse_lead_dropped(flick, 10.6);
+    }
     /* motion let go of unspent: the hand back */
     port_mouse_lead_dropped(a, 12.0);
     hand = port_mouse_lead_hand(13);

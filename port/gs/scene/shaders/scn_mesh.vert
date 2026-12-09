@@ -15,7 +15,7 @@ struct MeshMatrices {
     vec4 fog; // x the most, y where it starts, z its scale, w the least
     vec2 offset;
     uint clip_test;
-    uint pad;
+    uint flags; // bit 0: turned by instant mouse look (scn_scene.h's mesh_turned)
 };
 layout(std430, set = 0, binding = 0) readonly buffer Matrices { MeshMatrices matrices[]; };
 
@@ -38,7 +38,11 @@ void main() {
     // (scn_scene.h's mesh_clipped_bit: VU1 left this triangle to its clipper, the GPU clips it. The rest are inside the
     // clip volume as the VU tests it, by |w|: a triangle wholly behind the camera passes and the GS draws it mirrored,
     // so they are placed as the GS reads XYZF2 and not clipped.)
-    bool gpu_clips = m.clip_test != 0u && (index_bits & 0x80000000u) != 0u;
+    // A batch turned by instant mouse look (mesh_turned) is clipped whole by the GPU: VU1 tested its triangles in the
+    // view before the turn, and a vertex the turn took behind the eye, placed as the GS reads it, would throw the
+    // triangle across the screen. Without VU1's clip matrix (0x372) only the eye's plane, by the screen's w.
+    bool turned = (m.flags & 1u) != 0u;
+    bool gpu_clips = turned || (m.clip_test != 0u && (index_bits & 0x80000000u) != 0u);
     vec4 object = vec4(in_pos, 1.0);
     vec4 screen = m.screen * object;
     vec4 clip = m.clip * object;
@@ -60,7 +64,12 @@ void main() {
         gl_Position = vec4(at * 2.0 - 1.0, z * pc.depth_scale, 1.0);
     }
 
-    if (gpu_clips) {
+    if (gpu_clips && m.clip_test == 0u) {
+        gl_ClipDistance[0] = screen.w;
+        for (int i = 1; i < 6; i++) {
+            gl_ClipDistance[i] = 1.0;
+        }
+    } else if (gpu_clips) {
         gl_ClipDistance[0] = clip.w - clip.x;
         gl_ClipDistance[1] = clip.w + clip.x;
         gl_ClipDistance[2] = clip.w - clip.y;

@@ -48,6 +48,17 @@ int port_pacing_rate(int rate, int screen_hz, int adaptive_sync);
    Their count. */
 int port_pacing_moments(double own_s, double vblank_s, double origin_s, double period_s, float *phases, int most);
 
+/* The pictures between on the screen's refreshes (--vsync, the refresh clock sure of itself: refresh_s one refresh,
+   period_s apart). The vblank's own picture, shown at own_s, is on the screen from the first refresh at or after it;
+   the next vblank's (own_s + vblank_s) from the first at or after that. Each refresh between those, but not within
+   half a refresh of the next's, gets a picture: shown at the refresh, its moment the own picture's plus the
+   refreshes since (phase k * period_s / vblank_s, below 1), so every picture on the screen is the same time behind
+   its moment (a picture's moment taken as its present's, as before, put the own pictures and the pictures between
+   differently behind: the motion stepped unevenly, and by as much again as the refresh clock's guess moved). Each
+   due (due_s) half a refresh before its refresh, to be ready for it. Their count, at most `most`. */
+int port_pacing_refresh_moments(double own_s, double vblank_s, double refresh_s, double period_s, float *phases,
+                                double *due_s, int most);
+
 /* At a game speed above 1x (port/include/port/game_speed.h) a vblank is shorter than the pictures' period, and the
    pictures stay at the host's rate: 1 when the vblank's own picture at own_s, vblank_s long, is shown: always when
    vblank_s is at least period_s, else when a tick of the clock falls within half a vblank of own_s (each tick in one

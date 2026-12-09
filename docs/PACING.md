@@ -26,7 +26,12 @@ average). A tick within half a tick of a vblank's own picture is left out: that 
 
 With `--vsync` and the screen's rate, the window learns when the screen really refreshes
 (`port/include/port/refresh_clock.h`, Holyland's, from the times its presents return), and each picture between is
-due half a refresh before a refresh, so it is ready for the refresh it is shown at.
+due half a refresh before a refresh, so it is ready for the refresh it is shown at
+(`port_pacing_refresh_moments`). Its moment is the vblank's own picture's plus the refreshes after the one that
+picture is shown at: at 120 Hz always the vblank's half. So every picture on the screen is the same time behind what
+it shows. (Until 2026-12-09 a picture between showed the moment it was presented at while the vblank's own picture is
+on the screen up to a refresh after its moment: at 120 Hz the halves came out at a quarter or a half, switching every
+few vblanks as the refresh clock's guess moved, and motion stepped unevenly: a stutter in every turn.)
 
 Adaptive sync's cap (`port/include/port/adaptive_sync.h`, Holyland's): the screen's rate less rate²/3600, so 138 at
 144 Hz, 224 at 240 Hz. Turning VRR on is the system's job (on Linux, the compositor's setting); without it,

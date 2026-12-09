@@ -597,9 +597,16 @@ static void offer_betweens(double own_s) {
         return;
     }
     if (screen_hz > 0 && rate >= screen_hz - 1 && port_window_refresh(&refresh_s, &refresh_period_s)) {
-        origin_s = refresh_s - 0.5 * refresh_period_s;
-        period_s = refresh_period_s;
-    } else if (rate % PORT_PACING_LEAST == 0) {
+        double due_s[PORT_PACING_MOMENTS_MOST];
+
+        n = port_pacing_refresh_moments(own_s, vblank_s, refresh_s, refresh_period_s, phases, due_s,
+                                        PORT_PACING_MOMENTS_MOST);
+        for (int i = 0; i < n; i++) {
+            renderer->between(phases[i], due_s[i]);
+        }
+        return;
+    }
+    if (rate % PORT_PACING_LEAST == 0) {
         /* (a whole number of pictures a vblank: at its fractions, as before; at a game speed, on the host's clock) */
         origin_s = sped ? 0.0 : own_s;
         period_s = picture_period_s(rate);

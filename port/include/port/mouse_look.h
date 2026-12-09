@@ -9,6 +9,8 @@
 #ifndef PORT_MOUSE_LOOK_H
 #define PORT_MOUSE_LOOK_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -29,8 +31,15 @@ int port_mouse_look_lead(void);
 /* (the window's thread) Whether the window should hold the mouse now: mouse look on, no script, and the game in
    play within the last quarter second */
 int port_mouse_look_wanted(void);
-/* (the window's thread) Motion while the window holds the mouse, in pixels */
-void port_mouse_look_motion(float dx, float dy);
+/* (the window's thread) Motion while the window holds the mouse, in pixels, made at at_s on the wall clock
+   (port_wall_seconds; port_mouse_look_event_s from the event's own time): instant mouse look's hand moves then, not
+   when the window happened to read its events (once a vblank: the hand moved in 60 steps a second, and the pictures
+   between at 120 and up turned unevenly) */
+void port_mouse_look_motion(float dx, float dy, double at_s);
+/* An event's time on the wall clock: event_ns its time on the event clock (SDL's timestamp), now_ns that clock now
+   and now_s the wall clock now; never after now, and no more than MOUSE_LOOK_EVENT_AGE_S before it (a stale stamp) */
+#define MOUSE_LOOK_EVENT_AGE_S 0.25
+double port_mouse_look_event_s(uint64_t event_ns, uint64_t now_ns, double now_s);
 /* (the window's thread) The mouse let go: motion not yet spent is dropped */
 void port_mouse_look_released(void);
 

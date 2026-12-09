@@ -81,10 +81,15 @@ As Holyland's instant mouse look (port/include/port/mouse_lead.h): Settings > Co
 `"controls": {"mouse_lead": false}`, off by default. With pictures between the game's frames (a frame rate of 60 or
 more), every picture of the player's view is drawn turned by what the mouse has moved that the game has not spent yet,
 the game's own frames too: the turn is on the screen about two vblanks after the hand, not the game's four or five.
-The game's culling is widened by 0.3 rad a side while it is on, so what the turn brings into view is drawn.
+The game's culling is widened by 0.3 rad a side while it is on, so what the turn brings into view is drawn, and the
+turn ahead is held to that 0.3 rad (past it the picture would show empty wedges the game never drew). A turned batch's
+triangles are all clipped by the GPU against the turned view: placed as the GS reads them, a grass blade beside the
+eye that the turn took behind it was thrown across the whole screen. The hand moves when the mouse did (SDL's event
+time), not when the window read its events (once a vblank: the turn stepped 60 times a second under 120 pictures).
 Not yet: walls so near they reach behind the eye are drawn as VU1's clipper cut them, and those pieces are not turned
-(a seam on a very near wall in a fast turn). `STA_MOUSE_LEAD_PROBE=DEGREES` (developers) turns every picture by a
-fixed amount, in any run, to check the turn on the game's own batches.
+(a seam on a very near wall in a fast turn). `STA_MOUSE_LEAD_PROBE=DEGREES[,TILT]` (developers) turns every picture
+by a fixed amount (and tilts it TILT degrees down), in a run in a window in real time (not `--fast` or headless,
+which give the pictures no time), to check the turn on the game's own batches.
 
 ## Not here yet
 

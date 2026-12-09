@@ -87,6 +87,42 @@ int main(void) {
         check(shown >= 599 && shown <= 601, "2x: not every other vblank shown");
     }
 
+    /* On the refreshes: at a refresh twice a vblank, one picture between, always the half, wherever the vblank falls
+       against the refreshes, due half a refresh before the refresh after the own picture's */
+    {
+        const double vb = 1.0 / 59.94, period = vb / 2.0;
+        double due[PORT_PACING_MOMENTS_MOST];
+
+        for (int i = 0; i < 100; i++) {
+            double own = 50.0 + i * 0.000173; /* (the vblank at many places between two refreshes) */
+            double own_on = 50.0 + ceil((own - 50.0) / period) * period;
+
+            n = port_pacing_refresh_moments(own, vb, 50.0, period, phases, due, PORT_PACING_MOMENTS_MOST);
+            check(n == 1 && near(phases[0], 0.5), "refreshes at 120: not one at the half");
+            check(n == 1 && fabs(due[0] - (own_on + 0.5 * period)) < 1e-9, "refreshes at 120: not due half before");
+        }
+        /* 240: the quarters */
+        n = port_pacing_refresh_moments(50.001, vb, 50.0, vb / 4.0, phases, due, PORT_PACING_MOMENTS_MOST);
+        check(n == 3 && near(phases[0], 0.25) && near(phases[1], 0.5) && near(phases[2], 0.75),
+              "refreshes at 240: not the quarters");
+        /* 60: none */
+        n = port_pacing_refresh_moments(50.001, vb, 50.0, vb, phases, due, PORT_PACING_MOMENTS_MOST);
+        check(n == 0, "refreshes at 60: a picture between");
+        /* 144: 1 or 2, in order, below 1, each due before the next vblank's picture is on the screen */
+        for (int i = 0; i < 600; i++) {
+            double own = 100.0 + i * vb;
+
+            n = port_pacing_refresh_moments(own, vb, 0.0, 1.0 / 144.0, phases, due, PORT_PACING_MOMENTS_MOST);
+            check(n >= 1 && n <= 2, "refreshes at 144: not 1 or 2 a vblank");
+            for (int j = 0; j < n; j++) {
+                check(phases[j] > 0.0f && phases[j] < 1.0f, "refreshes at 144: a phase out of the vblank");
+                check(j == 0 || phases[j] > phases[j - 1], "refreshes at 144: out of order");
+                check(due[j] < own + vb + 1.0 / 144.0, "refreshes at 144: due after the next own picture's refresh");
+            }
+        }
+        check(port_pacing_refresh_moments(1.0, 0.0, 0.0, period, phases, due, 8) == 0, "no vblank: moments");
+    }
+
     if (failures == 0) {
         printf("pacing_test: ok\n");
     }

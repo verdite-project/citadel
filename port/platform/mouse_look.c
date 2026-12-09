@@ -61,33 +61,51 @@ int port_mouse_look(float *yaw, float *pitch) {
     return 1;
 }
 
-/* STA_MOUSE_LEAD_PROBE=DEGREES (developers): instant mouse look on in any run, scripted too, its hand that far to the
-   right from the start and never spent: every picture of the player's view drawn turned by it (a check of the turn on
-   the game's own batches) */
-static double probe_degrees(void) {
+/* STA_MOUSE_LEAD_PROBE=DEGREES[,TILT] (developers): instant mouse look on in any run, scripted too, its hand that far
+   to the right (and TILT degrees down, STA's positive pitch) from the start and never spent: every picture of the
+   player's view drawn turned by it (a check of the turn on the game's own batches) */
+/* "DEGREES[,TILT]" read into its two angles: 1, or 0 when it is not that (each within 90 degrees) */
+static int read_probe(const char *text, double *degrees, double *tilt) {
+    char *end = NULL;
+
+    *degrees = strtod(text, &end);
+    *tilt = 0.0;
+    if (end == text) {
+        return 0;
+    }
+    if (*end == ',') {
+        const char *at = end + 1;
+
+        *tilt = strtod(at, &end);
+        if (end == at) {
+            return 0;
+        }
+    }
+    return *end == '\0' && fabs(*degrees) <= 90.0 && fabs(*tilt) <= 90.0;
+}
+
+static int probe_on(void) {
     static int read;
-    static double degrees;
+    static double degrees, tilt;
 
     if (!read) {
         const char *text = getenv("STA_MOUSE_LEAD_PROBE");
-        char *end = NULL;
 
         read = 1;
-        degrees = text != NULL ? strtod(text, &end) : 0.0;
-        if (text != NULL && (end == text || *end != '\0' || !(fabs(degrees) <= 90.0))) {
-            degrees = 0.0;
+        if (text == NULL || !read_probe(text, &degrees, &tilt)) {
+            degrees = tilt = 0.0;
         }
-        if (degrees != 0.0) {
-            MouseTurn probe = {degrees * PI / 180.0, 0.0};
+        if (degrees != 0.0 || tilt != 0.0) {
+            MouseTurn probe = {degrees * PI / 180.0, tilt * PI / 180.0};
 
             port_mouse_lead_moved(probe, port_wall_seconds());
-            port_log("mouse lead probe: the hand %.1f degrees to the right\n", degrees);
+            port_log("mouse lead probe: the hand %.1f degrees to the right, %.1f down\n", degrees, tilt);
         }
     }
-    return degrees;
+    return degrees != 0.0 || tilt != 0.0;
 }
 
-int port_mouse_look_lead(void) { return (on() && port_controls()->mouse_lead) || probe_degrees() != 0.0; }
+int port_mouse_look_lead(void) { return (on() && port_controls()->mouse_lead) || probe_on(); }
 
 int port_mouse_look_wanted(void) {
     return on() && now_ms() - __atomic_load_n(&in_play_ms, __ATOMIC_RELAXED) < RELEASE_AFTER_MS;
@@ -106,7 +124,17 @@ static MouseTurn lead_turn(int64_t x, int64_t y) {
     return turn;
 }
 
-void port_mouse_look_motion(float dx, float dy) {
+double port_mouse_look_event_s(uint64_t event_ns, uint64_t now_ns, double now_s) {
+    double age_s;
+
+    if (event_ns >= now_ns) {
+        return now_s;
+    }
+    age_s = (double)(now_ns - event_ns) / 1e9;
+    return now_s - (age_s < MOUSE_LOOK_EVENT_AGE_S ? age_s : MOUSE_LOOK_EVENT_AGE_S);
+}
+
+void port_mouse_look_motion(float dx, float dy, double at_s) {
     int64_t x, y;
 
     if (!isfinite(dx) || !isfinite(dy)) {
@@ -116,7 +144,7 @@ void port_mouse_look_motion(float dx, float dy) {
     y = (int64_t)lround(clamp_pixels(dy) * FIXED);
     __atomic_fetch_add(&motion_x, x, __ATOMIC_RELAXED);
     __atomic_fetch_add(&motion_y, y, __ATOMIC_RELAXED);
-    port_mouse_lead_moved(lead_turn(x, y), port_wall_seconds());
+    port_mouse_lead_moved(lead_turn(x, y), at_s);
 }
 
 void port_mouse_look_released(void) {

@@ -52,6 +52,13 @@ int main(void) {
     CHECK(near(yaw, 4096.0 * 0.15 * degree) && near(pitch, -4096.0 * 0.15 * degree));
     port_mouse_look_turn(0.0, 0.0, 1.0, 0, &yaw, &pitch);
     CHECK(yaw == 0.0f && pitch == 0.0f);
+
+    /* an event's time on the wall clock: its age on the event clock taken from the wall's now */
+    CHECK(fabs(port_mouse_look_event_s(9000000000ull, 9004000000ull, 50.0) - 49.996) < 1e-9);
+    /* never after now (a stamp ahead of the clock read after it) */
+    CHECK(port_mouse_look_event_s(9005000000ull, 9004000000ull, 50.0) == 50.0);
+    /* a stale stamp held to MOUSE_LOOK_EVENT_AGE_S */
+    CHECK(fabs(port_mouse_look_event_s(1000000000ull, 9004000000ull, 50.0) - (50.0 - MOUSE_LOOK_EVENT_AGE_S)) < 1e-9);
     if (failures != 0) {
         fprintf(stderr, "mouse_look_test: %d failed\n", failures);
         return 1;

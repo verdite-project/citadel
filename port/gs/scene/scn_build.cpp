@@ -922,7 +922,7 @@ uint32_t place_matrices(Scene &scene, const PortGsMesh &mesh, const GsPrim &p) {
         m[k].offset[0] = static_cast<float>(p.xyoffset[0]) / 16.0f;
         m[k].offset[1] = static_cast<float>(p.xyoffset[1]) / 16.0f;
         m[k].clip_test = mesh.clip_test ? 1u : 0u;
-        m[k].pad = 0;
+        m[k].flags = 0;
     }
     size_t n = scene.mesh_matrices.size();
     if (n >= 4 && std::equal(m, m + 4, scene.mesh_matrices.end() - 4)) {

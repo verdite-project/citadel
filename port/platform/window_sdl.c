@@ -441,7 +441,9 @@ static void handle_events(void) {
         switch (event.type) {
         case SDL_EVENT_MOUSE_MOTION:
             if (mouse_held) {
-                port_mouse_look_motion(event.motion.xrel, event.motion.yrel);
+                port_mouse_look_motion(event.motion.xrel, event.motion.yrel,
+                                       port_mouse_look_event_s(event.motion.timestamp, SDL_GetTicksNS(),
+                                                               port_wall_seconds()));
             }
             break;
         case SDL_EVENT_QUIT:
