@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "port/platform.h"
 #include "port/settings.h"
+#include "port/fov.h"
 #include "port/widescreen.h"
 
 static const struct {
@@ -86,6 +87,7 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
 
         s.widescreen_hud = area >= 0 ? area : fallback.widescreen_hud;
     }
+    s.fov = read_int(root, "fov", (Range){PORT_FOV_LEAST, PORT_FOV_MOST}, fallback.fov);
     port_controls_from_json(cJSON_GetObjectItemCaseSensitive(root, "controls"), &s.controls);
     cJSON_Delete(root);
     return s;
@@ -111,7 +113,8 @@ char *port_settings_text(const PortSettings *settings) {
                                                         : "off") == NULL ||
         cJSON_AddStringToObject(root, "widescreen_hud", port_hud_area(settings->widescreen_hud) != NULL
                                                             ? port_hud_area(settings->widescreen_hud)->name
-                                                            : "corner") == NULL) {
+                                                            : "corner") == NULL ||
+        cJSON_AddNumberToObject(root, "fov", settings->fov) == NULL) {
         cJSON_Delete(root);
         return NULL;
     }

@@ -128,18 +128,19 @@ index 972d20f7be135b09296aedab6ccf7d139f4183bf..8406ce760bcdab6ae5fcadda17676064
  
  void Dma_ClearBuffer(void) {
 diff --git a/src/game/core/game_main.c b/src/game/core/game_main.c
-index c6a37a2c65f560b0544fd88c95e51b9449ea672d..ae956dc263da1d5aeafe082362d3c1ce47106d38 100644
+index c6a37a2c65f560b0544fd88c95e51b9449ea672d..51c2ab19d7cf1a2549e023cd67bc712d689f80a0 100644
 --- a/src/game/core/game_main.c
 +++ b/src/game/core/game_main.c
-@@ -15,6 +15,7 @@
+@@ -15,6 +15,8 @@
  #include "sdk/libdev.h"
  #include "sdk/libsdr.h"
  #include "sdk/libdma.h"
++#include "port/fov.h"
 +#include "port/widescreen.h"
  
  static void Frame_FlushN(s32 count);
  static void Frame_RenderLoading(void);
-@@ -202,6 +203,7 @@ static void Camera_UpdateView(void) {
+@@ -202,6 +204,7 @@ static void Camera_UpdateView(void) {
      f32 aspect;
      s32 clip_h;
      f32 scale_y;
@@ -147,7 +148,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..ae956dc263da1d5aeafe082362d3c1ce
  
      fov = game_settings.fov;
      switch (game_settings.camera_mode) {
-@@ -221,6 +223,10 @@ static void Camera_UpdateView(void) {
+@@ -221,9 +224,13 @@ static void Camera_UpdateView(void) {
          break;
      }
  
@@ -157,8 +158,12 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..ae956dc263da1d5aeafe082362d3c1ce
 +    wide = port_widescreen_squeeze();
      aspect = (game_settings.screen_ratio == 1) ? 0.622222245f : 1.0f;
      fov = PI * fov / 360.0f;
-     proj_focal = aspect * (128.0f * (1.0f / tanf(fov)));
-@@ -238,7 +244,7 @@ static void Camera_UpdateView(void) {
+-    proj_focal = aspect * (128.0f * (1.0f / tanf(fov)));
++    proj_focal = aspect * (128.0f * (1.0f / tanf(fov))) * port_fov_scale(); /* PC: --fov (port/include/port/fov.h) */
+     if (game_settings.screen_ratio == 1) {
+         Mtx_BuildProjection(&proj_vu1_view_screen, &proj_vu1_view_clip, &proj_vu1_clip_screen,
+                 proj_focal, 1.42857146f, 2.22996521f, 2048.0f, 2048.0f, 650.0f, 564.0f,
+@@ -238,13 +245,13 @@ static void Camera_UpdateView(void) {
          }
  
          Mtx_BuildProjection(&proj_vu1_view_screen, &proj_vu1_view_clip, &proj_vu1_clip_screen,
@@ -167,7 +172,14 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..ae956dc263da1d5aeafe082362d3c1ce
                  (f32)proj_z_max, proj_near, proj_far);
      }
  
-@@ -252,8 +258,8 @@ static void Camera_UpdateView(void) {
+     letterbox_height = 0.0f;
+     aspect = (game_settings.screen_ratio == 1) ? 1.24444449f : 1.0f;
+-    proj_focal = aspect * (320.0f * (1.0f / tanf(fov)));
++    proj_focal = aspect * (320.0f * (1.0f / tanf(fov))) * port_fov_scale(); /* PC: --fov */
+     game_settings.unk_34 = 0.933300018f;
+     if (game_settings.screen_ratio == 1) {
+         Mtx_BuildProjection(&proj_view_screen, &proj_view_clip, &proj_clip_screen, proj_focal,
+@@ -252,8 +259,8 @@ static void Camera_UpdateView(void) {
                  (f32)proj_z_max, proj_near, proj_far);
          game_settings.unk_34 = 1.01980102f;
      } else {
@@ -178,7 +190,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..ae956dc263da1d5aeafe082362d3c1ce
                  proj_near, proj_far);
      }
  
-@@ -517,7 +523,7 @@ static void Frame_UpdateGame(f32 dt) {
+@@ -517,7 +524,7 @@ static void Frame_UpdateGame(f32 dt) {
          ScreenFx_SetEnabled(0);
          Vibe_Enable(0);
          Vibe_Update(Option_GetVibration(), dt);
@@ -187,7 +199,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..ae956dc263da1d5aeafe082362d3c1ce
      } else {
          start = Timer_GetTicks();
          if (Game_IsAreaActiveInline(map_areas[0])) {
-@@ -809,6 +815,7 @@ static s32 Game_MainLoop(s32 area_id) {
+@@ -809,6 +816,7 @@ static s32 Game_MainLoop(s32 area_id) {
          Gfx_SendPacket();
          Frame_UpdateGame(0.033333335f);
          Player_StorePosition();
@@ -195,7 +207,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..ae956dc263da1d5aeafe082362d3c1ce
          if (Game_IsAreaActiveInline(map_areas[0])) {
              Map_BuildLights(*map_areas[0]);
          }
-@@ -970,9 +977,10 @@ static s32 Game_MenuLoop(s32 menu) {
+@@ -970,9 +978,10 @@ static s32 Game_MenuLoop(s32 menu) {
          sceVu0MulMatrix(&camera_screen_matrix, &frame_mtx.view_screen, &camera);
          sceVu0MulMatrix(&camera_clip_matrix, &frame_view_clip, &camera);
          Menu_Update();
@@ -207,7 +219,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..ae956dc263da1d5aeafe082362d3c1ce
          Frame_RenderLoading();
          frame_counter++;
      }
-@@ -992,7 +1000,11 @@ static void Game_Boot(void) {
+@@ -992,7 +1001,11 @@ static void Game_Boot(void) {
      Dma_ClearBuffer();
      Mem_Init();
      Game_InitSaveIcon();

@@ -5,6 +5,7 @@
 
 #include "port/platform.h"
 #include "port/settings.h"
+#include "port/fov.h"
 #include "port/widescreen.h"
 
 static int failures;
@@ -22,7 +23,7 @@ static PortSettings defaults;
 static int same(PortSettings a, PortSettings b) {
     return a.renderer == b.renderer && a.scale == b.scale && a.frame_rate == b.frame_rate &&
            a.native_draw == b.native_draw && a.ps2_scanout == b.ps2_scanout && a.fullscreen == b.fullscreen &&
-           a.sharp == b.sharp && a.widescreen == b.widescreen && a.widescreen_hud == b.widescreen_hud && port_controls_same(&a.controls, &b.controls);
+           a.sharp == b.sharp && a.widescreen == b.widescreen && a.widescreen_hud == b.widescreen_hud && a.fov == b.fov && port_controls_same(&a.controls, &b.controls);
 }
 
 #ifdef CITADEL_TEST_CONTROLS
@@ -87,8 +88,8 @@ static void controls(void) {
 
 int main(void) {
     defaults = (PortSettings){PORT_RENDERER_SCENE, 1, 60, 1, 0, 0, 0, PORT_SHAPE_4_3, PORT_HUD_EDGES,
-                              port_controls_defaults()};
-    PortSettings chosen = {PORT_RENDERER_NATIVE, 3, 240, 0, 1, 1, 1, PORT_SHAPE_21_9, PORT_HUD_16_9,
+                              PORT_FOV_GAME, port_controls_defaults()};
+    PortSettings chosen = {PORT_RENDERER_NATIVE, 3, 240, 0, 1, 1, 1, PORT_SHAPE_21_9, PORT_HUD_16_9, 90,
                            port_controls_defaults()};
     char *text = port_settings_text(&chosen);
 
@@ -120,6 +121,10 @@ int main(void) {
     CHECK(s.widescreen_hud == PORT_HUD_CENTRED);
     s = port_settings_parse("{\"widescreen_hud\": \"middle\"}", defaults);
     CHECK(s.widescreen_hud == PORT_HUD_EDGES);
+    s = port_settings_parse("{\"fov\": 100}", defaults);
+    CHECK(s.fov == 100);
+    s = port_settings_parse("{\"fov\": 150}", defaults);
+    CHECK(s.fov == PORT_FOV_GAME);
 
     /* a test's options keep none */
     char *player[] = {"citadel", "--disc", "x.iso", "--frame-rate", "120"};

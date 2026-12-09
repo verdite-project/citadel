@@ -29,6 +29,7 @@
 #include "port/quicksave.h"
 #include "port/savestate.h"
 #include "port/sound_driver.h"
+#include "port/fov.h"
 #include "port/widescreen.h"
 
 #if PORT_ASAN
@@ -108,6 +109,8 @@ static void usage(void) {
           "  --widescreen[=SHAPE]  a wider picture: 16:9 (bare), off, 16:10, 21:9, 32:9 or fill (the window's\n"
           "                     shape); the 3D world seen wider, as Holyland's (docs/WIDESCREEN.md)\n"
           "  --widescreen-hud-centred  with --widescreen, the HUD in the 4:3 middle, not at the picture's edges\n"
+          "  --fov N            the 3D view's field across at 4:3, 30 to 120 degrees (75, the game's own; wider\n"
+          "                     sees more at the sides, narrower zooms in; docs/FIELD_OF_VIEW.md)\n"
           "In the window, F1 opens the developer menu (docs/DEV_MENU.md), Pause pauses the game, Shift+P shows the\n"
           "profiler (docs/PROFILING.md), F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md), F5 saves\n"
           "a state and F7 loads it (docs/SAVE_STATES.md), F2 quick saves and F4 loads (docs/QUICK_SAVES.md); the\n"
@@ -160,6 +163,7 @@ static int parse_clock(const char *text) {
 static void set_defaults(void) {
     port_options.renderer = PORT_RENDERER_SCENE;
     port_options.scale = 1;
+    port_options.fov = PORT_FOV_GAME;
     port_options.native_draw = 1;
     port_options.frame_rate = 60;
     port_options.dump_every = 1;
@@ -209,6 +213,15 @@ static void parse_options(int argc, char **argv) {
             }
         } else if (strcmp(arg, "--widescreen") == 0) {
             port_options.widescreen = PORT_SHAPE_16_9;
+        } else if (strcmp(arg, "--fov") == 0 && i + 1 < argc) {
+            char *end = NULL;
+            long fov = strtol(argv[++i], &end, 10);
+
+            if (end == argv[i] || *end != '\0' || fov < PORT_FOV_LEAST || fov > PORT_FOV_MOST) {
+                fprintf(stderr, "--fov wants %d to %d degrees, not %s\n", PORT_FOV_LEAST, PORT_FOV_MOST, argv[i]);
+                exit(2);
+            }
+            port_options.fov = (int)fov;
         } else if (strcmp(arg, "--widescreen-hud-centred") == 0) {
             port_options.widescreen_hud = PORT_HUD_CENTRED;
         } else if (strncmp(arg, "--widescreen=", 13) == 0) {

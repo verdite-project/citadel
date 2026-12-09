@@ -271,3 +271,19 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   Widescreen off: the walk's 8 dumps byte-identical to the round's base. Not run: a window, Windows; Vulkan
   validation (no renderer change).
 - Item 5 done but the far-left band. Next: 6, field of view (Holyland's game/fov.c).
+
+### Round 13 (2026-12-09 06:35): field of view (backlog 6, done)
+
+- `port/include/port/fov.h` + `port/platform/fov.c` (header first): Holyland's port_fov_scale, pure
+  (`port_fov_scale_of`) and of `port_options.fov`; `tests/fov_test.c`. `--fov N` (30 to 120), settings.json "fov".
+- STA's side: Camera_UpdateView's two focal lengths times the scale; Mdl_Draw's frustum side divided by it.
+  Deviation: STA's own field is 75 (game_settings.fov), Holyland's game's 64; the scale is of the focal length (the
+  same as scaling x and y together) so the bow scope's zoom stays relative.
+- Seen: the walk at 50, 75, 100, and 100 at 16:9: zoomed, as before, wider with no models missing at the sides.
+  A clue for the far-left band: it shows at --fov 100 in 4:3 too, so it is something tied to the field, not to the
+  widescreen; still to find (docs/FIELD_OF_VIEW.md, docs/WIDESCREEN.md).
+- Checks: build clean; ctest 33/33 (fov test; settings: fov read, written, out of range), under ASan+UBSan too; the
+  ASan game at --fov 110 and 16:9 through the walk, no reports; --fov 200 and abc refused; clang-tidy on the changed
+  lines clean. Default: the walk's 8 dumps byte-identical to the round's base. Not run: a window, Windows.
+- Next: 7, draw distance (Holyland's game/draw_distance.c). Worth a look on the way: the far-left band, now that
+  it is known to follow the field.
