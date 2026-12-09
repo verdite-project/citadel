@@ -1,4 +1,16 @@
-# Holyland's features in Citadel: the loop (2026-12-09 evening to 2026-12-10 13:00)
+# Holyland's features in Citadel: the loop (2026-12-09, stopped 13:21)
+
+## Summary (stopped 2026-12-09 13:21)
+
+The owner meant the loop to end at 13:00 on 2026-12-09, not 2026-12-10 as this plan had it; it was stopped at 13:21,
+after round 44. 44 rounds, all on `holyland-features`, in draft PR #8 into main (https://github.com/verdite-project/citadel/pull/8).
+Every round kept the walk's 8 default dumps byte-identical to the base; ctest ends at 53/53, also under ASan+UBSan.
+Each round's log below lists what was done, its checks and its deviations from Holyland. Open at the stop:
+- Instant mouse look (backlog 26, off by default): walls near enough to reach behind the eye are not turned (VU1's
+  clipper pieces); not tried with a real mouse.
+- Teleport places only each map's start (STA's map files are not read).
+- The game side's changed lines (work/) were never linted, per the rules.
+
 
 The owner's goal: port Holyland's features to Citadel as they exist in Holyland, adapted to Shadow Tower Abyss.
 Branch `holyland-features` off `main` (7f88732). One loop, worked by one session, one item at a time.
