@@ -555,10 +555,10 @@ index 8304bff94bb9a205ab5582e2686bf3fcb680e566..ca40608da2dfe13a647ff941e028bfe8
              capacity *= 2;
 diff --git a/src/game/core/quicksave.c b/src/game/core/quicksave.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..f6d6930b425762ce9c2804b51cac638f3cb4c971
+index 0000000000000000000000000000000000000000..2166cadff5202250bb4300031ab86f4207b780c3
 --- /dev/null
 +++ b/src/game/core/quicksave.c
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,140 @@
 +/* Quick saves, the game's side (port/include/port/quicksave.h; the host's side is port/platform/quicksave.c), as
 +   Holyland's game/quicksave.c: a save takes the image a save point's save writes (Save_StoreGame) and puts back
 +   everything that made, so the game goes on as if nothing had happened; a load checks the image's chunks against the
@@ -578,7 +578,7 @@ index 0000000000000000000000000000000000000000..f6d6930b425762ce9c2804b51cac638f
 +static PlayerData quick_kept_player;
 +/* The image read for a load */
 +static SaveData quick_image;
-+/* A load taken: the first frame of play after it checks where the player is */
++/* A load taken: the first frames of play after it check where the player is (1 and up: the frames waited, plus 1) */
 +static s32 quick_check_pending;
 +
 +/* The player's info as the player data holds it now (Player_StorePosition's place) */
@@ -676,10 +676,15 @@ index 0000000000000000000000000000000000000000..f6d6930b425762ce9c2804b51cac638f
 +void Quick_Frame(s32 in_play) {
 +    PortQuickInfo now;
 +
++    /* the check once the game knows the player's area again (0 until it finds the floor under him: Map_Unload, then
++       the player's update), or after five seconds of play */
 +    if (in_play && quick_check_pending && Player_Exists()) {
-+        quick_check_pending = 0;
 +        Quick_Info(PlayerData_Get(), &now);
-+        port_quick_placed(&now);
++        quick_check_pending++;
++        if (now.area != 0 || quick_check_pending > 150) {
++            quick_check_pending = 0;
++            port_quick_placed(&now);
++        }
 +    }
 +    switch (port_quick_wanted()) {
 +    case PORT_QUICK_SAVE:

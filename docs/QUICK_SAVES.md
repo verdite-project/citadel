@@ -17,6 +17,15 @@ load in the build that made it uses that instead: everything comes back as it wa
 another build (after an update) the state no longer loads, and the save image is loaded as above. A save removes
 the old state first, so a state is never older than its image; a state older than its quick save is not used.
 
+## The history
+
+Each quick save to a slot is also kept as a file of its own in `<data folder>/quicksaves/history/`
+(`history-<n>.staquick`, with a copy of its exact state beside it), so a quick save taken at a bad moment never
+leaves the player with no way back. As Holyland's (`port/include/port/quick_history.h`): it keeps the newest three,
+the newest of each of the last six ten-minute spans of play, and the last save in an area before a save in another
+for the last four of those; at most 13 files, fewer in practice. Pressing F2 again and again replaces only the
+newest few. A history file loads with `--quick-load FILE` (a menu to choose one comes with the player menu).
+
 ## How
 
 - The game's side is the patched game's `src/game/core/quicksave.c` (in `patches/game/core.patch`), called once a
@@ -26,7 +35,8 @@ the old state first, so a state is never older than its image; a state older tha
   game goes on exactly as without the save (the pictures after it are the same byte for byte).
 - Loading: the file's hash and the image's chunk headers (each the same as the game's own) are checked first; then,
   as the title menu's card load ends (`Menu_UpdateExitFade`), `Save_ParseGameImage` and `Game_RequestLoadedGame`.
-  The first frame of play after it checks where the player is against the file ("as saved", "a step from where it
+  The first frame of play that knows the player's area again (the game sets it to 0 until it finds the floor under
+  him) checks where the player is against the file ("as saved", "a step from where it
   was saved": the game puts the player back to the unit, and may drop him onto the ground).
 - A key's request the game cannot take within a second is dropped with a message (in the log: `[port] quick:`).
 
@@ -41,10 +51,11 @@ layout is in `port/platform/quicksave.c`; the PC block is packed by `port/platfo
 - `--quick-save-at V[:SLOT],...` saves as soon as the game is in play from vblank V; `--quick-load [V:]SLOT,...`
   loads as soon as the game can from vblank V. Slots 0 to 9; the keys use slot 0.
 - `tools/quick_test.py --disc ISO` runs the walk plain, with a quick save (written; the pictures after it the same as
-  the plain run's), with a load in play (exact: the state), loads from the title screen (exact), and again with the
-  state removed (the save image: the player back where saved).
+  the plain run's), with a load in play (exact: the state), loads from the title screen (exact), takes five quick
+  saves in a row (the history keeps the newest three, each with its state) and loads the history's newest (exact),
+  and loads the slot with its state removed (the save image: the player back where saved).
 
 ## Not yet (Holyland has them)
 
-The quick save history, the live world of the two map slots, teleports, and choosing the slot in
-a menu.
+The live world of the two map slots (KF4's; STA's areas may need their own), teleports, and choosing the slot or
+a history save in a menu (with the player menu, backlog 13).

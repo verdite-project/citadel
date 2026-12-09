@@ -10,6 +10,8 @@
    card are not touched either way, and neither are the options. As with a card save, the enemies of the area come
    back as the game sets it up afresh.
 
+   Each quick save to a slot is also kept in the quick save history (port/include/port/quick_history.h).
+
    A quick save also takes an exact save state beside it (port/include/port/savestate.h), and a load uses that when
    the build that made it loads it (port_quick_load_exact): everything comes back as it was, the enemies where they
    stood, an event half played. After an update the state no longer loads, and the image is loaded instead. */
@@ -42,15 +44,20 @@ typedef struct {
    dropped, with a message saying why. */
 void port_quick_request_save(int slot);
 void port_quick_request_load(int slot);
+/* A quick load from a file (the history's: port/include/port/quick_history.h); path is copied. The game's thread. */
+void port_quick_request_load_file(const char *path);
 
 /* 1 and what `slot` holds, or 0 when it is empty or not a quick save */
 int port_quick_info(int slot, PortQuickInfo *info);
+/* The same for a quick save file */
+int port_quick_file_info(const char *path, PortQuickInfo *info);
 /* The last thing a request did, for the log and the overlay */
 const char *port_quick_message(void);
 
 /* ---- The port's side ------------------------------------------------------------------------- */
 
-/* Reads --quick-save-at and --quick-load ([VBLANK:]SLOT,...) (port/platform/main_host.c), once the host is set up */
+/* Reads --quick-save-at (VBLANK[:SLOT],...) and --quick-load ([VBLANK:]SLOT|FILE,...) (port/platform/main_host.c),
+   once the host is set up */
 void port_quick_init(const char *save_at, const char *load);
 /* (the kernel, at each vblank) moves the command line's requests on, and drops stale ones */
 void port_quick_vblank(void);
@@ -75,7 +82,8 @@ int port_quick_write(const uint8_t *image, size_t size, const PortQuickInfo *inf
 int port_quick_read(uint8_t *image, size_t size, PortQuickInfo *info);
 /* The game took the loaded image (ok) or refused it (its chunks are not the game's) */
 void port_quick_loaded(int ok);
-/* (the first frame of play after a load) where the game put the player, checked against the info */
+/* (the first frame of play after a load that knows the player's area again) where the game put the player, checked
+   against the info */
 void port_quick_placed(const PortQuickInfo *now);
 
 #ifdef __cplusplus

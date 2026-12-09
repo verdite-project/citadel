@@ -142,3 +142,20 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   exact, the image loaded when the state is removed; a quick save's run still byte-identical to a plain one), the
   same under ASan+UBSan (no reports), clang-tidy on changed lines (clean). Not run: Windows.
 - Next: the quick save history (Holyland's quick_history.c), then game restart if STA has a clean way.
+
+### Round 6 (2026-12-09 04:25): quick saves, part 3: the history (backlog 2, under way)
+
+- Holyland's quick save history ported: `port/include/port/quick_history.h`, `quick_history_rules.c` (the rule, and
+  Holyland's test of it unchanged), `quick_history.c` (the files). Each quick save to a slot is copied to
+  `quicksaves/history/history-<n>.staquick`, its state copied beside it by the state writer
+  (`port_state_request_save_file_and_copy`), and the folder thinned by the rule.
+- Quick saves take files too (`port_quick_request_load_file`, `port_quick_file_info`, `--quick-load FILE`).
+- Found: after a load the game sets the player's area to 0 until it finds the floor under him: the check after a
+  load now waits for the area (five seconds at most).
+- Deviations: STA's areas for KF4's maps; no automap/hands files (not ported yet); history loads only by
+  `--quick-load FILE` until the player menu (backlog 13).
+- Checks: build clean, ctest 29/29 (quick_history test), `tools/quick_test.py` (seven runs: as before, plus five saves
+  in a row keep the newest three with their states, and the history's newest loads exactly), the same under
+  ASan+UBSan (no reports; that build before the copy loop's lint fix, the normal build after it passed again),
+  clang-tidy on new files and changed lines (one stream finding fixed). Not run: Windows.
+- Next: game restart if STA has a clean way (Holyland's game_restart.c); then backlog 3, key bindings.

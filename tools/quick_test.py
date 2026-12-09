@@ -6,8 +6,9 @@
    byte (a quick save leaves no trace in the game);
 3. the same again, loading the quick save in play 100 vblanks later: this build made its exact save state, so the
    load must be exact (the state);
-then a fourth run loads it from the title screen (exact again), and a fifth, with the state removed, loads the save
-image from the title screen: the player must come back where saved (the game puts him within a step). Each run's
+then a fourth run loads it from the title screen (exact again); a fifth takes five quick saves in a row, of which
+the history keeps the newest three with their states, and a sixth loads the history's newest (exact); a seventh,
+with the slot's state removed, loads the save image from the title screen: the player must come back where saved (the game puts him within a step). Each run's
 log is in the work folder.
 
     tools/quick_test.py --disc ISO [--build out/linux-clang] [--save-at 5600] [--work out/quick_test] [--keep]
@@ -84,6 +85,24 @@ def main():
     lines, bad = run(args, work, "title", 2600, TITLE, ["--quick-load", "0"])
     if bad or not any("exactly (its save state)" in l for l in lines) or not any("state: loaded" in l for l in lines):
         failed.append("the load from the title screen was not exact")
+    print("the history: five quick saves in a row keep the newest three, each with its state's copy")
+    history = os.path.join(work, "data", "quicksaves", "history")
+    shutil.rmtree(history, ignore_errors=True)
+    saves = ",".join(str(args.save_at + 10 * i) for i in range(5))
+    lines, bad = run(args, work, "history", args.save_at + 100, WALK, ["--quick-save-at", saves])
+    kept = sorted(f for f in os.listdir(history) if f.endswith(".staquick")) if os.path.isdir(history) else []
+    states = [f for f in os.listdir(history) if f.endswith(".stastate")] if os.path.isdir(history) else []
+    print(f"  kept {kept}, states {len(states)}")
+    if bad or kept != ["history-000003.staquick", "history-000004.staquick", "history-000005.staquick"] or \
+            len(states) != 3:
+        failed.append("the history did not keep the newest three with their states")
+    else:
+        print("loaded from the title screen: the history's newest")
+        lines, bad = run(args, work, "title_history", 2600, TITLE,
+                         ["--quick-load", os.path.join(history, "history-000005.staquick")])
+        if bad or not any("exactly (its save state)" in l for l in lines) or \
+                not any("state: loaded" in l for l in lines):
+            failed.append("the history's save did not load exactly")
     print("loaded from the title screen, its exact state removed: the save image")
     os.remove(os.path.join(work, "data", "quicksaves", "quick0.stastate"))
     lines, bad = run(args, work, "title_image", 2600, TITLE, ["--quick-load", "0"])

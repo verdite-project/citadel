@@ -245,6 +245,8 @@ add_library(sta_port STATIC
     port/platform/savestate.c
     port/platform/quicksave.c
     port/platform/quick_info.c
+    port/platform/quick_history.c
+    port/platform/quick_history_rules.c
     ${CMAKE_BINARY_DIR}/version.c
     third_party/cjson/cJSON.c
     port/platform/input.c
@@ -472,6 +474,9 @@ add_test(NAME ads COMMAND ads_test)
 add_executable(file_replace_test tests/file_replace_test.c port/platform/file_replace.c)
 target_include_directories(file_replace_test PRIVATE port/include)
 add_test(NAME file_replace COMMAND file_replace_test)
+add_executable(quick_history_test tests/quick_history_test.c port/platform/quick_history_rules.c)
+target_include_directories(quick_history_test PRIVATE port/include)
+add_test(NAME quick_history COMMAND quick_history_test)
 add_executable(quick_info_test tests/quick_info_test.c port/platform/quick_info.c)
 target_include_directories(quick_info_test PRIVATE port/include)
 add_test(NAME quick_info COMMAND quick_info_test)
