@@ -59,4 +59,5 @@ resized) draws finer only from the next start. `--dump-frames` pictures are the 
 
 - At 21:9 and wider, in a corridor with a wall close on the left, a darker band with a straight edge shows at the
   far left (about the picture's left eighth). paraLLEl-GS draws it too, so it is the game's; it is not 2D (the
-  squeeze leaves it as it was). Left to look at on its own: the 3D's culling or lighting at the widened edge.
+  squeeze leaves it as it was). It follows the field, not the shape: docs/FIELD_OF_VIEW.md says what was found (the
+  level's own pieces end there; not a fault to fix in code).

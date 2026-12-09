@@ -797,3 +797,18 @@ not show, then the parts earlier rounds left for later, in the order they would 
   findings fixed (the slots' list built at compile time; minutes counted in long long). No Vulkan validation (no
   renderer change). Not checked in a run: settings.json written (test runs keep none).
 - Next: 19, the far-left band in a wide picture.
+
+### Round 36 (2026-12-09 10:35): the far-left band in a wide picture (backlog 19, looked into: not code's)
+
+- Reproduced at `--fov 90/100/110/120` in 4:3, the walk's corridor (vblank 6500). The cut's place measured: about
+  42 to 46 degrees left of the view at every field from the same place, so it is an edge in the world (a piece's),
+  not in the picture (a guard band, a clip region or the screen's edge would move in angle with the field).
+- Ruled out, each by an experiment against the plain picture at 110 (all reverted, nothing kept): the game's culling
+  (`Gfx_SphereInFrustum` answering "draw, clipped" for everything: byte-identical picture; `no_frustum_cull` set:
+  the same); the guard band (its pieces clipped: the same); triangles reaching behind the camera (marked for the
+  game's clipper: the same). Drawing every triangle unclipped is garbage, as expected, and says nothing.
+- Conclusion: most likely the level's art; the trunk's model ends where STA's 75-degree view never looked, and the
+  darker wall behind shows. Holyland has nothing on it (its fov.c scales the projection only). Not fixable in code
+  without new art; docs/FIELD_OF_VIEW.md and docs/WIDESCREEN.md say so. Nothing committed but the notes.
+- Checks: the tree back to the commit's after the experiments (`git status` clean but the notes); no build change.
+- Next: 20, the first-start setup.

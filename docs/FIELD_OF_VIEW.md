@@ -13,4 +13,10 @@ field is the 4:3 middle's, and the picture adds its sides (`port/include/port/fo
 ## Known
 
 - With a field wider than 75, a darker band with a straight edge shows at the far left in some corridors: the
-  same one as at 21:9 (docs/WIDESCREEN.md). Something drawn for the 3D view is not yet widened with it.
+  same one as at 21:9 (docs/WIDESCREEN.md). Looked into (2026-12-09): it is not the port's drawing nor the game's culling. In the walk's corridor (vblank 6500)
+  the cut sits at about the same angle in the world, 42 to 46 degrees left of the view's direction, at fields of 90,
+  100, 110 and 120 from the same place, so it is an edge of the level's own pieces, not of the picture. The picture
+  stays byte-for-byte the same with every piece drawn whatever its place (`Gfx_SphereInFrustum` answering "clip it"),
+  with the guard band's pieces clipped too, and with triangles that reach behind the camera sent through the game's
+  clipper. What shows there is most likely the level as it was built: the trunk's model ends where the game's own
+  75-degree view never looked, and the wall behind it is what is seen. A fix would be new art, not code.
