@@ -74,3 +74,11 @@ STA's areas light up after a load while the player already has control, and that
 Measured (2026-12-09): a real-time headless run of the walk at 2x took 95.0 s, against 94.97 s for 1x until play
 (vblank 4385) and 2x after; opening the pause (Select) returned to 1x at once. In a window with VSync at 2x the play
 got 59.4 pictures a second, and the game was never held back.
+
+## On Windows: the game run as a game
+
+As Holyland's (port/include/port/play_priority.h): at the start the process asks Windows 11 not to throttle it
+(power throttling, EcoQoS, which slows a process Windows judges to be in the background, and its ignoring the 1 ms
+timer then), and the threads the pictures wait for (the game's, the scene renderer's) join Windows's multimedia
+scheduling as "Games" tasks (MMCSS), ahead of ordinary threads. The log says what Windows granted ("[port] power
+throttling: off for the game"). A power plan the player chose is left alone. Elsewhere nothing is asked.

@@ -53,6 +53,7 @@ extern "C" {
 #include "port/antialias.h"
 #include "port/gs_backend.h"
 #include "port/platform.h"
+#include "port/play_priority.h"
 #include "port/profile.h"
 #include "port/savestate.h"
 #include "port/screen_shader.h"
@@ -4104,6 +4105,7 @@ void process(Message &m) {
 
 void run() {
     port_name_thread("sta-scene");
+    port_play_thread(); // (the pictures wait for this thread: Windows's "Games" scheduling)
     port_host_float_end(port_host_float_begin()); // (the host's mode, as the vblanks are done in; packets set theirs)
     while (std::optional<Message> m = th->inbox.take()) {
         size_t bytes = message_bytes(*m);

@@ -928,3 +928,20 @@ Holyland's launcher's; Citadel has none of them), the cheats and the trailer's c
   values). No Vulkan validation (no renderer change; the window's 2D overlay drawing takes the image as any other
   texture).
 - Next: 23, asking the system to run the game as a game.
+
+### Round 41 (2026-12-09 11:41): the game run as a game on Windows (backlog 23, done)
+
+- Holyland's play_priority, as it is: at the start, the process out of Windows 11's power throttling (EcoQoS and
+  its ignoring the 1 ms timer); the game's thread and the scene renderer's in Windows's multimedia scheduling as
+  "Games" tasks (MMCSS). Nothing elsewhere. docs/PACING.md ("On Windows").
+- Interface added: port/include/port/play_priority.h (`port_play_process`, `port_play_thread`), in sta_profile
+  beside the thread names, as Holyland's.
+- Deviations: Citadel's threads the pictures wait for are two (the game's, the scene renderer's; Holyland's are
+  five); its log lines say [port].
+- Checked: Linux build without warnings; the Windows half compiled (-Wall -Wextra) for x86_64-w64-mingw32
+  against llvm-mingw's headers (from a local container image; no Windows build of the whole program here); ctest
+  51/51; the 8 default dumps byte-identical to a stash-built base; clang-tidy on the changed lines (Linux) clean,
+  and on the Windows half: only clang-analyzer's Annex K "use fprintf_s" on its four fprintf calls (it flags every
+  fprintf under a Windows target; Citadel uses fprintf throughout; left). Not run: on Windows (no machine), a unit
+  test (only system calls), ASan (no memory or input handling).
+- Next: 24, teleport for developers, if STA's map files hold the places.

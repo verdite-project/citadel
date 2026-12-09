@@ -310,7 +310,8 @@ target_link_libraries(sta_port PRIVATE Threads::Threads) # the flash recorder's 
 # zones.h) a library of their own, which the native renderer adds to as well; the frames worked out from the rings on
 # a thread of their own (port/include/port/zone_record.hpp, frame_profiler.h); the function profiler
 # (port/include/port/sampler.h), with liblzma naming the functions of stripped libraries.
-add_library(sta_profile STATIC port/platform/profile.c port/platform/zones.c port/platform/thread_name.c)
+add_library(sta_profile STATIC port/platform/profile.c port/platform/zones.c port/platform/thread_name.c
+    port/platform/play_priority.c)
 target_include_directories(sta_profile PUBLIC port/include)
 target_compile_options(sta_profile PRIVATE -Wall -Wextra -Wshadow)
 add_library(sta_zone_record STATIC port/platform/zone_record.cpp port/platform/frame_profiler.cpp)

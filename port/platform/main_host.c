@@ -21,6 +21,7 @@
 #include "port/input.h"
 #include "port/log_ring.h"
 #include "port/platform.h"
+#include "port/play_priority.h"
 #include "port/profile_run.h"
 #include "port/thread_name.h"
 #include "port/version.h"
@@ -506,6 +507,8 @@ static void log_build(void) {
 
 int main(int argc, char **argv) {
     port_name_thread("citadel"); /* (the game's thread: the frame profiler's lane) */
+    port_play_process();         /* (Windows: out of power throttling; elsewhere nothing) */
+    port_play_thread();          /* (the game's thread, in Windows's "Games" scheduling) */
 #ifdef _WIN32
     SetUnhandledExceptionFilter(crash_report);
 #endif
