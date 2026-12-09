@@ -84,6 +84,37 @@ automap-plan {
 	font-size: 18dp;
 }
 
+/* the markers' colours (automap_draw.cpp's) */
+#legend {
+	display: inline-block;
+	position: absolute;
+	left: 160dp;
+	color: #b4bccb;
+}
+
+key {
+	display: inline-block;
+	width: 9dp;
+	height: 9dp;
+	margin: 0 6dp 0 16dp;
+}
+
+key.item {
+	background-color: #e8c478;
+}
+
+key.remains {
+	background-color: #d8d0c0;
+}
+
+key.container {
+	background-color: #c46a4a;
+}
+
+key.done {
+	background-color: #d8d0c055;
+}
+
 #keys {
 	display: inline-block;
 	position: absolute;

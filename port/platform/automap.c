@@ -718,3 +718,38 @@ int port_automap_deserialize(const uint8_t *data, size_t size) {
     automap.fog_version++;
     return 1;
 }
+
+/* ---- Markers ----------------------------------------------------------------------------------------------------- */
+static struct {
+    PortAutomapMarker list[PORT_AUTOMAP_MARKERS];
+    int count;
+    int map;
+} markers = {.map = -1};
+
+void port_automap_set_markers(int map, const PortAutomapMarker *list, int count) {
+    if (count < 0 || list == NULL) {
+        count = 0;
+    }
+    if (count > PORT_AUTOMAP_MARKERS) {
+        count = PORT_AUTOMAP_MARKERS;
+    }
+    if (markers.map == map && markers.count == count &&
+        (count == 0 || memcmp(markers.list, list, (size_t)count * sizeof(*list)) == 0)) {
+        return; /* (the same: the drawing is not made again) */
+    }
+    if (count > 0) {
+        memcpy(markers.list, list, (size_t)count * sizeof(*list));
+    }
+    markers.count = count;
+    markers.map = map;
+    if (automap.shown >= 0 && automap.plans[automap.shown].view.map == map) {
+        plan_changed(&automap.plans[automap.shown]);
+    }
+}
+
+int port_automap_markers(const PortAutomapMarker **list) {
+    const PortAutomapPlan *plan = port_automap_plan();
+
+    *list = markers.list;
+    return plan != NULL && plan->map == markers.map ? markers.count : 0;
+}

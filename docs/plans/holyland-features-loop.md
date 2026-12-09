@@ -580,3 +580,29 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
 - Seen, not changed: the first area's corridor shows a comb of single cells along its east edge (thin floor
   triangles there); harmless, to look at with the markers.
 - Next: 14 goes on: the automap's markers (doors, items, enemies, ways between areas).
+
+### Round 27 (2026-12-09 09:22): the automap's markers (backlog 14, under way)
+
+- Markers on the map where their place was seen: items placed in the area and still lying there, corpses to
+  search, and breakables or containers with an item in them; done ones and those on another floor faint; a legend
+  in the full map's heading. docs/AUTOMAP.md.
+- Holyland's design: markers built by the game's side from the area's own records, a few times a second, kinds and a
+  DONE flag, shown only where the fog was lifted, drawn over the plan.
+- Interface added (port/include/port/automap.h): `PORT_AUTOMAP_MARK_ITEM`, `_REMAINS`, `_CONTAINER`, `_KINDS`,
+  `PORT_AUTOMAP_MARK_DONE`, `PORT_AUTOMAP_MARKERS`, `PortAutomapMarker` (kind, flags, x, y, z),
+  `port_automap_set_markers`, `port_automap_markers`; port/ui/automap_draw.hpp `automap_marker_rects`. Changed while
+  implementing: an EXIT kind with a strip (x, z, width, depth, map) was built and taken out again (below).
+- Deviations: STA's kinds (no doors, switches, saves, people or enemies: STA's trigger objects do not say which they
+  are); breakables marked only when they hold an item (area 41 has 51, mostly empty scenery); no hover labels (the
+  overlays take no mouse), a legend instead. No ways between areas: STA's area links are wide stretches of floor
+  that stream the next area in (area 12's covered half its map as strips), not doorways; placing real ones needs the
+  neighbouring area's floor. A probe of areas 10, 12, 22, 33 and 41 gave the counts.
+- Checked: the 8 default dumps byte-identical to a stash-built base; in a window, area 12's remains and area 41's
+  two items and remains, on the full map and the minimap. Not seen: a container marker (none in the parts walked;
+  unit-tested), an item's marker going when it is picked up. ctest 46/46 (ui_automap: markers seen or not, faint
+  when done or on another floor, bad kinds and places left out; automap: markers kept per area, the same list not
+  drawn again, clamped, an empty or NULL list); ASan+UBSan 46/46 and game runs in areas 12 and 41 with the full map:
+  nothing in the new code (a NULL-with-size-0 memcmp/memcpy guarded before it ran); clang-tidy on the changed lines:
+  clean. No Vulkan validation.
+- Next: backlog 14 is done as far as this round's scope goes (HUD fade, extended stats, the automap's map, fog
+  kept, markers); ways between areas noted for later. Next round: backlog 15, the player menu's later parts.

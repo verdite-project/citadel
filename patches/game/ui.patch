@@ -1,9 +1,9 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..936e0338207952ed22ccb80e36d00f87281bfbc0
+index 0000000000000000000000000000000000000000..87d6495c090f67c84a9d1bc401924ab87c6f8577
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,228 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
@@ -12,6 +12,7 @@ index 0000000000000000000000000000000000000000..936e0338207952ed22ccb80e36d00f87
 +#include "game/collision_mesh.h"
 +#include "game/gfx.h"
 +#include "game/map.h"
++#include "game/save.h"
 +#include "game/mdl.h"
 +#include "game/player.h"
 +#include "game/ui.h"
@@ -142,6 +143,63 @@ index 0000000000000000000000000000000000000000..936e0338207952ed22ccb80e36d00f87
 +            automap_extent.z_max);
 +}
 +
++/* ---- Markers ------------------------------------------------------------------------------------------------------ */
++#define MARKERS_EVERY 10 /* game frames between looks */
++
++static PortAutomapMarker automap_markers[PORT_AUTOMAP_MARKERS];
++static s32 automap_marker_polls; /* polls since the markers were last looked at */
++static s32 automap_marker_area = -1; /* the area they were last looked at in */
++
++/* a placed object as a marker: what it is and whether it is done, or 0 when it is none of the kinds shown */
++static s32 Automap_ObjectMarker(MapObjArea *area, s32 i, PortAutomapMarker *m) {
++    MapObjEntry *entry = &area->entries[i];
++    MapObjState *state = &area->states[i];
++    MapObjNode *node = &area->nodes[entry->node_index];
++    const MapTransform *place = (const MapTransform *)entry;
++
++    memset(m, 0, sizeof(*m));
++    if (node->type == MAP_OBJ_CORPSE) {
++        m->kind = PORT_AUTOMAP_MARK_REMAINS;
++        m->flags = state->searched ? PORT_AUTOMAP_MARK_DONE : 0;
++    } else if ((node->type == MAP_OBJ_BREAKABLE || node->type == MAP_OBJ_CONTAINER) && entry->item_id > 0) {
++        m->kind = PORT_AUTOMAP_MARK_CONTAINER;
++        m->flags = state->opened || state->finished || state->status != MAP_OBJ_STATUS_IDLE ? PORT_AUTOMAP_MARK_DONE
++                                                                                          : 0;
++    } else {
++        return 0;
++    }
++    m->x = place->pos[0];
++    m->y = place->pos[1];
++    m->z = place->pos[2];
++    return 1;
++}
++
++static void Automap_Markers(MapObjArea *area) {
++    s32 count = 0, i;
++
++    automap_marker_area = area->id;
++    for (i = 0; area->items != NULL && area->item_states != NULL && i < area->ite_count; i++) {
++        PortAutomapMarker *m = &automap_markers[count];
++
++        if (count == PORT_AUTOMAP_MARKERS || area->item_states[i].object == NULL ||
++                MapState_TestBit(area->id, (s16)i) != 0) {
++            continue;
++        }
++        memset(m, 0, sizeof(*m));
++        m->kind = PORT_AUTOMAP_MARK_ITEM;
++        m->x = area->items[i].pos[0];
++        m->y = area->items[i].pos[1];
++        m->z = area->items[i].pos[2];
++        count++;
++    }
++    for (i = 0; area->entries != NULL && area->states != NULL && i < area->entry_count; i++) {
++        if (count < PORT_AUTOMAP_MARKERS && Automap_ObjectMarker(area, i, &automap_markers[count])) {
++            count++;
++        }
++    }
++    port_automap_set_markers(area->id, automap_markers, count);
++}
++
 +void Automap_Poll(void) {
 +    PortAutomapPlayer player;
 +    MapObjArea *area;
@@ -160,6 +218,10 @@ index 0000000000000000000000000000000000000000..936e0338207952ed22ccb80e36d00f87
 +    }
 +    if (!port_automap_show(area->id)) {
 +        Automap_Build(area);
++    }
++    if (automap_marker_area != area->id || ++automap_marker_polls >= MARKERS_EVERY) {
++        automap_marker_polls = 0;
++        Automap_Markers(area);
 +    }
 +    ctl = &player_actor->body->ctl;
 +    player.x = ctl->pos.x - area->offset.x;

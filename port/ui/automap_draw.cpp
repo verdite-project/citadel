@@ -170,6 +170,48 @@ std::vector<MapRect> automap_rects(const PortAutomapPlan &plan, const MapView &v
     return rects;
 }
 
+namespace {
+
+constexpr uint32_t MARK_COLOURS[PORT_AUTOMAP_MARK_KINDS] = {
+    0xe8c478ff, // item (amber, as the arrow)
+    0xd8d0c0ff, // remains (bone)
+    0xc46a4aff, // container (ember)
+};
+
+// a colour made faint: its alpha a third
+uint32_t faint(uint32_t rgba) { return (rgba & 0xffffff00u) | ((rgba & 0xffu) / 3); }
+
+// any floor of the cell where (x, z) is was seen
+bool seen_at(const PortAutomapPlan &plan, float x, float z) {
+    const int i = static_cast<int>(std::floor((x - plan.x0) / PORT_AUTOMAP_CELL));
+    const int j = static_cast<int>(std::floor((z - plan.z0) / PORT_AUTOMAP_CELL));
+    return i >= 0 && j >= 0 && i < plan.width && j < plan.height && cell_seen(plan, i, j) != 0;
+}
+
+} // namespace
+
+std::vector<MapRect> automap_marker_rects(const PortAutomapPlan &plan, const MapView &view,
+                                          std::span<const PortAutomapMarker> markers) {
+    Shapes shapes(view);
+    if (plan.seen == nullptr || plan.width <= 0 || plan.height <= 0 || !(view.pixels_per_unit > 0)) {
+        return {};
+    }
+    const float side = std::clamp(PORT_AUTOMAP_CELL * view.pixels_per_unit * 0.8f, 5.0f, 9.0f);
+    for (const PortAutomapMarker &m : markers) {
+        if (m.kind < 0 || m.kind >= PORT_AUTOMAP_MARK_KINDS || !std::isfinite(m.x) || !std::isfinite(m.z)) {
+            continue;
+        }
+        const bool other_floor = std::fabs(m.y - view.floor_y) > PORT_AUTOMAP_SIGHT_UP;
+        const bool dim = other_floor || (m.flags & PORT_AUTOMAP_MARK_DONE) != 0;
+        if (!seen_at(plan, m.x, m.z)) {
+            continue;
+        }
+        const uint32_t colour = MARK_COLOURS[m.kind];
+        shapes.add(to_px(view, m.x) - side / 2, to_py(view, m.z) - side / 2, side, side, dim ? faint(colour) : colour);
+    }
+    return shapes.take();
+}
+
 MapArrow automap_arrow(const MapView &view, const PortAutomapPlayer &player, float size) {
     // the game's forward: (-sin yaw, -cos yaw) in x and z (Player_GetForwardVector); z is down on the map
     const float dx = -std::sin(player.heading), dy = -std::cos(player.heading);

@@ -85,7 +85,13 @@ class PlanElement final : public Rml::Element {
                 Rml::MeshUtilities::GenerateQuad(mesh, Rml::Vector2f(0, 0), size,
                                                  colour_of(BACKGROUND).ToPremultiplied());
             }
-            for (const MapRect &rect : automap_rects(*plan, view)) {
+            const PortAutomapMarker *markers = nullptr;
+            const int marker_count = port_automap_markers(&markers);
+            std::vector<MapRect> rects = automap_rects(*plan, view);
+            const std::vector<MapRect> marks =
+                automap_marker_rects(*plan, view, std::span(markers, static_cast<size_t>(marker_count)));
+            rects.insert(rects.end(), marks.begin(), marks.end());
+            for (const MapRect &rect : rects) {
                 Rml::MeshUtilities::GenerateQuad(mesh, Rml::Vector2f(rect.x, rect.y), Rml::Vector2f(rect.w, rect.h),
                                                  colour_of(rect.rgba).ToPremultiplied());
             }

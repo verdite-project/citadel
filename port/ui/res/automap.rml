@@ -8,7 +8,7 @@
 <body>
 	<automap-plan id="mini" mode="mini"/>
 	<div id="full">
-		<div id="heading"><span id="title"></span><span id="keys">M to close</span></div>
+		<div id="heading"><span id="title"></span><span id="legend"><key class="item"></key>Item<key class="remains"></key>Remains<key class="container"></key>Holds something<key class="done"></key>Done</span><span id="keys">M to close</span></div>
 		<automap-plan id="full-plan" mode="full"/>
 	</div>
 </body>

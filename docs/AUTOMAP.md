@@ -13,6 +13,9 @@ adapted to Shadow Tower Abyss. It only reads the game's state: on or off, the ga
 - Floors at about the player's height are bright, with their edges drawn; those more than 600 units above or below
   are dim. The arrow is the player, pointing the way it faces; north (−z) is up.
 - What is seen: the floors within 1500 units of the player, and 600 above or below its own.
+- **Markers**, where their place was seen: items placed in the area and still lying there (amber), corpses that can
+  be searched (bone), and things that break or open with an item in them (ember); searched or broken open, faint; on
+  another floor than the player's, faint. The full map's heading has their legend.
 - **Kept with the saves**, as Holyland's: what was explored of every area is in the data folder's
   `automap/live.bin` (written 5 seconds after it changes, and at the end), beside each quick save
   (`quicksaves/<name>.staquick.automap`, the history's too) and with each memory card save
@@ -32,6 +35,9 @@ adapted to Shadow Tower Abyss. It only reads the game's state: on or off, the ga
   150 units of each other are one); the fog of war (a bit a floor a cell); every area's plan kept while the game runs.
 - `port/ui/automap_draw.cpp` (the shapes) and `automap_view.cpp` (an RmlUi element, `<automap-plan>`, in
   `res/automap.rml`) draw it in the overlays.
+- Markers: `Automap_Poll` looks every 10 game frames at the area's placed items (`MapObjArea.items`, there while
+  `MapState_TestBit` is clear and the item object exists) and placed objects (`MapObjNode.type` corpse, breakable or
+  container; done by `MapObjState.searched`, `opened`, `finished` or a status), in the area's frame.
 - `port/platform/automap_files.c`: the files. The bytes (`port_automap_serialize`): each area's size and its seen
   and walked bits in runs (an area explored a little is a few hundred bytes); read back whole or not at all.
   Hooks: `Save_StartNewGame` (a new game), the save menu's write of `GAMEDATA<slot>` and the load menu's good read,
@@ -40,8 +46,12 @@ adapted to Shadow Tower Abyss. It only reads the game's state: on or off, the ga
 
 ## Where it differs from Holyland's
 
-- No markers yet (doors, items, enemies, ways out), no cheats, no browsing other maps: later rounds of
-  docs/plans/holyland-features-loop.md.
+- Fewer markers: no doors, switches, save points, people or enemies, no hover labels (Citadel's overlays take no
+  mouse), no cheats, no browsing other maps. Breakables are marked only when they hold an item (area 41 has 51, most
+  empty scenery), which tells a little of what Holyland keeps for its items cheat.
+- No ways between areas: STA streams its areas into one world, and the parts that load the next one
+  (`MapPart.area_link`) are wide stretches of floor, not doorways (drawn as strips they covered half of area 12's
+  map). Placing a real way out would need the neighbouring area's floor; left for later.
 - A new game is known by the game's own `Save_StartNewGame` (Holyland watches for the title screen), so a save
   state taken at the title and loaded later is not a new game.
 - Drawn in RmlUi (Citadel's overlays), not Dear ImGui; north up, no rotating minimap.
@@ -49,6 +59,9 @@ adapted to Shadow Tower Abyss. It only reads the game's state: on or off, the ga
 - No hazard floors (water, poison, lava) yet: STA's floor types (`CollMeshVertex.type`) are not named yet.
 
 ## Checked (2026-12-09)
+
+Markers: in a window, area 12's remains and area 41's two items and remains where the game has them; a picked-up item
+leaving its marker was not seen in a run (the item's state is read the same way the game spawns it).
 
 Kept: a walk in the first area with a quick save wrote live.bin and the quick save's and its history copy's
 `.automap` (340 bytes each); a second run quick loaded it from the title and its full map showed the explored

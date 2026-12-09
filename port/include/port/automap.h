@@ -95,6 +95,30 @@ int port_automap_show(int map);
 /* every plan forgotten (a new game, the title) */
 void port_automap_forget(void);
 
+/* ---- Markers (from the game's side, a few times a second) -----------------------------------------------------------
+   What the player's area holds, as Holyland's markers, in STA's kinds. Shown on the map where their cell was seen.
+   No ways out: STA's area links (MapPart.area_link) are wide stretches of floor that stream the next area in, not
+   doorways (docs/AUTOMAP.md). */
+enum {
+    PORT_AUTOMAP_MARK_ITEM,      /* an item placed in the area, still lying there */
+    PORT_AUTOMAP_MARK_REMAINS,   /* a corpse that can be searched (MAP_OBJ_CORPSE) */
+    PORT_AUTOMAP_MARK_CONTAINER, /* something that breaks open with an item in it (MAP_OBJ_BREAKABLE, MAP_OBJ_CONTAINER) */
+    PORT_AUTOMAP_MARK_KINDS
+};
+#define PORT_AUTOMAP_MARK_DONE 1 /* searched, broken open */
+#define PORT_AUTOMAP_MARKERS 512 /* kept at most, an area */
+
+typedef struct {
+    int kind;
+    int flags;
+    float x, y, z; /* where, in the area's frame */
+} PortAutomapMarker;
+
+/* the markers of area `map` now (count at most PORT_AUTOMAP_MARKERS: the rest left out) */
+void port_automap_set_markers(int map, const PortAutomapMarker *list, int count);
+/* the shown plan's markers: their count (0 when the markers are another area's) */
+int port_automap_markers(const PortAutomapMarker **list);
+
 /* ---- The player -------------------------------------------------------------------------------------------------- */
 /* the player, in the area's frame; heading: the yaw (ActorCtl.rot.y, radians) */
 typedef struct {

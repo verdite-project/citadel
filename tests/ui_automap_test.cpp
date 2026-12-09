@@ -4,6 +4,7 @@
 #include "automap_draw.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <vector>
 
@@ -116,6 +117,31 @@ void views() {
     CHECK(mini.width == 300 && mini.height == 300 && std::fabs(mini.pixels_per_unit - 0.05f) < 1e-6f);
 }
 
+void markers() {
+    TestPlan t(20, 20);
+    t.floor(2, 2, 5, 5, 0, true);
+    t.floor(10, 10, 10, 10, 0, false);
+    const PortAutomapPlayer player{300, 0, 300, 0, 1, 1};
+    const MapView view = automap_mini_view(player, 400, 1000); // 20 pixels a cell: squares of 9
+    const PortAutomapMarker list[] = {
+        {PORT_AUTOMAP_MARK_ITEM, 0, 250, 0, 250},                         // seen
+        {PORT_AUTOMAP_MARK_REMAINS, PORT_AUTOMAP_MARK_DONE, 350, 0, 350}, // seen, done: faint
+        {PORT_AUTOMAP_MARK_CONTAINER, 0, 450, 2000, 450},                 // seen, far below: faint
+        {PORT_AUTOMAP_MARK_ITEM, 0, 1050, 0, 1050},                       // not seen
+        {PORT_AUTOMAP_MARK_KINDS, 0, 250, 0, 250},                        // no such kind
+        {PORT_AUTOMAP_MARK_ITEM, 0, NAN, 0, 250},                         // not a place
+    };
+    const std::vector<MapRect> rects = automap_marker_rects(t.get(), view, list);
+    CHECK(rects.size() == 3);
+    if (rects.size() == 3) {
+        CHECK(rects[0].rgba == 0xe8c478ff && std::fabs(rects[0].w - 9) < 0.01f);
+        CHECK(std::fabs(rects[0].x + rects[0].w / 2 - (200 + (250 - 300) * 0.2f)) < 0.01f);
+        CHECK(rects[1].rgba == (0xd8d0c000u | (0xffu / 3)));
+        CHECK(rects[2].rgba == (0xc46a4a00u | (0xffu / 3)));
+    }
+    CHECK(automap_marker_rects(t.get(), view, {}).empty());
+}
+
 void arrow() {
     const PortAutomapPlayer north{0, 0, 0, 0, 1, 1}; // yaw 0 faces -z: up
     const MapView view = automap_mini_view(north, 200, 1000);
@@ -132,6 +158,7 @@ void arrow() {
 int main() {
     shapes();
     views();
+    markers();
     arrow();
     if (failures != 0) {
         std::printf("ui_automap: %d failed\n", failures);

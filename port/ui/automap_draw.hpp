@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 extern "C" {
@@ -35,6 +36,10 @@ MapView automap_full_view(const PortAutomapPlan &plan, const PortAutomapPlayer &
 MapView automap_mini_view(const PortAutomapPlayer &player, float side, float reach);
 // The seen cells and the floors' edges, inside the box
 std::vector<MapRect> automap_rects(const PortAutomapPlan &plan, const MapView &view);
+// The markers whose place was seen, inside the box: a small square each, in their kind's colour; one done, or on
+// another floor than the player's, faint
+std::vector<MapRect> automap_marker_rects(const PortAutomapPlan &plan, const MapView &view,
+                                          std::span<const PortAutomapMarker> markers);
 // The player's arrow, `size` pixels from tip to back, pointing the way it faces
 MapArrow automap_arrow(const MapView &view, const PortAutomapPlayer &player, float size);
 

@@ -213,6 +213,34 @@ static void fog_kept(void) {
     free(data);
 }
 
+static void markers(void) {
+    PortAutomapMarker list[PORT_AUTOMAP_MARKERS + 4];
+    const PortAutomapMarker *got = NULL;
+    unsigned version;
+
+    memset(list, 0, sizeof(list));
+    port_automap_forget();
+    build_area(40);
+    CHECK(port_automap_markers(&got) == 0);
+    list[0].kind = PORT_AUTOMAP_MARK_ITEM;
+    list[0].x = 100;
+    version = port_automap_plan()->version;
+    port_automap_set_markers(40, list, 2);
+    CHECK(port_automap_markers(&got) == 2 && got[0].x == 100);
+    CHECK(port_automap_plan()->version != version); /* (drawn again) */
+    version = port_automap_plan()->version;
+    port_automap_set_markers(40, list, 2);
+    CHECK(port_automap_plan()->version == version); /* (the same: not) */
+    port_automap_set_markers(41, list, 3); /* (another area's: not the shown plan's) */
+    CHECK(port_automap_markers(&got) == 0);
+    port_automap_set_markers(40, list, PORT_AUTOMAP_MARKERS + 4);
+    CHECK(port_automap_markers(&got) == PORT_AUTOMAP_MARKERS);
+    port_automap_set_markers(40, NULL, 5);
+    CHECK(port_automap_markers(&got) == 0);
+    port_automap_set_markers(40, list, -1);
+    CHECK(port_automap_markers(&got) == 0);
+}
+
 static void full_map(void) {
     port_automap = port_automap_defaults();
     CHECK(port_automap.enabled == 0);
@@ -241,6 +269,7 @@ static void full_map(void) {
 int main(void) {
     plans();
     fog_kept();
+    markers();
     full_map();
     if (failures != 0) {
         printf("automap: %d failed\n", failures);
