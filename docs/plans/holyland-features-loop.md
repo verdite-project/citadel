@@ -53,6 +53,20 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
 15. The player menu's later parts, as Holyland's: Key Bindings section, controller pictures in the prompts, menu
     sounds, the "how to open" hint, Pause While Open.
 
+Added 2026-12-09 10:16, the first fifteen done: Holyland's menu rows for what Citadel already has and its menu does
+not show, then the parts earlier rounds left for later, in the order they would matter to a player.
+
+16. The menu's Controls section, as Holyland's: invert the right stick, the triggers' press point, mouse look, its
+    sensitivity, invert Y (all in `PortControls` since rounds 7 and 8, settable only in settings.json).
+17. The screen shader's own settings in the menu, as Holyland's Graphics rows: CRT (mask, curvature, scanlines,
+    brightness), Retro (presets, pixels, colour depth, dithering, tint, gamma, contrast, colour, scanlines, curvature,
+    vignette, brightness), VHS (the tape's faults), each shown with its shader.
+18. Quick save and quick load in the menu, with the earlier saves (Holyland's General rows over quicksave.c and
+    quick_history.c).
+19. The far-left band in a wide picture (21:9, and a field of view past the game's): rounds 12 and 13.
+20. The first-start setup (Holyland's onboarding), over the settings above.
+21. The automap's ways between areas: round 27.
+
 ## For the owner
 
 ## Log
@@ -721,3 +735,21 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   findings fixed. No Vulkan validation (no renderer change).
 - Backlog 15 is done; the backlog is done. Next: the parts left for later in earlier rounds (the automap's ways
   between areas first), chosen in the order they'd matter to a player.
+
+### Round 33 (2026-12-09 10:16): the menu's Controls section (backlog 16, done)
+
+- The backlog's first fifteen being done, items 16 to 21 added above: Holyland's menu rows for what Citadel already
+  has (controls, the screen shader's settings, quick saves), then the parts left for later.
+- F1's menu has a Controls section between Interface and Key Bindings, as Holyland's: Controller (Invert Right Stick
+  X, Invert Right Stick Y, Trigger Press Point) and Mouse (Mouse Look, Mouse Sensitivity, Invert Y Axis; the last two
+  dimmed with mouse look off). Each row sets a changed copy of the controls table (`port_controls_set`);
+  settings.c now keeps the whole table when it changes (it kept only the bindings). docs/PLAYER_MENU.md,
+  docs/CONTROLS.md.
+- Interface: no new functions; `port_controls_set`'s comment allows the game's thread at any time.
+- Deviations: no Controller Layout, Twin-Stick Controls, Stick Turn Speed, Instant WASD or Low-Latency Mouse Look rows
+  (not ported, rounds 7 and 8); no Mouse in Menus rows (Citadel's menu has fixed mouse buttons).
+- Checked: the 8 default dumps byte-identical to a stash-built base; in a window, the section and Trigger Press Point
+  stepped 50% to 55%. Not checked in a run: settings.json written (test runs keep no settings). ctest 49/49 (the rows
+  use the tested row functions; nothing new testable alone); ASan+UBSan 49/49 and a game run stepping each row:
+  nothing; clang-tidy on the changed lines: one rounding finding fixed (lround). No Vulkan validation.
+- Next: 17, the screen shader's settings in the menu.

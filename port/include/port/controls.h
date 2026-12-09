@@ -120,8 +120,8 @@ struct cJSON *port_controls_to_json(const PortControls *controls);
 /* 1 when two tables are the same */
 int port_controls_same(const PortControls *a, const PortControls *b);
 
-/* (main, before the window opens) The table in use; the defaults until it is set. Values out of range are put in
-   range. */
+/* The table in use; the defaults until it is set (main, before the window opens; the player menu's Controls rows, on
+   the game's thread). Values out of range are put in range. */
 void port_controls_set(const PortControls *controls);
 const PortControls *port_controls(void);
 

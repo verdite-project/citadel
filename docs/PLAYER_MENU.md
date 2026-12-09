@@ -66,6 +66,7 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | Display | Fullscreen, Widescreen, HUD Placement, Field of View, Sharp Pixels | `docs/WIDESCREEN.md`, `docs/FIELD_OF_VIEW.md` |
 | Graphics | Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, Screen Shader | `docs/PACING.md`, `docs/SCENE_RENDERER.md` |
 | Interface | HUD Fade, Extended Stats, Automap and the minimap's rows | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md`, `docs/AUTOMAP.md` |
+| Controls | Controller: Invert Right Stick X / Y, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis | `docs/CONTROLS.md` |
 | Key Bindings | Reset to Defaults; each action's four slots, under The Controller's Buttons, The Sticks, The Port's Own | `docs/CONTROLS.md` |
 | Gameplay | Game Speed; Menu: Pause While Open | `docs/PACING.md` |
 | Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |

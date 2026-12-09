@@ -3,6 +3,7 @@
 #include "settings_rows.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -312,6 +313,108 @@ const SettingRow interface_rows[] = {
      get_minimap_opacity, set_minimap_opacity, nullptr, describe_percent, nullptr, automap_on},
 };
 
+// ---- Controls -------------------------------------------------------------------------------------------------------
+// The controls table's own settings (port/include/port/controls.h), as Holyland's Controls rows: each row changes a
+// copy of the table in use and sets it
+
+PortControls controls_now() { return *port_controls(); }
+int get_invert_stick_x() { return port_controls()->invert_stick_x; }
+void set_invert_stick_x(int on) {
+    PortControls c = controls_now();
+    c.invert_stick_x = on;
+    port_controls_set(&c);
+}
+int get_invert_stick_y() { return port_controls()->invert_stick_y; }
+void set_invert_stick_y(int on) {
+    PortControls c = controls_now();
+    c.invert_stick_y = on;
+    port_controls_set(&c);
+}
+int get_trigger_press() { return port_controls()->trigger_press; }
+void set_trigger_press(int percent) {
+    PortControls c = controls_now();
+    c.trigger_press = percent;
+    port_controls_set(&c);
+}
+int get_mouse_look() { return port_controls()->mouse_look; }
+void set_mouse_look(int on) {
+    PortControls c = controls_now();
+    c.mouse_look = on;
+    port_controls_set(&c);
+}
+bool mouse_look_on() { return port_controls()->mouse_look != 0; }
+// (the sensitivity in percent of the default, 1.0)
+int get_sensitivity() { return int(std::lround(port_controls()->mouse_sensitivity * 100.0)); }
+void set_sensitivity(int percent) {
+    PortControls c = controls_now();
+    c.mouse_sensitivity = percent / 100.0;
+    port_controls_set(&c);
+}
+int get_invert_y() { return port_controls()->invert_y; }
+void set_invert_y(int on) {
+    PortControls c = controls_now();
+    c.invert_y = on;
+    port_controls_set(&c);
+}
+
+const SettingRow controls_rows[] = {
+    {"Controller", "", RowKind::heading},
+    {"Invert Right Stick X",
+     "Pushing the right stick left turns right.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_invert_stick_x,
+     set_invert_stick_x},
+    {"Invert Right Stick Y",
+     "Pushing the right stick up looks down.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_invert_stick_y,
+     set_invert_stick_y},
+    {"Trigger Press Point",
+     "How far the triggers are pulled before they press, when bound as buttons (L2 and R2). Lower presses sooner.",
+     RowKind::number,
+     {},
+     {PORT_TRIGGER_PRESS_MIN, PORT_TRIGGER_PRESS_MAX, 5},
+     get_trigger_press,
+     set_trigger_press,
+     nullptr,
+     describe_percent},
+    {"Mouse", "", RowKind::heading},
+    {"Mouse Look",
+     "In play the window holds the mouse, and moving it turns you and looks up and down. Off: the mouse is the "
+     "desktop's.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_mouse_look,
+     set_mouse_look},
+    {"Mouse Sensitivity",
+     "How far a move of the mouse turns you. At 100% a pixel is 0.15 degrees.",
+     RowKind::number,
+     {},
+     {25, 400, 5},
+     get_sensitivity,
+     set_sensitivity,
+     nullptr,
+     describe_percent,
+     nullptr,
+     mouse_look_on},
+    {"Invert Y Axis",
+     "Moving the mouse up looks down.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_invert_y,
+     set_invert_y,
+     nullptr,
+     nullptr,
+     nullptr,
+     mouse_look_on},
+};
+
 // ---- Key Bindings ---------------------------------------------------------------------------------------------------
 // A row for each action (port/include/port/controls.h), under a heading for each group, after Reset to Defaults: made
 // from the action list, so a new action is a new row
@@ -370,9 +473,10 @@ std::array<SettingRow, 1 + std::size(binding_groups) + ACTION_COUNT> make_bindin
 const auto binding_rows = make_binding_rows();
 
 const SettingTab tabs[] = {
-    {"display", "Display", display_rows},       {"graphics", "Graphics", graphics_rows},
-    {"interface", "Interface", interface_rows}, {"bindings", "Key Bindings", binding_rows},
-    {"gameplay", "Gameplay", gameplay_rows},    {"report", "Report a Problem", report_rows},
+    {"display", "Display", display_rows},        {"graphics", "Graphics", graphics_rows},
+    {"interface", "Interface", interface_rows},  {"controls", "Controls", controls_rows},
+    {"bindings", "Key Bindings", binding_rows},  {"gameplay", "Gameplay", gameplay_rows},
+    {"report", "Report a Problem", report_rows},
 };
 
 } // namespace

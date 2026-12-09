@@ -71,8 +71,9 @@ Runs that are tests (`--headless`, `--press` and the like) keep no settings, so 
 
 The player menu's Key Bindings section (docs/PLAYER_MENU.md) rebinds every action in play:
 `port_controls_set_binding`, and `port_controls_listen` for the next key or button pressed, which
-`port_controls_event` takes in the window's event loop before the menus see it. `settings.json` keeps the table as
-the menu leaves it.
+`port_controls_event` takes in the window's event loop before the menus see it. Its Controls section sets the table's
+other settings (the right stick's inversion, the triggers' press point, mouse look, its sensitivity, invert Y) by
+setting a changed copy of the table. `settings.json` keeps the table as the menu leaves it.
 
 ## Not here yet
 

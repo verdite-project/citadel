@@ -262,8 +262,8 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.hud_fade, was->hud_fade, is->hud_fade);
     changed |= take(&settings.kept.extended_stats, was->extended_stats, is->extended_stats);
     changed |= take(&settings.kept.pause_when_open, was->pause_when_open, is->pause_when_open);
-    if (memcmp(was->controls.bindings, is->controls.bindings, sizeof(is->controls.bindings)) != 0) {
-        memcpy(settings.kept.controls.bindings, is->controls.bindings, sizeof(is->controls.bindings));
+    if (!port_controls_same(&was->controls, &is->controls)) {
+        settings.kept.controls = is->controls; /* (the menu's Key Bindings and Controls rows) */
         changed = 1;
     }
     if (memcmp(&was->automap, &is->automap, sizeof(is->automap)) != 0) {
