@@ -378,12 +378,11 @@ static void state_load(void) {
 }
 
 static void game_save(void) {
-    port_quick_request_save(0); /* quick saves in the game's own format (port/include/port/quicksave.h) */
+    /* quick saves in the game's own format (port/include/port/quicksave.h), to the menu's Quick Save Slot */
+    port_quick_request_save(port_options.quick_slot);
 }
 
-static void game_load(void) {
-    port_quick_request_load(0);
-}
+static void game_load(void) { port_quick_request_load(port_options.quick_slot); }
 
 static void toggle_fullscreen(void) {
     port_window_set_fullscreen(!port_window_fullscreen());

@@ -52,7 +52,8 @@ void row_step(const SettingRow &r, int delta) {
     const int below = (value - r.range.min) % r.range.step != 0 ? 0 : -1;
     const int steps = (value - r.range.min) / r.range.step + (delta > 0 ? 1 : below);
     int next = r.range.min + steps * r.range.step;
-    next = next < r.range.min ? r.range.min : next > r.range.max ? r.range.max : next;
+    const int top = row_range_max(r);
+    next = next < r.range.min ? r.range.min : next > top ? top : next;
     if (next != value) {
         r.set(next);
     }
@@ -123,11 +124,14 @@ bool row_slot_listening(const SettingRow &r, int slot) {
     return is_slot(r, slot) && port_controls_listening(&action, &waiting) != 0 && action == r.action && waiting == slot;
 }
 
+int row_range_max(const SettingRow &r) { return r.range_max != nullptr ? r.range_max() : r.range.max; }
+
 float row_number_fraction(const SettingRow &r) {
-    if (r.kind != RowKind::number || r.range.max <= r.range.min || r.get == nullptr) {
+    const int top = row_range_max(r);
+    if (r.kind != RowKind::number || top <= r.range.min || r.get == nullptr) {
         return 0.0f;
     }
-    const float f = float(r.get() - r.range.min) / float(r.range.max - r.range.min);
+    const float f = float(r.get() - r.range.min) / float(top - r.range.min);
     return f < 0.0f ? 0.0f : f > 1.0f ? 1.0f : f;
 }
 

@@ -5,6 +5,12 @@ progress anywhere in play, **F4** loads it, in play or on the title screen. A qu
 image, the one a save point writes to the memory card, so unlike a save state (docs/SAVE_STATES.md, F5/F7) it loads
 in every build of Citadel.
 
+F1's menu has them too, as Holyland's, under Gameplay's Quick Save heading: Quick Save Slot (the slot the keys and
+the rows use, 0 to 9, kept in settings.json as `"quick_slot"`; each says the HP and play time it holds), Quick
+Save, Quick Load (dimmed with the slot empty), Earlier Save (the history's saves, newest first, by how long ago; its
+HP, MP and play time under the help) and Load Earlier Save. The rows ask, as the keys do; the game takes the
+request once the menu closes.
+
 ## What it keeps
 
 Exactly what a save point's save keeps: the area, the player's place and heading, HP and MP, stats, items and
@@ -24,7 +30,7 @@ Each quick save to a slot is also kept as a file of its own in `<data folder>/qu
 leaves the player with no way back. As Holyland's (`port/include/port/quick_history.h`): it keeps the newest three,
 the newest of each of the last six ten-minute spans of play, and the last save in an area before a save in another
 for the last four of those; at most 13 files, fewer in practice. Pressing F2 again and again replaces only the
-newest few. A history file loads with `--quick-load FILE` (a menu to choose one comes with the player menu).
+newest few. A history file loads from the menu's Earlier Save rows, or with `--quick-load FILE`.
 
 ## How
 
@@ -49,7 +55,7 @@ layout is in `port/platform/quicksave.c`; the PC block is packed by `port/platfo
 ## Options and checks
 
 - `--quick-save-at V[:SLOT],...` saves as soon as the game is in play from vblank V; `--quick-load [V:]SLOT,...`
-  loads as soon as the game can from vblank V. Slots 0 to 9; the keys use slot 0.
+  loads as soon as the game can from vblank V. Slots 0 to 9; the keys use the menu's Quick Save Slot (0 unless changed).
 - `tools/quick_test.py --disc ISO` runs the walk plain, with a quick save (written; the pictures after it the same as
   the plain run's), with a load in play (exact: the state), loads from the title screen (exact), takes five quick
   saves in a row (the history keeps the newest three, each with its state) and loads the history's newest (exact),

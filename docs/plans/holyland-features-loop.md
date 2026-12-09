@@ -775,3 +775,25 @@ not show, then the parts earlier rounds left for later, in the order they would 
   on the changed lines: one finding fixed (the preset list built at compile time). The test option takes 32 actions
   at most, so the VHS rows were not stepped in a run.
 - Next: 18, quick save and quick load in the menu.
+
+### Round 35 (2026-12-09 10:26): quick save and quick load in the menu (backlog 18, done)
+
+- F1's menu has Holyland's quick save rows, under a Quick Save heading in Gameplay (Holyland's are in General, which
+  Citadel's menu has not): Quick Save Slot (the slot F2 and F4 and the rows use; each slot says its HP and play time),
+  Quick Save, Quick Load (dimmed with the slot empty), Earlier Save (the history's saves newest first, said by how
+  long ago, the HP, MP and play time under the help) and Load Earlier Save. The rows ask as the keys do; the game
+  takes the request when the menu closes (no vblanks while it holds the game). The slot is a new setting,
+  `PortOptions.quick_slot` and settings.json's `"quick_slot"` (0 to 9, 0 by default: the keys' slot before), which
+  F2 and F4 now use. docs/QUICK_SAVES.md, docs/PLAYER_MENU.md.
+- Interface added: `SettingRow::range_max` and `row_range_max` (Holyland's: a number's top that changes, here the
+  history's count); `PortSettings.quick_slot`, `PortOptions.quick_slot`.
+- Deviations: no level in a slot's text (STA's quick save info has none: HP and play time instead); no area name
+  under an earlier save (Citadel has no area names to show).
+- Checked: the 8 default dumps byte-identical to a stash-built base; in play in a window, a quick save from the menu
+  to slot 0 (written, kept in the history), Quick Load from it, and Load Earlier Save from the history, both loaded
+  exactly from their states; the rows' text as above. ctest 49/49 (ui_rows: a number with a changing top steps up to
+  it and fills its bar by it; settings: `quick_slot` read, and past the last slot the default); ASan+UBSan 49/49 and a
+  game run saving to slot 1 from the menu and loading the earlier save: nothing; clang-tidy on the changed lines:
+  findings fixed (the slots' list built at compile time; minutes counted in long long). No Vulkan validation (no
+  renderer change). Not checked in a run: settings.json written (test runs keep none).
+- Next: 19, the far-left band in a wide picture.

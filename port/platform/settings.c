@@ -48,6 +48,7 @@ static PortSettings now(void) {
     s.hud_fade = port_options.hud_fade;
     s.extended_stats = port_options.extended_stats;
     s.pause_when_open = port_options.pause_when_open;
+    s.quick_slot = port_options.quick_slot;
     s.automap = port_automap;
     s.controls = *port_controls(); /* (the menu's Key Bindings change them) */
     return s;
@@ -191,7 +192,8 @@ void port_settings_load(void) {
                              port_options.game_speed_q,
                              port_automap,
                              port_controls_defaults(),
-                             port_options.pause_when_open};
+                             port_options.pause_when_open,
+                             port_options.quick_slot};
     char *text = read_file();
 
     settings.kept = port_settings_parse(text, defaults);
@@ -214,6 +216,7 @@ void port_settings_load(void) {
     port_options.game_speed_q = settings.kept.game_speed_q;
     port_options.hud_fade = settings.kept.hud_fade;
     port_options.pause_when_open = settings.kept.pause_when_open;
+    port_options.quick_slot = settings.kept.quick_slot;
     port_options.extended_stats = port_options.extended_stats || settings.kept.extended_stats; /* (--extended-stats wins) */
     {
         int on = port_automap.enabled || settings.kept.automap.enabled; /* (--automap wins) */
@@ -262,6 +265,7 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.hud_fade, was->hud_fade, is->hud_fade);
     changed |= take(&settings.kept.extended_stats, was->extended_stats, is->extended_stats);
     changed |= take(&settings.kept.pause_when_open, was->pause_when_open, is->pause_when_open);
+    changed |= take(&settings.kept.quick_slot, was->quick_slot, is->quick_slot);
     if (!port_controls_same(&was->controls, &is->controls)) {
         settings.kept.controls = is->controls; /* (the menu's Key Bindings and Controls rows) */
         changed = 1;

@@ -68,7 +68,7 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | Interface | HUD Fade, Extended Stats, Automap and the minimap's rows | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md`, `docs/AUTOMAP.md` |
 | Controls | Controller: Invert Right Stick X / Y, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis | `docs/CONTROLS.md` |
 | Key Bindings | Reset to Defaults; each action's four slots, under The Controller's Buttons, The Sticks, The Port's Own | `docs/CONTROLS.md` |
-| Gameplay | Game Speed; Menu: Pause While Open | `docs/PACING.md` |
+| Gameplay | Game Speed; Quick Save: Quick Save Slot, Quick Save, Quick Load, Earlier Save, Load Earlier Save; Menu: Pause While Open | `docs/PACING.md` |
 | Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |
 
 Every row changes the game at once and sets what the command line and the developer menu set (`port_options`, the

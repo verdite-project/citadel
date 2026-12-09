@@ -29,11 +29,11 @@ static int same(PortSettings a, PortSettings b) {
     return a.renderer == b.renderer && a.scale == b.scale && a.frame_rate == b.frame_rate && a.vsync == b.vsync &&
            a.adaptive_sync == b.adaptive_sync && a.game_speed_q == b.game_speed_q && a.hud_fade == b.hud_fade &&
            a.extended_stats == b.extended_stats && a.pause_when_open == b.pause_when_open &&
-           memcmp(&a.automap, &b.automap, sizeof(a.automap)) == 0 && a.native_draw == b.native_draw &&
-           a.ps2_scanout == b.ps2_scanout && a.fullscreen == b.fullscreen && a.sharp == b.sharp &&
-           a.widescreen == b.widescreen && a.widescreen_hud == b.widescreen_hud && a.fov == b.fov &&
-           a.antialias == b.antialias && a.anisotropy == b.anisotropy && a.screen_shader == b.screen_shader &&
-           memcmp(&a.screen_look, &b.screen_look, sizeof(a.screen_look)) == 0 &&
+           a.quick_slot == b.quick_slot && memcmp(&a.automap, &b.automap, sizeof(a.automap)) == 0 &&
+           a.native_draw == b.native_draw && a.ps2_scanout == b.ps2_scanout && a.fullscreen == b.fullscreen &&
+           a.sharp == b.sharp && a.widescreen == b.widescreen && a.widescreen_hud == b.widescreen_hud &&
+           a.fov == b.fov && a.antialias == b.antialias && a.anisotropy == b.anisotropy &&
+           a.screen_shader == b.screen_shader && memcmp(&a.screen_look, &b.screen_look, sizeof(a.screen_look)) == 0 &&
            port_controls_same(&a.controls, &b.controls);
 }
 
@@ -230,6 +230,10 @@ int main(void) {
     CHECK(s.pause_when_open == 0);
     s = port_settings_parse("{\"pause_when_open\": 7}", defaults); /* (not a bool: the default) */
     CHECK(s.pause_when_open == 1);
+    s = port_settings_parse("{\"quick_slot\": 7}", defaults);
+    CHECK(s.quick_slot == 7);
+    s = port_settings_parse("{\"quick_slot\": 10}", defaults); /* (past the last slot: the default) */
+    CHECK(s.quick_slot == 0);
     s = port_settings_parse("{\"fov\": 100}", defaults);
     CHECK(s.fov == 100);
     s = port_settings_parse("{\"fov\": 150}", defaults);

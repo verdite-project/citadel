@@ -98,6 +98,28 @@ void test_number() {
     CHECK(row_shape(fov).kind == RowKind::number);
 }
 
+// a number whose top changes (the quick saves kept): range_max's, not range.max
+int top_now = 2;
+int get_top() { return top_now; }
+
+void test_range_max() {
+    SettingRow kept{"Earlier Save", "", RowKind::number, {}, {0, 0, 1}, get_number, set_number};
+    kept.range_max = get_top;
+    CHECK(row_range_max(kept) == 2);
+    number_value = 0;
+    row_step(kept, 1);
+    row_step(kept, 1);
+    row_step(kept, 1);
+    CHECK(number_value == 2); // (stops at the top)
+    CHECK(row_number_fraction(kept) == 1.0f);
+    top_now = 4;
+    CHECK(row_number_fraction(kept) == 0.5f);
+    top_now = 0; // (one save: no bar to fill)
+    CHECK(row_number_fraction(kept) == 0.0f);
+    kept.range_max = nullptr;
+    CHECK(row_range_max(kept) == 0);
+}
+
 void test_choice() {
     const SettingRow &shape = rows[1];
     choice_value = 1;
@@ -234,6 +256,7 @@ void test_escaped() {
 
 int main() {
     test_number();
+    test_range_max();
     test_choice();
     test_toggle_action();
     test_rml();

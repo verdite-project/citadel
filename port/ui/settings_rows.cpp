@@ -2,10 +2,12 @@
 // functions: setting_row.cpp)
 #include "settings_rows.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 
 extern "C" {
 #include "port/anisotropy.h"
@@ -18,6 +20,8 @@ extern "C" {
 #include "port/pacing.h"
 #include "port/platform.h"
 #include "port/problem_report.h"
+#include "port/quick_history.h"
+#include "port/quicksave.h"
 #include "port/screen_shader.h"
 #include "port/stats.h"
 #include "port/widescreen.h"
@@ -545,6 +549,84 @@ void set_game_speed(int quarters) { port_options.game_speed_q = quarters; }
 int get_pause_when_open() { return port_options.pause_when_open; }
 void set_pause_when_open(int on) { port_options.pause_when_open = on; }
 
+// ---- Quick saves (port/include/port/quicksave.h, quick_history.h), as Holyland's rows -------------------------------
+
+constexpr std::array<Choice, PORT_QUICK_SLOTS> quick_slots = [] {
+    constexpr const char *names[] = {"Slot 0", "Slot 1", "Slot 2", "Slot 3", "Slot 4",
+                                     "Slot 5", "Slot 6", "Slot 7", "Slot 8", "Slot 9"};
+    static_assert(std::size(names) == PORT_QUICK_SLOTS);
+    std::array<Choice, PORT_QUICK_SLOTS> choices{};
+    for (int slot = 0; slot < PORT_QUICK_SLOTS; slot++) {
+        choices[size_t(slot)] = {names[slot], slot};
+    }
+    return choices;
+}();
+int get_quick_slot() { return port_options.quick_slot; }
+void set_quick_slot(int slot) { port_options.quick_slot = slot; }
+// (STA's quick saves say no level, as KF4's do: the HP and the play time instead)
+void describe_quick_slot(int slot, char *out, size_t size) {
+    PortQuickInfo info{};
+    if (port_quick_info(slot, &info) == 0) {
+        std::snprintf(out, size, "Slot %d: empty", slot);
+        return;
+    }
+    const unsigned played = info.play_seconds;
+    std::snprintf(out, size, "Slot %d: HP %d/%d, %u:%02u:%02u played", slot, int(info.hp), int(info.hp_max),
+                  played / 3600, played / 60 % 60, played % 60);
+}
+void quick_save() { port_quick_request_save(port_options.quick_slot); }
+void quick_load() { port_quick_request_load(port_options.quick_slot); }
+bool quick_slot_full() {
+    PortQuickInfo info{};
+    return port_quick_info(port_options.quick_slot, &info) != 0;
+}
+
+// The history's saves, newest first, chosen by their place
+int history_choice = 0;
+bool history_any() { return port_quick_history_count() > 0; }
+int history_top() { return std::max(port_quick_history_count() - 1, 0); }
+int get_history_choice() {
+    history_choice = std::min(history_choice, history_top());
+    return history_choice;
+}
+void set_history_choice(int index) { history_choice = index; }
+// how long ago it was saved, by the computer's clock: "Just now", "12 min ago", "2 h 5 min ago", "3 days ago"
+void describe_history_choice(int index, char *out, size_t size) {
+    PortQuickInfo info{};
+    if (port_quick_history_info(index, &info) == 0) {
+        std::snprintf(out, size, "-");
+        return;
+    }
+    constexpr long long HOUR = 60, DAY = 24 * HOUR;
+    const long long minutes = std::max(0LL, (long long)(std::time(nullptr) - info.time) / 60);
+    if (minutes < 1) {
+        std::snprintf(out, size, "Just now");
+    } else if (minutes < HOUR) {
+        std::snprintf(out, size, "%lld min ago", minutes);
+    } else if (minutes < DAY && minutes % HOUR == 0) {
+        std::snprintf(out, size, "%lld h ago", minutes / HOUR);
+    } else if (minutes < DAY) {
+        std::snprintf(out, size, "%lld h %lld min ago", minutes / HOUR, minutes % HOUR);
+    } else if (minutes < 2 * DAY) {
+        std::snprintf(out, size, "1 day ago");
+    } else {
+        std::snprintf(out, size, "%lld days ago", minutes / DAY);
+    }
+}
+// how the chosen one was: the HP and MP, the play time
+const char *history_choice_note() {
+    static char text[128];
+    PortQuickInfo info{};
+    if (port_quick_history_info(get_history_choice(), &info) == 0) {
+        return "";
+    }
+    const unsigned played = info.play_seconds;
+    std::snprintf(text, sizeof(text), "HP %d/%d, MP %d/%d. Played %u:%02u:%02u.", int(info.hp), int(info.hp_max),
+                  int(info.mp), int(info.mp_max), played / 3600, played / 60 % 60, played % 60);
+    return text;
+}
+void history_load() { port_quick_history_request_load(get_history_choice()); }
+
 const SettingRow gameplay_rows[] = {
     {"Game Speed",
      "The game's clock while you are in control: everything moves that much faster.\nPauses, menus and "
@@ -554,6 +636,63 @@ const SettingRow gameplay_rows[] = {
      {},
      get_game_speed,
      set_game_speed},
+    {"Quick Save", "", RowKind::heading},
+    {"Quick Save Slot",
+     "The slot the quick save keys (F2 and F4, unless changed) and the rows below use. Quick saves are the game's own "
+     "save, taken where you stand, and load in any version. The save points' saves are separate.",
+     RowKind::choice,
+     quick_slots,
+     {},
+     get_quick_slot,
+     set_quick_slot,
+     nullptr,
+     describe_quick_slot},
+    {"Quick Save",
+     "Saves when the menu closes (in play, not in menus, messages or events).",
+     RowKind::action,
+     {},
+     {},
+     nullptr,
+     nullptr,
+     quick_save},
+    {"Quick Load",
+     "Loads when the menu closes. Enemies come back as when entering an area.",
+     RowKind::action,
+     {},
+     {},
+     nullptr,
+     nullptr,
+     quick_load,
+     nullptr,
+     nullptr,
+     quick_slot_full},
+    {"Earlier Save",
+     "Every quick save is also kept here, in case one was taken at a bad moment. The newest few stay, then one for "
+     "every ten minutes of play and the last one in each area before you left it.",
+     RowKind::number,
+     {},
+     {0, 0, 1},
+     get_history_choice,
+     set_history_choice,
+     nullptr,
+     describe_history_choice,
+     history_any,
+     nullptr,
+     history_choice_note,
+     -1,
+     history_top},
+    {"Load Earlier Save",
+     "Loads when the menu closes. Enemies come back as when entering an area.",
+     RowKind::action,
+     {},
+     {},
+     nullptr,
+     nullptr,
+     history_load,
+     nullptr,
+     history_any,
+     nullptr,
+     history_choice_note},
     {"Menu", "", RowKind::heading},
     {"Pause While Open",
      "The game holds still while this menu is open, the sound too. Off: it goes on under the menu, which still takes "

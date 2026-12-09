@@ -40,6 +40,7 @@ struct SettingRow {
     bool (*enabled)() = nullptr;     // nullptr: always
     const char *(*note)() = nullptr; // a line under the help, that changes (a report's progress); nullptr: none
     int action = -1;                 // a binding: its PortAction (port/include/port/controls.h)
+    int (*range_max)() = nullptr;    // a number's top, when it changes in play (the saves kept); nullptr: range.max
 };
 
 struct SettingTab {
@@ -63,6 +64,7 @@ void row_activate(const SettingRow &row);           // an action's
 std::string row_value_text(const SettingRow &row);
 // a number's place in its range, 0 to 1 (for its bar)
 float row_number_fraction(const SettingRow &row);
+int row_range_max(const SettingRow &row); // a number's top: range_max's, else range.max
 // a binding's slot as the menu shows it ("Space", "Pad A", "-"); empty for other rows and slots out of range
 std::string row_slot_text(const SettingRow &row, int slot);
 // a binding's slot is waiting for its key (port_controls_listening)

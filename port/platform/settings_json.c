@@ -3,15 +3,16 @@
 #include <string.h>
 
 #include "cJSON.h"
-#include "port/platform.h"
-#include "port/settings.h"
 #include "port/anisotropy.h"
 #include "port/antialias.h"
+#include "port/fov.h"
 #include "port/game_speed.h"
 #include "port/hud_fade.h"
 #include "port/pacing.h"
+#include "port/platform.h"
+#include "port/quicksave.h"
 #include "port/screen_shader.h"
-#include "port/fov.h"
+#include "port/settings.h"
 #include "port/widescreen.h"
 
 static const struct {
@@ -131,6 +132,7 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     s.sharp = read_bool(root, "sharp", fallback.sharp);
     s.extended_stats = read_bool(root, "extended_stats", fallback.extended_stats);
     s.pause_when_open = read_bool(root, "pause_when_open", fallback.pause_when_open);
+    s.quick_slot = read_int(root, "quick_slot", (Range){0, PORT_QUICK_SLOTS - 1}, fallback.quick_slot);
     s.automap = read_automap(cJSON_GetObjectItemCaseSensitive(root, "automap"), fallback.automap);
     {
         const cJSON *shape = cJSON_GetObjectItemCaseSensitive(root, "widescreen");
@@ -199,6 +201,7 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddBoolToObject(root, "sharp", settings->sharp) == NULL ||
         cJSON_AddBoolToObject(root, "extended_stats", settings->extended_stats) == NULL ||
         cJSON_AddBoolToObject(root, "pause_when_open", settings->pause_when_open) == NULL ||
+        cJSON_AddNumberToObject(root, "quick_slot", settings->quick_slot) == NULL ||
         cJSON_AddStringToObject(root, "widescreen",
                                 port_shape_choice(settings->widescreen) != NULL
                                     ? port_shape_choice(settings->widescreen)->name
