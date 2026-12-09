@@ -80,7 +80,8 @@ static void usage(void) {
         "  --headless         no window\n"
         "  --renderer NAME    scene: the scene renderer, Vulkan 1.3's rasteriser (the default); native: the\n"
         "                     port's Vulkan 1.1 compute renderer; gs: paraLLEl-GS, the reference; none: draw nothing\n"
-        "  --scale 1|2|3      with --renderer scene: draw at 1, 2 or 3 times the PS2's size (1)\n"
+        "  --scale 1-6        with --renderer scene: draw at 1 to 6 times the PS2's size (1; the menu's Resolution,\n"
+        "                     live)\n"
         "  --compare-renderers draw with the renderer chosen and paraLLEl-GS; --dump-frames writes each one's\n"
         "                     picture and says how they differ\n"
         "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every, from\n"
@@ -121,7 +122,8 @@ static void usage(void) {
         "  --flash-recorder off|on|SECONDS  F8 writes the last SECONDS of pictures (2 with a window, else off)\n"
         "  --profile-at V:S:FILE (developers) a profile run from vblank V for S seconds, saved to FILE\n"
         "  --debug-at WHAT@V[,...] (developers) at vblank V as if a key were pressed: flash (F8), profiler\n"
-        "                     (Shift+P), run, slowest, save (its Shift+H, U, B), shot (the window to a PNG)\n"
+        "                     (Shift+P), run, slowest, save (its Shift+H, U, B), shot (the window to a PNG),\n"
+        "                     scale1 to scale6 (the menu's Resolution)\n"
         "  --state-save-at V[:SLOT],...  save a state at vblank V (to slot SLOT, 0 by default; docs/SAVE_STATES.md)\n"
         "  --state-load [V:]SLOT  load slot SLOT's state before the game starts (or at vblank V)\n"
         "  --quick-save-at V[:SLOT],...  a quick save at vblank V, or as soon after as the game is in play (slot 0 by\n"
@@ -305,7 +307,7 @@ static void parse_options(int argc, char **argv) {
             }
         } else if (strcmp(arg, "--scale") == 0 && i + 1 < argc) {
             port_options.scale = (int)strtol(argv[++i], NULL, 10);
-            if (port_options.scale < 1 || port_options.scale > 3) {
+            if (port_options.scale < 1 || port_options.scale > PORT_GS_SCALE_MOST) {
                 usage();
                 exit(2);
             }

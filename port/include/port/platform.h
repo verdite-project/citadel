@@ -263,6 +263,12 @@ void port_gs_set_frame_rate(int pictures_a_second);
 /* The picture's options, live (the player menu's rows, port/ui/settings_rows.cpp): each sets port_options and tells
    the renderer, from its next picture on; a renderer without it says so once asked for more than off */
 void port_gs_set_antialias(int method);
+/* The scale the renderer draws at (1 to PORT_GS_SCALE_MOST), from the next vblank: asked now, done at its start
+   (the window's pictures let go of, the renderer's made again). 1 when the renderer can change it live; 0 when it
+   draws at the scale it started with (nothing changed). */
+int port_gs_set_scale(int scale);
+/* 1 when the renderer changes its scale live (PortGsRenderer::set_scale) */
+int port_gs_scales_live(void);
 void port_gs_set_anisotropy(int taps);
 void port_gs_set_screen_shader(int shader);
 /* The renderer's GPU and driver for a problem report, a fact a line into out (size bytes, always ended): its

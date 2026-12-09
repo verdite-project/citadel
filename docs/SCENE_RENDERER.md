@@ -55,8 +55,8 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
 - **The alpha test's fail modes** are two draws over the same vertices: where it passes, and where it fails with
   AFAIL's writes.
 
-- **The picture stays on the GPU.** Each slot's scanout writes an image of its own (2048 square, the picture at its
-  top left, its last column and row repeated once for the window's filter). The drawer's instance has the surface
+- **The picture stays on the GPU.** Each slot's scanout writes an image of its own (2048 square up to 3x, larger
+  above in steps of 512: 4096 at 6x; the picture at its top left, its last column and row repeated once for the window's filter). The drawer's instance has the surface
   extensions and its device VK_KHR_swapchain, and hands them out (`PortGsRenderer::device`,
   port/include/port/gs_backend.h); the window opens SDL's Vulkan renderer on that device and queue and wraps each
   slot's image as a texture (`SDL_PROP_TEXTURE_CREATE_VULKAN_TEXTURE_NUMBER`). The image is shader-read-only between
@@ -250,11 +250,23 @@ GPU. Streaming a new area's textures shows as spikes of 15 to 30 ms (decoding ne
 At 3x the drawing is cheap; the cost was reading the picture back to the CPU for the SDL window (10 MB a picture),
 which slice 2 took away.
 
+## Changing the scale in play
+
+Graphics > Resolution in the player menu (1x to 6x), the developer menu's Picture > Scale, or `--debug-at scaleN@V`
+change the scale live (`PortGsRenderer::set_scale`, `port_gs_set_scale`). The game's thread asks at a vblank's start;
+the window first lets go of its textures of the renderer's pictures (`port_window_forget_pictures`), then the
+renderer's thread, with the GPU idle, saves the GS as a save state into memory, lets go of every image a picture's or
+a surface's size (the slots', the pictures between, SMAA's, the screen shader's, the stand-ins, the texture pool's
+spares), makes the slots' pictures at the new size and loads the state back, which makes the surfaces and textures
+again at the new scale. The pictures handed out and not yet shown are dropped, so the change shows one frame late.
+When the new pictures cannot be made (GPU memory full) it says so and goes back to the old scale. The other
+renderers draw at the scale they started with (the row is dimmed for them).
+
 ## Using it
 
 ```
 out/linux-clang/citadel --disc ...                    # the scene renderer, 1x, 60 pictures a second
-out/linux-clang/citadel --disc ... --scale 3          # 3x (1920x1344)
+out/linux-clang/citadel --disc ... --scale 3          # 3x (1920x1344); 1 to 6, Graphics > Resolution in play
 out/linux-clang/citadel --disc ... --frame-rate 30    # each game frame shown twice, as the PS2
 out/linux-clang/citadel --disc ... --frame-rate 240   # four pictures a vblank, the three between by pull
 out/linux-clang/citadel --disc ... --compare-renderers --dump-frames DIR --dump-every 251

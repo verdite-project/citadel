@@ -18,7 +18,7 @@ extern "C" {
 
 typedef struct {
     int renderer;    /* PORT_RENDERER_*: from the next start */
-    int scale;       /* the scene renderer's, 1 to 3: from the next start */
+    int scale;       /* the scene renderer's, 1 to 6 (PORT_GS_SCALE_MOST): live (Graphics > Resolution) */
     int frame_rate;  /* 30, 60 to 360, or "screen" (PORT_PACING_SCREEN): port/include/port/pacing.h */
     int native_draw; /* 0 or 1 */
     int ps2_scanout; /* 0 or 1 */
@@ -71,7 +71,7 @@ void port_settings_poll(void);
 int port_settings_active(void);
 /* 1 when this run read a settings.json that was there (the first-start setup offers Current Settings) */
 int port_settings_found(void);
-/* (the developer menu) The renderer (PORT_RENDERER_*) and scale (1 to 3) the next start takes: kept in settings.json
+/* (the developer menu) The renderer (PORT_RENDERER_*) and scale (1 to 6) the next start takes: kept in settings.json
    now, this run's unchanged. Nothing when the run keeps no settings. */
 void port_settings_set_next_start(int renderer, int scale);
 /* What the next start takes (this run's when nothing was chosen) */

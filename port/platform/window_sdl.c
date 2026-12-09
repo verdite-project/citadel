@@ -50,6 +50,18 @@ static struct {
     SDL_Texture *texture;
 } wrapped[WRAPPED_MOST];
 static SDL_Texture *shown;   /* the picture's texture: texture or a wrapped image; NULL: none yet */
+
+/* Every wrapped picture image's texture destroyed; nothing shown until the next picture */
+static void forget_wrapped(void) {
+    for (int i = 0; i < WRAPPED_MOST; i++) {
+        if (wrapped[i].texture != NULL) {
+            SDL_DestroyTexture(wrapped[i].texture);
+        }
+        wrapped[i].texture = NULL;
+        wrapped[i].image = 0;
+    }
+    shown = NULL;
+}
 static SDL_FRect shown_part; /* the picture in it */
 static int sharp; /* the textures' scale mode: nearest (1) or linear (0) */
 static PortGsFrame last_picture; /* the last picture shown: its pixels the caller's, or none when shown from an image */
@@ -344,14 +356,7 @@ void port_window_close(void) {
         SDL_DestroyTexture(texture);
         texture = NULL;
     }
-    for (int i = 0; i < WRAPPED_MOST; i++) {
-        if (wrapped[i].texture != NULL) {
-            SDL_DestroyTexture(wrapped[i].texture);
-        }
-        wrapped[i].texture = NULL;
-        wrapped[i].image = 0;
-    }
-    shown = NULL;
+    forget_wrapped();
     SDL_DestroyRenderer(renderer);
     if (shared_surface != 0) {
         SDL_Vulkan_DestroySurface(shared_instance, shared_surface, NULL);
@@ -673,7 +678,8 @@ static int upload(const PortGsFrame *frame) {
     return 1;
 }
 
-/* The renderer's picture image as a texture (wrapped once, kept until the window closes); NULL when it cannot be */
+/* The renderer's picture image as a texture (wrapped once, kept until the window closes or the renderer makes its
+   images again); NULL when it cannot be */
 static SDL_Texture *wrap(const PortGsImage *image) {
     SDL_PropertiesID props;
     SDL_Texture *t;
@@ -765,6 +771,18 @@ void port_window_poll(void) {
     if (window != NULL) {
         hold_game();
     }
+}
+
+void port_window_forget_pictures(void) {
+    if (renderer == NULL) {
+        return;
+    }
+    hold_queue();
+    if (!SDL_FlushRenderer(renderer)) {
+        port_log("window: %s", SDL_GetError());
+    }
+    forget_wrapped();
+    free_queue();
 }
 
 void port_window_present_later(const PortGsImage *image) {

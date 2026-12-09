@@ -25,7 +25,8 @@ static struct {
     PortSettings last;  /* the run's settings at the last poll */
 } settings;
 
-/* The run's settings now (the renderer and scale: this run's; the menu does not change them) */
+/* The run's settings now (the renderer: this run's, the menu does not change it; the scale: the menu's Resolution
+   changes it live) */
 static PortSettings now(void) {
     PortSettings s;
 
@@ -253,6 +254,7 @@ static int take(int *kept, int was, int is) {
 static int take_changes(const PortSettings *was, const PortSettings *is) {
     int changed = 0;
 
+    changed |= take(&settings.kept.scale, was->scale, is->scale); /* (Graphics > Resolution, live) */
     changed |= take(&settings.kept.frame_rate, was->frame_rate, is->frame_rate);
     changed |= take(&settings.kept.native_draw, was->native_draw, is->native_draw);
     changed |= take(&settings.kept.ps2_scanout, was->ps2_scanout, is->ps2_scanout);
@@ -297,7 +299,7 @@ void port_settings_set_next_start(int renderer, int scale) {
         return;
     }
     settings.kept.renderer = renderer;
-    settings.kept.scale = scale < 1 ? 1 : scale > 3 ? 3 : scale;
+    settings.kept.scale = scale < 1 ? 1 : scale > PORT_GS_SCALE_MOST ? PORT_GS_SCALE_MOST : scale;
     write_file();
 }
 

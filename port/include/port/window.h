@@ -25,6 +25,9 @@ void port_window_present(const PortGsFrame *frame);
    developer menu as last drawn. No events are handled and nothing the menu does is done: it may be called while the
    game is between vblanks. */
 void port_window_present_later(const PortGsImage *image);
+/* (the game's thread) The renderer's picture images let go of: their textures destroyed (its GPU work done first),
+   nothing shown until the next picture. Before the renderer makes its images again (PortGsRenderer::set_scale). */
+void port_window_forget_pictures(void);
 /* The window's events handled (closing it ends the program) and, while the developer menu holds the game, the
    picture kept shown with the menu: port_window_present's without a picture to show (its picture comes at its time). */
 void port_window_poll(void);

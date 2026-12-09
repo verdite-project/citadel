@@ -454,7 +454,7 @@ void write_screenshot() {
 
 const Choice renderers[] = {{PORT_RENDERER_SCENE, "Scene"}, {PORT_RENDERER_NATIVE, "Native"},
                              {PORT_RENDERER_GS, "paraLLEl-GS"}};
-const Choice scales[] = {{1, "1x"}, {2, "2x"}, {3, "3x"}};
+const Choice scales[] = {{1, "1x"}, {2, "2x"}, {3, "3x"}, {4, "4x"}, {5, "5x"}, {6, "6x"}};
 const Choice frame_rates[] = {{30, "30 (as the PS2)"}, {60, "60"},  {120, "120"}, {144, "144"},
                               {180, "180"},           {240, "240"}, {PORT_PACING_SCREEN, "the screen's"}};
 const Choice game_speeds[] = {{4, "1x (the PS2's)"}, {5, "1.25x"}, {6, "1.5x"}, {7, "1.75x"}, {8, "2x"}};
@@ -468,12 +468,17 @@ void picture_tab(Session &s) {
     ImGui::TextUnformatted(renderer_name());
     help("--renderer scene|native|gs (scene is the default); --compare-renderers draws with paraLLEl-GS too.");
     row_label("Scale");
-    if (scene) {
+    if (scene && port_gs_scales_live()) {
+        int scale = port_options.scale;
+        if (choose("scale", scales, COUNT(scales), scale)) {
+            port_gs_set_scale(scale);
+        }
+    } else if (scene) {
         ImGui::Text("%dx", port_options.scale);
     } else {
         ImGui::TextColored(colour_dim, "1x (the scene renderer only)");
     }
-    help("--scale 1|2|3: the scene renderer draws at 1, 2 or 3 times the PS2's size.");
+    help("--scale 1-6: the scene renderer draws at 1 to 6 times the PS2's size; changed here from the next vblank.");
     row_label("Next Start");
     ImGui::BeginDisabled(port_settings_active() == 0);
     int next_renderer = port_settings_next_renderer(), next_scale = port_settings_next_scale();

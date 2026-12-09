@@ -72,7 +72,7 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | Section | Rows | Sets |
 | --- | --- | --- |
 | Display | Fullscreen, Widescreen, HUD Placement, Field of View, Sharp Pixels | `docs/WIDESCREEN.md`, `docs/FIELD_OF_VIEW.md` |
-| Graphics | Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, Screen Shader; with Hyllian CRT its CRT rows, with Retro its Retro and VHS rows | `docs/PACING.md`, `docs/SCENE_RENDERER.md` |
+| Graphics | Resolution (1x to 6x, live), Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, Screen Shader; with Hyllian CRT its CRT rows, with Retro its Retro and VHS rows | `docs/PACING.md`, `docs/SCENE_RENDERER.md` |
 | Interface | HUD Fade, Extended Stats, Automap and the minimap's rows | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md`, `docs/AUTOMAP.md` |
 | Controls | Controller: Invert Right Stick X / Y, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis | `docs/CONTROLS.md` |
 | Key Bindings | Reset to Defaults; each action's four slots, under The Controller's Buttons, The Sticks, The Port's Own | `docs/CONTROLS.md` |
@@ -82,7 +82,7 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 Every row changes the game at once and sets what the command line and the developer menu set (`port_options`, the
 window's and the renderer's setters), so `settings.json` keeps it as it keeps theirs. A row that cannot apply is
 dimmed, a note in its help saying so: HUD Placement without Widescreen; Frame Rate without the scene renderer's pictures
-between (native draws); the picture's filters without the scene renderer.
+between (native draws); Resolution and the picture's filters without the scene renderer.
 
 ## The first-start setup
 

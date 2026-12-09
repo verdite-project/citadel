@@ -7,6 +7,7 @@
 #include "port/antialias.h"
 #include "port/fov.h"
 #include "port/game_speed.h"
+#include "port/gs_backend.h"
 #include "port/hud_fade.h"
 #include "port/pacing.h"
 #include "port/platform.h"
@@ -115,7 +116,7 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
         return fallback;
     }
     s.renderer = read_renderer(root, fallback.renderer);
-    s.scale = read_int(root, "scale", (Range){1, 3}, fallback.scale);
+    s.scale = read_int(root, "scale", (Range){1, PORT_GS_SCALE_MOST}, fallback.scale);
     s.frame_rate = read_frame_rate(root, fallback.frame_rate);
     s.native_draw = read_bool(root, "native_draw", fallback.native_draw);
     s.ps2_scanout = read_bool(root, "ps2_scanout", fallback.ps2_scanout);

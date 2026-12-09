@@ -320,6 +320,45 @@ int port_gs_makes_pictures_between(void) {
     return renderer != NULL && renderer->set_frame_rate != NULL && reference == NULL;
 }
 
+static int scale_asked; /* (the game's thread) a scale to draw at from the next vblank; 0 none */
+
+int port_gs_scales_live(void) {
+    return renderer != NULL && renderer->set_scale != NULL && reference == NULL;
+}
+
+int port_gs_set_scale(int scale) {
+    if (scale < 1 || scale > PORT_GS_SCALE_MOST) {
+        return 0;
+    }
+    if (!port_gs_scales_live()) {
+        return 0; /* (port_options.scale is the running renderer's: the next start's is the developer menu's) */
+    }
+    scale_asked = scale;
+    return 1;
+}
+
+/* The scale asked for, taken at the vblank's start: the window lets go of the pictures, the renderer makes its own
+   again at the new size (its GS memory kept). The pictures waiting for their times go with them. */
+static void take_scale(void) {
+    int was = port_options.scale;
+
+    if (scale_asked == 0 || scale_asked == was) {
+        scale_asked = 0;
+        return;
+    }
+    port_options.scale = scale_asked;
+    scale_asked = 0;
+    port_window_forget_pictures();
+    timed.own_waiting = 0;
+    timed.next_s = 0;
+    if (!renderer->set_scale(scale_across(), (uint32_t)port_options.scale)) {
+        port_log("the renderer could not draw at %dx: it draws at %dx", port_options.scale, was);
+        port_options.scale = was;
+        return;
+    }
+    port_log("the renderer draws at %dx from now", port_options.scale);
+}
+
 void port_gs_set_antialias(int method) {
     port_options.antialias = method;
     if (renderer != NULL && renderer->set_antialias != NULL) {
@@ -586,6 +625,7 @@ void port_gs_vblank(void) {
     if (renderer == NULL) {
         return;
     }
+    take_scale();
     dumping = port_options.dump_frames != NULL &&
               (port_options.dump_at != NULL ? vblank_list_has(port_options.dump_at, vblanks)
                                             : port_options.dump_every > 0 && vblanks >= port_options.dump_from &&

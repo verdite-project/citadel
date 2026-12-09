@@ -81,6 +81,37 @@ static void do_menu_playstation(void) {
     port_overlay_menu_press("pad-playstation"); /* (as if a PlayStation controller were used: its pictures) */
 }
 
+/* The menu's Resolution at N (applied at the next vblank's start) */
+static void scale_to(int scale) {
+    if (!port_gs_set_scale(scale)) {
+        port_log("debug-at: this renderer does not change its scale live (%dx at the next start)", scale);
+    }
+}
+
+static void do_scale1(void) {
+    scale_to(1);
+}
+
+static void do_scale2(void) {
+    scale_to(2);
+}
+
+static void do_scale3(void) {
+    scale_to(3);
+}
+
+static void do_scale4(void) {
+    scale_to(4);
+}
+
+static void do_scale5(void) {
+    scale_to(5);
+}
+
+static void do_scale6(void) {
+    scale_to(6);
+}
+
 static const struct {
     const char *name;
     void (*act)(void);
@@ -102,6 +133,12 @@ static const struct {
     {"menu-playstation", do_menu_playstation},
     {"menu-sound", do_menu_sound},
     {"setup", do_setup},
+    {"scale1", do_scale1},
+    {"scale2", do_scale2},
+    {"scale3", do_scale3},
+    {"scale4", do_scale4},
+    {"scale5", do_scale5},
+    {"scale6", do_scale6},
 };
 
 static struct {
