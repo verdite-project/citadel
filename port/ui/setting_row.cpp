@@ -1,8 +1,10 @@
 // One row of the player menu's settings, whatever holds it (settings_rows.hpp): Holyland's port/ui/setting_row.cpp,
-// less its key bindings and pictures. No settings code: only the row's own functions.
+// less its pictures. No settings code: only the row's own functions.
 #include "settings_rows.hpp"
 
 #include <cstdio>
+
+#include "port/controls.h"
 
 namespace ui {
 
@@ -17,6 +19,10 @@ int row_choice_index(const SettingRow &row, int value) {
 
 RowShape row_shape(const SettingRow &r) {
     RowShape shape = {r.kind, r.enabled == nullptr || r.enabled(), int(r.choices.size()), 0};
+    if (r.kind == RowKind::binding) {
+        shape.choice_count = BINDING_SLOTS;
+        shape.current = -1;
+    }
     if ((r.kind == RowKind::choice || r.kind == RowKind::toggle) && r.get != nullptr) {
         shape.current = row_choice_index(r, r.get());
     }
@@ -93,6 +99,28 @@ std::string row_value_text(const SettingRow &r) {
         break;
     }
     return text;
+}
+
+namespace {
+
+bool is_slot(const SettingRow &r, int slot) {
+    return r.kind == RowKind::binding && r.action >= 0 && r.action < ACTION_COUNT && slot >= 0 && slot < BINDING_SLOTS;
+}
+
+} // namespace
+
+std::string row_slot_text(const SettingRow &r, int slot) {
+    if (!is_slot(r, slot)) {
+        return {};
+    }
+    char text[64] = "";
+    port_controls_binding_label(port_controls()->bindings[r.action][slot], text, sizeof(text));
+    return text;
+}
+
+bool row_slot_listening(const SettingRow &r, int slot) {
+    int action = -1, waiting = -1;
+    return is_slot(r, slot) && port_controls_listening(&action, &waiting) != 0 && action == r.action && waiting == slot;
 }
 
 float row_number_fraction(const SettingRow &r) {

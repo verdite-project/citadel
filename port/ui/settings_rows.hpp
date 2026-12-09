@@ -38,6 +38,7 @@ struct SettingRow {
     bool (*shown)() = nullptr;       // nullptr: always
     bool (*enabled)() = nullptr;     // nullptr: always
     const char *(*note)() = nullptr; // a line under the help, that changes (a report's progress); nullptr: none
+    int action = -1;                 // a binding: its PortAction (port/include/port/controls.h)
 };
 
 struct SettingTab {
@@ -61,6 +62,10 @@ void row_activate(const SettingRow &row);           // an action's
 std::string row_value_text(const SettingRow &row);
 // a number's place in its range, 0 to 1 (for its bar)
 float row_number_fraction(const SettingRow &row);
+// a binding's slot as the menu shows it ("Space", "Pad A", "-"); empty for other rows and slots out of range
+std::string row_slot_text(const SettingRow &row, int slot);
+// a binding's slot is waiting for its key (port_controls_listening)
+bool row_slot_listening(const SettingRow &row, int slot);
 
 // Rows the view can write (port/ui/rows_rml.hpp): the model's rows, with each one's SettingRow and texts
 class RowSource : public MenuRows {
@@ -68,6 +73,15 @@ class RowSource : public MenuRows {
     virtual const SettingRow &row(int tab, int row) const = 0;
     virtual std::string value_text(int tab, int row) const = 0;
     virtual float number_fraction(int tab, int row) const = 0;
+    // a binding's slot's text, and whether it waits for its key
+    virtual std::string slot_text(int tab, int row, int slot) const {
+        (void)tab, (void)row, (void)slot;
+        return {};
+    }
+    virtual bool slot_listening(int tab, int row, int slot) const {
+        (void)tab, (void)row, (void)slot;
+        return false;
+    }
 };
 
 // The shown tabs' shown rows (a tab's or a row's shown() can hide it), for the model and the view; a tab's index is
@@ -87,6 +101,8 @@ class SettingsRows final : public RowSource {
     const SettingRow &row(int tab, int row) const override;
     std::string value_text(int tab, int row) const override;
     float number_fraction(int tab, int row) const override;
+    std::string slot_text(int tab, int row, int slot) const override;
+    bool slot_listening(int tab, int row, int slot) const override;
 
     const SettingTab &tab(int tab) const;
     // the shown tab of that id, or -1

@@ -37,6 +37,8 @@ static int same(PortSettings a, PortSettings b) {
 }
 
 #ifdef CITADEL_TEST_CONTROLS
+#include <SDL3/SDL.h>
+
 /* port/platform/controls_sdl.c and controls_json.c: the bindings' text, and "controls" read and written */
 static void controls(void) {
     static const char *const texts[] = {"key:Space", "key:F2", "mouse:left", "mouse:x2", "pad:a", "pad:paddle1",
@@ -93,6 +95,50 @@ static void controls(void) {
     CHECK(s.controls.mouse_sensitivity == 1.0 && s.controls.mouse_look == 1); /* (out of range; not a bool) */
     s = port_settings_parse("{\"controls\": {\"mouse_sensitivity\": 0.5, \"mouse_look\": false}}", defaults);
     CHECK(s.controls.mouse_sensitivity == 0.5 && s.controls.mouse_look == 0);
+}
+
+/* controls_sdl.c's rebinding: a slot set, and a slot waiting for the next key or button */
+static void rebinding(void) {
+    SDL_Event event;
+    int action = -1, slot = -1;
+
+    port_controls_set_binding(ACTION_CROSS, 1, BINDING_KEY | SDL_SCANCODE_X);
+    CHECK(port_controls()->bindings[ACTION_CROSS][1] == (BINDING_KEY | SDL_SCANCODE_X));
+    port_controls_set_binding(ACTION_COUNT, 0, BINDING_NONE); /* (no such action, no such slot: nothing) */
+    port_controls_set_binding(ACTION_CROSS, BINDING_SLOTS, BINDING_NONE);
+    port_controls_set_binding(-1, -1, BINDING_NONE);
+
+    memset(&event, 0, sizeof(event));
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.scancode = SDL_SCANCODE_K;
+    CHECK(!port_controls_listening(NULL, NULL) && port_controls_event(&event) == 0); /* (not waiting: not taken) */
+    port_controls_listen(ACTION_CROSS, 0);
+    CHECK(port_controls_listening(&action, &slot) && action == ACTION_CROSS && slot == 0);
+    CHECK(port_controls_event(&event) == 1 && !port_controls_listening(NULL, NULL));
+    CHECK(port_controls()->bindings[ACTION_CROSS][0] == (BINDING_KEY | SDL_SCANCODE_K));
+
+    port_controls_listen(ACTION_CROSS, BINDING_PAD_SLOT); /* a controller's slot: a key is taken, not bound */
+    CHECK(port_controls_event(&event) == 1 && port_controls_listening(NULL, NULL));
+    event.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    event.gbutton.button = SDL_GAMEPAD_BUTTON_NORTH;
+    CHECK(port_controls_event(&event) == 1);
+    CHECK(port_controls()->bindings[ACTION_CROSS][BINDING_PAD_SLOT] == (BINDING_PAD | SDL_GAMEPAD_BUTTON_NORTH));
+
+    port_controls_listen(ACTION_CROSS, 1); /* Delete empties the slot; F1 stops, the slot as it was */
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.scancode = SDL_SCANCODE_DELETE;
+    CHECK(port_controls_event(&event) == 1 && port_controls()->bindings[ACTION_CROSS][1] == BINDING_NONE);
+    port_controls_listen(ACTION_CROSS, 0);
+    event.key.scancode = SDL_SCANCODE_F1;
+    CHECK(port_controls_event(&event) == 1 && !port_controls_listening(NULL, NULL));
+    CHECK(port_controls()->bindings[ACTION_CROSS][0] == (BINDING_KEY | SDL_SCANCODE_K));
+    port_controls_listen(ACTION_CROSS, 0); /* a release passes; the cancel stops */
+    event.type = SDL_EVENT_KEY_UP;
+    CHECK(port_controls_event(&event) == 0 && port_controls_listening(NULL, NULL));
+    port_controls_listen_cancel();
+    CHECK(!port_controls_listening(NULL, NULL));
+    port_controls_listen(ACTION_COUNT, 0); /* (no such action: nothing waits) */
+    CHECK(!port_controls_listening(NULL, NULL));
 }
 #endif
 
@@ -213,6 +259,7 @@ int main(void) {
     CHECK(!port_settings_kept(2, headless));
 #ifdef CITADEL_TEST_CONTROLS
     controls();
+    rebinding();
 #endif
     if (failures != 0) {
         fprintf(stderr, "settings_test: %d failed\n", failures);

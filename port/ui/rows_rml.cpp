@@ -65,6 +65,21 @@ void value_rml(std::string &out, const RowSource &rows, int tab, int row, const 
     out += "</value>";
 }
 
+// A binding's slots: the chosen one marked on the focused row, the one waiting for its key marked
+void slots_rml(std::string &out, const RowSource &rows, const MenuModel &model, int tab, int row, const RowShape &shape,
+               bool focused) {
+    out += "<value class=\"slots\">";
+    for (int slot = 0; slot < shape.choice_count; slot++) {
+        out += "<slot data-row=\"" + std::to_string(row) + "\" data-slot=\"" + std::to_string(slot) + "\" class=\"";
+        out += focused && slot == model.slot() ? "chosen " : "";
+        out += rows.slot_listening(tab, row, slot) ? "listening" : "";
+        out += "\">";
+        rml_escaped(out, rows.slot_listening(tab, row, slot) ? std::string("...") : rows.slot_text(tab, row, slot));
+        out += "</slot>";
+    }
+    out += "</value>";
+}
+
 // An open list's choices: the highlighted, the chosen and the dimmed marked
 void list_rml(std::string &out, const RowSource &rows, const MenuModel &model, int tab, int row,
               const RowShape &shape) {
@@ -102,12 +117,15 @@ std::string rows_rml(const RowSource &rows, const MenuModel &model) {
         out += focused ? "focused " : "";
         out += shape.enabled ? "" : "disabled ";
         out += shape.kind == RowKind::action ? "action " : "";
+        out += shape.kind == RowKind::binding ? "binding " : "";
         out += open ? "open" : "";
         out += "\"><label>";
         rml_escaped(out, r.label);
         out += "</label>";
         if (shape.kind == RowKind::action) {
             out += focused && shape.enabled ? "<value>Enter</value>" : "";
+        } else if (shape.kind == RowKind::binding) {
+            slots_rml(out, rows, model, tab, row, shape, focused);
         } else {
             value_rml(out, rows, tab, row, shape, focused);
         }

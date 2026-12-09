@@ -15,6 +15,7 @@
 #include "settings_rows.hpp"
 
 extern "C" {
+#include "port/controls.h"
 #include "port/platform.h"
 #include "port/version.h"
 }
@@ -55,6 +56,8 @@ int key_input(SDL_Scancode key, SDL_Keymod modifiers) {
         return int(MenuInput::previous_tab);
     case SDL_SCANCODE_TAB:
         return int((modifiers & SDL_KMOD_SHIFT) != 0 ? MenuInput::previous_tab : MenuInput::next_tab);
+    case SDL_SCANCODE_DELETE:
+        return int(MenuInput::clear);
     default:
         return -1;
     }
@@ -74,6 +77,8 @@ int pad_input(Uint8 button) {
         return int(MenuInput::confirm);
     case SDL_GAMEPAD_BUTTON_EAST:
         return int(MenuInput::back);
+    case SDL_GAMEPAD_BUTTON_WEST:
+        return int(MenuInput::clear);
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
         return int(MenuInput::previous_tab);
     case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
@@ -247,6 +252,8 @@ void PlayerMenu::State::ProcessEvent(Rml::Event &event) {
         model.click_tab(value);
     } else if (find_attribute(target, "data-choice", value)) {
         model.click_choice(value);
+    } else if (find_attribute(target, "data-slot", value) && find_attribute(target, "data-row", row)) {
+        model.click_slot(row, value);
     } else if (find_attribute(target, "data-step", value) && find_attribute(target, "data-row", row)) {
         model.click_step(row, value);
     } else if (find_attribute(target, "data-row", value)) {
@@ -286,6 +293,16 @@ void PlayerMenu::State::write() {
                                      "<key>L1</key><key>R1</key> Section <key>Start</key> Close</p>"
                                    : "<p><key>Arrows</key> Move <key>Enter</key> Choose <key>Esc</key> Back "
                                      "<key>Q</key><key>E</key> Section <key>F1</key> Close</p>";
+    const bool on_binding = model.row() >= 0 && rows.shape(model.tab(), model.row()).kind == RowKind::binding;
+    if (on_binding) {
+        prompts = pad_used ? "<p><key>D-Pad</key> Move <key>Cross</key> Set <key>Square</key> Empty "
+                             "<key>Circle</key> Back <key>L1</key><key>R1</key> Section</p>"
+                           : "<p><key>Arrows</key> Move <key>Enter</key> Set <key>Delete</key> Empty "
+                             "<key>Esc</key> Back <key>Q</key><key>E</key> Section</p>";
+    }
+    if (port_controls_listening(nullptr, nullptr) != 0) {
+        prompts = "<p>Press the key or button <key>F1</key> Stop <key>Delete</key> Empty</p>";
+    }
     if (model.list_open()) {
         prompts = pad_used
                       ? "<p><key>D-Pad</key> Highlight <key>Cross</key> Choose <key>Circle</key> Close the list</p>"

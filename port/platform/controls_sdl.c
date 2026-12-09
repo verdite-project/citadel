@@ -404,3 +404,131 @@ int port_controls_host_action(const void *sdl_event) {
     }
     return -1;
 }
+
+/* ---- Rebinding -------------------------------------------------------------------------------- */
+#define LISTEN_MS 5000u /* a slot waits this long for its key */
+
+static struct {
+    int action; /* the slot waiting, or -1 */
+    int slot;
+    uint64_t until_ms;
+} listen = {-1, 0, 0};
+
+void port_controls_set_binding(int action, int slot, int binding) {
+    if (action < 0 || action >= ACTION_COUNT || slot < 0 || slot >= BINDING_SLOTS) {
+        return;
+    }
+    (void)port_controls(); /* (the defaults, if nothing set the table yet) */
+    table.bindings[action][slot] = binding;
+}
+
+void port_controls_listen(int action, int slot) {
+    if (action < 0 || action >= ACTION_COUNT || slot < 0 || slot >= BINDING_SLOTS) {
+        return;
+    }
+    listen.action = action;
+    listen.slot = slot;
+    listen.until_ms = SDL_GetTicks() + LISTEN_MS;
+}
+
+int port_controls_listening(int *action, int *slot) {
+    if (listen.action >= 0 && SDL_GetTicks() >= listen.until_ms) {
+        listen.action = -1;
+    }
+    if (listen.action < 0) {
+        return 0;
+    }
+    if (action != NULL) {
+        *action = listen.action;
+    }
+    if (slot != NULL) {
+        *slot = listen.slot;
+    }
+    return 1;
+}
+
+void port_controls_listen_cancel(void) { listen.action = -1; }
+
+static void listened(int binding) {
+    port_controls_set_binding(listen.action, listen.slot, binding);
+    listen.action = -1;
+}
+
+/* Whether the gamepad's mapping gives this joystick button a gamepad button of its own: then the gamepad's event is
+   the one to bind, not the raw joystick's. A button the mapping does not name (a paddle, an extra one) is bound as
+   BINDING_JOY. */
+static int joystick_button_mapped(SDL_JoystickID id, int button) {
+    SDL_Gamepad *pad = SDL_GetGamepadFromID(id);
+    char needle[16];
+    char *mapping;
+    size_t length;
+    int mapped = 0;
+
+    if (pad == NULL) {
+        return 0; /* (not a gamepad: the joystick's own button is all there is) */
+    }
+    mapping = SDL_GetGamepadMapping(pad);
+    if (mapping == NULL) {
+        return 0;
+    }
+    snprintf(needle, sizeof(needle), ":b%d", button);
+    length = strlen(needle);
+    for (const char *at = strstr(mapping, needle); at != NULL && !mapped; at = strstr(at + 1, needle)) {
+        mapped = at[length] == ',' || at[length] == '\0'; /* (":b5" is not a part of ":b50") */
+    }
+    SDL_free(mapping);
+    return mapped;
+}
+
+/* While a slot waits the keyboard, the mouse and the controller go to it, not to the menu: the first two slots take
+   a key or a mouse button, the last two a controller's button, trigger or extra button. Releases pass. */
+int port_controls_event(const void *sdl_event) {
+    const SDL_Event *event = sdl_event;
+    int pad_slot;
+
+    if (!port_controls_listening(NULL, NULL)) {
+        return 0;
+    }
+    pad_slot = listen.slot >= BINDING_PAD_SLOT;
+    switch (event->type) {
+    case SDL_EVENT_KEY_DOWN:
+        if (event->key.repeat) {
+            return 1;
+        }
+        if (event->key.scancode == SDL_SCANCODE_F1) {
+            listen.action = -1;
+        } else if (event->key.scancode == SDL_SCANCODE_DELETE) {
+            listened(BINDING_NONE);
+        } else if (!pad_slot) {
+            listened(BINDING_KEY | (int)event->key.scancode);
+        }
+        return 1;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (!pad_slot && event->button.button >= 1 && event->button.button <= 5) {
+            listened(BINDING_MOUSE | (int)event->button.button);
+        }
+        return 1;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        if (pad_slot) {
+            listened(BINDING_PAD | (int)event->gbutton.button);
+        }
+        return 1;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        if (pad_slot && event->gaxis.value > trigger_down() &&
+            (event->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ||
+             event->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
+            listened(BINDING_TRIGGER | (int)event->gaxis.axis);
+        }
+        return 1;
+    case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+        if (pad_slot && !joystick_button_mapped(event->jbutton.which, event->jbutton.button)) {
+            listened(BINDING_JOY | (int)event->jbutton.button);
+        }
+        return 1;
+    case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_MOUSE_WHEEL:
+        return 1;
+    default:
+        return 0;
+    }
+}

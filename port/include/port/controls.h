@@ -132,6 +132,19 @@ PortPadState port_controls_read(int keyboard_focused, void *sdl_gamepad);
    controller's button or trigger or extra button going down), or -1 */
 int port_controls_host_action(const void *sdl_event);
 
+/* ---- Rebinding (the player menu's Key Bindings, as Holyland's) -----------------------------------------------------
+   One slot of the table in use set to a binding (port/ui's Key Bindings: a slot emptied with BINDING_NONE, the
+   defaults put back); settings.json keeps the table as the menu leaves it (port/platform/settings.c). */
+void port_controls_set_binding(int action, int slot, int binding);
+/* The next key or mouse button (slots 0 and 1), or controller button, trigger or extra button (slots 2 and 3)
+   pressed goes into the slot. F1 or five seconds stop the waiting; Delete empties the slot. */
+void port_controls_listen(int action, int slot);
+/* 1 while a slot waits (its action and slot written where asked) */
+int port_controls_listening(int *action, int *slot);
+void port_controls_listen_cancel(void);
+/* (port/platform/window_sdl.c, before anyone else sees it) An SDL event, taken while a slot waits: 1 when taken */
+int port_controls_event(const void *sdl_event);
+
 #ifdef __cplusplus
 }
 #endif

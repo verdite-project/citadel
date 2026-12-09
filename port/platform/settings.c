@@ -48,7 +48,7 @@ static PortSettings now(void) {
     s.hud_fade = port_options.hud_fade;
     s.extended_stats = port_options.extended_stats;
     s.automap = port_automap;
-    s.controls = settings.kept.controls; /* (no menu changes them yet) */
+    s.controls = *port_controls(); /* (the menu's Key Bindings change them) */
     return s;
 }
 
@@ -244,6 +244,10 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.game_speed_q, was->game_speed_q, is->game_speed_q);
     changed |= take(&settings.kept.hud_fade, was->hud_fade, is->hud_fade);
     changed |= take(&settings.kept.extended_stats, was->extended_stats, is->extended_stats);
+    if (memcmp(was->controls.bindings, is->controls.bindings, sizeof(is->controls.bindings)) != 0) {
+        memcpy(settings.kept.controls.bindings, is->controls.bindings, sizeof(is->controls.bindings));
+        changed = 1;
+    }
     if (memcmp(&was->automap, &is->automap, sizeof(is->automap)) != 0) {
         settings.kept.automap = is->automap;
         changed = 1;

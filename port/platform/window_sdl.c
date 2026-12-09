@@ -426,7 +426,7 @@ static void handle_events(void) {
     while (SDL_PollEvent(&event)) {
         int action;
 
-        if (dev_menu_event(&event) || port_overlay_event(&event)) {
+        if (port_controls_event(&event) || dev_menu_event(&event) || port_overlay_event(&event)) {
             continue;
         }
         action = port_controls_host_action(&event);

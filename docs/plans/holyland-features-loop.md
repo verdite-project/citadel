@@ -606,3 +606,29 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   clean. No Vulkan validation.
 - Next: backlog 14 is done as far as this round's scope goes (HUD fade, extended stats, the automap's map, fog
   kept, markers); ways between areas noted for later. Next round: backlog 15, the player menu's later parts.
+
+### Round 28 (2026-12-09 09:38): the player menu's Key Bindings (backlog 15, under way)
+
+- F1's menu has a Key Bindings section, as Holyland's: Reset to Defaults, then a row for each action under The
+  Controller's Buttons, The Sticks and The Port's Own, each with its four slots (two keys or mouse buttons, two
+  controller inputs). Left / Right choose the slot; Enter, Cross or a click waits for the next key or button (F1 or
+  five seconds stop it), Delete or Square empties it; the keys along the bottom say so. It works at once and
+  settings.json keeps it. docs/PLAYER_MENU.md, docs/CONTROLS.md.
+- Interface added (port/include/port/controls.h): `port_controls_set_binding`, `port_controls_listen`,
+  `port_controls_listening`, `port_controls_listen_cancel`, `port_controls_event` (Holyland's names; the SDL event
+  taken first in window_sdl.c's loop). port/ui/settings_rows.hpp: `SettingRow::action`, `row_slot_text`,
+  `row_slot_listening`, `RowSource::slot_text` / `slot_listening` (defaults: none). Changed while implementing: none.
+- Also fixed: the menu's list had no scrollbar style, so RmlUi's took the list's whole width once a section was
+  longer than the page, and every row shrank to its text (Holyland's scrollbar style added). settings.c now takes the
+  bindings from the table in use (they were the file's only).
+- Deviations: every action shown (Holyland: those in use); the help keeps its column (Holyland: an intro, no help
+  column); slots read "Pad A" (no pictures yet); a right click is still Back (Holyland's empties the slot).
+- Checked: the 8 default dumps byte-identical to a stash-built base; in a window, the section, a slot waiting
+  ("..."), its prompts and note, the Display and Report sections unchanged by the style fixes, and Reset to Defaults
+  run. Not checked in a run: a real key pressed into a slot (no way to send keys to the window here: unit-tested)
+  and settings.json written (test runs keep no settings, by design). ctest 46/46 (ui_rows: the slots' RML, the
+  chosen and waiting slot, Confirm and Clear; settings: a slot set, out of range ignored, a key and a controller
+  button listened for, a key refused by a controller slot, Delete, F1, a release passing, cancel); ASan+UBSan 46/46
+  and a game run through the section: nothing; clang-tidy on the changed lines: one finding (a static that could
+  throw), fixed. No Vulkan validation (no renderer change).
+- Next: backlog 15 goes on: controller pictures, the menu's sounds, the "how to open" hint, Pause While Open.

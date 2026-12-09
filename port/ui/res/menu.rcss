@@ -160,6 +160,7 @@ row {
 
 row label {
 	flex: 1;
+	white-space: nowrap;
 }
 
 row.focused {
@@ -217,6 +218,45 @@ arrow.end {
 
 arrow:hover {
 	color: #ffffff;
+}
+
+/* a binding's four slots: two keys, two controller buttons */
+row.binding label {
+	flex: 0 0 120dp;
+	white-space: nowrap;
+	overflow: hidden;
+}
+
+value.slots {
+	flex: 1 1 auto;
+}
+
+slot {
+	display: inline-block;
+	width: 84dp;
+	margin-left: 4dp;
+	font-size: 15dp;
+	white-space: nowrap;
+	padding: 2dp 4dp;
+	text-align: center;
+	color: #c8d2e0;
+	background-color: #1a1e25;
+	border: 1dp #2a303a;
+	overflow: hidden;
+}
+
+slot.chosen {
+	border-color: #a8c4e8;
+	color: #ffffff;
+}
+
+slot.listening {
+	background-color: #3a4a62;
+	color: #ffffff;
+}
+
+slot:hover {
+	border-color: #8fb0d8;
 }
 
 /* a number's place in its range */
@@ -309,4 +349,22 @@ key {
 
 key + key {
 	margin-left: 0;
+}
+
+/* ---- Scrollbars (Holyland's): without a width RmlUi's takes the list's whole width ------------------------------- */
+scrollbarvertical {
+	width: 5dp;
+	margin-left: 4dp;
+}
+
+scrollbarvertical slidertrack {
+	background-color: #00000000;
+}
+
+scrollbarvertical sliderbar {
+	background-color: #3e4654;
+}
+
+scrollbarvertical sliderbar:hover {
+	background-color: #5a6474;
 }

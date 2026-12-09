@@ -17,10 +17,17 @@ the game's again only once let go, so the Enter or Circle that closed it does no
 | Left / Right, A / D | d-pad, left stick | the value before / after |
 | Enter, Space | Cross (A) | open a choice's list, turn a toggle over, do an action |
 | Esc, Backspace | Circle (B) | close the list, then the menu |
+| Delete | Square (X) | a key binding's slot emptied |
 | Q / E, Tab / Shift+Tab, Page Up / Down | L1 / R1 | the section before / after |
 
 The mouse: a row under it takes the focus, a click is Enter, the arrows either side of a value step it, a click on a
-section shows it, the right button is Back, the wheel scrolls.
+section shows it, the right button is Back, the wheel scrolls; a click on a key binding's slot waits for its key.
+
+**Key Bindings**, as Holyland's: a row for each action with its four slots (two keys or mouse buttons, then two
+controller buttons, a trigger or an extra button SDL gives). Left / Right choose the slot; Enter (or a click) waits
+for the next key or button pressed into it, F1 or five seconds stop the waiting, Delete (Square) empties it, and the
+keys along the bottom say so. Reset to Defaults puts every slot back. A change works at once and settings.json keeps
+it.
 
 The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 
@@ -31,6 +38,7 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | Display | Fullscreen, Widescreen, HUD Placement, Field of View, Sharp Pixels | `docs/WIDESCREEN.md`, `docs/FIELD_OF_VIEW.md` |
 | Graphics | Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, Screen Shader | `docs/PACING.md`, `docs/SCENE_RENDERER.md` |
 | Interface | HUD Fade, Extended Stats, Automap and the minimap's rows | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md`, `docs/AUTOMAP.md` |
+| Key Bindings | Reset to Defaults; each action's four slots, under The Controller's Buttons, The Sticks, The Port's Own | `docs/CONTROLS.md` |
 | Gameplay | Game Speed | `docs/PACING.md` |
 | Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |
 
@@ -43,7 +51,8 @@ between (native draws); the picture's filters without the scene renderer.
 
 - `port/ui/settings_rows.hpp`: a row as data (label, help, kind, choices or range, get / set / act / describe,
   shown / enabled). `settings_rows.cpp` holds Citadel's tabs and rows; `setting_row.cpp` one row's functions
-  (Holyland's, less its key bindings and pictures).
+  (Holyland's, less its pictures). The Key Bindings rows are made from the action list (`binding_groups`): a binding
+  row names its `action`; `row_slot_text` and `row_slot_listening` give its slots.
 - `port/ui/menu_model.hpp`: the moving about (Holyland's, unchanged): the focus, the open list, the cue a step makes.
 - `port/ui/rows_rml.hpp`: the rows and the help written as RML.
 - `port/ui/player_menu.hpp`: the keys, the controller and the mouse into the model; the page written where it
@@ -52,7 +61,8 @@ between (native draws); the picture's filters without the scene renderer.
   `hold_game`); `port_overlay_menu_show`, `port_overlay_menu_press` (`--debug-at`).
 - New live setters for the rows: `port_gs_set_antialias`, `port_gs_set_anisotropy`, `port_gs_set_screen_shader`
   (`port/include/port/platform.h`), `port_window_set_vsync` (`port/include/port/window.h`).
-- Tests: `ui_menu` (the model, Holyland's), `ui_rows` (one row's functions and the RML).
+- Tests: `ui_menu` (the model, Holyland's), `ui_rows` (one row's functions and the RML, the binding slots),
+  `settings` (the rebinding: a slot set, a slot waiting, Delete and F1).
 
 A new setting is a new `SettingRow` in its tab's table; a new section a new `SettingTab`.
 
@@ -68,8 +78,11 @@ opens the Widescreen row's list and takes its picture.
 
 ## Not yet (later rounds), and where it differs from Holyland's
 
-- No Key Bindings section, controller pictures, menu sounds, first-start setup, mods page, or "how to open" hint:
-  Holyland's later parts, for later rounds.
+- No controller pictures, menu sounds, first-start setup, mods page, or "how to open" hint: Holyland's later parts,
+  for later rounds.
+- Key Bindings: every action is shown (Holyland shows those in use), the help stays in its column (Holyland's page
+  has no help column and the intro under the title), the slots say "Pad A" and the like (no pictures yet), and a
+  right click is still Back (Holyland's empties the slot).
 - No Pause While Open row: the menu always holds the game, opened by the player.
 - Citadel's own look in Holyland's layout: no King's Field art or Mincho face (Citadel has one face, Barlow Semi
   Condensed), "CITADEL" in place of the logo.

@@ -69,9 +69,14 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
 
 Runs that are tests (`--headless`, `--press` and the like) keep no settings, so they always have the defaults.
 
+The player menu's Key Bindings section (docs/PLAYER_MENU.md) rebinds every action in play:
+`port_controls_set_binding`, and `port_controls_listen` for the next key or button pressed, which
+`port_controls_event` takes in the window's event loop before the menus see it. `settings.json` keeps the table as
+the menu leaves it.
+
 ## Not here yet
 
 Holyland's instant mouse look (it needs the pictures between frames, which Citadel does not draw), its twin-stick
-and stick turn speed (STA's Control Type 4 is twin-stick, with the game's own turn speed), rebinding in a menu (the player menu), and its controller layouts:
+and stick turn speed (STA's Control Type 4 is twin-stick, with the game's own turn speed), and its controller layouts:
 Shadow Tower Abyss has its own Control Type in its options, which moves the game's actions; a layout of the port's
 would need STA's actions under each type.

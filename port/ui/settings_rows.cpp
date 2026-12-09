@@ -9,15 +9,16 @@
 extern "C" {
 #include "port/anisotropy.h"
 #include "port/antialias.h"
+#include "port/automap.h"
+#include "port/controls.h"
 #include "port/fov.h"
 #include "port/game_speed.h"
 #include "port/hud_fade.h"
-#include "port/stats.h"
-#include "port/automap.h"
 #include "port/pacing.h"
 #include "port/platform.h"
 #include "port/problem_report.h"
 #include "port/screen_shader.h"
+#include "port/stats.h"
 #include "port/widescreen.h"
 #include "port/window.h"
 }
@@ -299,12 +300,67 @@ const SettingRow interface_rows[] = {
      get_minimap_opacity, set_minimap_opacity, nullptr, describe_percent, nullptr, automap_on},
 };
 
+// ---- Key Bindings ---------------------------------------------------------------------------------------------------
+// A row for each action (port/include/port/controls.h), under a heading for each group, after Reset to Defaults: made
+// from the action list, so a new action is a new row
+
+constexpr const char *BINDING_HELP =
+    "Each action has four slots: two keys or mouse buttons, then two controller buttons. Left and Right choose the "
+    "slot; Enter waits for the next key or button pressed (F1 or five seconds stop the waiting); Delete or the "
+    "controller's Square empties the slot.";
+
+void reset_bindings() {
+    const PortControls defaults = port_controls_defaults();
+    for (int action = 0; action < ACTION_COUNT; action++) {
+        for (int slot = 0; slot < BINDING_SLOTS; slot++) {
+            port_controls_set_binding(action, slot, defaults.bindings[action][slot]);
+        }
+    }
+}
+
+const char *listening_note() {
+    int action = -1;
+    if (port_controls_listening(&action, nullptr) == 0) {
+        return nullptr;
+    }
+    static char text[96];
+    std::snprintf(text, sizeof(text), "Waiting for the key or button for %s...", port_controls_action_label(action));
+    return text;
+}
+
+constexpr struct {
+    const char *heading;
+    int first, last; // actions, both included
+} binding_groups[] = {
+    {"The Controller's Buttons", ACTION_UP, ACTION_SELECT},
+    {"The Sticks", ACTION_LEFT_STICK_UP, ACTION_RIGHT_STICK_RIGHT},
+    {"The Port's Own", PORT_ACTION_HOST_FIRST, ACTION_COUNT - 1},
+};
+
+std::array<SettingRow, 1 + std::size(binding_groups) + ACTION_COUNT> make_binding_rows() noexcept {
+    std::array<SettingRow, 1 + std::size(binding_groups) + ACTION_COUNT> rows{};
+    size_t n = 0;
+    rows[n++] = {"Reset to Defaults", "Every action's keys and buttons as they were at the first start.",
+                 RowKind::action};
+    rows[0].act = reset_bindings;
+    for (const auto &group : binding_groups) {
+        rows[n++] = {group.heading, "", RowKind::heading};
+        for (int action = group.first; action <= group.last; action++) {
+            SettingRow &r = rows[n++];
+            r = {port_controls_action_label(action), BINDING_HELP, RowKind::binding};
+            r.note = listening_note;
+            r.action = action;
+        }
+    }
+    return rows;
+}
+
+const auto binding_rows = make_binding_rows();
+
 const SettingTab tabs[] = {
-    {"display", "Display", display_rows},
-    {"graphics", "Graphics", graphics_rows},
-    {"interface", "Interface", interface_rows},
-    {"gameplay", "Gameplay", gameplay_rows},
-    {"report", "Report a Problem", report_rows},
+    {"display", "Display", display_rows},       {"graphics", "Graphics", graphics_rows},
+    {"interface", "Interface", interface_rows}, {"bindings", "Key Bindings", binding_rows},
+    {"gameplay", "Gameplay", gameplay_rows},    {"report", "Report a Problem", report_rows},
 };
 
 } // namespace
@@ -371,11 +427,27 @@ void SettingsRows::step(int tab, int row, int delta) { row_step(this->row(tab, r
 
 void SettingsRows::activate(int tab, int row) { row_activate(this->row(tab, row)); }
 
-void SettingsRows::listen(int, int, int) {
-    // (no key bindings in the menu yet)
+void SettingsRows::listen(int tab, int row, int slot) {
+    const SettingRow &r = this->row(tab, row);
+    if (r.kind == RowKind::binding) {
+        port_controls_listen(r.action, slot);
+    }
 }
 
-void SettingsRows::clear(int, int, int) {}
+void SettingsRows::clear(int tab, int row, int slot) {
+    const SettingRow &r = this->row(tab, row);
+    if (r.kind == RowKind::binding) {
+        port_controls_set_binding(r.action, slot, BINDING_NONE);
+    }
+}
+
+std::string SettingsRows::slot_text(int tab, int row, int slot) const {
+    return row_slot_text(this->row(tab, row), slot);
+}
+
+bool SettingsRows::slot_listening(int tab, int row, int slot) const {
+    return row_slot_listening(this->row(tab, row), slot);
+}
 
 bool SettingsRows::choice_enabled(int tab, int row, int choice) const {
     return row_choice_enabled(this->row(tab, row), choice);

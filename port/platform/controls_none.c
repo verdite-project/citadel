@@ -66,3 +66,27 @@ int port_controls_host_action(const void *sdl_event) {
     (void)sdl_event;
     return -1;
 }
+
+void port_controls_set_binding(int action, int slot, int binding) {
+    (void)action;
+    (void)slot;
+    (void)binding;
+}
+
+void port_controls_listen(int action, int slot) {
+    (void)action;
+    (void)slot;
+}
+
+int port_controls_listening(int *action, int *slot) {
+    (void)action;
+    (void)slot;
+    return 0;
+}
+
+void port_controls_listen_cancel(void) {}
+
+int port_controls_event(const void *sdl_event) {
+    (void)sdl_event;
+    return 0;
+}
