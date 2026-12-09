@@ -18,7 +18,13 @@ Branch `holyland-features` off `main` (7f88732). One loop, worked by one session
 5. Commit on `holyland-features` (no Co-Authored-By, no AI credit, no session URL). Do not push, never touch `main`
    or other branches, never rewrite history. Pushing and a PR wait for the owner.
 6. Write the result in the log below and the next round's starting point.
-7. After 12:15 on 2026-12-10 start no new item; the last round writes the summary at the top of the log and stops the loop.
+7. Keep going. Do not stop the loop or wait on the owner for anything short of a real decision only they can make;
+   pick the sensible option, write it in the log, and move on (blocked: skip to the next item).
+8. Do not crash the owner's PC (16 cores, 15 GB RAM, /home ~70 GB free, /tmp a small tmpfs): build with
+   `nice -n 10` and `-j 8`; one game process at a time, under `systemd-run --user --scope -p MemoryMax=6G` (ASan runs
+   too); `timeout` on every run; no stress runs of the GPU, no windows unless an item needs one (then short);
+   dumps under out/, deleted when a round is done, out/ never past 10 GB; check `df` and `free` at each round's start.
+9. After 12:15 on 2026-12-10 start no new item; the last round writes the summary at the top of the log and stops the loop.
 
 Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch folder (never the owner's saves/ or
 ~/.local/share); dumps under out/ (the /tmp quota is small). The scripted walk into the first area:
