@@ -211,6 +211,26 @@ index 6c7b42555de1b5cb764fc30864f11ce55567ae7d..5e0f9ad27a02cdfc6d7368827b99de62
  
  /* An MdlInst holds two frames back to back after its header, each of bone_count + 1 bones. */
  #define MDL_FRAME_SIZE(n) ((n) * sizeof(MdlBone) + sizeof(MdlFrame))
+diff --git a/include/game/player.h b/include/game/player.h
+index 6dc85909e4e21a7b9af0f2a5ae11148d52aa3995..add8bf49b0bb0a451ea34f70c0200e2907520480 100644
+--- a/include/game/player.h
++++ b/include/game/player.h
+@@ -5,6 +5,7 @@
+ #include "common.h"
+ #include "game/fx.h"
+ #include "game/save.h"
++#include "port/mouse_lead.h"
+ 
+ #define STAT_MAX 999 /* player stat, damage and weight cap */
+ #define SURFACE_WATER 0x10 /* ActorCtl.surface's water pseudo-value (landing and footstep SEs) */
+@@ -124,6 +125,7 @@ void Attack_TriggerSfxEvent(FxParticle *o, s32 id);
+ void Camera_SetLookAt(Vec *target, f32 speed);
+ void Camera_StartShake(f32 amp_x, f32 amp_y, f32 decay, f32 frames);
+ void Camera_Update(Mtx *view);
++s32 Camera_LeadView(MouseLeadView *out); /* PC: the angles Camera_Update builds the view from (port/include/port/mouse_lead.h) */
+ s32 Equip_AddWear(s16 id, s32 wear);
+ void Equip_Assign(s16 *slots, s32 slot, s16 id);
+ void Equip_CalcStatBars(u16 *bonus, u16 *damage, u16 *bonus_diff, u16 *damage_diff, s32 item_id);
 diff --git a/include/game/sound.h b/include/game/sound.h
 index 4627d23e326d1da5ab2d70834b1ee947a031fd31..ce615b8f241c99ac4c85ce58e0565c9a1a080dc0 100644
 --- a/include/game/sound.h

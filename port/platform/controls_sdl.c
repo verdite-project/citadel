@@ -70,6 +70,7 @@ PortControls port_controls_defaults(void) {
     controls.mouse_look = 1;
     controls.mouse_sensitivity = 1.0;
     controls.invert_y = 0;
+    controls.mouse_lead = 0;
     return controls;
 }
 
@@ -85,6 +86,7 @@ void port_controls_set(const PortControls *controls) {
     table.invert_stick_y = table.invert_stick_y != 0;
     table.mouse_look = table.mouse_look != 0;
     table.invert_y = table.invert_y != 0;
+    table.mouse_lead = table.mouse_lead != 0;
     if (!(table.mouse_sensitivity >= PORT_MOUSE_SENSITIVITY_MIN &&
           table.mouse_sensitivity <= PORT_MOUSE_SENSITIVITY_MAX)) {
         table.mouse_sensitivity = 1.0;

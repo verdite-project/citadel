@@ -22,6 +22,10 @@ extern "C" {
    pressing */
 int port_mouse_look(float *yaw, float *pitch);
 
+/* (the game's thread) Whether instant mouse look is on now (port/include/port/mouse_lead.h): mouse look on, no
+   script, and "controls": {"mouse_lead": true} */
+int port_mouse_look_lead(void);
+
 /* (the window's thread) Whether the window should hold the mouse now: mouse look on, no script, and the game in
    play within the last quarter second */
 int port_mouse_look_wanted(void);

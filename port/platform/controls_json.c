@@ -61,6 +61,7 @@ void port_controls_from_json(const cJSON *object, PortControls *controls) {
     controls->invert_stick_y = read_flag(object, "invert_stick_y", controls->invert_stick_y);
     controls->mouse_look = read_flag(object, "mouse_look", controls->mouse_look);
     controls->invert_y = read_flag(object, "invert_y", controls->invert_y);
+    controls->mouse_lead = read_flag(object, "mouse_lead", controls->mouse_lead);
     {
         const cJSON *sensitivity = cJSON_GetObjectItemCaseSensitive(object, "mouse_sensitivity");
 
@@ -109,7 +110,8 @@ cJSON *port_controls_to_json(const PortControls *controls) {
          cJSON_AddBoolToObject(object, "invert_stick_y", controls->invert_stick_y) != NULL &&
          cJSON_AddBoolToObject(object, "mouse_look", controls->mouse_look) != NULL &&
          cJSON_AddNumberToObject(object, "mouse_sensitivity", controls->mouse_sensitivity) != NULL &&
-         cJSON_AddBoolToObject(object, "invert_y", controls->invert_y) != NULL;
+         cJSON_AddBoolToObject(object, "invert_y", controls->invert_y) != NULL &&
+         cJSON_AddBoolToObject(object, "mouse_lead", controls->mouse_lead) != NULL;
     bindings = ok ? cJSON_AddObjectToObject(object, "bindings") : NULL;
     ok = bindings != NULL;
     for (int action = 0; ok && action < ACTION_COUNT; action++) {
@@ -128,5 +130,5 @@ int port_controls_same(const PortControls *a, const PortControls *b) {
     return memcmp(a->bindings, b->bindings, sizeof(a->bindings)) == 0 && a->trigger_press == b->trigger_press &&
            a->invert_stick_x == b->invert_stick_x && a->invert_stick_y == b->invert_stick_y &&
            a->mouse_look == b->mouse_look && a->mouse_sensitivity == b->mouse_sensitivity &&
-           a->invert_y == b->invert_y;
+           a->invert_y == b->invert_y && a->mouse_lead == b->mouse_lead;
 }

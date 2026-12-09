@@ -113,7 +113,7 @@ index e2d88babab1647070267b47f8571d552aeeece2e..50cfb9ba0587c3d5637808a4e300b811
          list.place = EquipProc_Place;
          list.elem_of = 0;
 diff --git a/src/game/player/player.c b/src/game/player/player.c
-index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..716df62ea59a22b4b860fd1d04e9a226e6adac0e 100644
+index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..dc1ef3ae536297d25142996becf4d6fe43d8d3b7 100644
 --- a/src/game/player/player.c
 +++ b/src/game/player/player.c
 @@ -15,6 +15,7 @@
@@ -166,7 +166,29 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..716df62ea59a22b4b860fd1d04e9a226
          Equip_WearWeaponOnHit(wear, (*part_def)->material);
          Player_PlayHitEnemySe(ctl->attack_kind, (*part_def)->material);
      }
-@@ -4669,6 +4689,33 @@ void Player_Destroy(void) {
+@@ -4328,6 +4348,21 @@ void Camera_Update(Mtx *view) {
+     }
+ }
+ 
++/* PC: the angles Camera_Update builds the view from, for instant mouse look (port/include/port/mouse_lead.h); 0
++   with no player */
++s32 Camera_LeadView(MouseLeadView *out) {
++    ActorCtl *ctl = Player_GetCtlInline();
++
++    if (ctl == 0) {
++        return 0;
++    }
++    out->pitch_rad = ctl->body->prev_rot.x;
++    out->fall_pitch_rad = ctl->fall_pitch;
++    out->roll_rad = ctl->body->prev_rot.z;
++    out->yaw_rad = ctl->body->prev_rot.y;
++    return 1;
++}
++
+ void Player_Push(Vec *impulse) {
+     ActorBody *body;
+     ActorCtl *ctl;
+@@ -4669,6 +4704,33 @@ void Player_Destroy(void) {
      Player_ReleaseHeldItem();
  }
  
@@ -200,7 +222,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..716df62ea59a22b4b860fd1d04e9a226
  void Player_InitActor(Actor *actor, f32 dt) {
      ActorCtl *ctl;
      s32 size;
-@@ -4677,10 +4724,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
+@@ -4677,10 +4739,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
      player_actor = actor;
      Enemy_UpdateModelMatrix(actor);
      actor->animate = PlayerProc_Animate;

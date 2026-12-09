@@ -240,7 +240,6 @@ add_library(sta_port STATIC
     port/platform/settings_json.c
     port/platform/controls_json.c
     port/platform/mouse_look.c
-    port/platform/mouse_lead.c
     port/platform/widescreen.c
     port/platform/fov.c
     port/platform/pacing.c
@@ -308,6 +307,7 @@ target_include_directories(sta_port PRIVATE ${CMAKE_BINARY_DIR})
 target_include_directories(sta_port PRIVATE third_party/cjson) # settings.json (port/platform/settings_json.c)
 find_package(Threads REQUIRED)
 target_link_libraries(sta_port PRIVATE Threads::Threads) # the flash recorder's writer (port/platform/flash_recorder.c)
+target_link_libraries(sta_port PUBLIC sta_mouse_lead)
 # The profiler (docs/PROFILING.md), as Holyland's: its counters and the zones' rings (port/include/port/profile.h,
 # zones.h) a library of their own, which the native renderer adds to as well; the frames worked out from the rings on
 # a thread of their own (port/include/port/zone_record.hpp, frame_profiler.h); the function profiler
@@ -391,10 +391,16 @@ foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.
         COMMENT "scene renderer: ${shader}")
     list(APPEND scene_shader_headers ${header})
 endforeach()
+# instant mouse look (port/include/port/mouse_lead.h): fed by the port's mouse look and the game, read by the scene
+# renderer's pictures
+add_library(sta_mouse_lead STATIC port/platform/mouse_lead.c)
+target_include_directories(sta_mouse_lead PUBLIC port/include)
+target_link_libraries(sta_mouse_lead PUBLIC m Threads::Threads)
 add_library(sta_scene_core STATIC port/gs/scene/scn_memory.cpp port/gs/scene/scn_blocks.cpp
     port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c
     port/platform/screen_shader.c)
 target_include_directories(sta_scene_core PUBLIC port/gs/scene port/gs/native port/include)
+target_link_libraries(sta_scene_core PUBLIC sta_mouse_lead)
 set_target_properties(sta_scene_core PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(sta_scene_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wshadow>)
 add_library(sta_scene STATIC port/gs/scene/scn_vulkan.cpp ${scene_shader_headers})
@@ -524,9 +530,9 @@ add_test(NAME file_replace COMMAND file_replace_test)
 add_executable(widescreen_test tests/widescreen_test.c)
 target_include_directories(widescreen_test PRIVATE port/include)
 add_test(NAME widescreen COMMAND widescreen_test)
-add_executable(mouse_look_test tests/mouse_look_test.c port/platform/mouse_look.c)
+add_executable(mouse_look_test tests/mouse_look_test.c port/platform/mouse_look.c port/platform/mouse_lead.c)
 target_include_directories(mouse_look_test PRIVATE port/include)
-target_link_libraries(mouse_look_test PRIVATE m)
+target_link_libraries(mouse_look_test PRIVATE m Threads::Threads)
 add_test(NAME mouse_look COMMAND mouse_look_test)
 add_executable(gs_squeeze_test tests/gs_squeeze_test.c port/platform/gs_squeeze.c)
 target_include_directories(gs_squeeze_test PRIVATE port/include)

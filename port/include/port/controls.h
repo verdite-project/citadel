@@ -8,7 +8,7 @@
    with port_controls_set before the window opens; read-only after that, from any thread.
 
    settings.json: "controls": {"trigger_press": 50, "invert_stick_x": false, "invert_stick_y": false,
-                               "mouse_look": true, "mouse_sensitivity": 1.0, "invert_y": false,
+                               "mouse_look": true, "mouse_sensitivity": 1.0, "invert_y": false, "mouse_lead": false,
                                "bindings": {"cross": ["key:Backspace", "none", "pad:a", "none"], ...}}
    "bindings" holds only the actions that differ from their defaults, each as its four slots.
 
@@ -92,6 +92,7 @@ typedef struct {
     int mouse_look;     /* port/include/port/mouse_look.h: 0 or 1 */
     double mouse_sensitivity; /* PORT_MOUSE_SENSITIVITY_MIN to _MAX: 1.0 is 0.15 degrees a pixel */
     int invert_y;       /* the mouse's tilt turned around (0 or 1) */
+    int mouse_lead;     /* instant mouse look (port/include/port/mouse_lead.h): 0 (the default) or 1 */
 } PortControls;
 
 /* The defaults: the keys Citadel had before (arrows, Return, Backspace, W A S D, I J K L, F2 ...) and a controller's

@@ -1,5 +1,5 @@
-/* Instant mouse look (port/include/port/mouse_lead.h), Holyland's bookkeeping; the view and clip turn are
-   Citadel's (its scene renderer has no camera of its own). */
+/* Instant mouse look (port/include/port/mouse_lead.h): Holyland's readings, the hand kept from the window's motion
+   events; the view, the clip turn and the frames are Citadel's (its scene renderer has no camera of its own). */
 #include <math.h>
 #include <string.h>
 
@@ -13,26 +13,28 @@
 
 #define PI 3.14159265358979323846
 #define TWO_PI (2.0 * PI)
+#define STEP_S 1e-6 /* the hand just before a motion event, kept as it was */
 
 #ifdef _WIN32
-static SRWLOCK hand_lock = SRWLOCK_INIT;
-#define LOCK() AcquireSRWLockExclusive(&hand_lock)
-#define UNLOCK() ReleaseSRWLockExclusive(&hand_lock)
+static SRWLOCK lead_lock = SRWLOCK_INIT;
+#define LOCK() AcquireSRWLockExclusive(&lead_lock)
+#define UNLOCK() ReleaseSRWLockExclusive(&lead_lock)
 #else
-static pthread_mutex_t hand_lock = PTHREAD_MUTEX_INITIALIZER;
-#define LOCK() pthread_mutex_lock(&hand_lock)
-#define UNLOCK() pthread_mutex_unlock(&hand_lock)
+static pthread_mutex_t lead_lock = PTHREAD_MUTEX_INITIALIZER;
+#define LOCK() pthread_mutex_lock(&lead_lock)
+#define UNLOCK() pthread_mutex_unlock(&lead_lock)
 #endif
 
 typedef struct {
-    double vblank;  /* when it was read, in vblanks */
-    MouseTurn hand; /* spent_total and what waited then */
+    double at_s;    /* when, on the wall clock */
+    MouseTurn hand; /* all the motion moved and not dropped by then */
 } Reading;
 
-/* the game's thread writes it, the window's reads it for its readings: under hand_lock */
-static MouseTurn spent_total;
-/* under hand_lock: the readings, oldest first; none until the first */
-static Reading readings[MOUSE_LEAD_READINGS];
+/* under lead_lock */
+static MouseTurn spent_total; /* the game's */
+static MouseTurn hand_total;  /* the window's */
+static MouseLeadFrame newest_frame;
+static Reading readings[MOUSE_LEAD_READINGS]; /* oldest first */
 static int reading_count;
 
 /* An angle in [-pi, pi) */
@@ -44,68 +46,93 @@ static MouseTurn turn_sum(MouseTurn a, MouseTurn b) {
     return sum;
 }
 
+static double mixed(double a, double b, double f) { return wrap(a + f * wrap(b - a)); }
+
+/* ---- The game's thread ---------------------------------------------------------------------------- */
+
 void port_mouse_lead_spent(MouseTurn spent) {
     LOCK();
     spent_total = turn_sum(spent_total, spent);
     UNLOCK();
 }
 
-void port_mouse_lead_reset(void) {
+void port_mouse_lead_frame(const MouseLeadView *view, const float view_screen[2][4][4],
+                           const float view_clip[2][4][4]) {
     LOCK();
-    spent_total.yaw_rad = 0;
-    spent_total.pitch_rad = 0;
-    reading_count = 0;
+    newest_frame.valid = view != NULL;
+    if (view != NULL) {
+        newest_frame.view = *view;
+    }
+    newest_frame.spent = spent_total;
+    memcpy(newest_frame.view_screen, view_screen, sizeof(newest_frame.view_screen));
+    memcpy(newest_frame.view_clip, view_clip, sizeof(newest_frame.view_clip));
     UNLOCK();
 }
 
-void port_mouse_lead_waiting(MouseTurn waiting, double at_vblanks) {
-    Reading reading;
+MouseLeadFrame port_mouse_lead_newest_frame(void) {
+    MouseLeadFrame frame;
 
     LOCK();
-    reading.vblank = at_vblanks;
-    reading.hand = turn_sum(spent_total, waiting);
-    if (reading_count > 0 && readings[reading_count - 1].vblank > at_vblanks + 1.0) {
-        reading_count = 0; /* (a save state loaded: an earlier time, the readings after it gone) */
+    frame = newest_frame;
+    UNLOCK();
+    return frame;
+}
+
+/* ---- The window's thread -------------------------------------------------------------------------- */
+
+/* A reading of the hand now; under lead_lock. One no later than the one before replaces it; one more than a second
+   before it starts the readings again (the clock is the wall's: only a fault would) */
+static void read_hand(double at_s) {
+    Reading reading = {at_s, hand_total};
+
+    if (reading_count > 0 && readings[reading_count - 1].at_s > at_s + 1.0) {
+        reading_count = 0;
     }
-    if (reading_count > 0 && readings[reading_count - 1].vblank >= at_vblanks) {
+    if (reading_count > 0 && readings[reading_count - 1].at_s >= at_s) {
         readings[reading_count - 1].hand = reading.hand;
-    } else {
-        if (reading_count == MOUSE_LEAD_READINGS) {
-            memmove(readings, readings + 1, sizeof(readings[0]) * (MOUSE_LEAD_READINGS - 1));
-            reading_count--;
-        }
-        readings[reading_count++] = reading;
+        return;
     }
-    UNLOCK();
+    if (reading_count == MOUSE_LEAD_READINGS) {
+        memmove(readings, readings + 1, sizeof(readings[0]) * (MOUSE_LEAD_READINGS - 1));
+        reading_count--;
+    }
+    readings[reading_count++] = reading;
 }
 
-MouseTurn port_mouse_lead_spent_total(void) {
-    MouseTurn total;
-
+static void move_hand(MouseTurn by, double at_s) {
     LOCK();
-    total = spent_total;
+    read_hand(at_s - STEP_S);
+    hand_total = turn_sum(hand_total, by);
+    read_hand(at_s);
     UNLOCK();
-    return total;
 }
 
-static double mixed(double a, double b, double f) { return wrap(a + f * wrap(b - a)); }
+void port_mouse_lead_moved(MouseTurn moved, double at_s) { move_hand(moved, at_s); }
 
-/* The hand at `at` (in vblanks), mixed between the readings about it; the oldest before them, the newest after.
-   Under hand_lock, with a reading. */
+void port_mouse_lead_dropped(MouseTurn dropped, double at_s) {
+    MouseTurn back = {-dropped.yaw_rad, -dropped.pitch_rad};
+
+    move_hand(back, at_s);
+}
+
+/* ---- The renderer's thread ------------------------------------------------------------------------ */
+
+/* The hand at `at`, mixed between the readings about it; the oldest before them, the newest after. Under
+   lead_lock, with a reading. */
 static MouseTurn hand_at(double at) {
     MouseTurn hand;
     int lo = 0, hi = reading_count - 1;
 
-    if (at <= readings[0].vblank) {
+    if (at <= readings[0].at_s) {
         return readings[0].hand;
     }
-    if (at >= readings[hi].vblank) {
+    if (at >= readings[hi].at_s) {
         return readings[hi].hand;
     }
-    while (hi - lo > 1) { /* readings[lo].vblank < at <= readings[hi].vblank */
+    while (hi - lo > 1) { /* readings[lo].at_s < at <= readings[hi].at_s */
         int mid = (lo + hi) / 2;
 
-        if (readings[mid].vblank < at) {
+        if (readings[mid].at_s < at) {
             lo = mid;
         } else {
             hi = mid;
@@ -113,7 +140,7 @@ static MouseTurn hand_at(double at) {
     }
     {
         const Reading *a = &readings[lo], *b = &readings[hi];
-        double f = (at - a->vblank) / (b->vblank - a->vblank);
+        double f = (at - a->at_s) / (b->at_s - a->at_s);
 
         hand.yaw_rad = mixed(a->hand.yaw_rad, b->hand.yaw_rad, f);
         hand.pitch_rad = mixed(a->hand.pitch_rad, b->hand.pitch_rad, f);
@@ -121,56 +148,51 @@ static MouseTurn hand_at(double at) {
     return hand;
 }
 
-MouseTurn port_mouse_lead_hand(double picture_vblank) {
+MouseTurn port_mouse_lead_hand(double at_s) {
     MouseTurn hand = {0, 0};
 
     LOCK();
     if (reading_count > 0) {
-        hand = hand_at(picture_vblank - MOUSE_LEAD_DELAY_VBLANKS);
+        hand = hand_at(at_s);
     }
     UNLOCK();
     return hand;
 }
 
-double port_mouse_lead_newest_vblanks(void) {
+double port_mouse_lead_newest_s(void) {
     double at;
 
     LOCK();
-    at = reading_count > 0 ? readings[reading_count - 1].vblank : -1;
+    at = reading_count > 0 ? readings[reading_count - 1].at_s : -1;
     UNLOCK();
     return at;
 }
 
-MouseTurn port_mouse_lead_since(MouseTurn hand, double at_vblanks) {
-    MouseTurn since = {0, 0};
-
+void port_mouse_lead_reset(void) {
     LOCK();
-    if (reading_count > 0) {
-        MouseTurn there = hand_at(at_vblanks);
-
-        since.yaw_rad = wrap(there.yaw_rad - hand.yaw_rad);
-        since.pitch_rad = wrap(there.pitch_rad - hand.pitch_rad);
-    }
+    memset(&spent_total, 0, sizeof(spent_total));
+    memset(&hand_total, 0, sizeof(hand_total));
+    memset(&newest_frame, 0, sizeof(newest_frame));
+    reading_count = 0;
     UNLOCK();
-    return since;
 }
 
 static double ahead_of(double hand, double shown, double drawn, double t) {
     return wrap(hand - mixed(shown, drawn, t));
 }
 
-MouseTurn port_mouse_lead_ahead(MouseTurn spent_shown, MouseTurn spent_drawn, double t, double picture_vblank) {
+MouseTurn port_mouse_lead_ahead(MouseTurn spent_shown, MouseTurn spent_drawn, double t, double picture_s) {
     MouseTurn hand = {0, 0}, ahead = {0, 0};
     int read;
 
     LOCK();
     read = reading_count > 0;
     if (read) {
-        hand = hand_at(picture_vblank - MOUSE_LEAD_DELAY_VBLANKS);
+        hand = hand_at(picture_s - MOUSE_LEAD_DELAY_S);
     }
     UNLOCK();
     if (!read) {
-        return ahead; /* (before the first reading: nothing waits) */
+        return ahead; /* (before the first reading: nothing ahead) */
     }
     ahead.yaw_rad = ahead_of(hand.yaw_rad, spent_shown.yaw_rad, spent_drawn.yaw_rad, t);
     ahead.pitch_rad = ahead_of(hand.pitch_rad, spent_shown.pitch_rad, spent_drawn.pitch_rad, t);
@@ -299,13 +321,13 @@ static void multiply(const double a[4][4], const double b[4][4], double out[4][4
     }
 }
 
-int mouse_lead_clip_turn(const float view_clip[4][4], MouseLeadView view, MouseTurn turn, float c[4][4]) {
+int mouse_lead_clip_turn(const float projection[4][4], MouseLeadView view, MouseTurn turn, float c[4][4]) {
     double axes[3][3], turned_axes[3][3], q[4][4] = {{0}}, vc[4][4], vc_inverse[4][4], half[4][4], out[4][4];
     int row, col;
 
     for (row = 0; row < 4; row++) {
         for (col = 0; col < 4; col++) {
-            vc[row][col] = view_clip[row][col];
+            vc[row][col] = projection[row][col];
             c[row][col] = (float)(row == col);
         }
     }
@@ -331,4 +353,92 @@ int mouse_lead_clip_turn(const float view_clip[4][4], MouseLeadView view, MouseT
         }
     }
     return 1;
+}
+
+double mouse_lead_wider_extent(double extent, double focal) {
+    double angle;
+
+    if (!(focal > 0) || !(extent > 0)) {
+        return extent;
+    }
+    angle = atan(extent / focal) + MOUSE_LEAD_MARGIN_RAD;
+    if (angle > 1.5) {
+        angle = 1.5; /* (short of a right angle: the plane stays one) */
+    }
+    return focal * tan(angle);
+}
+
+/* m (libvu0's float[16], m[row * 4 + col]) as doubles */
+static void widen(const float m[16], double out[4][4]) {
+    int row, col;
+
+    for (row = 0; row < 4; row++) {
+        for (col = 0; col < 4; col++) {
+            out[row][col] = m[row * 4 + col];
+        }
+    }
+}
+
+/* Whether s (a screen matrix) is a uniformly scaled rigid move through the projection vs: s vs^-1's three axes (its
+   columns, the view's x, y and z as the model sees them) the same length within 1e-3. Through the other projection
+   its x and y come out stretched by the focal lengths' ratio. */
+static int uniform_through(const double s[4][4], const double vs[4][4]) {
+    double vs_inverse[4][4], x[4][4], length[3];
+    int col;
+
+    if (!invert(vs, vs_inverse)) {
+        return 0;
+    }
+    multiply(s, vs_inverse, x);
+    for (col = 0; col < 3; col++) {
+        length[col] = sqrt(x[0][col] * x[0][col] + x[1][col] * x[1][col] + x[2][col] * x[2][col]);
+    }
+    return length[2] > 0 && fabs(length[0] / length[2] - 1) <= 1e-3 && fabs(length[1] / length[2] - 1) <= 1e-3;
+}
+
+int mouse_lead_projection_of(const MouseLeadFrame *frame, const float screen[16], const float clip[16]) {
+    double s[4][4], c[4][4];
+    int which;
+
+    widen(screen, s);
+    if (clip == NULL) { /* (a draw VU1 does not clip: its clip matrix is not its own, the screen alone tells) */
+        for (which = 0; which < 2; which++) {
+            double vs[4][4];
+
+            widen(&frame->view_screen[which][0][0], vs);
+            if (uniform_through(s, vs)) {
+                return which;
+            }
+        }
+        return -1;
+    }
+    widen(clip, c);
+    for (which = 0; which < 2; which++) {
+        double vc[4][4], vc_inverse[4][4], vs[4][4], half[4][4], out[4][4], worst = 0, largest = 1e-9;
+        int row, col;
+
+        widen(&frame->view_clip[which][0][0], vc);
+        widen(&frame->view_screen[which][0][0], vs);
+        if (!invert(vc, vc_inverse)) {
+            continue;
+        }
+        multiply(c, vc_inverse, half);
+        multiply(half, vs, out);
+        for (row = 0; row < 4; row++) {
+            for (col = 0; col < 4; col++) {
+                double off = fabs(out[row][col] - s[row][col]);
+
+                largest = fabs(s[row][col]) > largest ? fabs(s[row][col]) : largest;
+                if (col == 2) {
+                    continue; /* (the screen's Z: found again through the clip's z less its w, nearly equal, then
+                                 scaled by a million, it has lost its precision) */
+                }
+                worst = off > worst ? off : worst;
+            }
+        }
+        if (worst <= 1e-5 * largest) {
+            return which;
+        }
+    }
+    return -1;
 }

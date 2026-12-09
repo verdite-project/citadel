@@ -836,6 +836,13 @@ void set_invert_y(int on) {
     port_controls_set(&c);
 }
 
+int get_mouse_lead() { return port_controls()->mouse_lead; }
+void set_mouse_lead(int on) {
+    PortControls c = controls_now();
+    c.mouse_lead = on;
+    port_controls_set(&c);
+}
+
 const SettingRow controls_rows[] = {
     {"Controller", "", RowKind::heading},
     {"Invert Right Stick X",
@@ -888,6 +895,18 @@ const SettingRow controls_rows[] = {
      {},
      get_invert_y,
      set_invert_y,
+     nullptr,
+     nullptr,
+     nullptr,
+     mouse_look_on},
+    {"Low-Latency Mouse Look",
+     "Frames between the game's show the mouse's turn as soon as it is read. Off: the turn waits for the game's next "
+     "frame. Needs a frame rate of 60 or more.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_mouse_lead,
+     set_mouse_lead,
      nullptr,
      nullptr,
      nullptr,

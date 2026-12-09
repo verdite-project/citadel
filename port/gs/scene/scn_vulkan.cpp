@@ -320,6 +320,11 @@ struct VkState {
     uint64_t frame_serial = 0;   // a number of its own for each frame kept
     uint64_t frame_interval = 0; // vblanks from the frame before's to it; 0: no frame before
     FrameMeshes before;          // the frame before's batches
+    // instant mouse look (port/include/port/mouse_lead.h): the frames' marks, as their vblanks posted them (valid 0:
+    // off, or not the player's view)
+    MouseLeadFrame scene_lead{}, frame_lead{}, before_lead{};
+    double last_shown_s = 0, vblank_s = 1.0 / 59.94; // (the vblanks' pictures' times, and the time between)
+    LeadCount lead_count;
     Drops frame_drops;           // what the frame (and the vblanks after it) let go of: dropped with it
     uint32_t shown = no_surface, shown_before = no_surface; // the buffer the PCRTC reads out, and the one before it
     StandIns stand_ins;
@@ -1511,9 +1516,14 @@ void make_levels(const Image &im) {
     }
 }
 
+// How a scene's meshes that VU1's clipper cut are drawn: as its pieces (the game's frame, as the PS2), or whole, cut by
+// the GPU (a picture between, and a frame turned by instant mouse look: pieces in screen space cannot be turned)
+enum class ClippedMeshes { pieces, whole };
+
 struct Recorder {
     Arena arena;
     StandIns *stand_ins = nullptr; // drawing a picture between: what the steps write goes into these
+    ClippedMeshes clipped = ClippedMeshes::pieces;
     VkDeviceSize vertices_at = 0, block_bytes_at = 0, matrices_at = 0, matrices_bytes = 0;
     size_t block_bytes_used = 0;
     bool in_pass = false;
@@ -2421,10 +2431,11 @@ bool record_between_picture(Recorder &r, Slot &slot, const Scanout &scan) {
     return true;
 }
 
-// Whether the draw is in the picture recorded: a picture between is the one recorded into stand-ins
+// Whether the draw is in the picture recorded: the between-only draws (meshes whole) where the clipped meshes are drawn
+// whole, the frame-only ones (VU1's pieces) where they are drawn as pieces
 bool shown_here(const Draw &d, const Recorder &r) {
-    bool between = r.stand_ins != nullptr;
-    return d.shown == Shown::always || (d.shown == Shown::between_only) == between;
+    bool whole = r.clipped == ClippedMeshes::whole;
+    return d.shown == Shown::always || (d.shown == Shown::between_only) == whole;
 }
 
 constexpr uint32_t step_times_most = 8192;
@@ -2565,9 +2576,11 @@ void put_scene(Recorder &r, const Scene &s, const std::vector<MeshMatrices> &mat
     r.block_bytes_at = r.arena.put(s.block_bytes.data(), s.block_bytes.size());
 }
 
-void record_scene(const Scene &s, const Scanout &scan, unsigned want) {
+void record_scene(const Scene &s, const Scanout &scan, unsigned want, const std::vector<MeshMatrices> &matrices,
+                  ClippedMeshes clipped) {
     Slot &slot = rec();
     Recorder r;
+    r.clipped = clipped;
 
     r.arena.buffer = &slot.arena;
     r.arena.used = slot.arena_used;
@@ -2578,7 +2591,7 @@ void record_scene(const Scene &s, const Scanout &scan, unsigned want) {
     if (!s.surfaces_made.empty() || made_again) {
         barrier();
     }
-    put_scene(r, s, s.mesh_matrices);
+    put_scene(r, s, matrices);
     make_textures(r, s);
     record_steps(r, s);
     record_picture(r, slot, scan, want);
@@ -3021,6 +3034,13 @@ void scene_close() {
                          static_cast<unsigned long long>(g->between_count.cut),
                          static_cast<unsigned long long>(g->between_count.unpaired));
         }
+        if (g->lead_count.turned + g->lead_count.other != 0) {
+            std::fprintf(stderr,
+                         "[port] scene renderer: instant mouse look: batches turned %llu, through neither of the "
+                         "frame's projections %llu\n",
+                         static_cast<unsigned long long>(g->lead_count.turned),
+                         static_cast<unsigned long long>(g->lead_count.other));
+        }
         if (g->pulled.offered != 0) {
             std::fprintf(stderr,
                          "[port] scene renderer: pictures between by pull: %llu offered, %llu made; left out: %llu "
@@ -3176,6 +3196,8 @@ void release_frame() {
     g->frame_drops = Drops();
     g->frame_vblank = 0;
     g->frame_interval = 0;
+    g->frame_lead.valid = 0;
+    g->before_lead.valid = 0;
     g->before.instances.clear();
     g->before.matrices.clear();
 }
@@ -3184,6 +3206,8 @@ void release_frame() {
 // frame before's. What the scene drops waits until it is let go of.
 void keep_frame(uint64_t vblank) {
     drop(g->frame_drops);
+    g->before_lead = g->frame_vblank != 0 ? g->frame_lead : MouseLeadFrame{};
+    g->frame_lead = g->scene_lead;
     if (g->frame_vblank != 0) {
         g->before.instances = g->frame.mesh_instances;
         g->before.matrices = g->frame.mesh_matrices;
@@ -3237,6 +3261,7 @@ bool record_between(Slot &slot, const Scanout &scan, unsigned want, const std::v
     r.arena.buffer = &slot.arena;
     r.arena.used = slot.arena_used;
     r.stand_ins = &g->stand_ins;
+    r.clipped = ClippedMeshes::whole;
     barrier(); // (the work before done first: the last picture between's use of the stand-ins too)
     if (!make_stand_ins(g->stand_ins, g->frame)) {
         put_back_stand_ins(g->stand_ins);
@@ -3264,7 +3289,25 @@ bool record_between(Slot &slot, const Scanout &scan, unsigned want, const std::v
 
 // The kept frame's matrices moved to time t, when its batches can be: empty when they cannot (no target to show, or
 // a cut: more batches jumped than moved)
-std::vector<MeshMatrices> moved_matrices(float t, uint32_t &target) {
+// Instant mouse look's turn of matrices drawn t of the way from the frame shown to the kept frame (their marks:
+// shown, drawn), shown at shown_s; none when either mark is not the player's view or the time is not known. Whether
+// they were turned.
+bool lead_matrices(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &shown, const MouseLeadFrame &drawn,
+                   float t, double shown_s) {
+    if (!shown.valid || !drawn.valid || shown_s <= 0) {
+        return false;
+    }
+    MouseTurn ahead = port_mouse_lead_ahead(shown.spent, drawn.spent, t, shown_s);
+    if (ahead.yaw_rad == 0 && ahead.pitch_rad == 0) {
+        return false; // (the hand where the frames have it)
+    }
+    LeadCount count = turn_ahead(matrices, drawn, ahead);
+    g->lead_count.turned += count.turned;
+    g->lead_count.other += count.other;
+    return count.turned != 0;
+}
+
+std::vector<MeshMatrices> moved_matrices(float t, uint32_t &target, double shown_s) {
     target = frame_target();
     if (target == no_surface) {
         if (std::getenv("STA_SCENE_BETWEEN_LOG") != nullptr) {
@@ -3286,6 +3329,7 @@ std::vector<MeshMatrices> moved_matrices(float t, uint32_t &target) {
     if (count.cut > count.moved) {
         return {};
     }
+    lead_matrices(moved, g->before_lead, g->frame_lead, t, shown_s);
     g->between_count.moved += count.moved;
     g->between_count.cut += count.cut;
     g->between_count.unpaired += count.unpaired;
@@ -3326,6 +3370,7 @@ struct VblankPicture {
     unsigned want = 0;
     double shown_s = 0; // (PortGsFrame::shown_s)
     int frame_rate = 30;
+    MouseLeadFrame lead{};        // instant mouse look's mark of the frame sent this vblank (valid 0: off)
     PortGsFrame *frame = nullptr; // with reply: the sender's, filled before it is answered
     Reply *reply = nullptr;
 };
@@ -3696,7 +3741,8 @@ bool same_pictures(Slot &a, Slot &b) {
 // (the renderer's thread) The vblank's own picture made into the current slot: the kept frame moved (a picture
 // between, at 60) or the vblank's scene; handed out at the vblank's time. checked: the last picture would have been
 // shown again (STA_SCENE_REPEAT_CHECK compares the two).
-void make_own(const VblankPicture &v, const std::vector<MeshMatrices> &moved, uint32_t target, bool checked) {
+void make_own(const VblankPicture &v, const std::vector<MeshMatrices> &moved, uint32_t target, bool checked,
+              const std::vector<MeshMatrices> &own, ClippedMeshes own_clipped) {
     int index = g->current;
     Slot &slot = g->slots[index];
     th->ring.forget(reinterpret_cast<uint64_t>(slot.picture.image));
@@ -3709,7 +3755,7 @@ void make_own(const VblankPicture &v, const std::vector<MeshMatrices> &moved, ui
     if (between) {
         g->pictures_between++;
     } else {
-        record_scene(g->scene, g->scanout, v.want);
+        record_scene(g->scene, g->scanout, v.want, own, own_clipped);
     }
     if (g->pacing == PORT_GS_PICTURE_SAME_VBLANK) {
         g->given = -1; // (only this vblank's)
@@ -3766,6 +3812,14 @@ void vsync_now(VblankPicture &v) {
         arm_step_times();
     }
     uint64_t vblank = ++g->vblanks;
+    g->scene_lead = v.lead;
+    if (v.shown_s > 0 && g->last_shown_s > 0) {
+        double between_s = v.shown_s - g->last_shown_s;
+        if (between_s > 0.002 && between_s < 0.1) {
+            g->vblank_s = between_s;
+        }
+    }
+    g->last_shown_s = v.shown_s;
     note_shown(g->scanout);
     bool game_frame = g->frame_rate >= 60 && has_mesh_draw(g->scene);
     bool nothing = sends_nothing(g->scene);
@@ -3780,12 +3834,18 @@ void vsync_now(VblankPicture &v) {
                      g->before.instances.size());
     }
     uint32_t target = no_surface;
-    std::vector<MeshMatrices> moved = t > 0.0f ? moved_matrices(t, target) : std::vector<MeshMatrices>();
+    std::vector<MeshMatrices> moved = t > 0.0f ? moved_matrices(t, target, v.shown_s) : std::vector<MeshMatrices>();
     bool again = moved.empty() && repeats_vblank(v);
     if (again && !repeat_check()) {
         show_again(v);
+    } else if (game_frame && v.lead.valid) {
+        // instant mouse look: the frame's own drawing turned by the hand at its showing, two vblanks on (t = 1: all
+        // of it this frame's)
+        std::vector<MeshMatrices> own = g->scene.mesh_matrices;
+        bool turned = lead_matrices(own, v.lead, v.lead, 1.0f, v.shown_s > 0 ? v.shown_s + 2.0 * g->vblank_s : 0.0);
+        make_own(v, moved, target, again, own, turned ? ClippedMeshes::whole : ClippedMeshes::pieces);
     } else {
-        make_own(v, moved, target, again);
+        make_own(v, moved, target, again, g->scene.mesh_matrices, ClippedMeshes::pieces);
     }
     if (game_frame) {
         keep_frame(vblank);
@@ -3865,7 +3925,7 @@ void between_now(const BetweenPicture &b) {
     }
     float t = between_time(g->vblanks, b.phase);
     uint32_t target = no_surface;
-    std::vector<MeshMatrices> moved = t > 0.0f ? moved_matrices(t, target) : std::vector<MeshMatrices>();
+    std::vector<MeshMatrices> moved = t > 0.0f ? moved_matrices(t, target, b.shown_s) : std::vector<MeshMatrices>();
     if (moved.empty()) {
         g->pulled.none++;
         return;
@@ -4196,6 +4256,9 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
     v.want = frame != nullptr ? frame->want : 0u;
     v.shown_s = frame != nullptr ? frame->shown_s : 0;
     v.frame_rate = th->frame_rate.load(std::memory_order_relaxed);
+    if (v.frame_rate >= 60) { // (the mark is the player's view only with the setting on: port_mouse_look_lead)
+        v.lead = port_mouse_lead_newest_frame();
+    }
     bool waits = frame != nullptr && ((frame->want & PORT_GS_PIXELS) || g->pacing == PORT_GS_PICTURE_SAME_VBLANK);
     if (waits) {
         Reply reply;

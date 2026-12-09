@@ -996,3 +996,33 @@ Holyland's launcher's; Citadel has none of them), the cheats and the trailer's c
 - Next (part 2): carry with each game frame its spent total, its view angles and its two projections (frame_view_clip,
   view_screen) to the scene; feed the window's mouse readings and the game's spending; in each picture between turn
   every 3D batch's clip and screen matrices by C (moved, cut and come-into-view alike); a setting, off by default.
+
+### Round 44 (2026-12-09 12:31): instant mouse look, part 2 (backlog 26: on, off by default; near walls left)
+
+- Settings > Controls > Low-Latency Mouse Look (`"controls": {"mouse_lead": false}`, Holyland's name and row): each
+  picture of the player's view, the pictures between and the game's own frames, drawn turned by the mouse's motion
+  not yet spent. The game gives each frame a mark (Camera_UpdateView: the player's view angles from Camera_LeadView,
+  the spent total, both projections), posted with its vblank to the renderer; the window's motion events are the
+  hand's readings (the same rounded amounts the game spends); each batch's projection is found from its matrices and
+  its screen and clip matrices turned by that projection's C. The game's culling frustum is widened by 0.3 rad a side
+  while on (gs_packet.c).
+- Interface changed from part 1: readings on the wall clock in seconds (`port_mouse_lead_moved`, `_dropped`, `_hand`,
+  `_newest_s`, `MOUSE_LEAD_DELAY_S`) where Holyland's are vblanks and "waiting" (`port_mouse_lead_waiting` gone);
+  added `MouseLeadFrame`, `port_mouse_lead_frame`, `_newest_frame`, `mouse_lead_projection_of`,
+  `mouse_lead_wider_extent`, `port_mouse_look_lead` (mouse_look.h), `Camera_LeadView` (player.h), scn::turn_ahead
+  (scn_between.h); the renderer's `ClippedMeshes` (a turned frame draws clipped meshes whole, as pictures between).
+- Deviations: the game's own frames are turned too (Citadel shows them between its pictures between; a lead in those
+  alone would fall back each frame); the hand from motion events, not read every half millisecond; only meshes turn
+  (VU1's other programs' particles and the 2D as the frame has them); walls reaching behind the eye, drawn as VU1's
+  clipper pieces in every picture, are not turned: a 20-degree probe left a hole in a near wall. Next for it: turn
+  those pieces by the screen's turn (a homography; their depth from the GS's Z).
+- Found on the way: a batch's matrices mismatched its projection only in the screen's Z column (the clip's z less its
+  w loses precision, scaled by a million); VU1's unclipped draws carry another draw's clip matrix; unused slots are
+  zeros. All three handled; the probe now turns every batch (0 through neither, from 163,371).
+- Checked: mouse_lead_test (readings, frames, the clip turn against libvu0's own view, the projection found for
+  synthetic and two of the game's batches, the widened extent), mouse_look_test; ctest 53/53, ASan+UBSan 53/53 and a
+  probe run under it (nothing new); STA_MOUSE_LEAD_PROBE runs in a window at 20, 8 and -20 degrees beside a real
+  turn (the world turned the right way, by about the right amount); Khronos validation with sync checks on a probe
+  run (only the old ShaderOutputNotConsumed); the 8 default dumps byte-identical to the base; clang-tidy on the
+  changed lines (one finding in the test, fixed); the Windows half compiled. Not checked: a real mouse in a window
+  (none here: scripted runs have no mouse look), how it feels; not linted: the game side's lines (work/).

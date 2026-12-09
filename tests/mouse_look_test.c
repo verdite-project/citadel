@@ -18,6 +18,7 @@ int port_input_scripted(void) {
 double port_wall_seconds(void) {
     return 0.0;
 }
+void port_log(const char *fmt, ...) { (void)fmt; }
 
 static int failures;
 
