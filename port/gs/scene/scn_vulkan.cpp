@@ -220,7 +220,7 @@ struct VkState {
     bool surface_extensions = false, swapchain = false; // the instance's surface extensions, the device's VK_KHR_swapchain
     PortGsDevice shared{};
     PortGsPacing pacing = PORT_GS_PICTURE_LATER;
-    uint32_t scale = 1;
+    uint32_t scale_x = 1, scale_y = 1; // the surfaces' size against the GS's, across and down
     uint32_t timestamp_bits = 0; // the queue family's timestampValidBits (0: no timestamps)
     double timestamp_ns = 0;     // a timestamp's tick
 
@@ -480,7 +480,8 @@ bool create_device() {
     volkLoadDeviceTable(&g->vt, g->device);
     vt().vkGetDeviceQueue(g->device, g->family, 0, &g->queue);
     vkGetPhysicalDeviceProperties(g->physical, &props);
-    std::fprintf(stderr, "[port] scene renderer on %s, at %ux the GS's size\n", props.deviceName, g->scale);
+    std::fprintf(stderr, "[port] scene renderer on %s, at %ux the GS's size across, %ux down\n", props.deviceName,
+                 g->scale_x, g->scale_y);
     g->gpu_time = gs_gpu_time_create(&g->vt, g->physical, g->device, g->family, slot_count, calibrated, "GPU scene");
     return true;
 }
@@ -1488,9 +1489,10 @@ struct Recorder {
             bound_set = set;
         }
         const Image &target = colour->image;
-        int32_t x0 = d.scissor[0] * static_cast<int32_t>(g->scale), y0 = d.scissor[1] * static_cast<int32_t>(g->scale);
-        int32_t x1 = (d.scissor[2] + 1) * static_cast<int32_t>(g->scale);
-        int32_t y1 = (d.scissor[3] + 1) * static_cast<int32_t>(g->scale);
+        int32_t x0 = d.scissor[0] * static_cast<int32_t>(g->scale_x);
+        int32_t y0 = d.scissor[1] * static_cast<int32_t>(g->scale_y);
+        int32_t x1 = (d.scissor[2] + 1) * static_cast<int32_t>(g->scale_x);
+        int32_t y1 = (d.scissor[3] + 1) * static_cast<int32_t>(g->scale_y);
         x1 = std::min(x1, static_cast<int32_t>(target.width));
         y1 = std::min(y1, static_cast<int32_t>(target.height));
         if (x1 <= x0 || y1 <= y0) {
@@ -1546,9 +1548,9 @@ struct Recorder {
         if (r.width == 0) {
             return;
         }
-        const VkRect2D area{{static_cast<int32_t>(r.x * g->scale), static_cast<int32_t>(r.y * g->scale)},
-                            {std::min(r.width * g->scale, si.image.width - r.x * g->scale),
-                             std::min(r.height * g->scale, si.image.height - r.y * g->scale)}};
+        const VkRect2D area{{static_cast<int32_t>(r.x * g->scale_x), static_cast<int32_t>(r.y * g->scale_y)},
+                            {std::min(r.width * g->scale_x, si.image.width - r.x * g->scale_x),
+                             std::min(r.height * g->scale_y, si.image.height - r.y * g->scale_y)}};
         VkDeviceSize mask_at = put_mask(s.block_lists[step.index]);
         SetWrites w;
         w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
@@ -1570,12 +1572,12 @@ struct Recorder {
             info.pColorAttachments = &a;
         }
         struct {
-            uint32_t base, width_64, psm, scale;
+            uint32_t base, width_64, psm, scale_x;
             float depth_scale;
-            uint32_t depth;
-        } c{si.desc.base, si.desc.width_64, si.desc.psm, g->scale,
+            uint32_t depth, scale_y;
+        } c{si.desc.base, si.desc.width_64, si.desc.psm, g->scale_x,
             1.0f / static_cast<float>(si.desc.psm == GS_PSMZ32 ? 4294967295.0 : si.desc.psm == GS_PSMZ24 ? 16777215.0 : 65535.0),
-            si.image.depth ? 1u : 0u};
+            si.image.depth ? 1u : 0u, g->scale_y};
         kind(GPU_WORK_FILL);
         vt().vkCmdBeginRendering(cmd(), &info);
         VkViewport vp{0, 0, static_cast<float>(si.image.width), static_cast<float>(si.image.height), 0.0f, 1.0f};
@@ -1610,12 +1612,12 @@ struct Recorder {
         w.buffer(3, rec().arena.buffer, mask_at, mask_words * 4);
         w.sampled(6, si.image.view, g->samplers[3]);
         struct {
-            uint32_t base, width_64, psm, scale;
+            uint32_t base, width_64, psm, scale_x;
             float depth_max;
-            uint32_t depth, width, height, x0, y0;
-        } c{si.desc.base, si.desc.width_64, si.desc.psm, g->scale,
+            uint32_t depth, width, height, x0, y0, scale_y;
+        } c{si.desc.base, si.desc.width_64, si.desc.psm, g->scale_x,
             static_cast<float>(si.desc.psm == GS_PSMZ32 ? 4294967295.0 : si.desc.psm == GS_PSMZ24 ? 16777215.0 : 65535.0),
-            si.image.depth ? 1u : 0u, si.desc.width, si.desc.height, r.x, r.y};
+            si.image.depth ? 1u : 0u, si.desc.width, si.desc.height, r.x, r.y, g->scale_y};
         kind(GPU_WORK_SPILL);
         vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g->spill);
         bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(w));
@@ -1736,11 +1738,11 @@ struct Recorder {
         region.dstSubresource = {aspect, 0, 0, 1};
         // the part the draws read, scaled, inside the image
         const PixelRect &r = s.feedback_rects[step.index];
-        const uint32_t x = std::min(r.x * g->scale, si.image.width), y = std::min(r.y * g->scale, si.image.height);
+        const uint32_t x = std::min(r.x * g->scale_x, si.image.width), y = std::min(r.y * g->scale_y, si.image.height);
         region.srcOffset = {static_cast<int32_t>(x), static_cast<int32_t>(y), 0};
         region.dstOffset = region.srcOffset;
-        region.extent = {std::min(r.width * g->scale, si.image.width - x),
-                         std::min(r.height * g->scale, si.image.height - y), 1};
+        region.extent = {std::min(r.width * g->scale_x, si.image.width - x),
+                         std::min(r.height * g->scale_y, si.image.height - y), 1};
         if (region.extent.width == 0 || region.extent.height == 0) {
             return;
         }
@@ -1762,7 +1764,7 @@ void make_surface(uint32_t id, const SurfaceDesc &desc) {
                                           : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
 
     si.desc = desc;
-    if (!create_image(si.image, desc.width * g->scale, desc.height * g->scale, format, usage)) {
+    if (!create_image(si.image, desc.width * g->scale_x, desc.height * g->scale_y, format, usage)) {
         destroy_image(si.image);
         // (its draws are left out until it is made: tried again at each scene, so a full GPU memory does not draw
         // black for good, as Holyland's 6f6a84d0)
@@ -1838,7 +1840,7 @@ Readback planned_readback(unsigned want) {
         return Readback::full;
     }
     if (want & PORT_GS_SMALL) {
-        return g->scale > 1 ? Readback::small : Readback::full;
+        return g->scale_x > 1 || g->scale_y > 1 ? Readback::small : Readback::full;
     }
     return Readback::none;
 }
@@ -1857,8 +1859,8 @@ void record_readback(Slot &slot) {
         copy_to_buffer(cmd(), slot.picture, VK_IMAGE_LAYOUT_GENERAL, slot.width, slot.height, slot.pixels.buffer);
     } else {
         VkImageBlit blit{};
-        slot.read_width = slot.width / g->scale;
-        slot.read_height = slot.height / g->scale;
+        slot.read_width = slot.width / g->scale_x;
+        slot.read_height = slot.height / g->scale_y;
         blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         blit.srcOffsets[1] = {static_cast<int32_t>(slot.width), static_cast<int32_t>(slot.height), 1};
         blit.dstOffsets[1] = {static_cast<int32_t>(slot.read_width), static_cast<int32_t>(slot.read_height), 1};
@@ -1877,7 +1879,7 @@ void record_readback(Slot &slot) {
 // make (no size, or too big)
 bool record_scanout(Recorder &r, const Image &into, const Scanout &scan) {
     static bool said_too_big = false;
-    uint32_t w = scan.width * g->scale, h = scan.height * g->scale;
+    uint32_t w = scan.width * g->scale_x, h = scan.height * g->scale_y;
 
     if (w == 0 || h == 0) {
         return false;
@@ -1891,7 +1893,7 @@ bool record_scanout(Recorder &r, const Image &into, const Scanout &scan) {
         return false;
     }
     struct {
-        uint32_t width, height, pmode, bgcolor, scale, pad[3];
+        uint32_t width, height, pmode, bgcolor, scale_x, scale_y, pad[2];
         uint32_t c[2][8];
     } c{};
     SetWrites wr;
@@ -1899,7 +1901,8 @@ bool record_scanout(Recorder &r, const Image &into, const Scanout &scan) {
     c.height = h;
     c.pmode = scan.pmode;
     c.bgcolor = scan.bgcolor;
-    c.scale = g->scale;
+    c.scale_x = g->scale_x;
+    c.scale_y = g->scale_y;
     for (int i = 0; i < 2; i++) {
         const Scanout::Circuit &sc = scan.c[i];
         VkImageView view = g->dummy.view;
@@ -1942,8 +1945,8 @@ void record_picture(Recorder &r, Slot &slot, const Scanout &scan, unsigned want)
         return;
     }
     slot.has_picture = true;
-    slot.width = scan.width * g->scale;
-    slot.height = scan.height * g->scale;
+    slot.width = scan.width * g->scale_x;
+    slot.height = scan.height * g->scale_y;
     slot.readback = planned_readback(want);
     record_readback(slot);
     picture_to_window(slot.picture);
@@ -1962,8 +1965,8 @@ bool record_between_picture(Recorder &r, Slot &slot, const Scanout &scan) {
     }
     picture_to_window(slot.picture);
     slot.has_picture = true;
-    slot.width = scan.width * g->scale;
-    slot.height = scan.height * g->scale;
+    slot.width = scan.width * g->scale_x;
+    slot.height = scan.height * g->scale_y;
     return true;
 }
 
@@ -2285,10 +2288,11 @@ void destroy_slot(Slot &slot) {
 
 // A slot's picture image, the smaller one for readback at the GS's size, and the buffer read back into
 bool create_picture(Slot &slot) {
-    const uint32_t small_side = (picture_side + g->scale - 1) / g->scale;
+    const uint32_t least = std::min(g->scale_x, g->scale_y);
+    const uint32_t small_side = (picture_side + least - 1) / least;
 
     return create_image(slot.picture, picture_side, picture_side, colour_format, picture_usage) &&
-           (g->scale == 1 || create_image(slot.small, small_side, small_side, colour_format,
+           ((g->scale_x == 1 && g->scale_y == 1) || create_image(slot.small, small_side, small_side, colour_format,
                                           VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) &&
            create_buffer(slot.pixels, static_cast<VkDeviceSize>(PORT_GS_FRAME_PIXELS) * 4,
                          VK_BUFFER_USAGE_TRANSFER_DST_BIT, Host::reads);
@@ -2413,12 +2417,13 @@ int give(Slot &slot, PortGsFrame *frame) {
 void start_thread();
 void stop_thread();
 
-int scene_open(PortGsPacing pacing, uint32_t scale) {
+int scene_open(PortGsPacing pacing, uint32_t scale_x, uint32_t scale_y) {
     static const GsBackEnd back = {nullptr, back_draw, back_upload, back_copy, back_load_clut};
 
     g = new VkState();
     g->pacing = pacing;
-    g->scale = std::clamp(scale, 1u, 3u);
+    g->scale_x = std::clamp(scale_x, 1u, static_cast<uint32_t>(PORT_GS_SCALE_MOST));
+    g->scale_y = std::clamp(scale_y, 1u, static_cast<uint32_t>(PORT_GS_SCALE_MOST));
     if (!create_instance() || !pick_device() || !create_device() || !create_layout() || !create_pipelines() ||
         !create_samplers()) {
         std::fprintf(stderr, "[port] scene renderer: did not start\n");
@@ -2456,7 +2461,7 @@ int scene_open(PortGsPacing pacing, uint32_t scale) {
         return 0;
     }
     g->front = gs_front_create(&back);
-    g->builder = std::make_unique<Builder>(g->scale);
+    g->builder = std::make_unique<Builder>(g->scale_x, g->scale_y);
     if (g->front == nullptr) {
         scene_close();
         return 0;
@@ -3583,7 +3588,7 @@ bool load_state_now(PortStateIo *io) {
     g->last_own.valid = false;
     g->last_own_slot = -1;
     g->given = -1;
-    g->builder = std::make_unique<Builder>(g->scale);
+    g->builder = std::make_unique<Builder>(g->scale_x, g->scale_y);
     bool ok = g->builder->state(io, {});
     gs_front_state(g->front, io);
     return ok;

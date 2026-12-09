@@ -49,8 +49,8 @@ struct BuildStats {
 
 class Builder {
 public:
-    // scale: the surfaces' size against the GS's (1: the GS's own)
-    explicit Builder(uint32_t scale);
+    // scale_x, scale_y: the surfaces' size against the GS's across and down (1: the GS's own)
+    Builder(uint32_t scale_x, uint32_t scale_y);
     ~Builder();
     Builder(const Builder &) = delete;
     Builder &operator=(const Builder &) = delete;
@@ -86,7 +86,8 @@ public:
     bool state(PortStateIo *io, std::span<const uint8_t> gpu_copy);
 
     // The surfaces' descriptions by number (for the drawer; a number is never used again)
-    uint32_t scale() const;
+    uint32_t scale_x() const;
+    uint32_t scale_y() const;
     const BuildStats &stats() const;
 
 private:

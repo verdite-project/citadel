@@ -124,7 +124,7 @@ void main() {
     default: s = s * (1.0 - c); break;
     }
     if ((pc.flags & DRAW_DITHER) != 0u) {
-        uvec2 p = uvec2(gl_FragCoord.xy / pc.scale) & 3u;
+        uvec2 p = uvec2(gl_FragCoord.xy / vec2(pc.scale_x, pc.scale_y)) & 3u;
         uint at = p.y * 16u + p.x * 4u;
         uint raw = at < 32u ? bits(pc.dimx.x, at, 3u) : bits(pc.dimx.y, at - 32u, 3u);
         s += float(int(raw) - (raw >= 4u ? 8 : 0));

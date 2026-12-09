@@ -257,7 +257,7 @@ static void test_blend() {
 
 // The builder: a texture uploaded and drawn as a sprite into a frame buffer, then shown
 static void test_builder() {
-    Builder builder(1);
+    Builder builder(1, 1);
     std::vector<uint8_t> texels(16 * 16 * 4, 0x7F);
     GsUpload u{bitbltbuf(4000, 1, GS_PSMCT32), trxpos(0, 0), trxreg(16, 16), 0, texels.data(), texels.size()};
     builder.upload(u);
@@ -350,7 +350,7 @@ static void vector_bytes(PortStateIo *io, void *data, size_t size) {
 // The builder's save state: what only a surface holds spilled first (no state without it), the GPU's copy taken
 // for those blocks; loaded into a fresh builder, which saves the same bytes again with no GPU copy at all
 static void test_builder_state() {
-    Builder builder(1);
+    Builder builder(1, 1);
     std::vector<uint8_t> texels(size_t(16) * 16 * 4, 0x7F);
     GsUpload u{bitbltbuf(4000, 1, GS_PSMCT32), trxpos(0, 0), trxreg(16, 16), 0, texels.data(), texels.size()};
     builder.upload(u);
@@ -386,7 +386,7 @@ static void test_builder_state() {
     CHECK(saved.bytes[size_t(4000) * 256] == 0x7F);        // the texture's, from the CPU's copy
     CHECK(saved.bytes[size_t(100) * 256] == 0);            // untouched
 
-    Builder loaded(1);
+    Builder loaded(1, 1);
     VectorIo in;
     in.io.bytes = vector_bytes;
     in.io.loading = 1;
@@ -405,7 +405,7 @@ static void test_builder_state() {
 // A texture decoded on the GPU (its blocks drawn into by a surface, read in another format) decoded once while its
 // blocks stand, again once the surface draws there again
 static void test_gpu_texture_reused() {
-    Builder builder(1);
+    Builder builder(1, 1);
     GsPrim fill;
     std::memset(&fill, 0, sizeof(fill));
     fill.type = GS_SPRITE;

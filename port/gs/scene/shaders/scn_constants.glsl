@@ -3,14 +3,15 @@ layout(push_constant) uniform DrawConstants {
     vec2 target_size; // the surface's GS pixels
     vec2 tex_size;    // the texture's texels (S/Q and T/Q are in units of it)
     vec2 image_inv;   // 1 / the image's texels
-    float scale;
+    float scale_x;    // the renderer's scale across
     uint flags;
     uint tex;         // TFX 0-1, ATST 2-4, AREF 8-15, the blend's source scale 16-17, C 18-19, FIX 24-31
     uint fogcol;
     uvec2 dimx;
     float depth_scale;
     uint texa;        // TA0 0-7, TA1 8-15, AEM 16
-    uint pad0, pad1;
+    float scale_y;    // and down
+    uint pad1;
 } pc;
 
 const uint DRAW_TEXTURE = 1u << 0, DRAW_UV = 1u << 1, DRAW_FOG = 1u << 2, DRAW_TCC = 1u << 3, DRAW_FBA = 1u << 4,

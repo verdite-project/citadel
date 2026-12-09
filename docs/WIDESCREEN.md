@@ -31,11 +31,20 @@ run of vertices wholly off the frame is left off it. And STA's menu art crosses 
 scissor cut it: a textured strip's or sprite's vertex past the edge is moved onto it first, its texture coordinate
 and its height cut in proportion, so the art is cut where the PS2 cut it rather than reaching into the sides.
 
+## Drawn finer across
+
+The scene renderer (the default) draws the wide picture with more pixels across than down, as Holyland's PC renderer
+does: the shape's width over 4:3's times `--scale`, rounded up (`port_shape_scale_x`; 16:9: 2 across at `--scale 1`,
+3 at `--scale 2`), so a GS pixel is never wider on the screen than a drawn pixel is tall. Nothing in the game or the
+GS's coordinates changes. Two differences from Holyland: Citadel's scene renderer keeps each picture in an image
+2048 pixels on a side, so it draws at most 3 across (16:9 at `--scale 3` and the widest shapes are a little softer
+across); and the scale across is chosen when the renderer starts, so a shape changed while playing (or Fill's window
+resized) draws finer only from the next start. `--dump-frames` pictures are the drawn size (16:9 at `--scale 1`:
+1280 x 448). paraLLEl-GS and the native renderer draw at the GS's own size, as before.
+
 ## Not done yet
 
 - Holyland also places its HUD against the wide picture's edges (its HUD areas); STA's HUD stays in the middle 4:3
   for now, its health at the 4:3 picture's left.
 - At 21:9 and wider, in a corridor with a wall close on the left, a darker band with a straight edge shows at the
   far left. paraLLEl-GS draws it too, so it is the game's; to find with the 2D.
-- The renderers draw the 640 x 448 frame as before, so the wider picture is softer across (Holyland's renderer
-  scale across, `port_shape_scale_x`).

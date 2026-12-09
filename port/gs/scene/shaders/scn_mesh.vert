@@ -47,7 +47,7 @@ void main() {
     float z = floor(screen.z * q);
     if (gpu_clips) {
         vec2 window = screen.xy * q - m.offset;
-        vec2 at = (window * pc.scale + 0.5) / (pc.target_size * pc.scale);
+        vec2 at = (window * vec2(pc.scale_x, pc.scale_y) + 0.5) / (pc.target_size * vec2(pc.scale_x, pc.scale_y));
         // (times w: the GPU's clipping and its divide give back the same place)
         gl_Position = vec4(at * 2.0 - 1.0, z * pc.depth_scale, 1.0) * screen.w;
     } else {
@@ -56,7 +56,7 @@ void main() {
         // saturating), their low 16 bits. So here: by that place, with w 1, nothing clipped.
         vec2 sixteenths = clamp(screen.xy * q * 16.0, -2147483648.0, 2147483520.0);
         vec2 gs_xy = vec2(uvec2(ivec2(sixteenths)) & 0xFFFFu) / 16.0;
-        vec2 at = ((gs_xy - m.offset) * pc.scale + 0.5) / (pc.target_size * pc.scale);
+        vec2 at = ((gs_xy - m.offset) * vec2(pc.scale_x, pc.scale_y) + 0.5) / (pc.target_size * vec2(pc.scale_x, pc.scale_y));
         gl_Position = vec4(at * 2.0 - 1.0, z * pc.depth_scale, 1.0);
     }
 

@@ -11,6 +11,7 @@
 struct PortStateIo;
 
 #define PORT_GS_FRAME_PIXELS (2048u * 2048u)
+#define PORT_GS_SCALE_MOST 3 /* the most a renderer draws a GS pixel across or down (a 640-wide picture: 1920) */
 
 /* What a vsync is asked for of its picture, and what it gave (bits) */
 enum {
@@ -101,7 +102,7 @@ typedef struct {
     /* Starts the renderer on a Vulkan device; 0 when there is none it can use (it says why on stderr). A renderer
        may give its pictures at the same vblank whatever the pacing asks. scale: the pictures' size against the GS's,
        1 to 3 (--scale); a renderer that draws only at the GS's own size draws at 1 whatever it is asked. */
-    int (*open)(PortGsPacing pacing, uint32_t scale);
+    int (*open)(PortGsPacing pacing, uint32_t scale_x, uint32_t scale_y);
     /* Takes it down (before exit). Nothing may call it after, and nothing may still use its device. */
     void (*close)(void);
     /* A GIF packet on PATH1, 2 or 3: whole qwords. */

@@ -138,7 +138,7 @@ constexpr size_t written_most = 32;
 } // namespace
 
 struct Builder::State {
-    uint32_t scale;
+    uint32_t scale_x, scale_y;
     Memory mem;
     Blocks books;
     Scene scene;
@@ -180,7 +180,7 @@ struct Builder::State {
     } last;
     struct Sampled;
 
-    explicit State(uint32_t s) : scale(s) {}
+    State(uint32_t x, uint32_t y) : scale_x(x), scale_y(y) {}
 
     // ---- Surfaces ---------------------------------------------------------------------------
     Holder holder(uint32_t index) const { return surface_holder(index); }
@@ -709,11 +709,15 @@ struct Builder::State {
     }
 };
 
-Builder::Builder(uint32_t scale) : s_(std::make_unique<State>(scale)) {}
+Builder::Builder(uint32_t scale_x, uint32_t scale_y) : s_(std::make_unique<State>(scale_x, scale_y)) {}
 Builder::~Builder() = default;
 
-uint32_t Builder::scale() const {
-    return s_->scale;
+uint32_t Builder::scale_x() const {
+    return s_->scale_x;
+}
+
+uint32_t Builder::scale_y() const {
+    return s_->scale_y;
 }
 
 const BuildStats &Builder::stats() const {
@@ -1051,7 +1055,8 @@ void Builder::draw(const GsPrim &prim) {
     DrawConstants &c = d.constants;
     c.target_size[0] = static_cast<float>(s.surfaces[colour].desc.width);
     c.target_size[1] = static_cast<float>(s.surfaces[colour].desc.height);
-    c.scale = static_cast<float>(s.scale);
+    c.scale_x = static_cast<float>(s.scale_x);
+    c.scale_y = static_cast<float>(s.scale_y);
     c.depth_scale = 1.0f / static_cast<float>(depth_max(zpsm));
     uint32_t flags = 0;
     if (p.flags & GS_PRIM_TME) {

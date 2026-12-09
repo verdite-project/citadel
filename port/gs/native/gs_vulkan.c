@@ -779,8 +779,9 @@ static int scan_constants(const uint64_t *privileged, ScanConstants *s) {
 /* ---- The renderer ---------------------------------------------------------------------------- */
 static void native_close(void);
 
-static int native_open(PortGsPacing pacing, uint32_t scale) {
-    (void)scale; /* (the GS's own size only) */
+static int native_open(PortGsPacing pacing, uint32_t scale_x, uint32_t scale_y) {
+    (void)scale_x; /* (the GS's own size only) */
+    (void)scale_y;
     VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     VkCommandBufferAllocateInfo alloc = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     VkFenceCreateInfo fence = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};

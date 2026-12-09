@@ -80,14 +80,15 @@ struct DrawConstants {
     float target_size[2]; // the surface's GS pixels
     float tex_size[2];    // the texture's texels (1 << TW, 1 << TH): S/Q and T/Q are in units of it
     float image_inv[2];   // 1 / the image's texels (the texture's own size, or a surface's GS pixels)
-    float scale;          // the renderer's scale
+    float scale_x;        // the renderer's scale across
     uint32_t flags;       // DRAW_*
     uint32_t tex;         // TFX (bits 0-1), ATST (2-4), AREF (8-15), the blend's source scale (16-17), C (18-19), FIX (24-31)
     uint32_t fogcol;
     uint32_t dimx[2];
     float depth_scale;    // 1 / the depth format's largest Z
     uint32_t texa;        // TA0 (bits 0-7), TA1 (8-15), AEM (16)
-    uint32_t pad[2];
+    float scale_y;        // and down
+    uint32_t pad;
     bool operator==(const DrawConstants &) const = default;
 };
 static_assert(sizeof(DrawConstants) == 64);

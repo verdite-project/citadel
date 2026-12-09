@@ -118,6 +118,16 @@ static uint32_t *alloc_picture(void) {
     return p;
 }
 
+/* The renderer's scale across (Holyland's port_gs_native_scale_x): with widescreen on, the picture is the GS's frame
+   shown at its shape, so it is drawn with more pixels across than down (port_shape_scale_x: 16:9 at --scale 1, 2
+   across), so a GS pixel is never wider on the screen than a drawn pixel is tall; held to PORT_GS_SCALE_MOST, the
+   scene renderer's pictures being less than 2048 across (Citadel's, not Holyland's 6). The shape at the start. */
+static uint32_t scale_across(void) {
+    int x = port_widescreen() ? port_shape_scale_x(port_picture_shape(), port_options.scale) : port_options.scale;
+
+    return (uint32_t)(x > PORT_GS_SCALE_MOST ? PORT_GS_SCALE_MOST : x);
+}
+
 const PortGsDevice *port_gs_init(void) {
     if (port_options.compare_renderers) {
         renderer = port_options.renderer == PORT_RENDERER_SCENE ? &port_gs_scene : &port_gs_native;
@@ -132,12 +142,12 @@ const PortGsDevice *port_gs_init(void) {
         return NULL;
     }
     /* compared pictures must be the same vblank's */
-    if (!renderer->open(reference != NULL ? PORT_GS_PICTURE_SAME_VBLANK : PORT_GS_PICTURE_LATER,
+    if (!renderer->open(reference != NULL ? PORT_GS_PICTURE_SAME_VBLANK : PORT_GS_PICTURE_LATER, scale_across(),
                         (uint32_t)port_options.scale)) {
         renderer = NULL;
         PORT_FATAL("the renderer did not start (--renderer none runs without one)");
     }
-    if (reference != NULL && !reference->open(PORT_GS_PICTURE_SAME_VBLANK, (uint32_t)port_options.scale)) {
+    if (reference != NULL && !reference->open(PORT_GS_PICTURE_SAME_VBLANK, 1, 1)) {
         reference = NULL;
         PORT_FATAL("paraLLEl-GS did not start: nothing to compare with");
     }
@@ -388,6 +398,7 @@ static void compare(const PortGsFrame *drawn, const PortGsFrame *gs, int field) 
     const PortGsFrame *native = drawn;
     uint64_t off = 0, sum = 0, pixels;
 
+    /* (a picture drawn wider across than down is not shrunk: its sizes differ, and that is logged) */
     if (gs->width != 0 && drawn->width == gs->width * (uint32_t)port_options.scale && port_options.scale > 1 &&
         drawn->height == gs->height * (uint32_t)port_options.scale) {
         if (shrunk_pixels == NULL) {

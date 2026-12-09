@@ -234,3 +234,22 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   byte-identical to before. No .clang-format in the project (style by hand). Not run: a window, Windows.
 - Next: widescreen part 3, the renderer's scale across (`port_shape_scale_x`); the HUD against the edges as
   Holyland's later.
+
+### Round 11 (2026-12-09 05:45): widescreen, part 3: drawn finer across (backlog 5, under way)
+
+- Holyland's renderer scale across (`port_gs_native_scale_x`): the scene renderer's one scale split into across and
+  down (its builder, push constants, the draw, mesh, fill, spill and scanout shaders, scissors, surface sizes, the
+  readback); the renderers' `open` takes both (`port/include/port/gs_backend.h`). gs.c picks the scale across with
+  `port_shape_scale_x` when widescreen is on.
+- Deviations: no `--native-widescreen` switch (Citadel's widescreen always shows the frame at its shape; Holyland's
+  final default is on); held to 3 across (`PORT_GS_SCALE_MOST`: the scene renderer's pictures are 2048 square);
+  the shape at the renderer's start only (a live change needs a restart, as `--scale` does here).
+- Seen: 16:9 at --scale 1 draws 1280 x 448, at --scale 2 1920 x 896; menus, HUD and the corridor drawn right.
+- Checks: build clean; ctest 32/32, under ASan+UBSan too; the ASan game at 16:9 --scale 2 through the walk, no
+  reports; Khronos validation with sync validation (VK_LAYER_VALIDATE_SYNC=1) over the walk, off and at 16:9: no
+  errors or hazards, one warning (ShaderOutputNotConsumed, the fill shader into depth) the same with widescreen off,
+  so older than this; clang-tidy on changed lines clean. Widescreen off: the walk's 8 dumps at --scale 1 and 2 at
+  --scale 2 byte-identical to the round's base. No unit test (the choice is port_shape_scale_x, already tested,
+  and a clamp). Not run: a window, Windows.
+- Next: widescreen's last part, the HUD against the wide picture's edges as Holyland's HUD areas, if STA's HUD
+  can be told apart in the 2D; else close item 5 and go on to 6 (field of view).
