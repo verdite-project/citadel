@@ -88,7 +88,6 @@ fixed amount, in any run, to check the turn on the game's own batches.
 
 ## Not here yet
 
-Its twin-stick
-and stick turn speed (STA's Control Type 4 is twin-stick, with the game's own turn speed), and its controller layouts:
+Holyland's twin-stick and stick turn speed (STA's Control Type 4 is twin-stick, with the game's own turn speed), and its controller layouts:
 Shadow Tower Abyss has its own Control Type in its options, which moves the game's actions; a layout of the port's
 would need STA's actions under each type.
