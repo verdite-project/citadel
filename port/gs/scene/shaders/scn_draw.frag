@@ -48,15 +48,20 @@ uvec4 texa_alpha(uvec4 t) {
 
 // The GS's bilinear of a texture whose alpha TEXA makes: each texel's alpha made before the four are weighed, as the
 // GS does (the stored bit weighed and then tested made every edge of a filtered mask a hard step: the game's shadows,
-// a 256x256 mask stretched over the picture). gs_bilinear_fetch4's weighing.
+// a 256x256 mask stretched over the picture). gs_bilinear_fetch4's weighing, in the GS's texels: such a surface's
+// picture comes back through the GS's memory at its own size (the shadow mask's passes read its 16-bit buffers as
+// depth), so above 1x its image holds a block of like pixels for each GS pixel, and weighed by the image's texels the
+// mask's edges came out a third of a GS pixel soft at 3x: hard blocks. Each GS texel is its block's top-left pixel, as
+// a spill takes it. p: in GS texels (a texel's centre at + 0.5).
 uvec4 bilinear_texa(vec2 p, bool clamp_u, bool clamp_v) {
     ivec2 size = textureSize(tex, 0);
-    ivec2 i = ivec2(floor(p));
+    ivec2 scale = ivec2(pc.scale_x, pc.scale_y);
+    ivec2 i = ivec2(floor(p)) * scale;
     vec2 f = floor(fract(p) * 16.0) / 16.0;
     vec4 a = vec4(texa_alpha(gs_image_texel(tex, i, size, clamp_u, clamp_v)));
-    vec4 b = vec4(texa_alpha(gs_image_texel(tex, i + ivec2(1, 0), size, clamp_u, clamp_v)));
-    vec4 c = vec4(texa_alpha(gs_image_texel(tex, i + ivec2(0, 1), size, clamp_u, clamp_v)));
-    vec4 d = vec4(texa_alpha(gs_image_texel(tex, i + ivec2(1, 1), size, clamp_u, clamp_v)));
+    vec4 b = vec4(texa_alpha(gs_image_texel(tex, i + ivec2(scale.x, 0), size, clamp_u, clamp_v)));
+    vec4 c = vec4(texa_alpha(gs_image_texel(tex, i + ivec2(0, scale.y), size, clamp_u, clamp_v)));
+    vec4 d = vec4(texa_alpha(gs_image_texel(tex, i + scale, size, clamp_u, clamp_v)));
     return uvec4(floor(mix(mix(a, b, f.x), mix(c, d, f.x), f.y)));
 }
 
@@ -85,7 +90,8 @@ uvec4 sample_texture() {
     vec2 p = uv * pc.image_inv * vec2(textureSize(tex, 0)) - 0.5; // (in the image's texels)
     bool clamp_u = (pc.flags & DRAW_CLAMP_U) != 0u, clamp_v = (pc.flags & DRAW_CLAMP_V) != 0u;
     if ((pc.flags & (DRAW_TEX_ALPHA24 | DRAW_TEX_ALPHA16)) != 0u) {
-        return bilinear_texa(p, clamp_u, clamp_v);
+        return bilinear_texa(uv * pc.image_inv * vec2(textureSize(tex, 0)) / vec2(pc.scale_x, pc.scale_y) - 0.5,
+                             clamp_u, clamp_v);
     }
     return (pc.flags & DRAW_FILTER_UNIT) != 0u ? gs_bilinear_unit(tex, p, clamp_u, clamp_v)
                                                : gs_bilinear_fetch4(tex, p, clamp_u, clamp_v);
