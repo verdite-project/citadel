@@ -84,6 +84,10 @@ void describe_fov(int degrees, char *out, size_t size) {
 int get_sharp() { return port_window_sharp(); }
 void set_sharp(int on) { port_window_set_sharp(on); }
 
+// Run Setup Again: the player menu opens the setup once the press is done (take_setup_request)
+bool setup_asked = false;
+void ask_for_setup() { setup_asked = true; }
+
 const SettingRow display_rows[] = {
     {"Fullscreen",
      "The window over the whole screen.\nF11 does the same.",
@@ -126,6 +130,15 @@ const SettingRow display_rows[] = {
      {},
      get_sharp,
      set_sharp},
+    {"Setup", "", RowKind::heading},
+    {"Run Setup Again",
+     "Opens the first-start setup. Cancel on its first page restores your previous settings.",
+     RowKind::action,
+     {},
+     {},
+     nullptr,
+     nullptr,
+     ask_for_setup},
 };
 
 // ---- Graphics -------------------------------------------------------------------------------------------------------
@@ -946,6 +959,12 @@ const SettingTab tabs[] = {
 } // namespace
 
 std::span<const SettingTab> setting_tabs() { return tabs; }
+
+bool take_setup_request() {
+    const bool asked = setup_asked;
+    setup_asked = false;
+    return asked;
+}
 
 const SettingRow *find_setting_row(std::string_view tab_id, std::string_view label) {
     for (const SettingTab &tab : tabs) {

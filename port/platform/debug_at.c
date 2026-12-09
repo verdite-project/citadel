@@ -69,6 +69,10 @@ static void do_menu_confirm(void) {
     port_overlay_menu_press("confirm");
 }
 
+static void do_setup(void) {
+    port_overlay_menu_setup(); /* (the first-start setup: its pages are walked with menu-down, menu-confirm, ...) */
+}
+
 static void do_menu_sound(void) {
     port_log("menu sound: %s", port_menu_sound(PORT_MENU_SOUND_CONFIRM) ? "played" : "not played");
 }
@@ -97,6 +101,7 @@ static const struct {
     {"menu-confirm", do_menu_confirm},
     {"menu-playstation", do_menu_playstation},
     {"menu-sound", do_menu_sound},
+    {"setup", do_setup},
 };
 
 static struct {

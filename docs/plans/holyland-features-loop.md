@@ -841,3 +841,27 @@ not show, then the parts earlier rounds left for later, in the order they would 
   dumps byte-identical to a stash-built base; clang-tidy on the new and changed lines: the static tables made
   compile-time. No Vulkan validation (no renderer change).
 - Next: 20 part 2, the setup's view and its start.
+
+### Round 38 (2026-12-09 10:49): the first-start setup, part 2: its view and its start (backlog 20, done)
+
+- The setup now shows in the menu's window (`body.setup`): the steps down the sidebar, the page's title and words,
+  its rows (the Welcome's cards framed, the matching one lit), and over the help the page's preview: what the sticks
+  or keys do (Controls), a 16:9 screen with the picture at its shape and the gauges where the HUD goes (Display),
+  each page's choices (Finish). Holyland's styles, less its King's Field pictures.
+- It opens at the start of play, at the hint's moment and in its place, while settings.json's `setup_version` is
+  below 1 (`STA_SETUP=1` forces it); never in a run with test options. It holds the game whatever Pause While Open
+  says; F1 and L3+R3 don't close it; Start is its Next. Display has Run Setup Again (Cancel on its Welcome puts the
+  settings back). `--debug-at setup@V` opens it for pictures.
+- Interface added: port/ui/setup_view.hpp (`setup_steps_rml`, `setup_heading_rml`, `setup_rows_rml`,
+  `setup_help_rml`); `PlayerMenu::in_setup`, `PlayerMenu::run_setup`; `port_overlay_menu_setup` (overlay.h);
+  `port_settings_found` (settings.h); `PortSettings.setup_version` and `PortOptions.setup_version`;
+  `take_setup_request` (settings_rows.hpp). rows_rml now writes `RowSource::row_classes` into a row's class.
+- Deviations: as round 37's, and the Controls preview shows keys in boxes (Holyland draws key pictures). The
+  setup's Start opens when the hint would; Holyland's opens with the window (Citadel's title has no settings to set
+  before, and the hint's moment is the first frame that can take the menu).
+- Checked: a window walked through each page with a shot each (cards, lit card, monitor preview, summary, Finish
+  logging `setup_version 1`); open-ended runs: a fresh data folder opened it by itself, one with `setup_version: 1`
+  did not; ctest 50/50 (settings: `setup_version` read, written, below 0 refused); ASan+UBSan: ctest 50/50 and a
+  window run through the pages, Finish, the menu and the setup again, nothing new; the 8 default dumps byte-identical
+  to a stash-built base; clang-tidy on the changed lines: clean. No Vulkan validation (no renderer change).
+- Next: 21, the automap's ways between areas.

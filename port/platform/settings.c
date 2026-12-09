@@ -19,6 +19,7 @@
 
 static struct {
     int active;         /* the run keeps settings (port_settings_load ran) */
+    int found;          /* and settings.json was there */
     int seen;           /* `last` taken (the first poll) */
     PortSettings kept;  /* what settings.json holds or will */
     PortSettings last;  /* the run's settings at the last poll */
@@ -49,6 +50,7 @@ static PortSettings now(void) {
     s.extended_stats = port_options.extended_stats;
     s.pause_when_open = port_options.pause_when_open;
     s.quick_slot = port_options.quick_slot;
+    s.setup_version = port_options.setup_version;
     s.automap = port_automap;
     s.controls = *port_controls(); /* (the menu's Key Bindings change them) */
     return s;
@@ -193,10 +195,12 @@ void port_settings_load(void) {
                              port_automap,
                              port_controls_defaults(),
                              port_options.pause_when_open,
-                             port_options.quick_slot};
+                             port_options.quick_slot,
+                             port_options.setup_version};
     char *text = read_file();
 
     settings.kept = port_settings_parse(text, defaults);
+    settings.found = text != NULL;
     free(text);
     settings.active = 1;
     port_options.renderer = settings.kept.renderer;
@@ -217,6 +221,7 @@ void port_settings_load(void) {
     port_options.hud_fade = settings.kept.hud_fade;
     port_options.pause_when_open = settings.kept.pause_when_open;
     port_options.quick_slot = settings.kept.quick_slot;
+    port_options.setup_version = settings.kept.setup_version;
     port_options.extended_stats = port_options.extended_stats || settings.kept.extended_stats; /* (--extended-stats wins) */
     {
         int on = port_automap.enabled || settings.kept.automap.enabled; /* (--automap wins) */
@@ -266,6 +271,7 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.extended_stats, was->extended_stats, is->extended_stats);
     changed |= take(&settings.kept.pause_when_open, was->pause_when_open, is->pause_when_open);
     changed |= take(&settings.kept.quick_slot, was->quick_slot, is->quick_slot);
+    changed |= take(&settings.kept.setup_version, was->setup_version, is->setup_version);
     if (!port_controls_same(&was->controls, &is->controls)) {
         settings.kept.controls = is->controls; /* (the menu's Key Bindings and Controls rows) */
         changed = 1;
@@ -283,6 +289,8 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
 int port_settings_active(void) {
     return settings.active;
 }
+
+int port_settings_found(void) { return settings.found; }
 
 void port_settings_set_next_start(int renderer, int scale) {
     if (!settings.active || (renderer == settings.kept.renderer && scale == settings.kept.scale)) {

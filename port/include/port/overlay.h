@@ -40,6 +40,8 @@ int port_overlay_holds_game(void);
    previous_tab). --debug-at's. */
 void port_overlay_menu_show(const char *tab_id);
 void port_overlay_menu_press(const char *input);
+/* The first-start setup opened on its first page, as at a first start (--debug-at's; the game goes on) */
+void port_overlay_menu_setup(void);
 
 /* The profiler: shown or not */
 int port_overlay_profiler_shown(void);

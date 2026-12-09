@@ -15,13 +15,16 @@
 #include "pad_glyphs.hpp"
 #include "rows_rml.hpp"
 #include "settings_rows.hpp"
+#include "setup_model.hpp"
 #include "setup_pages.hpp"
+#include "setup_view.hpp"
 
 extern "C" {
 #include "port/controls.h"
 #include "port/input.h"
 #include "port/menu_sounds.h"
 #include "port/platform.h"
+#include "port/settings.h"
 #include "port/version.h"
 }
 
@@ -154,6 +157,10 @@ struct PlayerMenu::State final : Rml::EventListener {
     MenuHint hint;
     bool hint_visible = false;
     std::string shown_hint;
+    // the first-start setup (setup_model.hpp), in this window in place of the settings while it shows
+    SetupFlow setup{find_setting_row};
+    bool in_setup = false;
+    bool body_setup = false; // the document's body.setup, as last set
 
     void ProcessEvent(Rml::Event &event) override;
     void press(MenuInput input);
@@ -170,9 +177,24 @@ struct PlayerMenu::State final : Rml::EventListener {
     std::string button(PadButton pad, const char *key) const;
     std::string prompts_rml() const;
     void part(const char *id, std::string &shown, std::string now);
+    void start_setup(SetupStart start);
+    void end_setup();
+    void setup_pointer(Rml::Element *target);
+    std::string setup_prompts_rml() const;
+    const MenuModel &shown_model() const { return in_setup ? setup.model() : model; }
 };
 
 namespace {
+
+// The setup shows at this start: not gone through yet (or STA_SETUP=1), in a run that keeps settings (a test run
+// keeps none, and its pictures stay as they were)
+bool setup_due_now() {
+    if (port_settings_active() == 0 || port_input_scripted() != 0) {
+        return false;
+    }
+    const char *forced = SDL_getenv("STA_SETUP");
+    return setup_due(port_options.setup_version, forced != nullptr && SDL_strcmp(forced, "1") == 0);
+}
 
 // The game's menu sound for what an input did (port/include/port/menu_sounds.h)
 void play(MenuCue cue) {
@@ -199,6 +221,14 @@ void play(MenuCue cue) {
 // An input into the model, the menu closed when it asks; the sound it calls for (none when it closed the menu, which
 // makes its own)
 MenuCue PlayerMenu::State::step(MenuInput input) {
+    if (in_setup) {
+        const SetupResult result = setup.press(input);
+        const MenuCue cue = setup.take_cue();
+        if (result == SetupResult::done) {
+            end_setup();
+        }
+        return cue;
+    }
     if (model.press(input) == MenuResult::close) {
         (void)model.take_cue();
         open_by_player(false);
@@ -300,7 +330,9 @@ bool PlayerMenu::State::chord(const SDL_Event &event) {
     }
     if (down && l3 && r3) {
         use_pad(event.gbutton.which);
-        open_by_player(!open);
+        if (!in_setup) {
+            open_by_player(!open);
+        }
         return true;
     }
     return open;
@@ -341,7 +373,11 @@ void PlayerMenu::State::ProcessEvent(Rml::Event &event) {
     int value = 0;
     if (event.GetId() == Rml::EventId::Mouseover) {
         if (find_attribute(target, "data-row", value)) {
-            model.point_at_row(value);
+            if (in_setup) {
+                setup.point_at_row(value);
+            } else {
+                model.point_at_row(value);
+            }
         }
         return;
     }
@@ -350,6 +386,10 @@ void PlayerMenu::State::ProcessEvent(Rml::Event &event) {
         return;
     }
     pad_used = false;
+    if (in_setup) {
+        setup_pointer(target);
+        return;
+    }
     int row = 0;
     if (find_attribute(target, "data-tab", value)) {
         model.click_tab(value);
@@ -379,6 +419,26 @@ void PlayerMenu::State::part(const char *id, std::string &shown, std::string now
 }
 
 void PlayerMenu::State::write() {
+    if (body_setup != in_setup) {
+        document->SetClass("setup", in_setup); // (the document is the body: menu.rcss's body.setup)
+        body_setup = in_setup;
+    }
+    if (in_setup) {
+        const bool rows_changed = setup_rows_rml(setup) != shown_rows;
+        part("tabs", shown_tabs, setup_steps_rml(setup));
+        part("heading", shown_heading, setup_heading_rml(setup));
+        part("rows", shown_rows, setup_rows_rml(setup));
+        part("help", shown_help, setup_help_rml(setup, pad_family));
+        part("prompts", shown_prompts, setup_prompts_rml());
+        if (rows_changed && setup.model().row() >= 0) {
+            const std::string id = "row-" + std::to_string(setup.model().row());
+            if (Rml::Element *element = document->GetElementById(id)) {
+                element->ScrollIntoView(
+                    Rml::ScrollIntoViewOptions(Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest));
+            }
+        }
+        return;
+    }
     std::string tabs;
     for (int t = 0; t < rows.tab_count(); t++) {
         tabs += "<tab data-tab=\"" + std::to_string(t) + "\"" + (t == model.tab() ? " class=\"selected\">" : ">");
@@ -400,6 +460,63 @@ void PlayerMenu::State::write() {
                 Rml::ScrollIntoViewOptions(Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest));
         }
     }
+}
+
+// The setup, from its first page; again: from the menu (Cancel puts back what was there)
+void PlayerMenu::State::start_setup(SetupStart start) {
+    bool connected = false;
+    (void)first_pad_family(connected);
+    setup.open(start, port_settings_found() != 0, connected ? SetupDevice::pad : SetupDevice::keyboard);
+    port_log("ui: setup opens (%s)", start == SetupStart::first ? "the first start" : "from the menu");
+    in_setup = true;
+    hint.found(); // (the setup's last page names the keys)
+    set_open(true);
+}
+
+// The setup gone through (or skipped, or cancelled): not shown again until its version is raised
+void PlayerMenu::State::end_setup() {
+    port_log("ui: setup done: settings.json's setup_version %d", SETUP_VERSION);
+    in_setup = false;
+    port_options.setup_version = SETUP_VERSION;
+    model.open_at(0);
+    set_open(false);
+}
+
+// A press of the pointer on the setup's page: a step in the sidebar, a list's choice, an arrow, a row
+void PlayerMenu::State::setup_pointer(Rml::Element *target) {
+    int value = 0, row = 0;
+    if (find_attribute(target, "data-page", value)) {
+        setup.click_page(value);
+    } else if (find_attribute(target, "data-choice", value)) {
+        setup.click_choice(value);
+    } else if (find_attribute(target, "data-step", value) && find_attribute(target, "data-row", row)) {
+        setup.click_step(row, value);
+    } else if (setup.click_row(find_attribute(target, "data-row", value) ? value : -1) == SetupResult::done) {
+        play(setup.take_cue());
+        end_setup();
+        return;
+    }
+    play(setup.take_cue());
+}
+
+// The setup's keys: moving, changing, going on and back a page
+std::string PlayerMenu::State::setup_prompts_rml() const {
+    const std::string move = button(PadButton::dpad_vertical, "Arrows") + " Move ";
+    const std::string choose = button(PadButton::south, "Enter");
+    const std::string back = button(PadButton::east, "Esc");
+    if (setup.model().list_open()) {
+        return "<p>" + button(PadButton::dpad_vertical, "Arrows") + " Highlight " + choose + " Choose " + back +
+               " Close the list</p>";
+    }
+    if (setup.page() == 0) {
+        return "<p>" + move + choose + " Choose" + (setup.again() ? " " + back + " Cancel" : std::string()) + "</p>";
+    }
+    const bool last = setup.page() + 1 == int(setup_pages().size());
+    std::string out = "<p>" + move + choose + (last ? " Finish " : " Choose ");
+    if (!last) {
+        out += button(PadButton::start, "E") + " Next ";
+    }
+    return out + back + " Back</p>";
 }
 
 PlayerMenu::PlayerMenu() : state_(std::make_unique<State>()) {}
@@ -426,6 +543,9 @@ void PlayerMenu::State::update_hint() {
         bool connected = false;
         const PadFamily family = first_pad_family(connected);
         hint.tick(port_vblank_count(), now_ms, connected, family);
+        if (!hint.waiting() && setup_due_now()) {
+            start_setup(SetupStart::first); // (in place of the hint: the setup's last page names the keys)
+        }
     }
     const bool show = hint.shown(now_ms);
     if (show) {
@@ -492,7 +612,7 @@ bool PlayerMenu::event(const SDL_Event &event) {
     }
     if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_F1 &&
         (event.key.mod & SDL_KMOD_SHIFT) == 0) {
-        if (!event.key.repeat) {
+        if (!event.key.repeat && !s.in_setup) { // (the setup closes from its own pages only)
             s.pad_used = false;
             s.open_by_player(!s.open);
         }
@@ -520,7 +640,11 @@ bool PlayerMenu::event(const SDL_Event &event) {
         s.use_pad(event.gbutton.which);
 
         if (event.gbutton.button == SDL_GAMEPAD_BUTTON_START) {
-            s.open_by_player(false);
+            if (s.in_setup) {
+                s.press(MenuInput::next_tab); // (the setup's next page)
+            } else {
+                s.open_by_player(false);
+            }
             break;
         }
         const int input = pad_input(event.gbutton.button);
@@ -619,6 +743,10 @@ bool PlayerMenu::press(std::string_view input) {
 
 bool PlayerMenu::shown() const { return state_->open; }
 
+bool PlayerMenu::in_setup() const { return state_->in_setup; }
+
+void PlayerMenu::run_setup() { state_->start_setup(SetupStart::first); }
+
 bool PlayerMenu::update_hint() {
     state_->update_hint();
     return state_->hint_visible;
@@ -634,7 +762,14 @@ void PlayerMenu::update() {
         s.pad_next_ms = now + PAD_REPEAT_MS;
         s.press(MenuInput(s.pad_held));
     }
-    s.model.rows_changed(); // (a row may have gone dim or come back: a setting changed elsewhere)
+    if (!s.in_setup && take_setup_request()) {
+        s.start_setup(SetupStart::again); // (Display's Run Setup Again, its press done)
+    }
+    if (s.in_setup) {
+        s.setup.model().rows_changed();
+    } else {
+        s.model.rows_changed(); // (a row may have gone dim or come back: a setting changed elsewhere)
+    }
     if (s.open) {
         s.write();
     }

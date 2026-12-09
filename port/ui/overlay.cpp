@@ -80,8 +80,14 @@ public:
         menu_.open(tab_id);
         menu_for_tools_ = true;
     }
+    // (the setup opened for --debug-at's pictures: the game goes on)
+    void show_setup_for_tools() {
+        menu_.run_setup();
+        menu_for_tools_ = true;
+    }
     bool holds_game() const {
-        return (menu_.shown() && !menu_for_tools_ && port_options.pause_when_open) || port_automap_holds_game();
+        return (menu_.shown() && !menu_for_tools_ && (port_options.pause_when_open || menu_.in_setup())) ||
+               port_automap_holds_game();
     }
     bool press(char key) {
         return profiler_.press(key);
@@ -357,6 +363,14 @@ extern "C" void port_overlay_menu_show(const char *tab_id) {
         return;
     }
     overlays->show_menu_for_tools(tab_id);
+}
+
+extern "C" void port_overlay_menu_setup(void) {
+    if (overlays == nullptr) {
+        port_log("menu: no setup without a window");
+        return;
+    }
+    overlays->show_setup_for_tools();
 }
 
 extern "C" void port_overlay_menu_press(const char *input) {

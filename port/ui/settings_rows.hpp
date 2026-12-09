@@ -55,6 +55,8 @@ std::span<const SettingTab> setting_tabs();
 // The row of that label in the section of that id (not a heading), or nullptr: the first-start setup's rows
 // (port/ui/setup_pages.hpp)
 const SettingRow *find_setting_row(std::string_view tab_id, std::string_view label);
+// Display's Run Setup Again was chosen since the last call (the player menu opens the setup)
+bool take_setup_request();
 
 // ---- One row, whatever holds it -------------------------------------------------------------------------------------
 RowShape row_shape(const SettingRow &row);

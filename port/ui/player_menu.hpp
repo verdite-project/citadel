@@ -13,6 +13,10 @@
 //                                             button is Back, a click on a section shows it
 //
 // While it is open the game sees no input and stands still (port_overlay_holds_game). All on the game's thread.
+//
+// The first-start setup (setup_model.hpp, setup_view.hpp) shows in the same window, with body.setup: at the start of
+// play when it is due (settings.json's setup_version), and from Display's Run Setup Again. While it shows, the game
+// is held still whatever Pause While Open says, and F1 does not close it (its own pages do).
 #pragma once
 
 #include <memory>
@@ -45,6 +49,10 @@ class PlayerMenu {
     // previous_tab (--debug-at's). False for another name, or with the menu closed.
     bool press(std::string_view input);
     bool shown() const;
+    // The first-start setup (setup_model.hpp) shows in its place: it holds the game whatever Pause While Open says
+    bool in_setup() const;
+    // (--debug-at's setup) The setup opened on its first page, as at a first start
+    void run_setup();
     // Each picture it shows, before the context's Update: its rows written again where they changed
     void update();
     // (each frame, before the overlays decide whether to draw) The "how to open" hint (menu_hint.hpp) shown or

@@ -125,7 +125,8 @@ std::string rows_rml(const RowSource &rows, const MenuModel &model) {
         out += shape.enabled ? "" : "disabled ";
         out += shape.kind == RowKind::action ? "action " : "";
         out += shape.kind == RowKind::binding ? "binding " : "";
-        out += open ? "open" : "";
+        out += open ? "open " : "";
+        out += rows.row_classes(tab, row);
         out += "\"><label>";
         rml_escaped(out, r.label);
         out += "</label>";

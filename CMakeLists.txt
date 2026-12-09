@@ -467,7 +467,7 @@ if(SDL3_FOUND)
     add_library(sta_overlay STATIC port/ui/overlay.cpp port/ui/ui_render.cpp port/ui/ui_ties.cpp
         port/ui/profiler_overlay.cpp port/ui/profiler_charts.cpp port/ui/frame_snapshot.cpp port/ui/run_snapshot.cpp
         port/ui/player_menu.cpp port/ui/menu_model.cpp port/ui/settings_rows.cpp port/ui/setting_row.cpp
-        port/ui/setup_model.cpp port/ui/setup_pages.cpp
+        port/ui/setup_model.cpp port/ui/setup_pages.cpp port/ui/setup_view.cpp
         port/ui/rows_rml.cpp port/ui/stats_overlay.cpp port/ui/stats_text.cpp
         port/ui/automap_view.cpp port/ui/automap_draw.cpp port/ui/pad_glyphs.cpp port/ui/menu_hint.cpp
         ${CMAKE_BINARY_DIR}/ui_assets.cpp)

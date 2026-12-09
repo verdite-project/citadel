@@ -41,6 +41,7 @@ typedef struct {
                                 port/include/port/game_speed.h) */
     int pause_when_open;     /* the player menu holds the game while it is open (its Pause While Open row): 1 */
     int quick_slot;          /* the slot the quick save keys use (the menu's Quick Save Slot row): 0 */
+    int setup_version;       /* the first-start setup gone through, settings.json's (port/ui/setup_model.hpp): 0 */
     int scale;               /* --scale 1|2|3: the scene renderer's pictures against the GS's size */
     const char *record_gs;   /* --record-gs FILE: what the GS is given, recorded (port/include/port/gs_stream.h) */
     long long record_from;   /* --record-from V: from vblank V (0) */

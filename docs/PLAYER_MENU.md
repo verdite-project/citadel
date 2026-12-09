@@ -76,6 +76,41 @@ window's and the renderer's setters), so `settings.json` keeps it as it keeps th
 dimmed, a note in its help saying so: HUD Placement without Widescreen; Frame Rate without the scene renderer's pictures
 between (native draws); the picture's filters without the scene renderer.
 
+## The first-start setup
+
+As Holyland's (its docs/port/PLAYER_UI.md, "The first-start setup"): presets as starting points, then a page per
+subject the player walks to the end, in the menu's own window (`body.setup`).
+
+- **When**: at the start of play (the hint's moment, in place of the hint) while settings.json's `"setup_version"` is
+  below `SETUP_VERSION` (`port/ui/setup_model.hpp`, 1 now). A missing key is 0, so a player with settings from before
+  sees it once too. Raise `SETUP_VERSION` to show it to everyone again. `STA_SETUP=1` shows it regardless. Never in a
+  run that keeps no settings (the test options: `--press`, `--frames`, `--headless`, ...), so test pictures stay as
+  they were. The game is held still while it shows, whatever Pause While Open says, and F1 does not close it.
+- **Again**: Display, Run Setup Again. Its Welcome then has Cancel, which puts back every setting the setup can touch
+  as it was when it opened (Esc on the Welcome does the same).
+- **The pages** (`port/ui/setup_pages.cpp`, a table): Welcome (the cards), Controls (Input Device, which only chooses
+  the rows shown: the controller's Invert Right Stick X and Y, the keyboard's Mouse Look, Mouse Sensitivity, Invert Y
+  Axis), Display (Frame Rate, Widescreen, HUD Placement, Field of View, Anti-Aliasing), Finish. Their rows are the
+  menu's own, found by section id and label (`find_setting_row`), so a row behaves and is saved as in the menu and
+  each change shows at once behind. The player menu logs `ui: setup: ...` at load for a table naming a row that is
+  not there or a value its row cannot hold.
+- **The cards** set their preset's values and the settings everyone gets, then go to the next page. Current Settings
+  (offered when there was a settings.json) goes on with nothing changed; Skip (first start only) gives only what
+  everyone gets. The card the settings match is lit.
+
+| row | Original | Balanced | Modern |
+|---|---|---|---|
+| frame rate | 30 | the screen's | the screen's |
+| widescreen | off | off | Fill Screen |
+| anti-aliasing | FXAA | SMAA | SMAA |
+| field of view | 75 | 75 | 75 |
+
+- **Given to everyone, never asked**: full screen, VSync on, anisotropic 16x.
+- **Previews** (`port/ui/setup_view.cpp`) over the focused row's help: what the keys or the sticks do (Controls), a
+  16:9 screen with the picture at its shape and the gauges where the HUD's placement puts them (Display), each
+  page's choices (Finish).
+- `--debug-at setup@V` opens it on its Welcome, as at a first start (the game goes on under it, as with `menu`).
+
 ## Code
 
 - `port/ui/settings_rows.hpp`: a row as data (label, help, kind, choices or range, get / set / act / describe,
@@ -112,8 +147,11 @@ controller were used.
 
 ## Not yet (later rounds), and where it differs from Holyland's
 
-- No menu sounds, first-start setup or mods page: Holyland's later parts, for later rounds. The hint is a page of its
-  own (Holyland's is the menu's document with `body.closed`).
+- No mods page (Citadel has no mods). The hint is a page of its own (Holyland's is the menu's document with
+  `body.closed`).
+- The setup: no Gameplay, Quick Slots or Emulator Saves pages (King's Field IV's options; Citadel imports no
+  emulator saves), no Language row, no SMAA T2x; keys in their boxes on the Controls preview (Holyland draws key
+  pictures).
   The sidebar has no section keys to draw as pictures (Holyland's shows L1 / R1 there).
 - Key Bindings: every action is shown (Holyland shows those in use), the help stays in its column (Holyland's page
   has no help column and the intro under the title), a button with no picture (the guide, a paddle) says "Pad button 12" and the like, and a
