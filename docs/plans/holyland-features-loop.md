@@ -15,8 +15,11 @@ Branch `holyland-features` off `main` (7f88732). One loop, worked by one session
 4. Checks: build without warnings, ctest, ASan + UBSan (out/linux-clang-asan) on changed code touching memory,
    parsing, input or threads, Vulkan synchronisation validation for renderer changes, clang-tidy (bugprone-*,
    clang-analyzer-*) on the changed lines. Write which ran and which did not.
-5. Commit on `holyland-features` (no Co-Authored-By, no AI credit, no session URL). Do not push, never touch `main`
-   or other branches, never rewrite history. Pushing and a PR wait for the owner.
+5. Commit on `holyland-features` (no Co-Authored-By, no AI credit, no session URL). Never touch `main`
+   or other branches, never rewrite history, never force-push. The owner asked (2026-12-09 12:40) for a draft PR into
+   main kept up to date: it is #8 (https://github.com/verdite-project/citadel/pull/8). After each round's commit,
+   `git push origin holyland-features` and update #8's body (its commit list: `gh pr edit 8 --body-file`). Keep it a
+   draft; never merge it or mark it ready.
 6. Write the result in the log below and the next round's starting point.
 7. Keep going. Do not stop the loop or wait on the owner for anything short of a real decision only they can make;
    pick the sensible option, write it in the log, and move on (blocked: skip to the next item).
