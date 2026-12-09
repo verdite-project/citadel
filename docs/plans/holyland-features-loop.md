@@ -753,3 +753,25 @@ not show, then the parts earlier rounds left for later, in the order they would 
   use the tested row functions; nothing new testable alone); ASan+UBSan 49/49 and a game run stepping each row:
   nothing; clang-tidy on the changed lines: one rounding finding fixed (lround). No Vulkan validation.
 - Next: 17, the screen shader's settings in the menu.
+
+### Round 34 (2026-12-09 10:20): the screen shader's settings in the menu (backlog 17, done)
+
+- Graphics in F1's menu shows the screen shader's own settings under its row, as Holyland's Display rows: with Hyllian
+  CRT, CRT (Phosphor Mask, Curvature, Scanline Strength, Brightness); with Retro, Retro (Preset, Pixel Size, Colour
+  Depth, Dithering, Dither Strength, Grayscale, Tint, Contrast, Gamma, Colour, Scanlines, Curvature, Vignette,
+  Brightness) and VHS (Chroma Shift, Wobble, Tape Noise, Tracking, Slip, Head Switch). Holyland's labels, help,
+  ranges and steps. A row sets its value in `port_options.screen_look` and hands the renderer the look again
+  (`port_gs_set_screen_shader`); settings.c already kept every look value. One getter and setter for all the rows,
+  templated on the look's number, where Holyland writes 46 functions. docs/SCREEN_SHADERS.md, docs/PLAYER_MENU.md.
+- Interface: none new.
+- Deviations: no "Queen's Domain" preset (Holyland's King's Field look); the presets are a row of values in the
+  settings' own order rather than named fields; the rows show only with the scene renderer (the only one with
+  shaders).
+- Checked: the 8 default dumps byte-identical to a stash-built base; in a window with `--screen-shader retro`, the
+  CRT preset chosen set its values (64 levels, contrast 105%, gamma 110%), Pixel Size stepped to 3 turned the preset
+  to Custom, and the picture changed with it. ctest 49/49 (no unit test: the row tables call into the whole port, and
+  the preset's copy and compare were checked in the run); ASan+UBSan 49/49 and a game run changing 14 rows: nothing;
+  Vulkan validation over the same run: no errors, only round 12's known ShaderOutputNotConsumed warning; clang-tidy
+  on the changed lines: one finding fixed (the preset list built at compile time). The test option takes 32 actions
+  at most, so the VHS rows were not stepped in a run.
+- Next: 18, quick save and quick load in the menu.

@@ -20,6 +20,10 @@ Their settings are settings.json keys, each Holyland's name, range and default (
 `retro_saturation`, `retro_scanlines`, `retro_curvature`, `retro_vignette`, `retro_brightness`, and the tape's
 `retro_vhs_chroma`, `retro_vhs_wobble`, `retro_vhs_noise`, `retro_vhs_cut`, `retro_vhs_slip`, `retro_vhs_bars`.
 
+F1's menu shows them under the Screen Shader row in Graphics, as Holyland's Display rows do: CRT's with Hyllian CRT
+chosen, Retro's and VHS's with Retro, and Retro's Preset row (Holyland's presets but its King's Field one: CRT, VHS,
+PS1, Game Boy, Amber Terminal, 1-Bit), which sets every retro setting at once and reads Custom once a row changes one.
+
 ## Where it runs, and how that differs from Holyland
 
 Holyland draws these into the window, at the window's size, in its own Vulkan presenter. Citadel's window draws
