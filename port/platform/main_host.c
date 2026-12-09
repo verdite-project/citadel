@@ -29,6 +29,7 @@
 #include "port/quicksave.h"
 #include "port/savestate.h"
 #include "port/sound_driver.h"
+#include "port/antialias.h"
 #include "port/fov.h"
 #include "port/widescreen.h"
 
@@ -111,6 +112,8 @@ static void usage(void) {
           "  --widescreen-hud-centred  with --widescreen, the HUD in the 4:3 middle, not at the picture's edges\n"
           "  --fov N            the 3D view's field across at 4:3, 30 to 120 degrees (75, the game's own; wider\n"
           "                     sees more at the sides, narrower zooms in; docs/FIELD_OF_VIEW.md)\n"
+          "  --antialias MODE   the picture's anti-aliasing with the scene renderer: off (the default, the picture\n"
+          "                     as drawn) or fxaa (docs/ANTI_ALIASING.md)\n"
           "In the window, F1 opens the developer menu (docs/DEV_MENU.md), Pause pauses the game, Shift+P shows the\n"
           "profiler (docs/PROFILING.md), F8 writes the flash recorder's pictures (docs/FLASH_RECORDER.md), F5 saves\n"
           "a state and F7 loads it (docs/SAVE_STATES.md), F2 quick saves and F4 loads (docs/QUICK_SAVES.md); the\n"
@@ -222,6 +225,14 @@ static void parse_options(int argc, char **argv) {
                 exit(2);
             }
             port_options.fov = (int)fov;
+        } else if (strcmp(arg, "--antialias") == 0 && i + 1 < argc) {
+            int method = port_antialias_from_name(argv[++i]);
+
+            if (method < 0) {
+                fprintf(stderr, "--antialias wants off or fxaa, not %s\n", argv[i]);
+                exit(2);
+            }
+            port_options.antialias = method;
         } else if (strcmp(arg, "--widescreen-hud-centred") == 0) {
             port_options.widescreen_hud = PORT_HUD_CENTRED;
         } else if (strncmp(arg, "--widescreen=", 13) == 0) {

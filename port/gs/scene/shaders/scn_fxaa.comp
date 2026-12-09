@@ -1,0 +1,33 @@
+#version 450
+// FXAA over the picture (scn_vulkan.cpp's record_antialias, PORT_AA_FXAA): the picture as the scanout made it (binding
+// 6, its own image, read bilinear) anti-aliased into the slot's picture image (binding 8), both at their top left. Reads
+// are kept within the picture, and its right column and bottom row are written once more past it, as scn_scan.comp's.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 8, rgba8) uniform writeonly image2D picture;
+layout(set = 0, binding = 6) uniform sampler2D drawn;
+
+layout(push_constant) uniform Fxaa {
+    uint width, height; // the picture's, in pixels
+    vec2 texel;         // 1 / the images' size
+} pc;
+
+vec4 read_drawn(vec2 uv) {
+    vec2 most = (vec2(pc.width, pc.height) - 0.5) * pc.texel;
+    return textureLod(drawn, clamp(uv, 0.5 * pc.texel, most), 0.0);
+}
+
+#define FXAA_READ(uv) read_drawn(uv)
+#define FXAA_TEXEL pc.texel
+#include "scn_fxaa.glsl"
+
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x > pc.width || p.y > pc.height) {
+        return;
+    }
+    uvec2 from = min(p, uvec2(pc.width, pc.height) - 1u); // (the column and row past it: the edge's again)
+    vec2 uv = (vec2(from) + 0.5) * pc.texel;
+    imageStore(picture, ivec2(p), vec4(fxaa_at(uv), read_drawn(uv).a)); // (its alpha as the scanout's)
+}

@@ -363,13 +363,13 @@ target_link_libraries(sta_native PRIVATE granite-volk granite-volk-headers sta_p
 # uses the native renderer's front end, memory layout, GPU timing and its upload and copy shaders.
 set(scene_shader_dir ${CMAKE_SOURCE_DIR}/port/gs/scene/shaders)
 set(scene_shader_headers)
-foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_spill.comp scn_decode.comp scn_scan.comp
+foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_spill.comp scn_decode.comp scn_scan.comp scn_fxaa.comp
                scn_filter_check.comp)
     string(REPLACE "." "_" name ${shader})
     set(header ${CMAKE_BINARY_DIR}/scene_shaders/${name}_spv.h)
     add_custom_command(OUTPUT ${header}
         COMMAND ${STA_GLSLANG} -V --target-env vulkan1.3 --vn ${name}_spv -o ${header} ${scene_shader_dir}/${shader}
-        DEPENDS ${scene_shader_dir}/${shader} ${scene_shader_dir}/scn_constants.glsl ${scene_shader_dir}/scn_filter.glsl
+        DEPENDS ${scene_shader_dir}/${shader} ${scene_shader_dir}/scn_constants.glsl ${scene_shader_dir}/scn_filter.glsl ${scene_shader_dir}/scn_fxaa.glsl
                 ${native_shader_dir}/common.glsl
         COMMENT "scene renderer: ${shader}")
     list(APPEND scene_shader_headers ${header})

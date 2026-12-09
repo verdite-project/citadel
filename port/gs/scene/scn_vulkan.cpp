@@ -47,6 +47,7 @@ extern "C" {
 #include "gs_front.h"
 #include "gs_gpu_time.h"
 #include "gs_swizzle.h"
+#include "port/antialias.h"
 #include "port/gs_backend.h"
 #include "port/platform.h"
 #include "port/profile.h"
@@ -68,6 +69,7 @@ extern "C" {
 #include "scn_fill_frag_spv.h"
 #include "scn_fill_vert_spv.h"
 #include "scn_filter_check_comp_spv.h"
+#include "scn_fxaa_comp_spv.h"
 #include "scn_scan_comp_spv.h"
 #include "scn_spill_comp_spv.h"
 #include "upload_spv.h"
@@ -142,6 +144,7 @@ struct Slot {
     VkDescriptorPool sets = VK_NULL_HANDLE;
     Buffer arena;   // vertices, texels, block bytes, masks: written by the CPU, read by the GPU
     Image picture;  // the picture (picture_side square): shader-read-only between vblanks, for the window
+    Image drawn;    // the picture as the scanout made it, anti-aliased into picture (made at the method's first use)
     Image small;    // the picture at the GS's own size, on its way to the CPU (scale > 1 only)
     Buffer pixels;  // the picture read back
     bool in_flight = false, has_picture = false;
@@ -241,7 +244,8 @@ struct VkState {
     VkSampler samplers[8] = {}; // linear 4, clamp U 2, clamp V 1
     VkPipeline fill_colour = VK_NULL_HANDLE, fill_d16 = VK_NULL_HANDLE, fill_d32 = VK_NULL_HANDLE;
     VkPipeline spill = VK_NULL_HANDLE, decode = VK_NULL_HANDLE, scan = VK_NULL_HANDLE, upload = VK_NULL_HANDLE,
-               copy = VK_NULL_HANDLE;
+               copy = VK_NULL_HANDLE, fxaa = VK_NULL_HANDLE;
+    std::atomic<int> antialias{PORT_AA_OFF}; // (set_antialias's, from the game's thread; taken at each picture)
     VkShaderModule draw_vert = VK_NULL_HANDLE, mesh_vert = VK_NULL_HANDLE, draw_frag = VK_NULL_HANDLE;
     std::unordered_map<std::pair<PipelineKey, VkFormat>, VkPipeline, PipelineKeyHash, PipelineKeyEq> draw_pipelines;
     Image dummy; // a 1x1 texture for draws that sample none
@@ -866,7 +870,9 @@ bool create_pipelines() {
     g->scan = compute_pipeline(scn_scan_comp_spv, sizeof(scn_scan_comp_spv));
     g->upload = compute_pipeline(upload_spv, sizeof(upload_spv));
     g->copy = compute_pipeline(copy_spv, sizeof(copy_spv));
+    g->fxaa = compute_pipeline(scn_fxaa_comp_spv, sizeof(scn_fxaa_comp_spv));
     return g->fill_colour && g->fill_d16 && g->fill_d32 && g->spill && g->decode && g->scan && g->upload && g->copy &&
+           g->fxaa &&
            g->draw_vert && g->mesh_vert && g->draw_frag;
 }
 
@@ -1932,6 +1938,54 @@ bool record_scanout(Recorder &r, const Image &into, const Scanout &scan) {
     return true;
 }
 
+// The picture drawn (record_scanout's, in drawn) anti-aliased by FXAA into the picture image: w by h pixels
+void record_fxaa(const Image &drawn, const Image &into, uint32_t w, uint32_t h) {
+    struct {
+        uint32_t width, height;
+        float texel[2];
+    } c{w, h, {1.0f / static_cast<float>(picture_side), 1.0f / static_cast<float>(picture_side)}};
+    SetWrites wr;
+
+    image_barrier(cmd(), drawn.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    // (its last picture's readers done first, as record_scanout's)
+    image_barrier(cmd(), into.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+    wr.sampled(6, drawn.view, g->samplers[7]); // (bilinear, clamped)
+    wr.storage(into.view);
+    vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g->fxaa);
+    bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(wr));
+    vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(c), &c);
+    vt().vkCmdDispatch(cmd(), (w + 1 + 7) / 8, (h + 1 + 7) / 8, 1);
+}
+
+// The picture as the PCRTC reads it out into the slot's picture image, anti-aliased by the method set (set_antialias)
+// on its way: false when there is none
+bool record_shown(Recorder &r, Slot &slot, const Scanout &scan) {
+    static bool said_no_image = false;
+
+    if (g->antialias.load(std::memory_order_relaxed) != PORT_AA_FXAA) {
+        return record_scanout(r, slot.picture, scan);
+    }
+    if (slot.drawn.image == VK_NULL_HANDLE &&
+        !create_image(slot.drawn, picture_side, picture_side, colour_format,
+                      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
+        destroy_image(slot.drawn);
+        if (!said_no_image) {
+            std::fprintf(stderr, "[port] scene renderer: no image for the anti-aliasing: the picture as drawn\n");
+            said_no_image = true;
+        }
+        return record_scanout(r, slot.picture, scan);
+    }
+    if (!record_scanout(r, slot.drawn, scan)) {
+        return false;
+    }
+    record_fxaa(slot.drawn, slot.picture, scan.width * g->scale_x, scan.height * g->scale_y);
+    return true;
+}
+
 // A picture image written by record_scanout (and read back from) made ready for the window
 void picture_to_window(const Image &picture) {
     image_barrier(cmd(), picture.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -1941,7 +1995,7 @@ void picture_to_window(const Image &picture) {
 
 // The picture as the PCRTC reads it out, into the slot's picture image (and its pixels, when asked for)
 void record_picture(Recorder &r, Slot &slot, const Scanout &scan, unsigned want) {
-    if (!record_scanout(r, slot.picture, scan)) {
+    if (!record_shown(r, slot, scan)) {
         return;
     }
     slot.has_picture = true;
@@ -1960,7 +2014,7 @@ bool record_between_picture(Recorder &r, Slot &slot, const Scanout &scan) {
         destroy_image(slot.picture);
         return false;
     }
-    if (!record_scanout(r, slot.picture, scan)) {
+    if (!record_shown(r, slot, scan)) {
         return false;
     }
     picture_to_window(slot.picture);
@@ -2269,6 +2323,7 @@ void destroy_slot(Slot &slot) {
     slot.textures_let_go.clear();
     destroy_buffer(slot.arena);
     destroy_image(slot.picture);
+    destroy_image(slot.drawn);
     destroy_image(slot.small);
     destroy_buffer(slot.pixels);
     if (slot.stamps != VK_NULL_HANDLE) {
@@ -2639,7 +2694,8 @@ void scene_close() {
         for (auto &[key, p] : g->draw_pipelines) {
             vt().vkDestroyPipeline(g->device, p, nullptr);
         }
-        for (VkPipeline p : {g->fill_colour, g->fill_d16, g->fill_d32, g->spill, g->decode, g->scan, g->upload, g->copy}) {
+        for (VkPipeline p :
+             {g->fill_colour, g->fill_d16, g->fill_d32, g->spill, g->decode, g->scan, g->upload, g->copy, g->fxaa}) {
             if (p != VK_NULL_HANDLE) {
                 vt().vkDestroyPipeline(g->device, p, nullptr);
             }
@@ -3749,6 +3805,17 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
     return gave;
 }
 
+void scene_set_antialias(int method) {
+    const PortAntiAlias *aa = port_antialias(method);
+
+    if (g == nullptr || aa == nullptr) {
+        return;
+    }
+    if (method != g->antialias.exchange(method, std::memory_order_relaxed)) {
+        std::fprintf(stderr, "[port] scene renderer: anti-aliasing %s\n", aa->name);
+    }
+}
+
 void scene_set_frame_rate(int pictures_a_second) {
     int rate = pictures_a_second < 60 ? 30 : std::clamp(pictures_a_second / 60, 1, 4) * 60;
     if (rate != th->frame_rate.load(std::memory_order_relaxed)) {
@@ -3802,4 +3869,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_between,
                                                  scn::scene_take_picture,
                                                  scn::scene_frame_piece,
-                                                 scn::scene_state};
+                                                 scn::scene_state,
+                                                 scn::scene_set_antialias};

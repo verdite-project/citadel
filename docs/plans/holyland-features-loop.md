@@ -301,3 +301,17 @@ Practical: disc ../sta-decomp/baserom/sta_jp.iso; `--saves` an empty scratch fol
   layout at VU1 0xBE worked out from the program, which is a round of its own, for little: STA's view ends in
   darkness that the fog only finishes.
 - Left as it was; nothing committed but this note. Next: 8, anti-aliasing and anisotropic filtering.
+
+### Round 15 (2026-12-09 06:10): anti-aliasing, part 1: FXAA (backlog 8)
+
+- `--antialias off|fxaa` and settings.json `"antialias"`; `port/include/port/antialias.h` the methods' table, as
+  Holyland's. A new optional renderer call, `set_antialias` (gs_backend.h), given the option after open.
+- The scene renderer: the scanout into a per-slot `drawn` image when FXAA is on, then `scn_fxaa.comp` into the
+  picture. The FXAA itself is Holyland's `pcr_fxaa.h`, its reads made a macro so they stay inside the picture.
+- Deviations: a compute pass (Holyland's is a fragment pass in its presenter), and only the scene renderer has it.
+  SMAA, SMAA T2x and anisotropic filtering are left for the next rounds (docs/ANTI_ALIASING.md says why
+  anisotropic does not carry over directly).
+- Checked: the walk's 8 default dumps byte-identical to a stash-built base; FXAA's pictures looked at (edges
+  softened, nothing else); Vulkan validation with sync checks on an FXAA run (no messages but the old
+  ShaderOutputNotConsumed); ctest 33/33 and the ASan build's 33/33; clang-tidy on the changed lines (none); the
+  settings test covers the new setting and the name table.

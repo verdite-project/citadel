@@ -144,6 +144,9 @@ typedef struct {
        newest pixels, its registers, what the scanout keeps of the last pictures) written into a state or read back
        from one through io, between vblanks. NULL: the renderer takes no save states. */
     void (*state)(struct PortStateIo *io);
+    /* The picture's anti-aliasing from now on: PORT_AA_* (port/include/port/antialias.h). NULL: the renderer has
+       none (its picture as drawn). */
+    void (*set_antialias)(int method);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "port/platform.h"
 #include "port/settings.h"
+#include "port/antialias.h"
 #include "port/fov.h"
 #include "port/widescreen.h"
 
@@ -88,6 +89,12 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
         s.widescreen_hud = area >= 0 ? area : fallback.widescreen_hud;
     }
     s.fov = read_int(root, "fov", (Range){PORT_FOV_LEAST, PORT_FOV_MOST}, fallback.fov);
+    {
+        const cJSON *aa = cJSON_GetObjectItemCaseSensitive(root, "antialias");
+        int method = cJSON_IsString(aa) ? port_antialias_from_name(aa->valuestring) : -1;
+
+        s.antialias = method >= 0 ? method : fallback.antialias;
+    }
     port_controls_from_json(cJSON_GetObjectItemCaseSensitive(root, "controls"), &s.controls);
     cJSON_Delete(root);
     return s;
@@ -114,7 +121,10 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddStringToObject(root, "widescreen_hud", port_hud_area(settings->widescreen_hud) != NULL
                                                             ? port_hud_area(settings->widescreen_hud)->name
                                                             : "corner") == NULL ||
-        cJSON_AddNumberToObject(root, "fov", settings->fov) == NULL) {
+        cJSON_AddNumberToObject(root, "fov", settings->fov) == NULL ||
+        cJSON_AddStringToObject(root, "antialias", port_antialias(settings->antialias) != NULL
+                                                       ? port_antialias(settings->antialias)->name
+                                                       : "off") == NULL) {
         cJSON_Delete(root);
         return NULL;
     }

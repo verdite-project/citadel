@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/antialias.h"
 #include "port/debug_at.h"
 #include "port/flash_recorder.h"
 #include "port/gs_backend.h"
@@ -158,6 +159,11 @@ const PortGsDevice *port_gs_init(void) {
     }
     if (port_gs_makes_pictures_between()) {
         renderer->set_frame_rate(port_options.frame_rate);
+    }
+    if (renderer->set_antialias != NULL) {
+        renderer->set_antialias(port_options.antialias);
+    } else if (port_options.antialias != PORT_AA_OFF) {
+        port_log("the %s renderer has no anti-aliasing: the picture as drawn", renderer->name);
     }
     frame_pixels = alloc_picture();
     if (reference != NULL) {
