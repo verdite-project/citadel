@@ -219,11 +219,15 @@ int port_dev_event_add(const char *spec);
 /* --start-area N (port/platform/dev_events.c): a new game begins in map file N (the game's start_area_id; 10, the
    first area, by default) at its start, as Holyland's --teleport MAP does for a map's own start. Before the game. */
 void port_dev_set_start_area(int area_id);
+/* --place V:X,Y,Z[,YAW] (port/platform/dev_events.c): the player put at X,Y,Z facing YAW (radians, as the F8
+   recording's state.txt gives them) at vblank V or as soon after as there is a player. 1 when understood. */
+int port_dev_place_init(const char *spec);
 void port_dev_events_vblank(long long vblank);
 /* The developer menu's view of the game (port/platform/dev_events.c) */
 typedef struct {
     int present; /* 0 while there is no player (the title, a loading screen): the rest is 0 */
     float xyz[3];
+    float yaw; /* radians, the game's rot.y */
     int hp;
     uint32_t area_id; /* the area the player stands in */
 } PortPlayerView;

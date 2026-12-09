@@ -112,6 +112,8 @@ static void usage(void) {
         "                     creature last hit (docs/EXTENDED_STATS.md)\n"
         "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
         "  --trace-player N   (developers) log the player's position every N vblanks\n"
+        "  --place V:X,Y,Z[,YAW] (developers) the player put at X,Y,Z facing YAW at vblank V (an F8 recording's\n"
+        "                     state.txt position)\n"
         "  --start-area N     (developers) a new game begins in map file N, at its start (10, the first area)\n"
         "  --record-gs FILE   (developers) record what the GS is given (from vblank V with --record-from V), for\n"
         "                     gs_replay and gs_census\n"
@@ -433,6 +435,11 @@ static void parse_options(int argc, char **argv) {
             port_options.record_from = strtoll(argv[++i], NULL, 10);
         } else if (strcmp(arg, "--trace-kernel") == 0) {
             port_options.trace_kernel = 1;
+        } else if (strcmp(arg, "--place") == 0 && i + 1 < argc) {
+            if (!port_dev_place_init(argv[++i])) {
+                fprintf(stderr, "--place %s: not V:X,Y,Z[,YAW]\n", argv[i]);
+                exit(2);
+            }
         } else if (strcmp(arg, "--trace-player") == 0 && i + 1 < argc) {
             port_options.trace_player_every = strtoll(argv[++i], NULL, 10);
         } else {

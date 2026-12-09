@@ -12,9 +12,12 @@ A folder in the captures folder (`captures/` beside where you run the game, `--c
 | file | what |
 |---|---|
 | `0000.png` ... | the pictures, oldest first: one a vblank, as the renderer read them back (before the window's scaling) |
-| `pictures.txt` | each picture's file, vblank, phase (always 0) and seconds before the last |
+| `pictures.txt` | each picture's file, vblank, phase (always 0) and seconds before the last: when it was due on the screen (with no window, when it was read back, which lags by the renderer's work) |
 | `log.txt` | the last lines of the port's log (as the F1 menu's Log tab has them) |
-| `state.txt` | the vblank, the renderer, the seconds kept, the player's area, position and HP |
+| `state.txt` | the vblank, the renderer, the seconds kept, the player's area, position, yaw (radians) and HP |
+
+To stand where a recording was made: `--start-area AREA --place V:X,Y,Z,YAW` with the area, position and yaw from
+`state.txt` (the player put there at vblank V, once in play: after a new game's menus, about 4700).
 
 A notice over the picture says where it is writing, and again when it is done (and the log says it too). A separate
 thread (`sta-flash`) writes the PNG files, so the game goes on; until it is done the recorder takes no new pictures,

@@ -251,7 +251,7 @@ int port_settings_kept(int argc, char **argv) {
     static const char *const tests[] = {"--headless",   "--press",        "--dump-frames",   "--compare-renderers",
                                         "--record-gs",  "--frames",       "--teleport",      "--fast",
                                         "--event",      "--debug-at",     "--dev-menu-shot", "--profile-at",
-                                        "--start-area", "--trace-player", "--trace-kernel"};
+                                        "--start-area", "--trace-player", "--trace-kernel", "--place"};
 
     for (int i = 1; i < argc; i++) {
         for (size_t t = 0; t < sizeof(tests) / sizeof(tests[0]); t++) {
