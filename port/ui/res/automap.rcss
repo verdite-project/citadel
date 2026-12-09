@@ -99,6 +99,11 @@ key {
 	margin: 0 6dp 0 16dp;
 }
 
+key.way {
+	box-sizing: border-box;
+	border: 2dp #7cc8e0;
+}
+
 key.item {
 	background-color: #e8c478;
 }

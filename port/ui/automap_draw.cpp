@@ -212,6 +212,49 @@ std::vector<MapRect> automap_marker_rects(const PortAutomapPlan &plan, const Map
     return shapes.take();
 }
 
+namespace {
+constexpr uint32_t WAY_COLOUR = 0x7cc8e0ffu; // the ways between areas (sea blue: none of the markers')
+} // namespace
+
+std::vector<MapRect> automap_way_rects(const PortAutomapPlan &plan, const MapView &view,
+                                       std::span<const PortAutomapWay> ways) {
+    Shapes shapes(view);
+    if (plan.seen == nullptr || plan.width <= 0 || plan.height <= 0 || !(view.pixels_per_unit > 0)) {
+        return {};
+    }
+    const float side = std::clamp(PORT_AUTOMAP_CELL * view.pixels_per_unit * 1.4f, 9.0f, 15.0f);
+    const float line = 2.0f;
+    for (const PortAutomapWay &way : ways) {
+        if (!std::isfinite(way.x) || !std::isfinite(way.y) || !std::isfinite(way.z) || !seen_at(plan, way.x, way.z)) {
+            continue;
+        }
+        const bool other_floor = std::fabs(way.y - view.floor_y) > PORT_AUTOMAP_SIGHT_UP;
+        const uint32_t colour = other_floor ? faint(WAY_COLOUR) : WAY_COLOUR;
+        const float left = to_px(view, way.x) - side / 2, top = to_py(view, way.z) - side / 2;
+        shapes.add(left, top, side, line, colour);
+        shapes.add(left, top + side - line, side, line, colour);
+        shapes.add(left, top + line, line, side - 2 * line, colour);
+        shapes.add(left + side - line, top + line, line, side - 2 * line, colour);
+    }
+    return shapes.take();
+}
+
+std::string automap_title(const PortAutomapPlan &plan, std::span<const PortAutomapWay> ways) {
+    std::string title = "Area " + std::to_string(plan.map);
+    std::vector<int> to;
+    for (const PortAutomapWay &way : ways) {
+        if (plan.seen != nullptr && seen_at(plan, way.x, way.z) &&
+            std::find(to.begin(), to.end(), way.to) == to.end()) {
+            to.push_back(way.to);
+        }
+    }
+    std::sort(to.begin(), to.end());
+    for (size_t i = 0; i < to.size(); i++) {
+        title += (i == 0 ? "  \u00b7  ways to " : ", ") + std::to_string(to[i]);
+    }
+    return title;
+}
+
 MapArrow automap_arrow(const MapView &view, const PortAutomapPlayer &player, float size) {
     // the game's forward: (-sin yaw, -cos yaw) in x and z (Player_GetForwardVector); z is down on the map
     const float dx = -std::sin(player.heading), dy = -std::cos(player.heading);

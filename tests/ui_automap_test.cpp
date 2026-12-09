@@ -142,6 +142,31 @@ void markers() {
     CHECK(automap_marker_rects(t.get(), view, {}).empty());
 }
 
+void ways() {
+    TestPlan t(20, 20);
+    t.floor(2, 2, 5, 5, 0, true);
+    t.floor(10, 10, 10, 10, 0, false);
+    const PortAutomapPlayer player{300, 0, 300, 0, 1, 1};
+    const MapView view = automap_mini_view(player, 400, 1000); // 20 pixels a cell: hollow squares of 15
+    const PortAutomapWay list[] = {
+        {22, 250, 0, 250},    // seen
+        {10, 450, 2000, 450}, // seen, far below: faint
+        {22, 350, 0, 550},    // seen, to the same area again
+        {30, 1050, 0, 1050},  // not seen: not drawn, not named
+        {40, NAN, 0, 250},    // not a place
+    };
+    const std::vector<MapRect> rects = automap_way_rects(t.get(), view, list);
+    CHECK(rects.size() == 12); // (four sides each)
+    if (rects.size() == 12) {
+        CHECK(rects[0].rgba == 0x7cc8e0ff && std::fabs(rects[0].w - 15) < 0.01f && std::fabs(rects[0].h - 2) < 0.01f);
+        CHECK(std::fabs(rects[0].x + 7.5f - (200 + (250 - 300) * 0.2f)) < 0.01f);
+        CHECK(rects[4].rgba == (0x7cc8e000u | (0xffu / 3)));
+    }
+    CHECK(automap_way_rects(t.get(), view, {}).empty());
+    CHECK(automap_title(t.get(), list) == "Area 1  \u00b7  ways to 10, 22");
+    CHECK(automap_title(t.get(), {}) == "Area 1");
+}
+
 void arrow() {
     const PortAutomapPlayer north{0, 0, 0, 0, 1, 1}; // yaw 0 faces -z: up
     const MapView view = automap_mini_view(north, 200, 1000);
@@ -159,6 +184,7 @@ int main() {
     shapes();
     views();
     markers();
+    ways();
     arrow();
     if (failures != 0) {
         std::printf("ui_automap: %d failed\n", failures);

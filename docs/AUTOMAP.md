@@ -16,6 +16,9 @@ adapted to Shadow Tower Abyss. It only reads the game's state: on or off, the ga
 - **Markers**, where their place was seen: items placed in the area and still lying there (amber), corpses that can
   be searched (bone), and things that break or open with an item in them (ember); searched or broken open, faint; on
   another floor than the player's, faint. The full map's heading has their legend.
+- **Ways between areas**: where the player walked from one area into another, a hollow sea-blue square in each of
+  the two areas (on another floor, faint), and the full map's title names the areas the seen ways lead to ("Area 11
+  · ways to 22"). Only ways the player has walked: STA's maps have no doorways to mark (below). Kept with the fog.
 - **Kept with the saves**, as Holyland's: what was explored of every area is in the data folder's
   `automap/live.bin` (written 5 seconds after it changes, and at the end), beside each quick save
   (`quicksaves/<name>.staquick.automap`, the history's too) and with each memory card save
@@ -38,6 +41,12 @@ adapted to Shadow Tower Abyss. It only reads the game's state: on or off, the ga
 - Markers: `Automap_Poll` looks every 10 game frames at the area's placed items (`MapObjArea.items`, there while
   `MapState_TestBit` is clear and the item object exists) and placed objects (`MapObjNode.type` corpse, breakable or
   container; done by `MapObjState.searched`, `opened`, `finished` or a status), in the area's frame.
+- Ways: `Automap_Poll` keeps the area the player was last in; when it changes and that area is still loaded (STA
+  holds two, `map_areas`) and still, it tells `port_automap_crossed` the player's place in each area's frame. The
+  plan takes it only when the place in the area left is a step from where the player was last seen there (a load or
+  a warp is not a way), puts each end on its own area's nearest floor, and keeps one way per doorway (one to the
+  same area within 600 units is the same). Up to 16 an area. The fog's bytes are version 2 with them; version 1 is
+  still read.
 - `port/platform/automap_files.c`: the files. The bytes (`port_automap_serialize`): each area's size and its seen
   and walked bits in runs (an area explored a little is a few hundred bytes); read back whole or not at all.
   Hooks: `Save_StartNewGame` (a new game), the save menu's write of `GAMEDATA<slot>` and the load menu's good read,
@@ -49,9 +58,10 @@ adapted to Shadow Tower Abyss. It only reads the game's state: on or off, the ga
 - Fewer markers: no doors, switches, save points, people or enemies, no hover labels (Citadel's overlays take no
   mouse), no cheats, no browsing other maps. Breakables are marked only when they hold an item (area 41 has 51, most
   empty scenery), which tells a little of what Holyland keeps for its items cheat.
-- No ways between areas: STA streams its areas into one world, and the parts that load the next one
+- Ways between areas only where the player has walked (Holyland marks every doorway from its maps' data, with the
+  next map's name on hover): STA streams its areas into one world, and the parts that load the next one
   (`MapPart.area_link`) are wide stretches of floor, not doorways (drawn as strips they covered half of area 12's
-  map). Placing a real way out would need the neighbouring area's floor; left for later.
+  map). The area a way leads to is named by number, in the title (no hover; STA's area names are Japanese).
 - A new game is known by the game's own `Save_StartNewGame` (Holyland watches for the title screen), so a save
   state taken at the title and loaded later is not a new game.
 - Drawn in RmlUi (Citadel's overlays), not Dear ImGui; north up, no rotating minimap.
@@ -59,6 +69,12 @@ adapted to Shadow Tower Abyss. It only reads the game's state: on or off, the ga
 - No hazard floors (water, poison, lava) yet: STA's floor types (`CollMeshVertex.type`) are not named yet.
 
 ## Checked (2026-12-09)
+
+Ways: in a window, a new game begun in area 22 (`--start-area 22`) turned 45 degrees and walked into area 11 (the
+first walked crossing between areas in a scripted run): the log's "a way from area 22 (-4202, -1293, -16530) to
+area 11 (2998, 707, -3130)", area 11's full map with the square where the player came in and "Area 11 · ways to
+22"; walked back, area 22's full map with its square at the west end and "ways to 11", and no second way (the same
+doorway). The route: the New Game presses, then `--press 5000:lleft:45 --press 5055:lup:2500`.
 
 Markers: in a window, area 12's remains and area 41's two items and remains where the game has them; a picked-up item
 leaving its marker was not seen in a run (the item's state is read the same way the game spawns it).

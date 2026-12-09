@@ -19,6 +19,8 @@ typedef struct {
     PortAutomapLayer *layers;
     uint8_t *seen;   /* width * height: a bit a layer seen */
     uint8_t *walked; /* width * height: a bit a layer walked (PORT_AUTOMAP_WALKED, kept apart to outlast a rebuild) */
+    PortAutomapWay ways[PORT_AUTOMAP_WAYS]; /* where the player walked into other areas (port_automap_crossed) */
+    int way_count;
 } Plan;
 
 static struct {
@@ -461,10 +463,11 @@ void port_automap_player(PortAutomapPlayer *out) {
 }
 
 /* ---- The fog kept ------------------------------------------------------------------------------------------------
-   "STAAMAP\0", u32 version 1, u32 areas; each area: s32 map, u32 width, u32 height, f32 x0, f32 z0 (their bits), then
-   its seen bytes and its walked bytes, each as u32 length and runs (u8 count 1 to 255, u8 value). Little-endian. */
+   "STAAMAP\0", u32 version 2, u32 areas; each area: s32 map, u32 width, u32 height, f32 x0, f32 z0 (their bits), then
+   its seen bytes and its walked bytes, each as u32 length and runs (u8 count 1 to 255, u8 value), then its ways: u32
+   count (at most PORT_AUTOMAP_WAYS), each s32 to, f32 x, y, z. Little-endian. Version 1 had no ways. */
 static const uint8_t fog_magic[8] = {'S', 'T', 'A', 'A', 'M', 'A', 'P', 0};
-#define FOG_VERSION 1u
+#define FOG_VERSION 2u /* (1: no ways; still read) */
 #define FOG_HEADER 16
 
 typedef struct {
@@ -555,7 +558,12 @@ size_t port_automap_serialize(uint8_t **out) {
         ok = bytes_put32(&b, (uint32_t)plan->view.map) && bytes_put32(&b, (uint32_t)plan->view.width) &&
              bytes_put32(&b, (uint32_t)plan->view.height) && bytes_put32(&b, float_bits(plan->view.x0)) &&
              bytes_put32(&b, float_bits(plan->view.z0)) && bytes_put_runs(&b, plan->seen, cells) &&
-             bytes_put_runs(&b, plan->walked, cells);
+             bytes_put_runs(&b, plan->walked, cells) && bytes_put32(&b, (uint32_t)plan->way_count);
+        for (int w = 0; ok && w < plan->way_count; w++) {
+            const PortAutomapWay *way = &plan->ways[w];
+            ok = bytes_put32(&b, (uint32_t)way->to) && bytes_put32(&b, float_bits(way->x)) &&
+                 bytes_put32(&b, float_bits(way->y)) && bytes_put32(&b, float_bits(way->z));
+        }
     }
     if (!ok) {
         free(b.data);
@@ -594,7 +602,36 @@ static int read_runs(const uint8_t *data, size_t size, size_t *at, uint8_t *cell
 typedef struct {
     PortAutomapPlan view;
     uint8_t *seen, *walked;
+    PortAutomapWay ways[PORT_AUTOMAP_WAYS];
+    int way_count;
 } FogRecord;
+
+/* a record's ways at data[*at...] (version 2): 1, or 0 when damaged */
+static int read_ways(const uint8_t *data, size_t size, size_t *at, FogRecord *r) {
+    uint32_t count;
+
+    if (size - *at < 4) {
+        return 0;
+    }
+    count = get32(data + *at);
+    *at += 4;
+    if (count > PORT_AUTOMAP_WAYS || (size - *at) / 16 < count) {
+        return 0;
+    }
+    for (uint32_t w = 0; w < count; w++, *at += 16) {
+        PortAutomapWay *way = &r->ways[w];
+
+        way->to = (int)get32(data + *at);
+        way->x = bits_float(get32(data + *at + 4));
+        way->y = bits_float(get32(data + *at + 8));
+        way->z = bits_float(get32(data + *at + 12));
+        if (!isfinite(way->x) || !isfinite(way->y) || !isfinite(way->z)) {
+            return 0;
+        }
+    }
+    r->way_count = (int)count;
+    return 1;
+}
 
 static void records_free(FogRecord *records, uint32_t count) {
     for (uint32_t i = 0; i < count; i++) {
@@ -606,12 +643,16 @@ static void records_free(FogRecord *records, uint32_t count) {
 
 /* every record, checked: the count read, or -1 when damaged (nothing kept) */
 static long records_read(const uint8_t *data, size_t size, FogRecord **out) {
-    uint32_t count;
+    uint32_t count, version;
     size_t at = FOG_HEADER;
     FogRecord *records;
 
     *out = NULL;
-    if (data == NULL || size < FOG_HEADER || memcmp(data, fog_magic, 8) != 0 || get32(data + 8) != FOG_VERSION) {
+    if (data == NULL || size < FOG_HEADER || memcmp(data, fog_magic, 8) != 0) {
+        return -1;
+    }
+    version = get32(data + 8);
+    if (version != 1u && version != FOG_VERSION) {
         return -1;
     }
     count = get32(data + 12);
@@ -645,7 +686,7 @@ static long records_read(const uint8_t *data, size_t size, FogRecord **out) {
         r->seen = malloc(cells);
         r->walked = malloc(cells);
         if (r->seen == NULL || r->walked == NULL || !read_runs(data, size, &at, r->seen, cells) ||
-            !read_runs(data, size, &at, r->walked, cells)) {
+            !read_runs(data, size, &at, r->walked, cells) || (version >= 2u && !read_ways(data, size, &at, r))) {
             records_free(records, count);
             return -1;
         }
@@ -677,6 +718,8 @@ static void fog_take(FogRecord *r) {
     plan->seen = r->seen;
     plan->walked = r->walked;
     r->seen = r->walked = NULL;
+    memcpy(plan->ways, r->ways, sizeof(plan->ways));
+    plan->way_count = r->way_count;
     plan->view.seen = plan->seen;
     for (size_t c = 0; plan->layers != NULL && c < cells; c++) {
         for (int k = 0; k < PORT_AUTOMAP_LAYERS; k++) {
@@ -706,6 +749,7 @@ int port_automap_deserialize(const uint8_t *data, size_t size) {
         }
         memset(plan->seen, 0, (size_t)plan->view.width * (size_t)plan->view.height);
         memset(plan->walked, 0, (size_t)plan->view.width * (size_t)plan->view.height);
+        plan->way_count = 0;
         for (size_t c = 0; c < (size_t)plan->view.width * (size_t)plan->view.height * PORT_AUTOMAP_LAYERS; c++) {
             plan->layers[c].flags &= (uint8_t)~PORT_AUTOMAP_WALKED;
         }
@@ -752,4 +796,112 @@ int port_automap_markers(const PortAutomapMarker **list) {
 
     *list = markers.list;
     return plan != NULL && plan->map == markers.map ? markers.count : 0;
+}
+
+/* ---- Ways between areas ------------------------------------------------------------------------------------------ */
+/* The way's place on the area's own floor: the crossing is where the player already stands on the next area's floor,
+   often just past this one's (outside its plan, or over a cell with no floor of its own). The nearest cell within
+   WAY_REACH cells with a floor about the player's height, its middle; (x, z) as it was when its own cell has one, or
+   none is near (a plan not built: it is placed when shown, as read) */
+#define WAY_REACH 4
+static int floor_near(const Plan *plan, int i, int j, float y) {
+    const PortAutomapLayer *layers;
+
+    if (plan->layers == NULL || i < 0 || j < 0 || i >= plan->view.width || j >= plan->view.height) {
+        return 0;
+    }
+    layers = &plan->layers[((size_t)j * (size_t)plan->view.width + (size_t)i) * PORT_AUTOMAP_LAYERS];
+    for (int k = 0; k < PORT_AUTOMAP_LAYERS && layers[k].y != PORT_AUTOMAP_NO_Y; k++) {
+        if (fabsf((float)layers[k].y - y) <= PORT_AUTOMAP_SIGHT_UP) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void way_place(const Plan *plan, float at[3]) {
+    const float limit = (float)(PORT_AUTOMAP_MAX_CELLS + WAY_REACH) * PORT_AUTOMAP_CELL;
+    int pi, pj, best_i = 0, best_j = 0, best = -1;
+
+    if (plan->layers == NULL || fabsf(at[0] - plan->view.x0) > limit || fabsf(at[2] - plan->view.z0) > limit) {
+        return; /* (far outside: left as it is, and not drawn) */
+    }
+    pi = cell_i(plan, at[0]);
+    pj = cell_j(plan, at[2]);
+    if (floor_near(plan, pi, pj, at[1])) {
+        return;
+    }
+    for (int j = pj - WAY_REACH; j <= pj + WAY_REACH; j++) {
+        for (int i = pi - WAY_REACH; i <= pi + WAY_REACH; i++) {
+            const int d = (i - pi) * (i - pi) + (j - pj) * (j - pj);
+
+            if ((best < 0 || d < best) && floor_near(plan, i, j, at[1])) {
+                best = d;
+                best_i = i;
+                best_j = j;
+            }
+        }
+    }
+    if (best >= 0) {
+        at[0] = cell_x(plan, best_i);
+        at[2] = cell_z(plan, best_j);
+    }
+}
+
+/* a way to `to` at (x, y, z) kept in the plan (placed on its floor), unless one to the same area is near: 1 when
+   added */
+static int way_add(Plan *plan, int to, const float where[3]) {
+    float at[3] = {where[0], where[1], where[2]};
+
+    way_place(plan, at);
+    for (int w = 0; w < plan->way_count; w++) {
+        const PortAutomapWay *way = &plan->ways[w];
+        const float dx = way->x - at[0], dy = way->y - at[1], dz = way->z - at[2];
+
+        if (way->to == to && dx * dx + dy * dy + dz * dz < PORT_AUTOMAP_WAY_NEAR * PORT_AUTOMAP_WAY_NEAR) {
+            return 0;
+        }
+    }
+    if (plan->way_count >= PORT_AUTOMAP_WAYS) {
+        return 0;
+    }
+    plan->ways[plan->way_count++] = (PortAutomapWay){to, at[0], at[1], at[2]};
+    fog_changed(plan);
+    return 1;
+}
+
+static int finite_point(const float p[3]) { return p != NULL && isfinite(p[0]) && isfinite(p[1]) && isfinite(p[2]); }
+
+void port_automap_crossed(int from_map, const float from[3], int to_map, const float to[3]) {
+    const PortAutomapPlayer *last = &automap.player;
+    int from_index = plan_find(from_map), to_index = plan_find(to_map);
+    float dx, dz;
+
+    if (from_map == to_map || !finite_point(from) || !finite_point(to) || from_index < 0 || to_index < 0 ||
+        automap.plans[from_index].seen == NULL || automap.plans[to_index].seen == NULL) {
+        return;
+    }
+    /* walked: the player was in the area left a moment ago, a step from where it is now in that area's frame */
+    dx = from[0] - last->x;
+    dz = from[2] - last->z;
+    if (!last->in_play || last->map != from_map || port_vblank_count() > automap.polled_vblank + STALE_VBLANKS ||
+        dx * dx + dz * dz > PORT_AUTOMAP_WAY_STEP * PORT_AUTOMAP_WAY_STEP) {
+        return;
+    }
+    int added = way_add(&automap.plans[from_index], to_map, from);
+    added += way_add(&automap.plans[to_index], from_map, to);
+    if (added > 0) {
+        port_log("[automap] a way from area %d (%.0f, %.0f, %.0f) to area %d (%.0f, %.0f, %.0f)", from_map,
+                 (double)from[0], (double)from[1], (double)from[2], to_map, (double)to[0], (double)to[1],
+                 (double)to[2]);
+    }
+}
+
+int port_automap_ways(const PortAutomapWay **list) {
+    if (automap.shown < 0) {
+        *list = NULL;
+        return 0;
+    }
+    *list = automap.plans[automap.shown].ways;
+    return automap.plans[automap.shown].way_count;
 }

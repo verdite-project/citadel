@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
 extern "C" {
@@ -40,6 +41,12 @@ std::vector<MapRect> automap_rects(const PortAutomapPlan &plan, const MapView &v
 // another floor than the player's, faint
 std::vector<MapRect> automap_marker_rects(const PortAutomapPlan &plan, const MapView &view,
                                           std::span<const PortAutomapMarker> markers);
+// The ways to other areas whose place was seen, inside the box: a hollow square each (in the ways' colour), faint
+// on another floor than the player's
+std::vector<MapRect> automap_way_rects(const PortAutomapPlan &plan, const MapView &view,
+                                       std::span<const PortAutomapWay> ways);
+// The full map's title: "Area 12", and the areas its seen ways lead to ("Area 12  ·  ways to 10, 22")
+std::string automap_title(const PortAutomapPlan &plan, std::span<const PortAutomapWay> ways);
 // The player's arrow, `size` pixels from tip to back, pointing the way it faces
 MapArrow automap_arrow(const MapView &view, const PortAutomapPlayer &player, float size);
 

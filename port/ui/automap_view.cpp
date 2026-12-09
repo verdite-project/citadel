@@ -91,6 +91,11 @@ class PlanElement final : public Rml::Element {
             const std::vector<MapRect> marks =
                 automap_marker_rects(*plan, view, std::span(markers, static_cast<size_t>(marker_count)));
             rects.insert(rects.end(), marks.begin(), marks.end());
+            const PortAutomapWay *ways = nullptr;
+            const int way_count = port_automap_ways(&ways);
+            const std::vector<MapRect> exits =
+                automap_way_rects(*plan, view, std::span(ways, static_cast<size_t>(way_count)));
+            rects.insert(rects.end(), exits.begin(), exits.end());
             for (const MapRect &rect : rects) {
                 Rml::MeshUtilities::GenerateQuad(mesh, Rml::Vector2f(rect.x, rect.y), Rml::Vector2f(rect.w, rect.h),
                                                  colour_of(rect.rgba).ToPremultiplied());
@@ -125,7 +130,9 @@ struct AutomapView::State {
     Rml::ElementDocument *document = nullptr;
     Rml::Element *mini = nullptr, *full = nullptr, *title = nullptr;
     bool shown = false, mini_shown = false, full_shown = false;
-    int corner = -1, size = -1, opacity = -1, map = -2;
+    int corner = -1, size = -1, opacity = -1;
+    unsigned title_version = 0; // the plan's version the title was made from
+    std::string title_text;
 };
 
 AutomapView::AutomapView() : state_(std::make_unique<State>()) {}
@@ -179,9 +186,15 @@ void AutomapView::update() {
         s.opacity = port_automap.opacity;
         s.mini->SetProperty("opacity", std::to_string(static_cast<float>(s.opacity) / 100.0f));
     }
-    if (on && plan->map != s.map) {
-        s.map = plan->map;
-        s.title->SetInnerRML("Area " + std::to_string(s.map));
+    if (on && plan->version != s.title_version) { // (the area, or a way seen)
+        s.title_version = plan->version;
+        const PortAutomapWay *ways = nullptr;
+        const int way_count = port_automap_ways(&ways);
+        const std::string title = automap_title(*plan, std::span(ways, static_cast<size_t>(way_count)));
+        if (title != s.title_text) {
+            s.title_text = title;
+            s.title->SetInnerRML(title);
+        }
     }
     const bool show = mini || full;
     if (show != s.shown) {

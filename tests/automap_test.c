@@ -1,7 +1,7 @@
 /* The automap's plan (port/platform/automap.c): floors into cells by height (one near another is one, the highest
    first), walls marking the floors they rise from, an area wider than the most cut to its middle, triangles that
    are not numbers left out; the fog about the player and where it stood; areas kept and shown again; the full map's
-   state and the game held under it. */
+   state and the game held under it; the ways between areas, walked or not, kept with the fog. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -241,6 +241,100 @@ static void markers(void) {
     CHECK(port_automap_markers(&got) == 0);
 }
 
+/* the player walks from area 50 (at its east edge) into 51 (at its west edge) */
+static void walk_across(float z) {
+    player_at(50, 4950, 0, z);
+    port_automap_crossed(50, (const float[3]){4990, 0, z}, 51, (const float[3]){10, 0, z});
+    player_at(51, 10, 0, z);
+}
+
+static void ways(void) {
+    const PortAutomapWay *got = NULL;
+    uint8_t *data = NULL;
+    size_t size;
+
+    port_automap_forget();
+    vblank = 1000;
+    build_area(50);
+    build_area(51);
+    CHECK(port_automap_show(50) == 1 && port_automap_ways(&got) == 0);
+
+    /* a walked crossing: a way in each area, each to the other, where the player was in its frame */
+    walk_across(2500);
+    CHECK(port_automap_show(51) == 1);
+    CHECK(port_automap_ways(&got) == 1 && got[0].to == 50 && got[0].x == 10 && got[0].z == 2500);
+    CHECK(port_automap_show(50) == 1 && port_automap_ways(&got) == 1 && got[0].to == 51 && got[0].x == 4990);
+
+    /* the same way again (near): not another; one far along the same edge: another */
+    walk_across(2700);
+    CHECK(port_automap_ways(&got) == 1);
+    walk_across(4500);
+    CHECK(port_automap_ways(&got) == 2); /* (area 51's, shown) */
+
+    /* not walked: from far from where the player was last seen in the area left (a load, a warp), or the player
+       last seen in another area, or long ago, or no plan for one of them, or not numbers */
+    player_at(50, 100, 0, 100);
+    port_automap_crossed(50, (const float[3]){4990, 0, 1000}, 51, (const float[3]){10, 0, 1000});
+    player_at(52, 4950, 0, 1000);
+    port_automap_crossed(50, (const float[3]){4990, 0, 1000}, 51, (const float[3]){10, 0, 1000});
+    player_at(50, 4950, 0, 1000);
+    vblank += 100;
+    port_automap_crossed(50, (const float[3]){4990, 0, 1000}, 51, (const float[3]){10, 0, 1000});
+    player_at(50, 4950, 0, 1000);
+    port_automap_crossed(50, (const float[3]){4990, 0, 1000}, 99, (const float[3]){10, 0, 1000});
+    port_automap_crossed(50, (const float[3]){NAN, 0, 1000}, 51, (const float[3]){10, 0, 1000});
+    port_automap_crossed(50, (const float[3]){4990, 0, 1000}, 50, (const float[3]){10, 0, 1000});
+    CHECK(port_automap_show(50) == 1 && port_automap_ways(&got) == 2);
+
+    /* a crossing just past the area's floor (the player on the next one's): placed on the nearest of its own */
+    player_at(50, 5150, 0, 300);
+    port_automap_crossed(50, (const float[3]){5250, 0, 300}, 51, (const float[3]){10, 0, 300});
+    CHECK(port_automap_show(50) == 1 && port_automap_ways(&got) == 3);
+    if (port_automap_ways(&got) == 3) {
+        const PortAutomapPlan *plan = port_automap_plan();
+        const int i = (int)floorf((got[2].x - plan->x0) / PORT_AUTOMAP_CELL);
+        CHECK(got[2].x < 5100 && i >= 0 && i < plan->width && got[2].z == 300 - fmodf(300 - plan->z0, 100) + 50);
+    }
+
+    /* at most PORT_AUTOMAP_WAYS an area */
+    for (int i = 0; i < PORT_AUTOMAP_WAYS + 4; i++) {
+        player_at(50, 4950, 0, 0);
+        port_automap_crossed(50, (const float[3]){4990, -1000.0f * (float)i, 0}, 51, (const float[3]){10, 0, 0});
+    }
+    CHECK(port_automap_show(50) == 1 && port_automap_ways(&got) == PORT_AUTOMAP_WAYS);
+
+    /* kept with the fog: read back after forgetting, each area's own */
+    size = port_automap_serialize(&data);
+    CHECK(data != NULL && data[8] == 2);
+    port_automap_forget();
+    CHECK(port_automap_deserialize(data, size) == 1);
+    build_area(51);
+    CHECK(port_automap_ways(&got) == 3 && got[0].to == 50 && got[0].x == 10); /* (the loop's one near the third) */
+    build_area(50);
+    CHECK(port_automap_ways(&got) == PORT_AUTOMAP_WAYS && got[1].z == 4500);
+    /* damaged: a way's count past the most, refused */
+    data[size - (size_t)3 * 16 - 4] = PORT_AUTOMAP_WAYS + 1; /* (the last area's count: area 51, 3 ways) */
+    CHECK(port_automap_deserialize(data, size) == 0);
+    free(data);
+
+    /* version 1 (no ways) still read: one area, its way count taken off */
+    port_automap_forget();
+    build_area(60);
+    player_at(60, 1000, 0, 1000);
+    size = port_automap_serialize(&data);
+    CHECK(data != NULL && size > 4);
+    if (data != NULL) {
+        data[8] = 1;
+        port_automap_forget();
+        CHECK(port_automap_deserialize(data, size - 4) == 1);
+        build_area(60);
+        CHECK(port_automap_plan()->seen[10 * 51 + 10] == 1 && port_automap_ways(&got) == 0);
+        data[8] = 3; /* (a later version: refused) */
+        CHECK(port_automap_deserialize(data, size) == 0);
+    }
+    free(data);
+}
+
 static void full_map(void) {
     port_automap = port_automap_defaults();
     CHECK(port_automap.enabled == 0);
@@ -270,6 +364,7 @@ int main(void) {
     plans();
     fog_kept();
     markers();
+    ways();
     full_map();
     if (failures != 0) {
         printf("automap: %d failed\n", failures);

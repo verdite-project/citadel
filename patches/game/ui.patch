@@ -1,9 +1,9 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..87d6495c090f67c84a9d1bc401924ab87c6f8577
+index 0000000000000000000000000000000000000000..6a9443ac4292f223c1ecf1803325106852263c42
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,259 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
@@ -200,6 +200,35 @@ index 0000000000000000000000000000000000000000..87d6495c090f67c84a9d1bc401924ab8
 +    port_automap_set_markers(area->id, automap_markers, count);
 +}
 +
++/* The player came into `area` from the area it was last in: the crossing told (a way between them), while that one is
++   still loaded and still (port/include/port/automap.h's ways) */
++static s32 automap_last_area = -1;
++
++static void Automap_Crossing(MapObjArea *area, const Vec *pos) {
++    s32 i;
++
++    if (automap_last_area < 0 || automap_last_area == area->id) {
++        return;
++    }
++    for (i = 0; i < 2; i++) {
++        MapObjArea *left = map_areas[i] != NULL ? *map_areas[i] : NULL;
++        float from[3], to[3];
++
++        if (left == NULL || left == area || left->id != automap_last_area || !left->flags.f.active ||
++            left->moved_frames != 0) {
++            continue;
++        }
++        from[0] = pos->x - left->offset.x;
++        from[1] = pos->y - left->offset.y;
++        from[2] = pos->z - left->offset.z;
++        to[0] = pos->x - area->offset.x;
++        to[1] = pos->y - area->offset.y;
++        to[2] = pos->z - area->offset.z;
++        port_automap_crossed(left->id, from, area->id, to);
++        return;
++    }
++}
++
 +void Automap_Poll(void) {
 +    PortAutomapPlayer player;
 +    MapObjArea *area;
@@ -224,6 +253,8 @@ index 0000000000000000000000000000000000000000..87d6495c090f67c84a9d1bc401924ab8
 +        Automap_Markers(area);
 +    }
 +    ctl = &player_actor->body->ctl;
++    Automap_Crossing(area, &ctl->pos);
++    automap_last_area = area->id;
 +    player.x = ctl->pos.x - area->offset.x;
 +    player.y = ctl->pos.y - area->offset.y;
 +    player.z = ctl->pos.z - area->offset.z;

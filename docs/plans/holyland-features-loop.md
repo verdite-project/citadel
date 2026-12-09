@@ -865,3 +865,32 @@ not show, then the parts earlier rounds left for later, in the order they would 
   window run through the pages, Finish, the menu and the setup again, nothing new; the 8 default dumps byte-identical
   to a stash-built base; clang-tidy on the changed lines: clean. No Vulkan validation (no renderer change).
 - Next: 21, the automap's ways between areas.
+
+### Round 39 (2026-12-09 10:59): the automap's ways between areas (backlog 21, done)
+
+- A way is where the player walked from one area into another: a hollow sea-blue square in each of the two areas
+  (faint on another floor), "Way out" in the legend, and the full map's title names the areas the seen ways lead to
+  ("Area 11 · ways to 22"). Kept with the fog (its bytes now version 2; version 1 still read). docs/AUTOMAP.md.
+- Holyland's design: exits from the map's data, labelled with the next map. STA has no doorways in its data (round
+  27: its links are wide strips), so the ways are the walked crossings instead: the game's side tells the crossing
+  when the player's area changes while the one left is still loaded and still; the plan takes it only when the
+  player was a step from there a moment ago (a load or warp is not a way), puts each end on its own area's nearest
+  floor, and keeps one way per doorway (600 units), 16 an area.
+- Interface added (port/include/port/automap.h): `PORT_AUTOMAP_WAYS`, `PORT_AUTOMAP_WAY_STEP`,
+  `PORT_AUTOMAP_WAY_NEAR`, `PortAutomapWay` (to, x, y, z), `port_automap_crossed`, `port_automap_ways`;
+  port/ui/automap_draw.hpp `automap_way_rects`, `automap_title`. Changed while implementing: placing a way on its
+  own area's floor (the crossing point lay outside area 22's plan, so its square was not drawn at first).
+- Deviations: only walked ways (Holyland marks all, from data); named by number in the title, no hover.
+- Found on the way: the first scripted route into a second area: `--start-area 22`, the New Game presses, then
+  `--press 5000:lleft:45 --press 5055:lup:2500` reaches area 11 (sweeps of turns from areas 10, 12, 22, 33; area
+  10's start loops back on itself). A `shot` waits for the window's next new picture, so in a still scene it comes
+  late or not before the run ends (seen, not changed: take shots while something moves).
+- Checked: in a window, the crossing 22 -> 11 logged with its points, area 11's full map with its square and title,
+  back in 22 its square at the west end and "ways to 11", the walk back not making a second way; ctest 50/50
+  (automap: walked crossings, near ones one way, not walked (far, another area, long ago, no plan, not numbers,
+  itself), at most 16, placed on the floor, kept and read back, version 1 read, a later version and a bad count
+  refused; ui_automap: the squares, faint, not seen, not numbers, the title); ASan+UBSan: ctest 50/50 and the
+  crossing run, nothing new; the 8 default dumps byte-identical to a stash-built base; clang-tidy on the changed
+  port and test lines: one widening in the test, fixed. Not linted: the game side's Automap_Crossing (in work/,
+  built from decomp_src). No Vulkan validation (no renderer change).
+- Next: the backlog's items are done. Next round picks from Holyland's features not yet listed (logged there).

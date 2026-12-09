@@ -97,8 +97,8 @@ void port_automap_forget(void);
 
 /* ---- Markers (from the game's side, a few times a second) -----------------------------------------------------------
    What the player's area holds, as Holyland's markers, in STA's kinds. Shown on the map where their cell was seen.
-   No ways out: STA's area links (MapPart.area_link) are wide stretches of floor that stream the next area in, not
-   doorways (docs/AUTOMAP.md). */
+   The ways out are apart (below): STA's area links (MapPart.area_link) are wide stretches of floor that stream the
+   next area in, not doorways (docs/AUTOMAP.md). */
 enum {
     PORT_AUTOMAP_MARK_ITEM,      /* an item placed in the area, still lying there */
     PORT_AUTOMAP_MARK_REMAINS,   /* a corpse that can be searched (MAP_OBJ_CORPSE) */
@@ -118,6 +118,26 @@ typedef struct {
 void port_automap_set_markers(int map, const PortAutomapMarker *list, int count);
 /* the shown plan's markers: their count (0 when the markers are another area's) */
 int port_automap_markers(const PortAutomapMarker **list);
+
+/* ---- Ways between areas ---------------------------------------------------------------------------------------------
+   Holyland marks its doorways from the map's data; STA has none to mark (its links are wide stretches of floor), so a
+   way is where the player walked from one area into the next: the game's side tells the crossing as the player's
+   area changes while the one it left is still loaded, with where the player is in each area's frame. Taken only
+   when the player walked there (the point in the area left within PORT_AUTOMAP_WAY_STEP of where the player was last
+   seen in it): a load, a warp or a death is not a way. A way is put on its own area's nearest floor (the crossing is
+   where the player already stands on the next one's). Each area keeps its ways (one to the same area within
+   PORT_AUTOMAP_WAY_NEAR of another is the same way), with the fog (port_automap_serialize). */
+#define PORT_AUTOMAP_WAYS 16         /* kept at most, an area */
+#define PORT_AUTOMAP_WAY_STEP 400.0f /* world units a walked crossing moves the player, at most */
+#define PORT_AUTOMAP_WAY_NEAR 600.0f /* a way to the same area this near another is the same way */
+typedef struct {
+    int to;        /* the area it leads to (MapObjArea.id) */
+    float x, y, z; /* where, in the area's frame */
+} PortAutomapWay;
+/* the player went from area `from_map` (now at `from`, in its frame) into `to_map` (at `to`, in its frame) */
+void port_automap_crossed(int from_map, const float from[3], int to_map, const float to[3]);
+/* the shown plan's ways: their count */
+int port_automap_ways(const PortAutomapWay **list);
 
 /* ---- The player -------------------------------------------------------------------------------------------------- */
 /* the player, in the area's frame; heading: the yaw (ActorCtl.rot.y, radians) */
