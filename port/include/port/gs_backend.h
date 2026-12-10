@@ -65,6 +65,9 @@ enum {
                                  XYZF2 for it is no place to go by */
     PORT_GS_MESH_BETWEEN_ONLY = 4, /* ... drawn in pictures between only: a game frame draws the clipper's pieces of
                                       it (PortGsRenderer::frame_piece), which do not move */
+    PORT_GS_MESH_PIECE = 8, /* (every vertex of the mesh) a piece of the clipper's of the batch given before it, its
+                               corners put back in that batch's space: drawn with that batch's matrices, moved and
+                               turned with it, in pictures between only (with PORT_GS_MESH_BETWEEN_ONLY) */
 };
 
 typedef struct {

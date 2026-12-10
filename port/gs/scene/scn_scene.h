@@ -132,6 +132,8 @@ struct Draw {
     Filter filter = Filter::nearest;
     bool clamp_u = false, clamp_v = false;
     bool grazing = false; // a triangle's texture read bilinear (the 3D's): read anisotropic when that is on
+    bool clipped = false; // (a mesh's) a triangle VU1 left to its clipper among them: drawn again mirrored
+                          // (scn_mesh.vert's second instance)
     int32_t scissor[4] = {}; // x0, y0, x1, y1 inclusive, GS pixels
     uint32_t first_vertex = 0, vertex_count = 0;
 };

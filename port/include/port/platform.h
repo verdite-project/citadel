@@ -245,7 +245,7 @@ void port_gs_shutdown(void);
 void port_gs_vblank(void);   /* port/platform/gs.c: the field turns over, the picture is shown */
 /* VU1's mesh batches (port/platform/vu1_mesh.c, port/include/port/gs_backend.h's PortGsMesh): 1 when the renderer
    takes them as meshes (--native-draw on, a renderer with PortGsRenderer::mesh). Then a batch's strip goes through
-   port_gs_mesh, and the clipper's pieces of it through port_gs_mesh_drawn_piece: the renderer that takes meshes draws
+   port_gs_mesh, and the clipper's pieces of it through port_gs_mesh_frame_piece: the renderer that takes meshes draws
    the mesh, and the pieces in the game's frame in place of the triangles they cut; the others (--compare-renderers'
    reference, --record-gs) get the strip and the pieces (port_gs_mesh_piece). */
 struct PortGsMesh;
@@ -253,12 +253,12 @@ int port_gs_takes_meshes(void);
 void port_gs_mesh(const struct PortGsMesh *mesh);
 void port_gs_mesh_piece(const void *data, size_t bytes);
 /* A piece of the clipper's with native draws: to the reference and recordings (port_gs_mesh_piece), and to the
-   renderer that takes meshes, drawn in every picture (a batch whose clipped triangles reach behind the camera: the
-   mesh leaves them out) ... */
-void port_gs_mesh_drawn_piece(const void *data, size_t bytes);
-/* ... or in the game's own frame only (PortGsRenderer::frame_piece: its pictures between draw the mesh's triangle
-   whole instead, PORT_GS_MESH_BETWEEN_ONLY) */
+   renderer that takes meshes, drawn in the game's own frame only (PortGsRenderer::frame_piece: its pictures between
+   draw the mesh's triangle whole instead, PORT_GS_MESH_BETWEEN_ONLY) ... */
 void port_gs_mesh_frame_piece(const void *data, size_t bytes);
+/* ... and, where the batch's clipped triangles reach behind the camera, the same piece as a mesh in the batch's space
+   (PORT_GS_MESH_PIECE), for the pictures between of the renderer that takes meshes alone */
+void port_gs_mesh_moving_piece(const struct PortGsMesh *mesh);
 /* Pictures between the game's frames (PortGsRenderer::set_frame_rate): 1 when the renderer makes them (the scene
    renderer, not compared with paraLLEl-GS); they need its meshes too (--native-draw on). port_gs_set_frame_rate
    (30, 60, 120, 180 or 240) changes --frame-rate at any vblank. */

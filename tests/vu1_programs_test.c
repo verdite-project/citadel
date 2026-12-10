@@ -35,9 +35,11 @@ void *ee_hw_ptr(uint32_t ee_address) {
 
 static int takes_meshes; /* the second part: port_gs_takes_meshes */
 static unsigned long long meshes, pieces, path1_packets, mesh_vertices_checked, clipped_vertices, fog_hidden,
-    drawn_pieces;
+    moving_pieces, moving_corners_checked;
 static uint32_t mesh_top; /* the batch's TOP, for check_mesh */
 static void check_mesh(const PortGsMesh *mesh);
+static void check_piece(const PortGsMesh *mesh);
+static int one_matrix; /* (put_batch) every vertex placed by matrix 0: a piece's corners put back exactly */
 
 void port_gs_gif(int path, const void *bytes, size_t size) {
     (void)bytes;
@@ -58,6 +60,12 @@ void port_gs_mesh(const PortGsMesh *mesh) {
     check_mesh(mesh);
 }
 
+/* (a clipper's piece as a mesh in its batch's space, for the pictures between) */
+void port_gs_mesh_moving_piece(const PortGsMesh *mesh) {
+    moving_pieces++;
+    check_piece(mesh);
+}
+
 void port_gs_mesh_piece(const void *data, size_t bytes) {
     (void)data;
     pieces += bytes != 0;
@@ -67,13 +75,6 @@ void port_gs_mesh_piece(const void *data, size_t bytes) {
 void port_gs_mesh_frame_piece(const void *data, size_t bytes) {
     (void)data;
     pieces += bytes != 0;
-}
-
-/* (a piece drawn in every picture: its batch's clipped triangles reach behind the camera) */
-void port_gs_mesh_drawn_piece(const void *data, size_t bytes) {
-    (void)data;
-    pieces += bytes != 0;
-    drawn_pieces += bytes != 0;
 }
 
 ZoneId port_zone_id(const char *name, ZoneKind kind) {
@@ -234,6 +235,29 @@ static void put_gif_packet(uint32_t qw, uint32_t nloop, uint32_t nreg) {
 }
 
 /* The fixed block the game keeps (0x00-0xBF: matrices, lights, fog) */
+/* (one_matrix) Each screen matrix (96 on) its clip matrix (112 on) then the clipper's clip to screen (8), as the
+   game's are: a point's screen place then is its clip place's, as the clipper finds it */
+static void consistent_screens(void) {
+    float to_screen[16];
+
+    memcpy(to_screen, data + 8 * 16, sizeof(to_screen));
+    for (uint32_t k = 0; k < 4; k++) {
+        float clip[16], screen[16];
+
+        memcpy(clip, data + (size_t)(112 + 4 * k) * 16, sizeof(clip));
+        for (int r = 0; r < 4; r++) {
+            for (int c = 0; c < 4; c++) {
+                double sum = 0;
+                for (int j = 0; j < 4; j++) {
+                    sum += (double)clip[r * 4 + j] * to_screen[j * 4 + c];
+                }
+                screen[r * 4 + c] = (float)sum;
+            }
+        }
+        memcpy(data + (size_t)(96 + 4 * k) * 16, screen, sizeof(screen));
+    }
+}
+
 static void put_fixed(void) {
     uint32_t qw;
     int n;
@@ -263,6 +287,9 @@ static void put_fixed(void) {
     put_gif_packet(92, 1, 1); /* kicked by the effects at 0x5DA and 0x5FB */
     put_floats(169, 0, 1);    /* morph weights */
     put_floats(170, 0, 1);
+    if (one_matrix) {
+        consistent_screens();
+    }
 }
 
 /* 40: x the effects (the ripple 1-3, 0x100, 0x200, and 0x10-0x30), y the morph targets, z the morphed qwords a
@@ -288,7 +315,7 @@ static void put_batch(uint32_t pc, uint32_t top, int n, int unpack_mode, int mor
     put_words(top + 1, random_u32(), random_u32(), random_u32(), random_u32());
     for (k = 0; k < n + 2; k++) {
         uint32_t at = top + 2 + 4 * (uint32_t)k;
-        uint32_t w = (uint32_t)random_int(0, 3) | (one_in(8) ? 0x8000u : 0);
+        uint32_t w = (one_matrix ? 0u : (uint32_t)random_int(0, 3)) | (one_in(8) ? 0x8000u : 0);
 
         if (unpack_mode == 0 && pc != ENTRY_NOCLIP) {
             put_words(at, random_float(-150, 150), random_float(-150, 150), random_float(-150, 150), w);
@@ -493,6 +520,50 @@ static void check_mesh(const PortGsMesh *mesh) {
     }
 }
 
+/* (a corner put back: the clipper's float cuts against the mix in doubles, a little further near the eye) */
+static int near_piece(float a, float b) {
+    return fabsf(a - b) <= 2e-3f * fmaxf(1.0f, fmaxf(fabsf(a), fabsf(b)));
+}
+
+/* A piece of the clipper's put back in its batch's space: each corner's S T Q the clipper's (before the divide), and,
+   where the corners share a matrix (one_matrix), each placed by its matrix where VU1 put it, within a sixteenth or
+   two of a pixel */
+static void check_piece(const PortGsMesh *mesh) {
+    const uint8_t *strip = mesh->strip;
+
+    CHECK(mesh->strip_bytes == 16 * (1 + 3 * (size_t)mesh->count));
+    CHECK(mesh->count >= 3 && mesh->count <= 16);
+    for (uint32_t i = 0; i < mesh->count && mesh->strip_bytes == 16 * (1 + 3 * (size_t)mesh->count); i++) {
+        const PortGsMeshVertex *v = &mesh->vertices[i];
+        const float *m = mesh->screen[v->matrix];
+        float p[4];
+
+        CHECK((v->flags & (PORT_GS_MESH_PIECE | PORT_GS_MESH_BETWEEN_ONLY)) ==
+              (PORT_GS_MESH_PIECE | PORT_GS_MESH_BETWEEN_ONLY));
+        CHECK(!(v->flags & PORT_GS_MESH_CLIPPED));
+        CHECK(((v->flags & PORT_GS_MESH_DRAWN) != 0) == ((strip_word(strip, 3 + 3 * i, 3) & 0x8000u) == 0));
+        for (int r = 0; r < 4; r++) {
+            p[r] = m[r] * v->x + m[4 + r] * v->y + m[8 + r] * v->z + m[12 + r];
+        }
+        float q = 1.0f / p[3], x = p[0] * q, y = p[1] * q;
+        if (!one_matrix || !isfinite(x) || !isfinite(y) || !isfinite(v->s * q) || fabsf(x) > 2000.0f ||
+            fabsf(y) > 2000.0f || fabsf(p[3]) < 1.0f || fabsf(p[3]) > 1e30f) { /* (by the eye: the floats amplified) */
+            continue;
+        }
+        float strip_q = strip_float(strip, 1 + 3 * i, 2); /* (packed ST: its Q in z) */
+        if (!near_fixed(x, strip_word(strip, 3 + 3 * i, 0) & 0xFFFFu) ||
+            !near_fixed(y, strip_word(strip, 3 + 3 * i, 1) & 0xFFFFu) ||
+            !near_piece(v->q * q, strip_q) || !near_piece(v->s * q, strip_float(strip, 1 + 3 * i, 0))) {
+            fprintf(stderr, "piece corner %u: w %g: mine %g %g s %g q %g, VU1's %d %d (/16) s %g q %g\n", i,
+                    (double)p[3], (double)(x * 16), (double)(y * 16), (double)(v->s * q), (double)(v->q * q),
+                    (int)(strip_word(strip, 3 + 3 * i, 0) & 0xFFFF), (int)(strip_word(strip, 3 + 3 * i, 1) & 0xFFFF),
+                    (double)strip_float(strip, 1 + 3 * i, 0), (double)strip_q);
+            failures++;
+        }
+        moving_corners_checked++;
+    }
+}
+
 /* ---- The program, as Gfx_UploadVu1Program sends it: VIF codes in a DMA chain with TTE ---------- */
 static void upload_program(void) {
     size_t pos = 0, words = sizeof(vu1_program) / sizeof(vu1_program[0]);
@@ -535,13 +606,40 @@ int main(void) {
         run_mesh(run % 3 ? ENTRY_NOCLIP : ENTRY_CLIP, 1);
     }
     printf("vu1_programs: --native-draw: %llu meshes (%llu vertices placed and checked), %llu clipper pieces (%llu "
-           "drawn in every picture), %llu PATH1 packets\n",
-           meshes, mesh_vertices_checked, pieces, drawn_pieces, path1_packets);
+           "moving, %llu of their corners placed and checked), %llu PATH1 packets\n",
+           meshes, mesh_vertices_checked, pieces, moving_pieces, moving_corners_checked, path1_packets);
     CHECK(meshes > RUNS_EACH);
     CHECK(mesh_vertices_checked > meshes * 5);
     CHECK(pieces > 0);
     CHECK(clipped_vertices > 0);
     CHECK(fog_hidden > 0); /* (the fog constants go up to 255: some vertices carry it into ADC) */
     CHECK(path1_packets == 0);
+
+    /* the clipper's pieces where a clipped triangle reaches behind the camera, put back in the batch's space */
+    one_matrix = 1;
+    for (run = 0; run < RUNS_EACH; run++) {
+        run_mesh(ENTRY_CLIP, 1);
+    }
+    one_matrix = 0;
+    printf("vu1_programs: --native-draw: %llu moving pieces, %llu of their corners placed and checked\n",
+           moving_pieces, moving_corners_checked);
+    CHECK(moving_pieces > 0);
+    CHECK(moving_corners_checked > moving_pieces);
+    CHECK(path1_packets == 0);
+
+    /* 0x094 (the grass): both passes as meshes, the light map pass's S T from the normals; only its one-qword register
+       packet goes down PATH1 */
+    {
+        unsigned long long meshes_before = meshes, checked_before = mesh_vertices_checked;
+
+        for (run = 0; run < RUNS_EACH; run++) {
+            run_mesh(ENTRY_LIGHT_MAP, 1);
+        }
+        printf("vu1_programs: --native-draw, 0x094: %llu meshes (%llu vertices checked), %llu PATH1 packets\n",
+               meshes - meshes_before, mesh_vertices_checked - checked_before, path1_packets);
+        CHECK(meshes - meshes_before > RUNS_EACH);
+        CHECK(mesh_vertices_checked - checked_before > meshes - meshes_before); /* (most of these random batches clip) */
+        CHECK(path1_packets == RUNS_EACH);
+    }
     return failures ? 1 : 0;
 }

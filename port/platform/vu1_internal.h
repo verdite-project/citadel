@@ -354,8 +354,9 @@ void vu1_xgkick(uint32_t address);
    the run's DAZ as XGKICK */
 struct PortGsMesh;
 void vu1_mesh_kick(const struct PortGsMesh *mesh);
-void vu1_drawn_piece_kick(uint32_t address);
 /* ... one drawn in the game's frame only (port_gs_mesh_frame_piece) */
 void vu1_frame_piece_kick(uint32_t address);
+/* ... and that piece as a mesh in its batch's space, for the pictures between (port_gs_mesh_moving_piece) */
+void vu1_piece_mesh_kick(const struct PortGsMesh *mesh);
 
 #endif
