@@ -18,11 +18,14 @@
 
 namespace scn {
 
-// A batch that turned more than this between two game frames (radians, as Holyland's INTERP_MAX_TURN), or whose
-// origin moved on the screen by more than between_max_move_pixels, jumped: a cut, drawn where the frame has it (a
-// thing spinning fast, a jump of the camera)
+// A batch that turned more than this between two game frames (radians, as Holyland's INTERP_MAX_TURN), whose origin
+// moved on the screen by more than between_max_move_pixels, or came nearer the eye or went farther by more than
+// between_max_approach, jumped: a cut, drawn where the frame has it (a thing spinning fast, a jump of the camera, or
+// two batches of one shape that are not the same thing, as a row of pillars along a corridor)
 inline constexpr double between_max_turn = 0.8;
 inline constexpr double between_max_move_pixels = 320.0; // (half the picture's width)
+// (the world's units: the player walks about 14 a game frame; turning leaves the distance as it is)
+inline constexpr double between_max_approach = 128.0;
 
 // A game frame's mesh batches, kept to be found again in the next one
 struct FrameMeshes {
@@ -45,13 +48,13 @@ struct BetweenCount {
 void matrix_between(const float a[16], const float b[16], float t, float out[16]);
 
 // Whether moving a batch from a (the frame before's matrices, one index) to b (the frame's) is a cut: turned by more
-// than between_max_turn (the angle of clip(b) times clip(a)'s inverse, a turn as the projection sees it), or its
-// origin, in view in both, moved by more than between_max_move_pixels on the screen. Matrices with no inverse are a
-// cut.
+// than between_max_turn (the angle of clip(b) times clip(a)'s inverse, a turn as the projection sees it), its origin's
+// distance from the eye changed by more than between_max_approach, or its origin, in view in both, moved by more than
+// between_max_move_pixels on the screen. Matrices with no inverse are a cut.
 bool is_cut(const MeshMatrices &a, const MeshMatrices &b);
 
 // The frame's mesh matrices (frame.mesh_matrices) at time t, each batch found in `before` (the same shape; of several,
-// the nearest by its first clip matrix, each taken once) moved t of the way from there
+// the nearest pairs by the first clip matrix taken first, each taken once) moved t of the way from there
 std::vector<MeshMatrices> matrices_between(const FrameMeshes &before, const Scene &frame, float t,
                                            BetweenCount &count);
 

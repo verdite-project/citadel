@@ -128,13 +128,16 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     (only textures let go of, which wait too) gets a picture between, at t = (vblanks since the frame) / (the frames'
     own interval, 2 to 4). Any other scene lets the kept frame go.
   - **Each batch found again** (scn_between.cpp): by its shape (its vertices' places and matrix indices hashed:
-    `MeshInstance`, made where its first triangle is drawn), the nearest by its first clip matrix where a shape is drawn
-    more than once, each of the frame before's taken once. Its matrices (those its vertices use) go t of the way,
+    `MeshInstance`, made where its first triangle is drawn). Where a shape is drawn more than once (a corridor's
+    pillars), the pairs are taken nearest first by the first clip matrix over all of them, each of the frame before's
+    taken once: taken in drawing order, one come into view took another's partner and that one a third's, the last
+    left with one far off, moved half way to it and gone from its place for the picture between. Its matrices (those its vertices use) go t of the way,
     element by element: each is the same projection times a rigid move, so this is the move t of the way, a turn
     shrunk to cos(a / 2) half way (0.13% at 0.1 radians a game frame). Holyland slerps its camera; Citadel's scene has
     no camera of its own. A batch that turned more than 0.8 radians (Holyland's INTERP_MAX_TURN, as the projection
-    sees it: the trace of clip(B) clip(A)^-1), or whose origin, in view in both, moved more than half the screen, is a
-    cut, drawn where the frame has it; when more batches are cuts than moved, the vblank shows the frame before, as
+    sees it: the trace of clip(B) clip(A)^-1), whose origin came more than 128 nearer the eye or went 128 further
+    (the player walks about 14 a frame; a turn leaves it as it is), or whose origin, in view in both, moved more than
+    half the screen, is a cut, drawn where the frame has it; when more batches are cuts than moved, the vblank shows the frame before, as
     the PS2. Batches not in the frame before (come into view) are drawn where the frame has them.
   - **Stand-ins.** The frame's steps are recorded again, and everything they write goes into a stand-in: each surface
     drawn or filled (copied from the surface as the frame left it), its feedback copy, the textures decoded on the GPU,

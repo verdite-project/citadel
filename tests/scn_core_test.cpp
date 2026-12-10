@@ -620,6 +620,37 @@ static void test_between() {
         // the matrices the batch does not use are left as they are
         CHECK(near(moved[1].clip, frame.mesh_matrices[1].clip));
     }
+    // one shape drawn three times down a corridor (area 10's pillars, 2026-12-09), the camera walking on: a pillar near
+    // the eye comes into view as the farthest goes out of it. Each found again, the new one in none of the others'
+    // places; taken in drawing order, the new one took the nearest's, that one the middle's, and the middle one was
+    // moved half way to the farthest, 1,100 away: gone from its place for the picture between
+    {
+        Scene frame;
+        FrameMeshes before;
+        Scene before_scene;
+        const M4 near_pillar = place(0.0f, {-150.0f, 30.0f, 235.0f}), mid = place(0.0f, {-240.0f, 50.0f, 793.0f}),
+                 far = place(0.0f, {-140.0f, 30.0f, 1707.0f}), gone = place(0.0f, {-310.0f, 60.0f, 2792.0f});
+        const M4 step = place(0.0f, {0.0f, 0.0f, -15.0f}); // (the camera 15 on: everything 15 nearer)
+        add_batch(before_scene, before.instances, 13, seen_from(0.0f, mid));
+        add_batch(before_scene, before.instances, 13, seen_from(0.0f, far));
+        add_batch(before_scene, before.instances, 13, seen_from(0.0f, gone));
+        before.matrices = before_scene.mesh_matrices;
+        add_batch(frame, frame.mesh_instances, 13, seen_from(0.0f, mul(step, near_pillar)));
+        add_batch(frame, frame.mesh_instances, 13, seen_from(0.0f, mul(step, mid)));
+        add_batch(frame, frame.mesh_instances, 13, seen_from(0.0f, mul(step, far)));
+        BetweenCount count;
+        std::vector<MeshMatrices> moved = matrices_between(before, frame, 0.5f, count);
+        CHECK(count.moved == 2 && count.cut == 1 && count.unpaired == 0);
+        float half[16];
+        CHECK(near(moved[0].clip, frame.mesh_matrices[0].clip)); // the new one: where the frame has it
+        matrix_between(seen_from(0.0f, mid).clip, frame.mesh_matrices[4].clip, 0.5f, half);
+        CHECK(near(moved[4].clip, half));
+        matrix_between(seen_from(0.0f, far).clip, frame.mesh_matrices[8].clip, 0.5f, half);
+        CHECK(near(moved[8].clip, half));
+        // the distance from the eye says the new one is not the one gone, though both are in view
+        CHECK(is_cut(seen_from(0.0f, gone), seen_from(0.0f, mul(step, near_pillar))));
+        CHECK(!is_cut(seen_from(0.0f, far), seen_from(0.3f, mul(step, far)))); // a turn leaves the distance
+    }
     // a batch's shape: its places and matrix indices, not its colours or texture coordinates
     {
         PortGsMeshVertex v[3] = {{1.0f, 2.0f, 3.0f, 0, 0.1f, 0.2f, 1.0f, 0xFF00FF00u, 0},
