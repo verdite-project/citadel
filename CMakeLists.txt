@@ -281,6 +281,8 @@ add_library(sta_port STATIC
     port/sdk/libmc.c
     port/sdk/mc_path.c
     port/audio/ads.c
+    port/audio/audio_dump.c
+    port/audio/audio_feed.c
     port/audio/bgm_player.c
     port/audio/music_stream.c
     port/audio/se_bank.c
@@ -648,15 +650,21 @@ add_executable(se_bank_test tests/se_bank_test.c port/audio/se_bank.c port/audio
 target_include_directories(se_bank_test PRIVATE port/include)
 add_test(NAME se_bank COMMAND se_bank_test)
 add_executable(se_player_menu_test tests/se_player_menu_test.c port/audio/se_player.c port/audio/se_bank.c
-    port/audio/spu_adpcm.c port/platform/game_speed.c tests/game_speed_stubs.c)
+    port/audio/spu_adpcm.c port/audio/audio_feed.c port/platform/game_speed.c tests/game_speed_stubs.c)
 target_include_directories(se_player_menu_test PRIVATE port/include)
 target_link_libraries(se_player_menu_test PRIVATE m)
 add_test(NAME se_player_menu COMMAND se_player_menu_test)
 add_executable(bgm_player_test tests/bgm_player_test.c port/audio/bgm_player.c port/audio/spu_adpcm.c
-    port/audio/audio_out_none.c port/platform/game_speed.c tests/game_speed_stubs.c)
+    port/audio/audio_out_none.c port/audio/audio_dump.c port/audio/audio_feed.c port/platform/game_speed.c
+    tests/game_speed_stubs.c tests/audio_dump_stubs.c)
 target_include_directories(bgm_player_test PRIVATE port/include)
 target_link_libraries(bgm_player_test PRIVATE m)
 add_test(NAME bgm_player COMMAND bgm_player_test)
+add_executable(audio_feed_test tests/audio_feed_test.c port/audio/audio_feed.c port/audio/audio_dump.c
+    port/audio/audio_out_none.c)
+target_include_directories(audio_feed_test PRIVATE port/include)
+target_link_libraries(audio_feed_test PRIVATE m)
+add_test(NAME audio_feed COMMAND audio_feed_test)
 # the native renderer's front end and memory layout (the layout checked against paraLLEl-GS's, which only the
 # test includes)
 add_executable(gs_front_test tests/gs_front_test.c port/gs/native/gs_front.c port/gs/native/gs_swizzle.c)

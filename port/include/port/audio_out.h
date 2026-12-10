@@ -30,6 +30,9 @@ void port_audio_out_clear(AudioLine line);
 /* The line's volume: 1 as the game makes it, 0 silent (the developer menu's mixer). 1 when there is no output. */
 float port_audio_out_gain(AudioLine line);
 void port_audio_out_set_gain(AudioLine line, float gain);
+/* How fast the line plays against its 48 kHz: 1 as it is, above 1 faster (port/include/port/audio_feed.h holds a
+   line's queue with it, within half a percent). */
+void port_audio_out_set_ratio(AudioLine line, double ratio);
 /* 1: the output stops where it is, keeping every line's queue (the game paused), but for AUDIO_LINE_MENU, which plays
    on; 0: it plays on. */
 void port_audio_out_pause(int paused);

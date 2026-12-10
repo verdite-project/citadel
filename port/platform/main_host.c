@@ -8,6 +8,7 @@
 
 #include "port/anisotropy.h"
 #include "port/antialias.h"
+#include "port/audio_dump.h"
 #include "port/audio_out.h"
 #include "port/automap.h"
 #include "port/captures.h"
@@ -70,6 +71,31 @@ void port_log(const char *fmt, ...) {
     port_host_float_end(mode);
 }
 
+/* --audio-dump FILE[,PERIOD[,PPM]] (port/include/port/audio_dump.h) */
+static void open_audio_dump(const char *spec) {
+    char path[1024];
+    const char *comma = strchr(spec, ',');
+    size_t length = comma != NULL ? (size_t)(comma - spec) : strlen(spec);
+    unsigned period = 0;
+    int ppm = 0;
+
+    if (length >= sizeof(path)) {
+        port_log("audio dump: the file's name is too long");
+        return;
+    }
+    memcpy(path, spec, length);
+    path[length] = 0;
+    if (comma != NULL) {
+        char *end;
+
+        period = (unsigned)strtoul(comma + 1, &end, 10);
+        if (*end == ',') {
+            ppm = (int)strtol(end + 1, NULL, 10);
+        }
+    }
+    port_audio_dump_open(path, period, ppm);
+}
+
 static void usage(void) {
     fputs(
         "usage: citadel --disc PATH [--frames N] [--fast] [--headless] [--renderer scene|native|gs|none]\n"
@@ -115,6 +141,9 @@ static void usage(void) {
         "  --place V:X,Y,Z[,YAW] (developers) the player put at X,Y,Z facing YAW at vblank V (an F8 recording's\n"
         "                     state.txt position)\n"
         "  --start-area N     (developers) a new game begins in map file N, at its start (10, the first area)\n"
+        "  --audio-dump FILE[,PERIOD[,PPM]] (developers) the sound written to FILE (a WAV) as a device would play\n"
+        "                     it, PERIOD frames at a time (480) on a clock PPM faster (0), each line's own beside it\n"
+        "                     (FILE.music.wav ...), its underruns logged; works headless, in place of the device\n"
         "  --record-gs FILE   (developers) record what the GS is given (from vblank V with --record-from V), for\n"
         "                     gs_replay and gs_census\n"
         "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n"
@@ -162,6 +191,7 @@ int port_whole_frame(void) {
 static float flash_asked = -1.0f; /* --flash-recorder's seconds (-1: not given) */
 static int start_area = -1;       /* --start-area (-1: not given) */
 static const char *state_save_at; /* --state-save-at (NULL: not given) */
+static const char *audio_dump;    /* --audio-dump FILE[,PERIOD[,PPM]] (NULL: not given) */
 static const char *state_load;    /* --state-load (NULL: not given) */
 static const char *quick_save_at; /* --quick-save-at (NULL: not given) */
 static const char *quick_load;    /* --quick-load (NULL: not given) */
@@ -225,6 +255,8 @@ static void parse_options(int argc, char **argv) {
             port_options.fast = 1;
         } else if (strcmp(arg, "--headless") == 0) {
             port_options.headless = 1;
+        } else if (strcmp(arg, "--audio-dump") == 0 && i + 1 < argc) {
+            audio_dump = argv[++i];
         } else if (strcmp(arg, "--renderer") == 0 && i + 1 < argc) {
             const char *name = argv[++i];
 
@@ -551,11 +583,16 @@ int main(int argc, char **argv) {
     port_disc_open(port_options.disc);
     port_sound_driver_init();
     const PortGsDevice *gpu = port_gs_init();
+    if (audio_dump != NULL) {
+        open_audio_dump(audio_dump);
+    }
     if (!port_options.headless && port_options.renderer != PORT_RENDERER_NONE) {
         if (port_window_open(gpu)) {
             port_settings_apply_window();
             port_gs_set_frame_rate(port_options.frame_rate); /* (the screen's rate known now: --frame-rate screen) */
-            port_audio_out_open(); /* sound with the window only: a headless run is silent */
+            if (!port_audio_dump_on()) {
+                port_audio_out_open(); /* sound with the window only: a headless run is silent */
+            }
         } else {
             port_log("no window: running headless");
         }

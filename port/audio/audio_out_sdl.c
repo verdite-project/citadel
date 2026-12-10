@@ -3,6 +3,7 @@
    against SDL's own audio thread. */
 #include <SDL3/SDL.h>
 
+#include "port/audio_dump.h"
 #include "port/audio_out.h"
 #include "port/platform.h"
 
@@ -50,12 +51,18 @@ int port_audio_out_open(void) {
 }
 
 int port_audio_out_is_open(void) {
+    if (port_audio_dump_on()) {
+        return 1;
+    }
     return device != 0;
 }
 
 size_t port_audio_out_queued_frames(AudioLine line) {
     int bytes;
 
+    if (port_audio_dump_on()) {
+        return port_audio_dump_queued_frames(line);
+    }
     if (device == 0) {
         return 0;
     }
@@ -64,12 +71,20 @@ size_t port_audio_out_queued_frames(AudioLine line) {
 }
 
 void port_audio_out_put(AudioLine line, const int16_t *frames, size_t count) {
+    if (port_audio_dump_on()) {
+        port_audio_dump_put(line, frames, count);
+        return;
+    }
     if (device != 0 && count != 0 && !SDL_PutAudioStreamData(lines[line], frames, (int)(count * 4))) {
         port_log("audio: %s", SDL_GetError());
     }
 }
 
 void port_audio_out_clear(AudioLine line) {
+    if (port_audio_dump_on()) {
+        port_audio_dump_clear(line);
+        return;
+    }
     if (device != 0 && !SDL_ClearAudioStream(lines[line])) {
         port_log("audio: %s", SDL_GetError());
     }
@@ -78,6 +93,9 @@ void port_audio_out_clear(AudioLine line) {
 float port_audio_out_gain(AudioLine line) {
     float gain;
 
+    if (port_audio_dump_on()) {
+        return port_audio_dump_gain(line);
+    }
     if (device == 0) {
         return 1.0f;
     }
@@ -86,13 +104,31 @@ float port_audio_out_gain(AudioLine line) {
 }
 
 void port_audio_out_set_gain(AudioLine line, float gain) {
+    if (port_audio_dump_on()) {
+        port_audio_dump_set_gain(line, gain);
+        return;
+    }
     if (device != 0 && !SDL_SetAudioStreamGain(lines[line], gain)) {
+        port_log("audio: %s", SDL_GetError());
+    }
+}
+
+void port_audio_out_set_ratio(AudioLine line, double ratio) {
+    if (port_audio_dump_on()) {
+        port_audio_dump_set_ratio(line, ratio);
+        return;
+    }
+    if (device != 0 && !SDL_SetAudioStreamFrequencyRatio(lines[line], (float)ratio)) {
         port_log("audio: %s", SDL_GetError());
     }
 }
 
 /* (the menu's line plays on: the device runs, and the paused lines are taken off it, keeping what they queued) */
 void port_audio_out_pause(int pause) {
+    if (port_audio_dump_on()) {
+        port_audio_dump_pause(pause);
+        return;
+    }
     if (device == 0 || (pause != 0) == paused) {
         return;
     }

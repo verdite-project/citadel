@@ -1,10 +1,13 @@
 /* The sound effects (port/include/port/se_player.h). A slot plays its sequence's notes, each on a line of its own
    that starts at its time: the line decodes the sample's ADPCM blocks from the SPU's memory as it goes, follows the
    blocks' loop flags as the SPU does, and is resampled to 48 kHz by linear interpolation. A stopped slot fades out
-   over a few milliseconds rather than cutting off. */
+   over a few milliseconds rather than cutting off. The effects line is fed every vblank, silence included, and held a
+   margin ahead of the device (port/include/port/audio_feed.h); the menu's line is topped up to its margin at each
+   call, on the device's clock. */
 #include <string.h>
 
 #include "port/game_speed.h"
+#include "port/audio_feed.h"
 #include "port/audio_out.h"
 #include "port/iop.h"
 #include "port/platform.h"
@@ -18,7 +21,9 @@
 #define PITCH_ONE 0x100
 #define VBLANK_HZ_X100 5994 /* NTSC: 59.94 vblanks a second */
 #define FADE_FRAMES 128     /* the fade of a stopped slot, about 2.7 ms */
-#define LEAD_FRAMES (AUDIO_OUT_RATE_HZ / 10) /* queued ahead at most; past it a vblank's sound is dropped */
+/* the menu's line, topped up to this at each call: a vblank's call in play, the window's every 60th of a second or
+   so (with its picture) while a menu holds the game */
+#define MENU_TARGET_FRAMES (AUDIO_OUT_RATE_HZ * 70 / 1000)
 #define FRAC_ONE 65536u
 
 typedef struct {
@@ -52,6 +57,7 @@ static Channel channels[SE_PLAYER_CHANNELS];
 static int master_volume = FULL_VOLUME;
 static int volumes_set; /* the channel volumes start full */
 static uint32_t vblank_remainder; /* of AUDIO_OUT_RATE_HZ * 100 / VBLANK_HZ_X100 */
+static AudioFeed effects_feed;
 
 /* The player menu's sounds: slots of their own, each with its channel (whose bank and volume it plays at) */
 typedef struct {
@@ -62,7 +68,7 @@ typedef struct {
 
 static MenuSlot menu_slots[SE_PLAYER_MENU_SLOTS];
 static uint32_t menu_starts;
-static uint32_t menu_remainder; /* of AUDIO_OUT_RATE_HZ / 60 */
+static uint32_t menu_remainder; /* of AUDIO_OUT_RATE_HZ / 60, with no output */
 
 static int valid_channel(int channel) {
     return channel >= 0 && channel < SE_PLAYER_CHANNELS;
@@ -310,7 +316,6 @@ void se_player_vblank(void) {
     /* (the host's share of a vblank: at a game speed the sound keeps its own, port/include/port/game_speed.h) */
     size_t frames = port_game_speed_audio_frames(AUDIO_OUT_RATE_HZ, VBLANK_HZ_X100, port_game_speed_now_q(),
                                                  &vblank_remainder);
-    int any = 0;
 
     start_volumes();
     memset(mix, 0, frames * 2 * sizeof(mix[0]));
@@ -321,7 +326,6 @@ void se_player_vblank(void) {
             if (!slot->active) {
                 continue;
             }
-            any = 1;
             memset(own, 0, frames * 2 * sizeof(own[0]));
             mix_slot(&channels[c], slot, frames, own);
             if (slot->fading > 0) {
@@ -333,19 +337,11 @@ void se_player_vblank(void) {
         }
     }
     se_player_menu_mix();
-    if (!any || !port_audio_out_is_open() || port_audio_out_queued_frames(AUDIO_LINE_EFFECTS) > LEAD_FRAMES) {
-        return;
-    }
-    if (port_audio_out_queued_frames(AUDIO_LINE_EFFECTS) == 0) {
-        /* the line ran dry: a vblank of silence first, so the vblanks' sound arriving a little late or early does not
-           break it up */
-        memset(out, 0, frames * 2 * sizeof(out[0]));
-        port_audio_out_put(AUDIO_LINE_EFFECTS, out, frames);
-    }
     for (size_t i = 0; i < frames * 2; i++) {
         out[i] = (int16_t)clamp(mix[i], -32768, 32767);
     }
-    port_audio_out_put(AUDIO_LINE_EFFECTS, out, frames);
+    /* (silence too: the line never runs dry while the game runs, so its margin holds) */
+    audio_feed_put(&effects_feed, AUDIO_LINE_EFFECTS, out, frames);
 }
 
 /* ---- The player menu's sounds ------------------------------------------------------------------------------------ */
@@ -377,16 +373,23 @@ int se_player_start_menu(int channel, uint32_t set, uint32_t seq, int volume_l, 
 }
 
 void se_player_menu_mix(void) {
-    enum { MAX_FRAMES = AUDIO_OUT_RATE_HZ / 60 + 1 };
+    enum { MAX_FRAMES = MENU_TARGET_FRAMES };
     static int32_t mix[2 * MAX_FRAMES];
     static int16_t out[2 * MAX_FRAMES];
-    size_t frames;
+    size_t frames, queued;
     int any = 0;
 
     start_volumes(); /* (as the vblank's mix: a menu may sound before the game's first) */
-    menu_remainder += AUDIO_OUT_RATE_HZ;
-    frames = menu_remainder / 60;
-    menu_remainder %= 60;
+    if (port_audio_out_is_open()) {
+        /* what the device played since the last call, and the margin back whole if it ran dry: however often this is
+           called (each vblank in play, the window's loop while a menu holds the game), the line plays on unbroken */
+        queued = port_audio_out_queued_frames(AUDIO_LINE_MENU);
+        frames = queued < MENU_TARGET_FRAMES ? MENU_TARGET_FRAMES - queued : 0;
+    } else {
+        menu_remainder += AUDIO_OUT_RATE_HZ;
+        frames = menu_remainder / 60;
+        menu_remainder %= 60;
+    }
     memset(mix, 0, frames * 2 * sizeof(mix[0]));
     for (int i = 0; i < SE_PLAYER_MENU_SLOTS; i++) {
         MenuSlot *m = &menu_slots[i];
@@ -396,8 +399,8 @@ void se_player_menu_mix(void) {
             mix_slot(&channels[m->channel], &m->slot, frames, mix);
         }
     }
-    if (!any || !port_audio_out_is_open() || port_audio_out_queued_frames(AUDIO_LINE_MENU) > LEAD_FRAMES) {
-        return;
+    if (!any || !port_audio_out_is_open()) {
+        return; /* (nothing to play: the line runs dry, and the next sound starts it again with its margin) */
     }
     for (size_t i = 0; i < frames * 2; i++) {
         out[i] = (int16_t)clamp(mix[i], -32768, 32767);

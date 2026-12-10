@@ -13,6 +13,8 @@
 
 static int failures;
 
+#define MENU_MARGIN (AUDIO_OUT_RATE_HZ * 70 / 1000) /* se_player.c's MENU_TARGET_FRAMES */
+
 #define CHECK(cond)                                                                                                    \
     do {                                                                                                               \
         if (!(cond)) {                                                                                                 \
@@ -49,6 +51,10 @@ float port_audio_out_gain(AudioLine line) {
 void port_audio_out_set_gain(AudioLine line, float gain) {
     (void)line;
     (void)gain;
+}
+void port_audio_out_set_ratio(AudioLine line, double ratio) {
+    (void)line;
+    (void)ratio;
 }
 void port_audio_out_pause(int paused) { (void)paused; }
 void port_log(const char *format, ...) { (void)format; }
@@ -136,7 +142,7 @@ static void test_menu(void) {
 
     CHECK(se_player_start_menu(0, 0, 0, 0x3FFF, 0) == 1); /* left only */
     se_player_menu_mix();
-    CHECK(put_frames[AUDIO_LINE_MENU] == 800); /* (a 60th of a second at 48 kHz) */
+    CHECK(put_frames[AUDIO_LINE_MENU] == MENU_MARGIN); /* (the line is empty here: topped up to its margin) */
     CHECK(put_left > 1000 && put_right == 0);
     CHECK(put_frames[AUDIO_LINE_EFFECTS] == 0 && se_player_playing(0) == 0); /* the game's slots see nothing */
 
@@ -150,7 +156,7 @@ static void test_menu(void) {
     }
     put_right = 0;
     se_player_menu_mix();
-    CHECK(put_frames[AUDIO_LINE_MENU] == frames + 800 && put_right > 0);
+    CHECK(put_frames[AUDIO_LINE_MENU] == frames + MENU_MARGIN && put_right > 0);
 }
 
 int main(void) {
