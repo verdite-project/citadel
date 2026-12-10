@@ -4,8 +4,11 @@
 // batch's matrices (scn_scene.h's MeshMatrices, the vertex's in its fog's bits) to the GS's screen, divided by w;
 // S T Q times 1 / w; Z as the GS takes it from XYZF2 (whole units); the fog as the program works it out, by the clip
 // space's w (MSCAL 0x096) or the screen's (0x372). Where 0x096 leaves a triangle to its clipper, the GPU clips it
-// against the same planes (|x|, |y|, |z| at most w in clip space). Then as scn_draw.vert: to the surface's image,
-// every attribute interpolated in screen space.
+// against the same planes. The VU's are |x|, |y|, |z| at most |w|: what lies behind the eye inside them is kept, and
+// the GS draws it mirrored through the eye (the game's lit passes rely on it). That part is the triangle with its
+// clip coordinates negated (the same points on the screen) cut by the GPU's planes, so a clipped draw has a second
+// instance, the mirror, that draws it so; its other triangles it leaves out. Then as scn_draw.vert: to the surface's
+// image, every attribute interpolated in screen space.
 #extension GL_GOOGLE_include_directive : require
 #include "scn_constants.glsl"
 
@@ -43,6 +46,7 @@ void main() {
     // triangle across the screen. Without VU1's clip matrix (0x372) only the eye's plane, by the screen's w.
     bool turned = (m.flags & 1u) != 0u;
     bool gpu_clips = turned || (m.clip_test != 0u && (index_bits & 0x80000000u) != 0u);
+    float side = gl_InstanceIndex == 0 ? 1.0 : -1.0; // (the mirror's: the clip coordinates negated)
     vec4 object = vec4(in_pos, 1.0);
     vec4 screen = m.screen * object;
     vec4 clip = m.clip * object;
@@ -53,7 +57,7 @@ void main() {
         vec2 window = screen.xy * q - m.offset;
         vec2 at = (window * vec2(pc.scale_x, pc.scale_y) + 0.5) / (pc.target_size * vec2(pc.scale_x, pc.scale_y));
         // (times w: the GPU's clipping and its divide give back the same place)
-        gl_Position = vec4(at * 2.0 - 1.0, z * pc.depth_scale, 1.0) * screen.w;
+        gl_Position = vec4(at * 2.0 - 1.0, z * pc.depth_scale, 1.0) * (screen.w * side);
     } else {
         // Not clipped by the VU (0x372 clips nothing; 0x096 passed it by |w|): a vertex behind the camera (w <= 0) is
         // placed all the same, and the GS draws the triangle where XYZF2 puts it: X and Y in 1/16 pixel (FTOI4,
@@ -64,18 +68,23 @@ void main() {
         gl_Position = vec4(at * 2.0 - 1.0, z * pc.depth_scale, 1.0);
     }
 
-    if (gpu_clips && m.clip_test == 0u) {
-        gl_ClipDistance[0] = screen.w;
+    vec4 sided = clip * side;
+    if (!gpu_clips && side < 0.0) {
+        for (int i = 0; i < 6; i++) {
+            gl_ClipDistance[i] = -1.0; // (the mirror draws only what the GPU clips)
+        }
+    } else if (gpu_clips && m.clip_test == 0u) {
+        gl_ClipDistance[0] = screen.w * side;
         for (int i = 1; i < 6; i++) {
             gl_ClipDistance[i] = 1.0;
         }
     } else if (gpu_clips) {
-        gl_ClipDistance[0] = clip.w - clip.x;
-        gl_ClipDistance[1] = clip.w + clip.x;
-        gl_ClipDistance[2] = clip.w - clip.y;
-        gl_ClipDistance[3] = clip.w + clip.y;
-        gl_ClipDistance[4] = clip.w - clip.z;
-        gl_ClipDistance[5] = clip.w + clip.z;
+        gl_ClipDistance[0] = sided.w - sided.x;
+        gl_ClipDistance[1] = sided.w + sided.x;
+        gl_ClipDistance[2] = sided.w - sided.y;
+        gl_ClipDistance[3] = sided.w + sided.y;
+        gl_ClipDistance[4] = sided.w - sided.z;
+        gl_ClipDistance[5] = sided.w + sided.z;
     } else {
         for (int i = 0; i < 6; i++) {
             gl_ClipDistance[i] = 1.0;

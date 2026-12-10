@@ -94,9 +94,16 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     placed as the GS reads XYZF2 (X and Y in 1/16 pixel, their low 16 bits) with w 1 and not clipped (one wholly
     behind the camera is drawn mirrored on the PS2); one it clips is drawn in the game's frame as VU1's own clipper
     pieces (`PortGsRenderer::frame_piece`, `Draw::shown` frame_only) and in the pictures between whole, moved with
-    its batch and clipped by the GPU (`PORT_GS_MESH_BETWEEN_ONLY`, between_only); but a batch whose clipped triangle
-    reaches behind the camera draws the pieces in every picture, standing still between frames, as the GPU's cut is
-    wrong there moved or not (tools/between_check.py found area 70's lit passes dark in its pictures between). Before them 15 of the 28 areas
+    its batch and clipped by the GPU (`PORT_GS_MESH_BETWEEN_ONLY`, between_only); but where a batch's clipped
+    triangle reaches behind the camera the GPU's cut is wrong moved or not (tools/between_check.py found area 70's lit
+    passes dark in its pictures between: the GPU puts screen-space attributes where it cuts by the screen's places, and
+    a corner behind the eye has none), so there the pictures between draw VU1's pieces too, each corner put back in
+    the batch's space as the mix of its triangle's corners the clipper made it (`PORT_GS_MESH_PIECE`,
+    port_gs_mesh_moving_piece): drawn with the batch's matrices and found again by its shape, they move and turn with
+    it. (Until 2026-12-09 they stood still in every picture: near walls came loose in squares at 60+ and under
+    instant mouse look.) Where instant mouse look turns a batch the GPU clips all of it, and a second instance of
+    each clipped draw draws what the VU keeps behind the eye, mirrored (its clip place negated, scn_mesh.vert).
+    VU1's 0x094 batches (a model drawn again light-mapped: the grass) are meshes too, both passes. Before them 15 of the 28 areas
     were 25 to 99% of pixels off paraLLEl-GS (whole areas drawn where the PS2 shows only the fog colour); after, every
     area's median at most 0.05%, every case's worst picture at most 0.69%.
 - **The GS's arithmetic** (2026-12-08): textures filtered bilinear as the GS does (four texels weighed by 4 bits of

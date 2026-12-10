@@ -239,6 +239,31 @@ static void projection_of(void) {
         sceVu0MulMatrix(tmp, vs0, world);
         CHECK(mouse_lead_projection_of(&f, &tmp[0][0], NULL) == -1);
     }
+    {
+        /* a model stretched 1.2 times along its own up (the game's grass bobbing): still through its projection,
+           the screen alone (the game's projections, 2.5 times apart across) */
+        Mat stretched, vs_far, s_far;
+
+        memcpy(stretched, model, sizeof(Mat));
+        stretched[1][0] *= 1.2f, stretched[1][1] *= 1.2f, stretched[1][2] *= 1.2f;
+        memcpy(vs_far, vs0, sizeof(Mat));
+        vs_far[0][0] /= 2.5f, vs_far[1][1] /= 2.0f;
+        memcpy(f.view_screen[1], vs_far, sizeof(Mat));
+        sceVu0MulMatrix(world, view, stretched);
+        sceVu0MulMatrix(tmp, vs0, world);
+        sceVu0MulMatrix(s_far, vs_far, world);
+        CHECK(mouse_lead_projection_of(&f, &tmp[0][0], NULL) == 0);
+        CHECK(mouse_lead_projection_of(&f, &s_far[0][0], NULL) == 1);
+        /* through two projections alike (the test's own, 1.4 and 1.56 times apart): neither stands out, neither */
+        memcpy(f.view_screen[1], vs1, sizeof(Mat));
+        CHECK(mouse_lead_projection_of(&f, &tmp[0][0], NULL) == -1);
+        /* the screen of a projection with another centre: no model through either */
+        memcpy(f.view_screen[1], vs_far, sizeof(Mat));
+        memcpy(s_far, tmp, sizeof(Mat));
+        s_far[0][3] += 0.01f;
+        CHECK(mouse_lead_projection_of(&f, &s_far[0][0], NULL) == -1);
+        memcpy(f.view_screen[1], vs1, sizeof(Mat));
+    }
     memcpy(tmp, s0, sizeof(Mat));
     tmp[3][0] += 40; /* (a screen matrix not from this clip one) */
     CHECK(mouse_lead_projection_of(&f, &tmp[0][0], &c0[0][0]) == -1);
