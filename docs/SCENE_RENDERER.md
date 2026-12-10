@@ -113,7 +113,10 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
   bits of fraction and the sum truncated, one sample for four fetches (`STA_SCENE_FILTER=fetch4|unit` chooses); the
   blend's sum truncated as the GS's (the blend unit rounds: the shader moves the source part by just under half a
   level, `DRAW_BLEND_DOWN`/`UP`; each blended pass was up to a level bright, area 70 2 to 8 levels over the whole
-  picture); the fog FOGCOL + ((C - FOGCOL) * F + 128) >> 8 with F rounded (paraLLEl-GS's and Holyland's). Mean
+  picture. Where the destination's factor is 0 or 1, C of 0 or 1 included, the shader makes the source part whole
+  instead, down or up, and the sum is exact on any GPU: NVIDIA's blend unit (RTX 5080) does not keep a sum moved by
+  0.484 of a level apart from the half, and sums of whole levels came out a level under, every such pass a level
+  dark and the game's 16-bit shadow count losing each volume that adds, 2026-12-09); the fog FOGCOL + ((C - FOGCOL) * F + 128) >> 8 with F rounded (paraLLEl-GS's and Holyland's). Mean
   difference against paraLLEl-GS in area 10 0.68 to 0.18, area 83 1.69 to 0.76; the GPU's draws 0.06 ms more a
   picture at 1x.
 
@@ -250,8 +253,10 @@ decided by a level of the copied depth). The scene renderer draws them the PC's 
 - The shadow's colour was the PC's stack (Enemies_DrawAll's `Vec v` had only its alpha set): a dark blue on Windows,
   black on the PS2, where those stack words hold a return address and GsPkt_Flush's saved 0xE, denormals that come out
   0. Taken only when black, the blue one was left to the game's own stretch, drawn by the scene renderer as a long
-  blue smear across the floor (its count of the 256x256 volumes against the copied depth comes out unlike
-  paraLLEl-GS's in the first area's corridors; `STA_SHADOWS=ps2` still shows it there: an open difference).
+  blue smear across the floor (its count of the 256x256 volumes against the copied depth came out unlike
+  paraLLEl-GS's on NVIDIA: the depth copy, `Cs * FIX`, and the counting, `Cs * FIX + Cd` and `(Cd - Cs) * FIX`, each a
+  level under in every 5-bit channel, by the blend's half-level move above; with the source made whole the mask is
+  paraLLEl-GS's to 12 pixels of 65,536 and `STA_SHADOWS=ps2` draws the game's shadow as paraLLEl-GS does).
 - The game's own copy and volumes still draw (256x256: small); only its stretch is replaced. The step costs about 26 us
   of GPU at 1x and 47 at 3x (RX 9070 XT), less than the stretch it replaces.
 - `STA_SHADOWS=ps2`: the game's way, byte for byte as before. `STA_SHADOW_BIAS=Z`: another bias; `STA_SHADOW_BIAS_REF=Z`: another Z where it begins to grow (0: never).

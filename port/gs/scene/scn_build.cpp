@@ -1215,6 +1215,7 @@ void Builder::draw(const GsPrim &prim) {
     c.tex |= static_cast<uint32_t>(d.pipeline.blend.enable ? d.pipeline.blend.source : SourceScale::one) << 16;
     if (d.pipeline.blend.enable) {
         c.tex |= static_cast<uint32_t>(d.pipeline.blend.c) << 18;
+        c.tex |= static_cast<uint32_t>(d.pipeline.blend.dest) << 20;
         c.tex |= field(p.ctx.alpha, 32, 8) << 24;
     }
     c.tex |= atst << 2 | aref << 8;

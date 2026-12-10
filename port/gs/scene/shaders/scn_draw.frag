@@ -149,13 +149,20 @@ void main() {
         s = vec3(uvec3(clamp(s, 0.0, 255.0)) & 0xF8u);
         a = a >= 0x80u ? 0x80u : 0u;
     }
-    // (the GS's blend truncates its sum, (A - B) * C >> 7 + D, where the blend unit rounds to the nearest level: just
-    // under half a level off the sum makes the one the other. Up where the unit subtracts the source.)
+    // (the GS's blend truncates its sum, (A - B) * C >> 7 + D, where the blend unit rounds to the nearest level. Where
+    // the destination's factor is 0 or 1 (C 0 or 1 included) its part is whole levels: the source's made whole here,
+    // down or up, the sum then exact whatever the unit's precision. Otherwise just under half a level off the sum
+    // makes the one the other, on a unit that keeps 0.484 of a level apart from the half; NVIDIA's (RTX 5080) does
+    // not: its sums of whole levels moved so came out a level under, and the game's 16-bit shadow count, a level of
+    // 8, lost each volume that adds. Up where the unit subtracts the source.)
     const float half_level = 0.5 - 1.0 / 64.0;
+    uint dest = bits(pc.tex, 20u, 2u);
+    float kd = dest == 0u ? 0.0 : dest == 1u ? 1.0 : dest == 2u ? min(c, 1.0) : 1.0 - min(c, 1.0);
+    bool whole = kd == 0.0 || kd == 1.0;
     if ((pc.flags & DRAW_BLEND_DOWN) != 0u) {
-        s -= half_level;
+        s = whole ? floor(s) : s - half_level;
     } else if ((pc.flags & DRAW_BLEND_UP) != 0u) {
-        s += half_level;
+        s = whole ? ceil(s) : s + half_level;
     }
     out_colour = vec4(s / 255.0, float(a) / 255.0);
     out_factor = vec4(0.0, 0.0, 0.0, min(c, 1.0));
