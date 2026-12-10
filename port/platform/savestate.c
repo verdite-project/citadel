@@ -31,6 +31,7 @@
 #include <time.h>
 
 #ifdef _WIN32
+#include <process.h>
 #include <windows.h>
 #else
 #include <link.h>
@@ -621,7 +622,7 @@ static void write_and_mark(Write *w) {
 
 /* (the thread "state writer") */
 #ifdef _WIN32
-static DWORD WINAPI writer_main(LPVOID arg) {
+static unsigned __stdcall writer_main(void *arg) {
     write_and_mark(arg);
     return 0;
 }
@@ -681,7 +682,8 @@ static void start_write(Write *w) {
         }
     }
 #ifdef _WIN32
-    writer = CreateThread(NULL, 0, writer_main, w, 0, NULL);
+    /* _beginthreadex, not CreateThread: the game's PS2 kernel has its own CreateThread (kernel.c) */
+    writer = (HANDLE)_beginthreadex(NULL, 0, writer_main, w, 0, NULL);
     threaded = writer != NULL;
 #else
     threaded = pthread_create(&writer, NULL, writer_main, w) == 0;

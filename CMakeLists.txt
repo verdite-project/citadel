@@ -519,6 +519,17 @@ else()
     target_link_options(citadel PRIVATE -no-pie)
 endif()
 target_link_libraries(citadel PRIVATE sta_port m)
+if(SDL3_FOUND AND WIN32)
+    # the SDL3.dll of the MinGW package beside the programs, by one rule (as Zeptar's): citadel and the tests that
+    # link SDL3 (ui_pad_glyphs, ui_menu_hint, settings) then start without it on the PATH. Without it CI's ctest
+    # stopped at ui_pad_glyphs, the first of them, for hours (Windows's missing-DLL error box, which nobody closes).
+    add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/SDL3.dll
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SDL3::SDL3> ${CMAKE_BINARY_DIR}/SDL3.dll
+        DEPENDS $<TARGET_FILE:SDL3::SDL3>
+        COMMENT "Copying SDL3.dll")
+    add_custom_target(sta_sdl3_dll ALL DEPENDS ${CMAKE_BINARY_DIR}/SDL3.dll)
+    add_dependencies(citadel sta_sdl3_dll)
+endif()
 
 # ---- Tests ------------------------------------------------------------------------------------------
 enable_testing()
