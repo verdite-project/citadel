@@ -130,9 +130,9 @@ bool ShadowWatch::stretch(const GsPrim &p) {
     // modulated by the vertex, the texture's alpha used: As is TA1 * the vertex's alpha where the bit is set and TA0's
     // where not; only a mask that leaves the unshadowed alone (TA0 0, AEM off) is the PC's to draw. Cs is the vertex's
     // colour times the mask's texel where in shadow: a count below 0 (bit 15 set) whose 5-bit colours are all but
-    // always 31 (248 expanded), so the vertex's colour times 248 / 128. Most areas give a black vertex; some a dark
-    // blue (the first area's corridors: 0, 0, 16), the shadow tinted toward it (2026-12-09: left to the game's
-    // stretch, the corridors' shadows came out as long blue smears in the scene renderer)
+    // always 31 (248 expanded), so the vertex's colour times 248 / 128. The game means it black (Enemies_DrawAll sets
+    // only its alpha; patches/game/enemy.patch zeroes the rest, which on the PC were whatever the stack held: a dark
+    // blue on Windows, 0, 0, 16); any colour is taken, the shadow moved toward it as the GS would
     const uint32_t rgba = p.v[1].rgba;
     const uint32_t ta0 = field(p.texa, 0, 8), aem = field(p.texa, 15, 1), ta1 = field(p.texa, 32, 8);
     if (field(tex0, 35, 2) != 0 || field(tex0, 34, 1) == 0 || ta0 != 0 || aem != 0) {

@@ -835,7 +835,7 @@ static void test_shadow_watch() {
     CHECK(f.depth_base == 8960 && f.depth_width_64 == 10 && f.depth_psm == GS_PSMZ16S);
     CHECK(std::fabs(f.darken - 0.625f) < 1e-6f); // 0x80 * 0x50 >> 7, of 128
     CHECK(f.tint[0] == 0.0f && f.tint[1] == 0.0f && f.tint[2] == 0.0f); // a black vertex: darkened only
-    // the first area's corridors: a dark blue vertex (0, 0, 16, 0x32), the shadow moved toward it, still the PC's
+    // a coloured vertex (0, 0, 16, 0x32: what the PC's stack once gave), the shadow moved toward it, still the PC's
     CHECK(w.see(copy) == ShadowWatch::Part::depth_copy);
     CHECK(w.see(vol) == ShadowWatch::Part::volume);
     GsPrim blue = stretch;

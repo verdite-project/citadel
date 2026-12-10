@@ -7,8 +7,7 @@
 //      equal): those facing one way add (Cs * FIX + Cd), the others subtract (Cd - Cs * FIX); where more subtract
 //      than add, the pixel is in shadow. A few sprites then turn the count into a mask;
 //   3. the stretch: the mask, a 16-bit texture whose stored alpha bit marks the shadow, stretched bilinear over the
-//      frame, darkening it ((Cs - Cd) * As + Cd, Cs the vertex's colour times the mask's: black in most areas, a dark
-//      blue in some, the first area's stone corridors among them).
+//      frame, darkening it ((Cs - Cd) * As + Cd, Cs the vertex's colour times the mask's: black).
 // At 256x256 against a copied 16-bit depth the shadow is blocky, and where a volume meets the body that casts it the
 // count is decided by a level of Z either way: blotches over the characters.
 //

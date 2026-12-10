@@ -75,7 +75,18 @@ index ddec7bbf4b9005895e5f7692a7713ae7bfbaa92b..c9dd717497d4a758848338218e4c54cf
  
          if (part->sfx == NULL) {
              continue;
-@@ -1068,17 +1094,17 @@ void EnemyData_Parse(Actor **handle, MdlRes **model) {
+@@ -604,7 +630,9 @@ static inline void Actor_SetDrawnInline(Actor *actor, s32 value) {
+ }
+ 
+ void Enemies_DrawAll(void) {
+-    Vec v;
++    Vec v = {0}; /* PC: the shadow's colour (v.x, v.y, v.z) was never set: on the PS2 its stack slots hold the low
++                    word of Map_Draw's saved return address, 0 and GsPkt_Flush's saved 0xE, denormals that come
++                    out as 0 (black); on the PC whatever the stack held (a dark blue on Windows) */
+     s32 i;
+     Actor ***slot;
+ 
+@@ -1068,17 +1096,17 @@ void EnemyData_Parse(Actor **handle, MdlRes **model) {
              switch (child->tag) {
              case TAG_CBDA:
                  block = &child->block;
