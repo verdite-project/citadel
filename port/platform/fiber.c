@@ -390,6 +390,12 @@ PortFiber *port_fiber_create(size_t stack_size, void (*entry)(void *), void *arg
     return fiber;
 }
 
+int port_fiber_stack_has(const void *address) {
+    uintptr_t a = (uintptr_t)address;
+
+    return region != NULL && a >= (uintptr_t)region && a < (uintptr_t)region + (size_t)MAX_FIBERS * FIBER_SLOT_SIZE;
+}
+
 void port_fiber_delete(PortFiber *fiber) {
     fiber->used = 0;
 }

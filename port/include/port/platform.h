@@ -99,6 +99,8 @@ PortFiber *port_fiber_create(size_t stack_size, void (*entry)(void *), void *arg
 void port_fiber_delete(PortFiber *fiber);
 /* Saves the running fiber in from and runs to. */
 void port_fiber_switch(PortFiber *from, PortFiber *to);
+/* Whether an address is in the EE threads' fibers' stacks (a crash there has no thread start to report it). */
+int port_fiber_stack_has(const void *address);
 
 /* ---- The EE's integer division (port/platform/int_divide.c) --------------------------------
    INT_MIN / -1 gives INT_MIN and remainder 0, as the EE's DIV does, where x86's IDIV traps; a division
