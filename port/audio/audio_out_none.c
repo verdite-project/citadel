@@ -37,3 +37,12 @@ void port_audio_out_set_gain(AudioLine line, float gain) {
 void port_audio_out_pause(int paused) {
     (void)paused;
 }
+
+void port_audio_out_set_volume(AudioLine line, float gain) {
+    (void)line;
+    (void)gain;
+}
+
+void port_audio_out_set_master(float gain) {
+    (void)gain;
+}

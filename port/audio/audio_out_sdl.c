@@ -5,14 +5,28 @@
 
 #include "port/audio_out.h"
 #include "port/platform.h"
+#include "port/volume.h"
 
 static SDL_AudioDeviceID device;
 static SDL_AudioStream *lines[AUDIO_LINES];
 static int paused; /* the lines but the menu's unbound from the device, their queues kept */
 
+/* The player's volumes (port_audio_out_set_volume, _set_master): the targets, set by the game's thread in 1/65536ths,
+   and where the output has got to, SDL's audio thread's (the mix's postmix callback) */
+#define GAIN_ONE 65536
+#define LINE_FULL_SWING_S 0.5f   /* a line's gain moves from 0 to 1 in this, a step each device period */
+#define MASTER_FULL_SWING_S 0.01f /* the overall gain from 0 to 1, sample by sample */
+static SDL_AtomicInt line_target[AUDIO_LINES] = {{GAIN_ONE}, {GAIN_ONE}, {GAIN_ONE}, {GAIN_ONE}};
+static SDL_AtomicInt master_target = {GAIN_ONE};
+static float line_now[AUDIO_LINES];
+static float master_now = 1.0f;
+
 #define HELD_LINES AUDIO_LINE_MENU /* the lines a pause stops: those before the menu's */
 
 static void close_all(void) {
+    if (device != 0) {
+        SDL_SetAudioPostmixCallback(device, NULL, NULL); /* (none runs after this) */
+    }
     for (int i = 0; i < AUDIO_LINES; i++) {
         SDL_DestroyAudioStream(lines[i]); /* (NULL is ignored) */
         lines[i] = NULL;
@@ -23,6 +37,43 @@ static void close_all(void) {
     }
     paused = 0;
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
+}
+
+static float target_gain(SDL_AtomicInt *target) {
+    return (float)SDL_GetAtomicInt(target) / GAIN_ONE;
+}
+
+/* (SDL's audio thread, the device locked) Each line's gain a step nearer its volume for the next period, and the
+   overall volume ramped over this period's mix */
+static void SDLCALL mix_volumes(void *userdata, const SDL_AudioSpec *spec, float *buffer, int bytes) {
+    const size_t frames = spec->channels > 0 ? (size_t)bytes / sizeof(float) / (size_t)spec->channels : 0;
+    const float rate = spec->freq > 0 ? (float)spec->freq : (float)AUDIO_OUT_RATE_HZ;
+    const float line_most = (float)frames / (rate * LINE_FULL_SWING_S);
+
+    (void)userdata;
+    for (int i = 0; i < AUDIO_LINES; i++) {
+        float next = port_volume_step(line_now[i], target_gain(&line_target[i]), line_most);
+
+        if (next != line_now[i] && SDL_SetAudioStreamGain(lines[i], next)) {
+            line_now[i] = next;
+        }
+    }
+    port_volume_ramp(buffer, frames, spec->channels, &master_now, target_gain(&master_target),
+                     1.0f / (rate * MASTER_FULL_SWING_S));
+}
+
+/* (open) the lines at their volumes from the start, then the callback that moves them */
+static void start_volumes(void) {
+    for (int i = 0; i < AUDIO_LINES; i++) {
+        line_now[i] = target_gain(&line_target[i]);
+        if (!SDL_SetAudioStreamGain(lines[i], line_now[i])) {
+            port_log("audio: %s", SDL_GetError());
+        }
+    }
+    master_now = target_gain(&master_target);
+    if (!SDL_SetAudioPostmixCallback(device, mix_volumes, NULL)) {
+        port_log("audio: the volumes will not change: %s", SDL_GetError());
+    }
 }
 
 int port_audio_out_open(void) {
@@ -46,6 +97,7 @@ int port_audio_out_open(void) {
             return 0;
         }
     }
+    start_volumes();
     return 1;
 }
 
@@ -103,4 +155,18 @@ void port_audio_out_pause(int pause) {
         return;
     }
     paused = pause != 0;
+}
+
+static int gain_fixed(float gain) {
+    return gain <= 0.0f ? 0 : gain >= 1.0f ? GAIN_ONE : (int)(gain * GAIN_ONE + 0.5f);
+}
+
+void port_audio_out_set_volume(AudioLine line, float gain) {
+    if ((int)line >= 0 && line < AUDIO_LINES) {
+        SDL_SetAtomicInt(&line_target[line], gain_fixed(gain));
+    }
+}
+
+void port_audio_out_set_master(float gain) {
+    SDL_SetAtomicInt(&master_target, gain_fixed(gain));
 }

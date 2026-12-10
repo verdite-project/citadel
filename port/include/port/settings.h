@@ -11,6 +11,7 @@
 #include "port/automap.h"
 #include "port/controls.h"
 #include "port/screen_shader.h"
+#include "port/volume.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -43,6 +44,8 @@ typedef struct {
     int quick_slot;        /* "quick_slot": the slot the quick save keys use, 0 to PORT_QUICK_SLOTS - 1 (Holyland's) */
     int setup_version;     /* "setup_version": the first-start setup's version the player last went through
                               (port/ui/setup_model.hpp's SETUP_VERSION; 0: never, and it shows) */
+    PortVolumes volumes;   /* "audio": {"volume", "mute", "music", "effects", "area_music", "menu_sounds"}
+                              (port/include/port/volume.h; Holyland's "volume" and "mute"): live */
 } PortSettings;
 
 /* settings.json's text as settings: each value that is there and of its kind and range taken, the rest from

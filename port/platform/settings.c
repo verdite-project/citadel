@@ -54,6 +54,7 @@ static PortSettings now(void) {
     s.setup_version = port_options.setup_version;
     s.automap = port_automap;
     s.controls = *port_controls(); /* (the menu's Key Bindings change them) */
+    s.volumes = port_volumes;      /* (the menus' Sound and Audio) */
     return s;
 }
 
@@ -197,7 +198,8 @@ void port_settings_load(void) {
                              port_controls_defaults(),
                              port_options.pause_when_open,
                              port_options.quick_slot,
-                             port_options.setup_version};
+                             port_options.setup_version,
+                             port_volumes_defaults()};
     char *text = read_file();
 
     settings.kept = port_settings_parse(text, defaults);
@@ -231,6 +233,7 @@ void port_settings_load(void) {
     }
     port_controls_set(&settings.kept.controls);
     log_controls(&settings.kept.controls);
+    port_volumes_set(&settings.kept.volumes); /* (the output takes them when it opens) */
 }
 
 void port_settings_apply_window(void) {
@@ -276,6 +279,10 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.setup_version, was->setup_version, is->setup_version);
     if (!port_controls_same(&was->controls, &is->controls)) {
         settings.kept.controls = is->controls; /* (the menu's Key Bindings and Controls rows) */
+        changed = 1;
+    }
+    if (memcmp(&was->volumes, &is->volumes, sizeof(is->volumes)) != 0) {
+        settings.kept.volumes = is->volumes;
         changed = 1;
     }
     if (memcmp(&was->automap, &is->automap, sizeof(is->automap)) != 0) {

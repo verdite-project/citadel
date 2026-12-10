@@ -25,6 +25,7 @@ extern "C" {
 #include <port/problem_report.h>
 #include <port/settings.h>
 #include <port/teleport.h>
+#include <port/volume.h>
 #include <port/window.h>
 }
 
@@ -313,14 +314,29 @@ void input_tab(Session &) {
     draw_pad("game", port_input_last());
 }
 
-// ---- Audio: the output's lines -----------------------------------------------------------------------------------
+// ---- Audio: the output's lines, at the player's volumes (port/include/port/volume.h) --------------------------------
 const char *const line_names[AUDIO_LINES] = {"Music and Movies", "Sound Effects", "Area Music", "Menu Sounds"};
 const char *const line_helps[AUDIO_LINES] = {
-    "The streamed music and the movies' sound (port/audio/music_stream.c).",
-    "The sound effects (port/audio/se_player.c).",
-    "The areas' music (port/audio/bgm_player.c).",
-    "The player menu's sounds (se_player_start_menu), heard while the menu holds the game.",
+    "The streamed music and the movies' sound (port/audio/music_stream.c). The player menu's Sound > Music and Movies.",
+    "The sound effects (port/audio/se_player.c). The player menu's Sound > Sound Effects.",
+    "The areas' music (port/audio/bgm_player.c). The player menu's Sound > Area Music.",
+    "The player menu's sounds (se_player_start_menu), heard while the menu holds the game. Its Sound > Menu Sounds.",
 };
+
+// a volume's slider and its Mute (to 0, and back to 100)
+void volume_row(int volume, const char *help_text) {
+    row_label("Volume");
+    int percent = port_volumes.percent[volume];
+    ImGui::SetNextItemWidth(button_width() * 2.0f);
+    if (ImGui::SliderInt("##volume", &percent, 0, PORT_VOLUME_MOST, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+        port_volume_set(volume, percent);
+    }
+    help(help_text);
+    ImGui::SameLine();
+    if (ImGui::SmallButton(percent == 0 ? "Unmute" : "Mute")) {
+        port_volume_set(volume, percent == 0 ? PORT_VOLUME_MOST : 0);
+    }
+}
 
 void audio_tab(Session &) {
     heading("Output");
@@ -328,22 +344,24 @@ void audio_tab(Session &) {
         ImGui::TextColored(colour_dim, "No sound output in this run.");
         return;
     }
-    ImGui::TextColored(colour_dim, "48 kHz stereo. The volumes last until the program ends.");
+    ImGui::TextColored(colour_dim, "48 kHz stereo. The volumes are the player menu's Sound section's: settings.json "
+                                   "keeps them (not in a test run).");
+    heading("Master");
+    ImGui::PushID("master");
+    volume_row(PORT_VOLUME_MASTER, "Over every line below, the menu's sounds and the movies too. The player menu's "
+                                   "Sound > Master Volume.");
+    row_label("Muted");
+    bool muted = port_volumes.mute != 0;
+    if (ImGui::Checkbox("##mute", &muted)) {
+        port_volume_set_mute(muted);
+    }
+    help("The player menu's Sound > Mute: nothing heard, the volumes kept.");
+    ImGui::PopID();
     for (int i = 0; i < AUDIO_LINES; i++) {
         const AudioLine line = (AudioLine)i;
         heading(line_names[i]);
         ImGui::PushID(i);
-        row_label("Volume");
-        int percent = (int)(port_audio_out_gain(line) * 100.0f + 0.5f);
-        ImGui::SetNextItemWidth(button_width() * 2.0f);
-        if (ImGui::SliderInt("##gain", &percent, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
-            port_audio_out_set_gain(line, (float)percent / 100.0f);
-        }
-        help(line_helps[i]);
-        ImGui::SameLine();
-        if (ImGui::SmallButton(percent == 0 ? "Unmute" : "Mute")) {
-            port_audio_out_set_gain(line, percent == 0 ? 1.0f : 0.0f);
-        }
+        volume_row(PORT_VOLUME_LINE(line), line_helps[i]);
         row_label("Queued");
         const double queued_ms = (double)port_audio_out_queued_frames(line) * 1000.0 / AUDIO_OUT_RATE_HZ;
         ImGui::Text("%.0f ms", queued_ms);
