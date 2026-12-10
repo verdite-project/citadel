@@ -449,12 +449,10 @@ void port_gs_mesh_piece(const void *data, size_t bytes) {
 }
 
 /* (port/include/port/platform.h) */
-void port_gs_mesh_drawn_piece(const void *data, size_t bytes) {
-    if (bytes == 0) {
-        return;
+void port_gs_mesh_moving_piece(const PortGsMesh *mesh) {
+    if (port_gs_takes_meshes()) {
+        renderer->mesh(mesh);
     }
-    port_gs_mesh_piece(data, bytes);
-    renderer->gif(1, data, bytes);
 }
 
 /* (port/include/port/platform.h) */

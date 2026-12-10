@@ -664,14 +664,11 @@ void vu1_mesh_kick(const struct PortGsMesh *mesh) {
 #endif
 }
 
-void vu1_drawn_piece_kick(uint32_t address) {
-    static uint8_t packet[32768]; /* (port_gif_path1_read's most) */
-    size_t bytes = port_gif_path1_read(address, packet);
-
+void vu1_piece_mesh_kick(const struct PortGsMesh *mesh) {
 #if VU_DAZ
     _mm_setcsr(run_csr);
 #endif
-    port_gs_mesh_drawn_piece(packet, bytes);
+    port_gs_mesh_moving_piece(mesh);
 #if VU_DAZ
     _mm_setcsr(run_csr | MXCSR_DAZ);
 #endif

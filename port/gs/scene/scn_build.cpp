@@ -173,6 +173,10 @@ struct Builder::State {
     uint32_t mesh_first_serial = 0;
     bool frame_piece = false; // (begin_frame_piece to end_frame_piece)
     uint32_t mesh_matrices = no_matrices; // its four in scene.mesh_matrices; none until its first triangle
+    // The last batch that was no piece (PORT_GS_MESH_PIECE): its pieces after it are drawn with its matrices, and
+    // found again in the next frame as it is (their own corners move with the camera), so they move with it
+    uint32_t parent_matrices = no_matrices;
+    MeshInstance parent_instance; // (its shape and the matrices it uses)
     // the last texture looked up, and the books as they were then (it stands while nothing has changed)
     struct LastSample {
         bool valid = false;
@@ -960,10 +964,16 @@ void mesh_corners(const GsPrim &p, const PortGsMeshVertex *const v[3], uint32_t 
     }
 }
 
+namespace {
+bool is_piece(const PortGsMesh &mesh) {
+    return mesh.count > 0 && (mesh.vertices[0].flags & PORT_GS_MESH_PIECE) != 0;
+}
+} // namespace
+
 void Builder::begin_mesh(const PortGsMesh &mesh, uint32_t first_serial) {
     s_->mesh = &mesh;
     s_->mesh_first_serial = first_serial;
-    s_->mesh_matrices = no_matrices;
+    s_->mesh_matrices = is_piece(mesh) ? s_->parent_matrices : no_matrices;
 }
 
 void Builder::begin_frame_piece() {
@@ -975,7 +985,14 @@ void Builder::end_frame_piece() {
 }
 
 void Builder::end_mesh() {
-    s_->mesh = nullptr;
+    State &s = *s_;
+    if (s.mesh != nullptr && !is_piece(*s.mesh)) {
+        s.parent_matrices = s.mesh_matrices;
+        if (s.mesh_matrices == no_matrices) { // (none drawn: its pieces may be, and are found again by its shape)
+            s.parent_instance = mesh_instance({s.mesh->vertices, s.mesh->count}, no_matrices);
+        }
+    }
+    s.mesh = nullptr;
 }
 
 float vu_float(float value) {
@@ -1232,13 +1249,20 @@ void Builder::draw(const GsPrim &prim) {
     if (from_mesh) {
         if (s.mesh_matrices == no_matrices) {
             s.mesh_matrices = place_matrices(s.scene, *s.mesh, p);
-            s.scene.mesh_instances.push_back(mesh_instance({s.mesh->vertices, s.mesh->count}, s.mesh_matrices));
+            MeshInstance instance = mesh_instance({s.mesh->vertices, s.mesh->count}, s.mesh_matrices);
+            if (is_piece(*s.mesh)) { // (its batch drew nothing itself: the batch's place, found by its shape)
+                instance = s.parent_instance;
+                instance.matrices = s.mesh_matrices;
+                s.parent_matrices = s.mesh_matrices;
+            }
+            s.scene.mesh_instances.push_back(instance);
         }
         mesh_corners(p, mesh_v, s.mesh_matrices, s.scene.vertices);
     } else {
         corners(p, s.scene.vertices);
     }
     uint32_t added = static_cast<uint32_t>(s.scene.vertices.size() - first_vertex);
+    bool vu1_clipped = from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_CLIPPED) != 0;
     if (s.batch_open && s.batch_count == static_cast<size_t>(pass_count)) {
         bool same = true;
         for (int i = 0; i < pass_count && same; i++) {
@@ -1252,7 +1276,9 @@ void Builder::draw(const GsPrim &prim) {
         }
         if (same) {
             for (int i = 0; i < pass_count; i++) {
-                s.scene.draws[s.batch_first + static_cast<size_t>(i)].vertex_count += added;
+                Draw &b = s.scene.draws[s.batch_first + static_cast<size_t>(i)];
+                b.vertex_count += added;
+                b.clipped = b.clipped || vu1_clipped;
             }
             return;
         }
@@ -1263,6 +1289,7 @@ void Builder::draw(const GsPrim &prim) {
     for (int i = 0; i < pass_count; i++) {
         passes[i].first_vertex = static_cast<uint32_t>(first_vertex);
         passes[i].vertex_count = added;
+        passes[i].clipped = vu1_clipped;
         s.scene.draws.push_back(passes[i]);
         s.scene.steps.push_back(Step{Step::Kind::draw, static_cast<uint32_t>(s.scene.draws.size() - 1), no_surface});
         s.stats.draws++;
@@ -1442,6 +1469,7 @@ bool Builder::state(PortStateIo *io, std::span<const uint8_t> gpu_copy) {
 
 void Builder::vblank(const uint64_t *privileged, Scene &out, Scanout &scan) {
     State &s = *s_;
+    s.parent_matrices = no_matrices; // (the scene's matrices start again)
     auto reg = [&](size_t r) { return privileged[r * 2]; };
     uint64_t pmode = reg(0), smode2 = reg(2);
     bool field_mode = field(smode2, 0, 1) && field(smode2, 1, 1);

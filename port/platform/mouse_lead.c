@@ -385,21 +385,58 @@ static void widen(const float m[16], double out[4][4]) {
     }
 }
 
-/* Whether s (a screen matrix) is a uniformly scaled rigid move through the projection vs: s vs^-1's three axes (its
-   columns, the view's x, y and z as the model sees them) the same length within 1e-3. Through the other projection
-   its x and y come out stretched by the focal lengths' ratio. */
-static int uniform_through(const double s[4][4], const double vs[4][4]) {
-    double vs_inverse[4][4], x[4][4], length[3];
+/* A model stretched along one of its axes by at most this (the game's grass bobs to 1.2 times its height) is still
+   told by its screen matrix alone, when one projection clearly fits it better: the other must stretch it by this
+   much more again (the game's two projections differ by 2.5 times across) */
+#define MODEL_STRETCH_MOST 1.5
+#define PROJECTION_STRETCH_APART 1.25
+
+/* How stretched the model is that s (a screen matrix) puts through the projection vs (s = model * vs): the largest
+   ratio of s vs^-1's three axes' lengths (its columns, the view's x, y and z as the model sees them), 1 for a
+   uniformly scaled rigid move. Through the other projection its x and y come out stretched by the focal lengths'
+   ratio. HUGE_VAL where vs has no inverse or s vs^-1 is no model (not affine: another projection's centre). */
+static double stretch_through(const double s[4][4], const double vs[4][4]) {
+    double vs_inverse[4][4], x[4][4], length[3], shortest, longest;
     int col;
 
     if (!invert(vs, vs_inverse)) {
-        return 0;
+        return HUGE_VAL;
     }
     multiply(s, vs_inverse, x);
     for (col = 0; col < 3; col++) {
         length[col] = sqrt(x[0][col] * x[0][col] + x[1][col] * x[1][col] + x[2][col] * x[2][col]);
     }
-    return length[2] > 0 && fabs(length[0] / length[2] - 1) <= 1e-3 && fabs(length[1] / length[2] - 1) <= 1e-3;
+    shortest = fmin(length[0], fmin(length[1], length[2]));
+    longest = fmax(length[0], fmax(length[1], length[2]));
+    if (!(shortest > 0) || fabs(x[0][3]) > 1e-4 || fabs(x[1][3]) > 1e-4 || fabs(x[2][3]) > 1e-4 ||
+        fabs(x[3][3] - 1) > 1e-4) {
+        return HUGE_VAL;
+    }
+    return longest / shortest;
+}
+
+/* Which projection a screen matrix alone was built through (a draw VU1 does not clip: its clip matrix is not its
+   own): the first it is a uniformly scaled rigid move through (its axes the same length within 1e-3), else the one
+   that stretches its model least, within MODEL_STRETCH_MOST and PROJECTION_STRETCH_APART less than the other; -1
+   neither */
+static int projection_of_screen(const MouseLeadFrame *frame, const double s[4][4]) {
+    double stretch[2];
+    int which, best;
+
+    for (which = 0; which < 2; which++) {
+        double vs[4][4];
+
+        widen(&frame->view_screen[which][0][0], vs);
+        stretch[which] = stretch_through(s, vs);
+        if (stretch[which] <= 1 + 1e-3) {
+            return which;
+        }
+    }
+    best = stretch[1] < stretch[0] ? 1 : 0;
+    if (stretch[best] <= MODEL_STRETCH_MOST && stretch[1 - best] >= stretch[best] * PROJECTION_STRETCH_APART) {
+        return best;
+    }
+    return -1;
 }
 
 int mouse_lead_projection_of(const MouseLeadFrame *frame, const float screen[16], const float clip[16]) {
@@ -407,16 +444,8 @@ int mouse_lead_projection_of(const MouseLeadFrame *frame, const float screen[16]
     int which;
 
     widen(screen, s);
-    if (clip == NULL) { /* (a draw VU1 does not clip: its clip matrix is not its own, the screen alone tells) */
-        for (which = 0; which < 2; which++) {
-            double vs[4][4];
-
-            widen(&frame->view_screen[which][0][0], vs);
-            if (uniform_through(s, vs)) {
-                return which;
-            }
-        }
-        return -1;
+    if (clip == NULL) {
+        return projection_of_screen(frame, s);
     }
     widen(clip, c);
     for (which = 0; which < 2; which++) {

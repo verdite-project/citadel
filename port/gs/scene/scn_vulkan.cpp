@@ -1646,6 +1646,7 @@ struct Recorder {
     Arena arena;
     StandIns *stand_ins = nullptr; // drawing a picture between: what the steps write goes into these
     ClippedMeshes clipped = ClippedMeshes::pieces;
+    bool turned = false; // a mesh's matrices turned by instant mouse look: every mesh draw clipped by the GPU
     VkDeviceSize vertices_at = 0, block_bytes_at = 0, matrices_at = 0, matrices_bytes = 0;
     size_t block_bytes_used = 0;
     bool in_pass = false;
@@ -1818,7 +1819,10 @@ struct Recorder {
             constants.flags |= DRAW_GRAZING;
         }
         vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(DrawConstants), &constants);
-        vt().vkCmdDraw(cmd(), d.vertex_count, 1, d.first_vertex, 0);
+        // (a mesh's triangles the GPU clips: a second instance draws what VU1 keeps behind the eye, mirrored;
+        // scn_mesh.vert)
+        uint32_t instances = d.pipeline.mesh && (d.clipped || turned) ? 2 : 1;
+        vt().vkCmdDraw(cmd(), d.vertex_count, instances, d.first_vertex, 0);
     }
 
     VkDeviceSize put_mask(std::span<const uint32_t> blocks) {
@@ -2810,6 +2814,8 @@ void put_scene(Recorder &r, const Scene &s, const std::vector<MeshMatrices> &mat
     r.vertices_at = r.arena.put(s.vertices.data(), s.vertices.size() * sizeof(Vertex));
     r.matrices_bytes = matrices.size() * sizeof(MeshMatrices);
     r.matrices_at = r.arena.put(matrices.data(), r.matrices_bytes);
+    r.turned = std::any_of(matrices.begin(), matrices.end(),
+                           [](const MeshMatrices &m) { return (m.flags & mesh_turned) != 0; });
     r.block_bytes_at = r.arena.put(s.block_bytes.data(), s.block_bytes.size());
 }
 
@@ -4248,7 +4254,10 @@ void check_mesh(const PortGsMesh *mesh) {
         float sx = static_cast<float>(xyzf[0] & 0xFFFF) / 16.0f, sy = static_cast<float>(xyzf[1] & 0xFFFF) / 16.0f;
         float sz = static_cast<float>(xyzf[2] >> 4);
         uint32_t mf = (fixed >> 3) & 0xFFu, sf = (xyzf[3] >> 4) & 0xFFu;
-        if (std::fabs(mx - sx) > 1 || std::fabs(my - sy) > 1 || std::fabs(mz - sz) > 2 || mf != sf || rgba != vx.rgba ||
+        // (a clipper's piece put back in its batch's space: its Z through the batch's matrix, the clipper's float cuts
+        // against a mix in doubles, within a thousandth)
+        float most_z = (vx.flags & PORT_GS_MESH_PIECE) ? std::max(2.0f, 1e-3f * std::fabs(sz)) : 2.0f;
+        if (std::fabs(mx - sx) > 1 || std::fabs(my - sy) > 1 || std::fabs(mz - sz) > most_z || mf != sf || rgba != vx.rgba ||
             stq_off) {
             std::fprintf(stderr,
                          "[port] mesh check at vblank %llu (program %s, matrix %u): x y z fog %.1f %.1f %.0f %u, the "
