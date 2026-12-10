@@ -669,6 +669,62 @@ static void test_between() {
     }
 }
 
+// Mesh triangles wholly off the picture: left out at 30 (the GS draws nothing of them); with pictures between kept,
+// drawn in them only, when a picture between can bring them in (within between_max_move_pixels of the scissor)
+static void test_off_picture() {
+    // three triangles, as the strip's vertices put them: in the picture, 100 pixels off its right, 500 off it
+    const int32_t at[3] = {100, 640 + 100, 640 + 500};
+    PortGsMeshVertex v[9] = {};
+    for (int i = 0; i < 9; i++) {
+        v[i].x = static_cast<float>(i); // (the shape: any)
+        v[i].flags = PORT_GS_MESH_DRAWN;
+    }
+    PortGsMesh mesh{};
+    mesh.vertices = v;
+    mesh.count = 9;
+    for (int k = 0; k < 4; k++) {
+        for (int i = 0; i < 16; i += 5) {
+            mesh.screen[k][i] = 1.0f;
+            mesh.clip[k][i] = 1.0f;
+        }
+    }
+    mesh.clip_test = 1;
+    uint64_t privileged[30] = {};
+    privileged[0] = 2;
+    privileged[9 * 2] = 10ull << 9;
+    privileged[10 * 2] = 2559ull << 32 | 447ull << 44 | 3ull << 23;
+    for (int between = 0; between < 2; between++) {
+        Builder builder(1, 1);
+        builder.set_pictures_between(between != 0);
+        builder.begin_mesh(mesh, 1000);
+        for (int tri = 0; tri < 3; tri++) {
+            GsPrim p;
+            std::memset(&p, 0, sizeof(p));
+            p.type = GS_TRIANGLE;
+            p.flags = GS_PRIM_IIP;
+            p.ctx.frame = 10ull << 16;
+            p.ctx.scissor = 639ull << 16 | 447ull << 48;
+            for (int c = 0; c < 3; c++) {
+                p.v[c].x = (at[tri] + 10 * c) << 4;
+                p.v[c].y = (50 + 20 * (c == 2)) << 4;
+                p.v[c].serial = 1000u + static_cast<uint32_t>(tri * 3 + c);
+            }
+            builder.draw(p);
+        }
+        builder.end_mesh();
+        Scene scene;
+        Scanout scan;
+        builder.vblank(privileged, scene, scan);
+        uint32_t always = 0, between_only = 0;
+        for (const Draw &d : scene.draws) {
+            (d.shown == Shown::between_only ? between_only : always) += d.vertex_count;
+        }
+        CHECK(always == 3);
+        CHECK(between_only == (between != 0 ? 3u : 0u));
+        CHECK(builder.stats().mesh_prims_off_picture == (between != 0 ? 1u : 0u));
+    }
+}
+
 // The pictures' costs (scn_budget.h): a high percentile of the last few, when a picture is ready, the GPU's queue
 static void test_budget() {
     {
@@ -885,6 +941,7 @@ int main() {
     test_builder_state();
     test_gpu_texture_reused();
     test_between();
+    test_off_picture();
     test_budget();
     test_pull();
     test_repeat();

@@ -149,6 +149,15 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
   - **Not moved**: the 2D (the HUD, the menus) and what VU1's other programs draw (as packets):
     drawn as in frame B, a vblank early. Triangles VU1 culled for B (backs, outside) stay culled. A surface the frame
     reads before drawing it (none found in the first area) reads B's, not A's.
+  - **Triangles off the picture** (2026-12-09): a mesh triangle wholly beside B's picture (inside VU1's clip region,
+    so not clipped) draws nothing in B, and the builder left it out; but a picture between shows the view part of the
+    way back toward A, so where the turn came from the picture's edge stayed empty: a black strip half a turn's step
+    wide, in a turn back and forth at the edge the view swung back to (the first area's near wall at 15 degrees a game
+    frame: 60 pixels; the pad's turn: up to 8). With pictures between on (`Builder::set_pictures_between`) such a
+    triangle within `between_max_move_pixels` of the scissor rectangle is kept and drawn in the pictures between
+    only (`Shown::between_only`, the whole scissor rectangle and texture as a clipped one); the game's own frames
+    are as before (byte for byte), and at 30 nothing changes. Near the first area's walls, turning, about half again as many
+    mesh triangles reach the builder (`totals`: "off the picture"; 21% more draws), a run 3% slower headless.
   - `STA_SCENE_BETWEEN_LOG=1`: each picture between's batches (moved, cut, not found), and why a vblank had none.
   - The game's own frames are the same pixels at 60 as at 30 (`--dump-frames`, the walk, byte for byte). In a turn the
     picture is half way: the left turn of the walk moves the picture 21 pixels a game frame, the picture between 11

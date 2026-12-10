@@ -41,7 +41,7 @@ struct Scanout {
 
 // Counts of what was drawn approximately, and of the work done: for the log and the census
 struct BuildStats {
-    uint64_t prims = 0, mesh_prims = 0, mesh_prims_clipped = 0, draws = 0, fills = 0, spills = 0, blocks_to_gpu = 0, gpu_uploads = 0, local_copies = 0,
+    uint64_t prims = 0, mesh_prims = 0, mesh_prims_clipped = 0, mesh_prims_off_picture = 0, draws = 0, fills = 0, spills = 0, blocks_to_gpu = 0, gpu_uploads = 0, local_copies = 0,
              textures_cpu = 0, textures_gpu = 0, textures_reused = 0, feedback_copies = 0, surfaces_made = 0,
              uploads_skipped = 0, uploads_done = 0, upload_bytes = 0;
     uint64_t shadows_native = 0; // the game's shadows drawn the PC's way (scn_shadow.h)
@@ -71,6 +71,9 @@ public:
     // frame only (PortGsRenderer::frame_piece)
     void begin_frame_piece();
     void end_frame_piece();
+    // Whether the scene's frames are drawn again as pictures between (--frame-rate 60 and up): then a mesh triangle
+    // wholly off the picture is kept, drawn in the pictures between only (off: left out, as the GS draws nothing)
+    void set_pictures_between(bool on);
 
     // A vblank: the picture's buffers made ready (privileged: PMODE..BGCOLOR, a register every 16 bytes), the scene
     // handed over in `out` (which is cleared first) and a new one begun
