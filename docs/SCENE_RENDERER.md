@@ -235,20 +235,26 @@ decided by a level of the copied depth). The scene renderer draws them the PC's 
 
 - `ShadowWatch` recognises the three parts among the primitives: the depth copy (a sprite reading a Z-format texture),
   the volumes (triangles adding or subtracting into a 16-bit buffer whose ZBUF is the copy), the stretch (that buffer
-  sampled onto the frame with `(Cs - Cd) * As + Cd`, TEXA's TA0 0; the vertex black in most areas, a dark blue,
-  (0, 0, 16), in the first area's stone corridors). The volumes are placed on the frame by the copy's sprite.
+  sampled onto the frame with `(Cs - Cd) * As + Cd`, TEXA's TA0 0; the vertex black: Enemies_DrawAll sets only its alpha, `patches/game/enemy.patch` the rest to 0).
+  The volumes are placed on the frame by the copy's sprite.
 - At the stretch, in its place: the volumes counted into an R16 float image at the frame's own size, against the
   frame's own depth, Z moved back by a bias (16 levels: a volume counts only where it is clearly in front, so
-  near-ties no longer blotch the bodies; 64 began to take real shadows); then the frame moved by As (TA1 times
-  the vertex's alpha) toward the game's Cs (the vertex's colour times the mask's white texel, 248: black, or the
-  corridors' dark blue) where more subtract than add, the edge softened by a 3x3 tent of about a GS pixel.
-- Until 2026-12-09 only a black vertex was taken: the corridors' blue one left the shadow to the game's own stretch,
-  which the scene renderer draws as a long blue smear across the floor (its count of the 256x256 volumes against the
-  copied depth comes out unlike paraLLEl-GS's there, which shows blue blotches over the body; `STA_SHADOWS=ps2` still
-  shows the smear: an open difference of the scene renderer's).
+  near-ties no longer blotch the bodies; 64 began to take real shadows; nearer than Z 2000 the bias grows with Z
+  squared, Z being the GS's 1/w, so that it stays about the same distance in the world: 225 levels at Z 7500, a
+  corpse at the player's feet, whose own volume otherwise flickered over its face and chest as it breathes); then
+  the frame moved by As (TA1 times the vertex's alpha) toward the game's Cs (the vertex's colour times the mask's
+  white texel, 248: black) where more subtract than add, the edge softened by a 3x3 tent of about a GS pixel.
+- In a picture between (`--frame-rate` 60 and up) the volumes move with the meshes: each vertex t of the way from the
+  frame before's (the same pass, as many vertices). Left where the frame had them, the shadows jumped at each game
+  frame while the bodies and the view moved smoothly under them.
+- The shadow's colour was the PC's stack (Enemies_DrawAll's `Vec v` had only its alpha set): a dark blue on Windows,
+  black on the PS2, where those stack words hold a return address and GsPkt_Flush's saved 0xE, denormals that come out
+  0. Taken only when black, the blue one was left to the game's own stretch, drawn by the scene renderer as a long
+  blue smear across the floor (its count of the 256x256 volumes against the copied depth comes out unlike
+  paraLLEl-GS's in the first area's corridors; `STA_SHADOWS=ps2` still shows it there: an open difference).
 - The game's own copy and volumes still draw (256x256: small); only its stretch is replaced. The step costs about 26 us
   of GPU at 1x and 47 at 3x (RX 9070 XT), less than the stretch it replaces.
-- `STA_SHADOWS=ps2`: the game's way, byte for byte as before. `STA_SHADOW_BIAS=Z`: another bias.
+- `STA_SHADOWS=ps2`: the game's way, byte for byte as before. `STA_SHADOW_BIAS=Z`: another bias; `STA_SHADOW_BIAS_REF=Z`: another Z where it begins to grow (0: never).
 - The log at the end says how many shadows were drawn so.
 
 ## Measured (2026-12-07, RX 9070 XT, the scripted walk into the first area, vblanks 5500 to 10000)

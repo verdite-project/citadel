@@ -174,7 +174,9 @@ struct ShadowPass {
     int32_t box[4] = {};  // x0, y0, x1, y1 inclusive, GS pixels: where it darkens (the volumes, inside the scissor)
     float darken = 0;     // of the colour, what a pixel in shadow loses: 0 to 1
     float tint[3] = {};   // ... and the colour it is moved toward by as much: 0 to 1 (black in most areas)
-    float bias_z = 0;     // a volume counts only where it is this much (the GS's Z) in front of the frame's depth
+    float bias_z = 0;     // a volume counts only where it is this much (the GS's Z) in front of the frame's depth ...
+    float bias_ref = 0;   // ... times (Z / bias_ref) squared where Z is above bias_ref (nearer): the same distance in the
+                          // world, Z being the GS's 1/w (0: the bias the same at every Z)
     float depth_scale = 0; // 1 / the depth format's largest Z
 };
 

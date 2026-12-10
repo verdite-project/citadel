@@ -189,12 +189,19 @@ struct Builder::State {
     bool native_shadows = true;
     float shadow_bias_z = 16; // (ShadowPass::bias_z: ties of a few levels left out, the shadows kept (64 began to
                               // take them, 2026-12-09); STA_SHADOW_BIAS=Z to try others)
+    float shadow_bias_ref = 2000; // (ShadowPass::bias_ref: nearer than Z 2000 the bias grows with the square, 225
+                                  // levels at 7500, a corpse at the player's feet: its own volume no longer
+                                  // flickers over it as it breathes, its shadow on the floor kept (2026-12-09);
+                                  // STA_SHADOW_BIAS_REF=Z to try others, 0: flat)
 
     State(uint32_t x, uint32_t y) : scale_x(x), scale_y(y) {
         const char *how = std::getenv("STA_SHADOWS");
         native_shadows = how == nullptr || std::strcmp(how, "ps2") != 0;
         if (const char *bias = std::getenv("STA_SHADOW_BIAS")) {
             shadow_bias_z = std::strtof(bias, nullptr);
+        }
+        if (const char *ref = std::getenv("STA_SHADOW_BIAS_REF")) {
+            shadow_bias_ref = std::strtof(ref, nullptr);
         }
     }
 
@@ -769,6 +776,7 @@ struct Builder::State {
         pass.darken = f.darken;
         std::copy(std::begin(f.tint), std::end(f.tint), std::begin(pass.tint));
         pass.bias_z = shadow_bias_z;
+        pass.bias_ref = shadow_bias_ref;
         pass.depth_scale = 1.0f / static_cast<float>(depth_max(depth_psm));
         scene.vertices.insert(scene.vertices.end(), f.volumes.begin(), f.volumes.end());
         scene.shadows.push_back(pass);

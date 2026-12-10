@@ -335,6 +335,10 @@ struct VkState {
     uint64_t frame_serial = 0;   // a number of its own for each frame kept
     uint64_t frame_interval = 0; // vblanks from the frame before's to it; 0: no frame before
     FrameMeshes before;          // the frame before's batches
+    // the frame before's shadow volumes (each ShadowPass's vertices), moved toward the frame's in a picture between as
+    // its meshes are: a shadow drawn where the frame has it while the body under it moves on jiggled at each frame
+    std::vector<std::vector<Vertex>> shadows_before;
+    float between_t = 1.0f;      // the picture between being made's time (moved_matrices'): 1, the frame's own
     // instant mouse look (port/include/port/mouse_lead.h): the frames' marks, as their vblanks posted them (valid 0:
     // off, or not the player's view)
     MouseLeadFrame scene_lead{}, frame_lead{}, before_lead{};
@@ -2100,12 +2104,13 @@ struct Recorder {
         const struct {
             float target_size[2];
             float scale_x, scale_y;
-            float depth_scale, bias_z;
+            float depth_scale, bias_z, bias_ref;
         } counted{{static_cast<float>(frame.width / sx), static_cast<float>(frame.height / sy)},
                   static_cast<float>(sx),
                   static_cast<float>(sy),
                   sp.depth_scale,
-                  sp.bias_z};
+                  sp.bias_z,
+                  sp.bias_ref};
         vt().vkCmdBeginRendering(cmd(), &info);
         vt().vkCmdSetViewport(cmd(), 0, 1, &vp);
         vt().vkCmdSetScissor(cmd(), 0, 1, &area);
@@ -2815,8 +2820,10 @@ void print_step_times(const Scene &s, Slot &slot, bool between) {
 
 // The arena's part every recording of the scene puts there first, its meshes placed by `matrices` (the scene's own,
 // or moved for a picture between)
-void put_scene(Recorder &r, const Scene &s, const std::vector<MeshMatrices> &matrices) {
-    r.vertices_at = r.arena.put(s.vertices.data(), s.vertices.size() * sizeof(Vertex));
+void put_scene(Recorder &r, const Scene &s, const std::vector<MeshMatrices> &matrices,
+               const std::vector<Vertex> *vertices = nullptr) {
+    const std::vector<Vertex> &v = vertices != nullptr ? *vertices : s.vertices;
+    r.vertices_at = r.arena.put(v.data(), v.size() * sizeof(Vertex));
     r.matrices_bytes = matrices.size() * sizeof(MeshMatrices);
     r.matrices_at = r.arena.put(matrices.data(), r.matrices_bytes);
     r.turned = std::any_of(matrices.begin(), matrices.end(),
@@ -3460,6 +3467,45 @@ void release_frame() {
     g->before_lead.valid = 0;
     g->before.instances.clear();
     g->before.matrices.clear();
+    g->shadows_before.clear();
+}
+
+// Each of a scene's shadow passes' volumes (ShadowPass: its vertices in Scene::vertices)
+std::vector<std::vector<Vertex>> shadow_volumes(const Scene &s) {
+    std::vector<std::vector<Vertex>> volumes;
+    for (const ShadowPass &sp : s.shadows) {
+        auto first = s.vertices.begin() + sp.first_vertex;
+        volumes.emplace_back(first, first + sp.vertex_count);
+    }
+    return volumes;
+}
+
+// The kept frame's vertices with its shadow volumes t of the way from the frame before's (a pass taken where the frame
+// before had one as its index with as many vertices: the same body's, the game's volumes being the same mesh each
+// frame); false where none moved
+bool shadows_between(const Scene &frame, float t, std::vector<Vertex> &out) {
+    if (t <= 0.0f || t >= 1.0f || frame.shadows.empty() || g->shadows_before.empty()) {
+        return false;
+    }
+    bool moved = false;
+    for (size_t i = 0; i < frame.shadows.size() && i < g->shadows_before.size(); i++) {
+        const ShadowPass &sp = frame.shadows[i];
+        const std::vector<Vertex> &a = g->shadows_before[i];
+        if (a.size() != sp.vertex_count) {
+            continue;
+        }
+        if (!moved) {
+            out = frame.vertices;
+            moved = true;
+        }
+        for (uint32_t k = 0; k < sp.vertex_count; k++) {
+            Vertex &v = out[sp.first_vertex + k];
+            v.x = a[k].x + (v.x - a[k].x) * t;
+            v.y = a[k].y + (v.y - a[k].y) * t;
+            v.z = a[k].z + (v.z - a[k].z) * t;
+        }
+    }
+    return moved;
 }
 
 // The scene just recorded (a game frame) kept, to be drawn again before the next; the kept one's batches become the
@@ -3471,10 +3517,12 @@ void keep_frame(uint64_t vblank) {
     if (g->frame_vblank != 0) {
         g->before.instances = g->frame.mesh_instances;
         g->before.matrices = g->frame.mesh_matrices;
+        g->shadows_before = shadow_volumes(g->frame);
         g->frame_interval = vblank - g->frame_vblank;
     } else {
         g->before.instances.clear();
         g->before.matrices.clear();
+        g->shadows_before.clear();
         g->frame_interval = 0;
     }
     g->frame_drops = Drops();
@@ -3528,7 +3576,10 @@ bool record_between(Slot &slot, const Scanout &scan, unsigned want, const std::v
         return false;
     }
     barrier();
-    put_scene(r, g->frame, matrices);
+    std::vector<Vertex> moved_vertices;
+    const bool shadows_moved = shadows_between(g->frame, g->between_t, moved_vertices);
+    g->between_t = 1.0f;
+    put_scene(r, g->frame, matrices, shadows_moved ? &moved_vertices : nullptr);
     record_steps(r, g->frame);
     Scanout shows = scan;
     for (Scanout::Circuit &c : shows.c) {
@@ -3568,6 +3619,7 @@ bool lead_matrices(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &sh
 }
 
 std::vector<MeshMatrices> moved_matrices(float t, uint32_t &target, double shown_s) {
+    g->between_t = t;
     target = frame_target();
     if (target == no_surface) {
         if (std::getenv("STA_SCENE_BETWEEN_LOG") != nullptr) {
