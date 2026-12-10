@@ -27,6 +27,9 @@ const PortGsFrame *port_window_picture(void) {
     return NULL;
 }
 
+void port_window_forget_pictures(void) {
+}
+
 void port_window_present(const PortGsFrame *frame) {
     (void)frame;
 }
@@ -134,6 +137,10 @@ void port_overlay_menu_show(const char *tab_id) {
 
 void port_overlay_menu_press(const char *input) {
     (void)input;
+    port_log("menu: built without a window");
+}
+
+void port_overlay_menu_setup(void) {
     port_log("menu: built without a window");
 }
 
