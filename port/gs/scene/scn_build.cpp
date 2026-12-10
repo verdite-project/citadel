@@ -767,6 +767,7 @@ struct Builder::State {
         pass.box[2] = box.x1;
         pass.box[3] = box.y1;
         pass.darken = f.darken;
+        std::copy(std::begin(f.tint), std::end(f.tint), std::begin(pass.tint));
         pass.bias_z = shadow_bias_z;
         pass.depth_scale = 1.0f / static_cast<float>(depth_max(depth_psm));
         scene.vertices.insert(scene.vertices.end(), f.volumes.begin(), f.volumes.end());

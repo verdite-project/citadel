@@ -953,7 +953,7 @@ constexpr VkFormat shadow_count_format = VK_FORMAT_R16_SFLOAT;
 
 // A shadow step's pipeline (Step::Kind::shadow): counting the volumes (count_against: the depth's format) into the
 // count's image, one plus one; or, with no depth (VK_FORMAT_UNDEFINED), darkening the frame by the count (no vertices:
-// scn_fill.vert's rectangle; the colour times 1 - alpha, its alpha kept)
+// scn_fill.vert's rectangle; the colour moved toward the shadow's tint by alpha, its alpha kept)
 VkPipeline shadow_pipeline(VkShaderModule vert, VkShaderModule frag, VkFormat count_against) {
     const bool counting = count_against != VK_FORMAT_UNDEFINED;
     VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
@@ -1004,7 +1004,7 @@ VkPipeline shadow_pipeline(VkShaderModule vert, VkShaderModule frag, VkFormat co
         att.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
         att.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
     } else {
-        att.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+        att.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         att.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         att.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
     }
@@ -2131,10 +2131,15 @@ struct Recorder {
             int32_t box[4];
             int32_t reach;
             float darken;
+            float pad[2]; // (the tint a vec4's place: 16 bytes in)
+            float tint[4];
         } applied{{static_cast<int32_t>(x0), static_cast<int32_t>(y0), static_cast<int32_t>(x1) - 1,
                    static_cast<int32_t>(y1) - 1},
                   static_cast<int32_t>(std::max(1u, (std::min(sx, sy) * 5 + 2) / 4)),
-                  sp.darken};
+                  sp.darken,
+                  {0, 0},
+                  {sp.tint[0], sp.tint[1], sp.tint[2], 0}};
+        static_assert(offsetof(decltype(applied), tint) == 32, "scn_shadow_apply.frag's push constants");
         vt().vkCmdBeginRendering(cmd(), &info);
         vt().vkCmdSetViewport(cmd(), 0, 1, &vp);
         vt().vkCmdSetScissor(cmd(), 0, 1, &area);

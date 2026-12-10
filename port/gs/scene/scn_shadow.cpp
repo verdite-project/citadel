@@ -127,14 +127,21 @@ bool ShadowWatch::stretch(const GsPrim &p) {
         field(p.ctx.alpha, 0, 8) != blend_darken) {
         return false;
     }
-    // modulated by a black vertex, the texture's alpha used: As is TA1 * the vertex's alpha where the bit is set and
-    // TA0's where not; only a mask that leaves the unshadowed alone (TA0 0, AEM off) is the PC's to draw
+    // modulated by the vertex, the texture's alpha used: As is TA1 * the vertex's alpha where the bit is set and TA0's
+    // where not; only a mask that leaves the unshadowed alone (TA0 0, AEM off) is the PC's to draw. Cs is the vertex's
+    // colour times the mask's texel where in shadow: a count below 0 (bit 15 set) whose 5-bit colours are all but
+    // always 31 (248 expanded), so the vertex's colour times 248 / 128. Most areas give a black vertex; some a dark
+    // blue (the first area's corridors: 0, 0, 16), the shadow tinted toward it (2026-12-09: left to the game's
+    // stretch, the corridors' shadows came out as long blue smears in the scene renderer)
     const uint32_t rgba = p.v[1].rgba;
     const uint32_t ta0 = field(p.texa, 0, 8), aem = field(p.texa, 15, 1), ta1 = field(p.texa, 32, 8);
-    if (field(tex0, 35, 2) != 0 || field(tex0, 34, 1) == 0 || (rgba & 0xFFFFFFu) != 0 || ta0 != 0 || aem != 0) {
+    if (field(tex0, 35, 2) != 0 || field(tex0, 34, 1) == 0 || ta0 != 0 || aem != 0) {
         return false;
     }
     const uint32_t as = (ta1 * (rgba >> 24)) >> 7;
+    for (int i = 0; i < 3; i++) {
+        found_.tint[i] = static_cast<float>(std::min((248u * field(rgba, i * 8, 8)) >> 7, 255u)) / 255.0f;
+    }
     found_.frame = p.ctx.frame;
     found_.scissor = p.ctx.scissor;
     found_.depth_base = copy_.depth_base;

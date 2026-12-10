@@ -173,6 +173,7 @@ struct ShadowPass {
     uint32_t first_vertex = 0, vertex_count = 0;      // the volumes (Scene::vertices; s: +1 adds, -1 subtracts)
     int32_t box[4] = {};  // x0, y0, x1, y1 inclusive, GS pixels: where it darkens (the volumes, inside the scissor)
     float darken = 0;     // of the colour, what a pixel in shadow loses: 0 to 1
+    float tint[3] = {};   // ... and the colour it is moved toward by as much: 0 to 1 (black in most areas)
     float bias_z = 0;     // a volume counts only where it is this much (the GS's Z) in front of the frame's depth
     float depth_scale = 0; // 1 / the depth format's largest Z
 };
