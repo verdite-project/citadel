@@ -37,4 +37,11 @@ void port_audio_out_set_ratio(AudioLine line, double ratio);
    on; 0: it plays on. */
 void port_audio_out_pause(int paused);
 
+/* The player's volumes (port/include/port/volume.h): the line's own (0 to 1), which the line's gain (as above) moves
+   to a little each device period (a step of the menus' 5% over 25 ms, all the way over half a
+   second), and the one over everything played, the menu's line too, applied to the output's mix and ramped sample by
+   sample (all the way in 10 ms): neither changes in a jump, so neither clicks. Kept until the output opens. */
+void port_audio_out_set_volume(AudioLine line, float gain);
+void port_audio_out_set_master(float gain);
+
 #endif

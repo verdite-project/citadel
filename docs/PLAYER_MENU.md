@@ -74,6 +74,7 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | Display | Fullscreen, Widescreen, HUD Placement, Field of View, Sharp Pixels | `docs/WIDESCREEN.md`, `docs/FIELD_OF_VIEW.md` |
 | Graphics | Resolution (1x to 6x, live), Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, PS2 Scanout, Screen Shader; with Hyllian CRT its CRT rows, with Retro its Retro and VHS rows | `docs/PACING.md`, `docs/SCENE_RENDERER.md` |
 | Interface | HUD Fade, Extended Stats, Automap and the minimap's rows | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md`, `docs/AUTOMAP.md` |
+| Sound | Master Volume, Mute; Volumes: Music and Movies, Area Music, Sound Effects, Menu Sounds | below, "Sound" |
 | Controls | Controller: Invert Right Stick X / Y, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis | `docs/CONTROLS.md` |
 | Key Bindings | Reset to Defaults; each action's four slots, under The Controller's Buttons, The Sticks, The Port's Own | `docs/CONTROLS.md` |
 | Gameplay | Game Speed; Quick Save: Quick Save Slot, Quick Save, Quick Load, Earlier Save, Load Earlier Save; Menu: Pause While Open | `docs/PACING.md` |
@@ -83,6 +84,28 @@ Every row changes the game at once and sets what the command line and the develo
 window's and the renderer's setters), so `settings.json` keeps it as it keeps theirs. A row that cannot apply is
 dimmed, a note in its help saying so: HUD Placement without Widescreen; Frame Rate without the scene renderer's pictures
 between (native draws); Resolution and the picture's filters without the scene renderer.
+
+## Sound
+
+As Holyland's Audio rows (its General section: Volume, Mute), with a volume for each of the sound output's lines
+under the overall one. `port/include/port/volume.h` holds them (`port_volumes`); the developer menu's Audio tab
+(Shift+F1) shows and sets the same values, so a change in either is kept.
+
+- **Master Volume** is over everything the output plays: both music lines, the effects, the movies' sound and the
+  menu's own sounds. **Mute** silences it all and keeps the volumes. **Music and Movies** is the streamed music
+  (`music_stream.c`) and the movies' sound, which share a line; **Area Music** the areas' music (`bgm_player.c`);
+  **Sound Effects** the game's effects (`se_player.c`); **Menu Sounds** this menu's own sounds.
+- 0 to 100% in steps of 5, 100% by default: a straight fraction of the sound as the game makes it (50%: half the
+  amplitude), as the developer menu's mixer always was and Holyland's volume is.
+- The output never changes volume in one jump, so a change makes no click: a line's gain moves a little each device
+  period (a 5% step over about 25 ms, 0 to 100% over half a second; SDL's stream gain), and the master is applied
+  to the mixed output sample by sample, ramped over 10 ms (SDL's postmix callback, `port/audio/audio_out_sdl.c`).
+  Both act on what is playing, not on what is queued, so a change is heard at once.
+- While the menu holds the game only its own sounds play (the other lines are taken off the device): Master Volume
+  and Menu Sounds are heard as they change, the rest once the menu closes, or at once with Pause While Open off.
+- settings.json: `"audio": {"volume": 100, "mute": false, "music": 100, "effects": 100, "area_music": 100,
+  "menu_sounds": 100}` (`"volume"` and `"mute"` are Holyland's names). A file without it, or a key out of range or of
+  another kind, gives 100% (not muted) for that key. A run that keeps no settings (a test) plays at 100%.
 
 ## The first-start setup
 
@@ -139,7 +162,8 @@ subject the player walks to the end, in the menu's own window (`body.setup`).
 - Tests: `ui_menu` (the model, Holyland's), `ui_rows` (one row's functions and the RML, the binding slots),
   `ui_key_glyphs` (Holyland's key tests: widths, labels, the letters; a key's image name and back, others refused,
   premultiplied), `ui_menu_hint` (the hint's start, its 8 s and 5 s, its keys, found, scripted), `ui_pad_glyphs` (Holyland's: the families, each family's face buttons against SDL's own labels, the bindings),
-  `settings` (the rebinding: a slot set, a slot waiting, Delete and F1).
+  `settings` (the rebinding: a slot set, a slot waiting, Delete and F1; `"audio"` written and read back, a file
+  without it), `volume` (the volumes as gains, what the output is told, the master's ramp over the mix).
 
 A new setting is a new `SettingRow` in its tab's table; a new section a new `SettingTab`.
 

@@ -47,7 +47,7 @@ Run > Step lets 1, 3 (one of the game's 20 Hz ticks) or 60 vblanks through, then
 | | Teleport | a map, Go: the player put at its start, keeping progress (`--teleport`, docs/QUICK_SAVES.md) |
 | | Open a Game Menu | a menu id of `include/game/ui_types.h` asked for as a map script does (`--event`); refused while the game is busy |
 | Input | | the keyboard and controller now, and the pad as the game last read it (with `--press`), buttons and sticks |
-| Audio | | each output line (music and movies, effects, area music): its volume, mute, and the sound queued |
+| Audio | | the master volume and Muted, then each output line (music and movies, effects, area music, menu sounds): its volume, mute, and the sound queued. The player menu's Sound section's volumes (`port/include/port/volume.h`): settings.json keeps them |
 | Kernel | EE Threads | each thread's status, priority, what it waits for, its wakeups and its fiber's stack |
 | | VU1 | Programs: C, interpreted, or both compared (`--vu1`, live), with the check's counts |
 | | EE Memory | the EE bus clock; the C heap's largest free block |
@@ -56,7 +56,8 @@ Run > Step lets 1, 3 (one of the game's 20 Hz ticks) or 60 vblanks through, then
 | | Window | Fullscreen (F11 too); Sharp Pixels (nearest-neighbour scaling); Save PNG: the last picture, without the menu, as `citadel_VBLANK.png` in the working folder |
 | Log | | the last 1024 lines of `port_log` (`port/platform/log_ring.c`): filter, follow, copy, clear |
 
-Nothing the menu changes is saved: each run starts with the defaults.
+Nothing else the menu changes is saved: each run starts with the defaults. The Audio tab's volumes are the
+exception: they are the player menu's (Sound), kept in settings.json as the player menu's are (not in a test run).
 
 ## 3. Code
 
@@ -69,7 +70,8 @@ Nothing the menu changes is saved: each run starts with the defaults.
 
 The tabs read and change the port only through its own interfaces: `port_kernel_thread_view` (kernel.c),
 `port_dev_player_view` and `port_dev_event_request` (dev_events.c), `port_input_devices` and `port_input_last`,
-`port_audio_out_gain` / `set_gain` / `pause`, `port_window_set_sharp`, and the log ring.
+`port_volumes` / `port_volume_set` (volume.h) and `port_audio_out_queued_frames`, `port_window_set_sharp`, and the
+log ring.
 
 To add a tab: write its function in `dev_menu_tabs.cpp` and add a row to `tabs`. To add a row to a tab: `row_label`,
 the widget, then `help` with its help line.

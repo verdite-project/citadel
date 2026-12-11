@@ -35,7 +35,7 @@ static int same(PortSettings a, PortSettings b) {
            a.widescreen == b.widescreen && a.widescreen_hud == b.widescreen_hud && a.fov == b.fov &&
            a.antialias == b.antialias && a.anisotropy == b.anisotropy && a.screen_shader == b.screen_shader &&
            memcmp(&a.screen_look, &b.screen_look, sizeof(a.screen_look)) == 0 &&
-           port_controls_same(&a.controls, &b.controls);
+           memcmp(&a.volumes, &b.volumes, sizeof(a.volumes)) == 0 && port_controls_same(&a.controls, &b.controls);
 }
 
 #ifdef CITADEL_TEST_CONTROLS
@@ -189,6 +189,8 @@ int main(void) {
                            {1, 0, 3, 40, 100, 60},
                            port_controls_defaults(),
                            0};
+    defaults.volumes = port_volumes_defaults();
+    chosen.volumes = (PortVolumes){{90, 50, 25, 70, 0}, 0};
     chosen.screen_look.value[PORT_LOOK_RETRO_TINT] = PORT_RETRO_TINT_AMBER;
     chosen.screen_look.value[PORT_LOOK_CRT_SCANLINES] = 40;
     char *text = port_settings_text(&chosen);
@@ -292,6 +294,35 @@ int main(void) {
         CHECK(same(port_settings_parse(written, defaults), screen));
         free(written);
     }
+
+    /* "audio": the volumes and the mute, as Holyland's "volume" and "mute" with a volume for each line */
+    CHECK(memcmp(&defaults.volumes, &(PortVolumes){{100, 100, 100, 100, 100}, 0}, sizeof(PortVolumes)) == 0);
+    {
+        PortSettings quiet = defaults;
+        quiet.volumes = (PortVolumes){{80, 35, 0, 100, 5}, 1};
+        char *written = port_settings_text(&quiet);
+        CHECK(written != NULL && strstr(written, "\"audio\":\t{") != NULL);
+        CHECK(written != NULL && strstr(written, "\"volume\":\t80") != NULL &&
+              strstr(written, "\"mute\":\ttrue") != NULL && strstr(written, "\"music\":\t35") != NULL &&
+              strstr(written, "\"effects\":\t0") != NULL && strstr(written, "\"area_music\":\t100") != NULL &&
+              strstr(written, "\"menu_sounds\":\t5") != NULL);
+        s = port_settings_parse(written, defaults);
+        CHECK(same(s, quiet));
+        free(written);
+    }
+    /* a settings.json from before (no "audio"): every volume 100, not muted, the rest as written */
+    s = port_settings_parse("{\"fov\": 90, \"hud_fade\": \"dim\", \"automap\": {\"enabled\": true}}", defaults);
+    CHECK(memcmp(&s.volumes, &defaults.volumes, sizeof(s.volumes)) == 0);
+    CHECK(s.fov == 90 && s.hud_fade == PORT_HUD_FADE_DIM && s.automap.enabled == 1);
+    /* each key its own: out of range, of another kind or missing, the fallback's */
+    s = port_settings_parse("{\"audio\": {\"volume\": 150, \"music\": 40, \"effects\": \"loud\", \"area_music\": "
+                            "-5, \"menu_sounds\": 12.5, \"mute\": 1}}",
+                            defaults);
+    CHECK(s.volumes.percent[PORT_VOLUME_MASTER] == 100 && s.volumes.percent[PORT_VOLUME_MUSIC] == 40 &&
+          s.volumes.percent[PORT_VOLUME_EFFECTS] == 100 && s.volumes.percent[PORT_VOLUME_AREA_MUSIC] == 100 &&
+          s.volumes.percent[PORT_VOLUME_MENU] == 100 && s.volumes.mute == 0);
+    s = port_settings_parse("{\"audio\": 50}", defaults);
+    CHECK(memcmp(&s.volumes, &defaults.volumes, sizeof(s.volumes)) == 0);
 
     /* the methods by name and back */
     for (int m = 0; m < PORT_AA_COUNT; m++) {

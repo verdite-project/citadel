@@ -26,6 +26,7 @@ extern "C" {
 #include "port/quicksave.h"
 #include "port/screen_shader.h"
 #include "port/stats.h"
+#include "port/volume.h"
 #include "port/widescreen.h"
 #include "port/window.h"
 }
@@ -820,6 +821,41 @@ const SettingRow interface_rows[] = {
      get_minimap_opacity, set_minimap_opacity, nullptr, describe_percent, nullptr, automap_on},
 };
 
+// ---- Sound (port/include/port/volume.h), as Holyland's Audio rows with a volume for each line -----------------------
+
+template <int Volume> int get_volume() { return port_volumes.percent[Volume]; }
+template <int Volume> void set_volume(int percent) { port_volume_set(Volume, percent); }
+int get_mute() { return port_volumes.mute; }
+void set_mute(int on) { port_volume_set_mute(on); }
+
+constexpr NumberRange volume_range = {0, PORT_VOLUME_MOST, PORT_VOLUME_STEP};
+#define SOUND_HELD_NOTE                                                                                                \
+    "\nWhile this menu holds the game only its own sounds play: the rest is heard at the new volume once it closes "  \
+    "(or at once, with Gameplay's Pause While Open off)."
+
+const SettingRow sound_rows[] = {
+    {"Master Volume",
+     "Everything the game plays: music, sound effects, movies and this menu's sounds.\nEach volume below is a part "
+     "of this one.",
+     RowKind::number, {}, volume_range, get_volume<PORT_VOLUME_MASTER>, set_volume<PORT_VOLUME_MASTER>, nullptr,
+     describe_percent},
+    {"Mute", "No sound at all; the volumes are kept for when it is turned off again.", RowKind::toggle, off_on, {},
+     get_mute, set_mute},
+    {"Volumes", "", RowKind::heading},
+    {"Music and Movies",
+     "The music streamed from the disc (the title screen's among it) and the movies' sound." SOUND_HELD_NOTE,
+     RowKind::number, {}, volume_range, get_volume<PORT_VOLUME_MUSIC>, set_volume<PORT_VOLUME_MUSIC>, nullptr,
+     describe_percent},
+    {"Area Music", "The music each area plays as you walk it." SOUND_HELD_NOTE, RowKind::number, {}, volume_range,
+     get_volume<PORT_VOLUME_AREA_MUSIC>, set_volume<PORT_VOLUME_AREA_MUSIC>, nullptr, describe_percent},
+    {"Sound Effects", "The game's sound effects: blows, spells, creatures, doors." SOUND_HELD_NOTE,
+     RowKind::number, {}, volume_range, get_volume<PORT_VOLUME_EFFECTS>, set_volume<PORT_VOLUME_EFFECTS>, nullptr,
+     describe_percent},
+    {"Menu Sounds", "This menu's own sounds: moving, choosing, backing out.", RowKind::number, {}, volume_range,
+     get_volume<PORT_VOLUME_MENU>, set_volume<PORT_VOLUME_MENU>, nullptr, describe_percent},
+};
+#undef SOUND_HELD_NOTE
+
 // ---- Controls -------------------------------------------------------------------------------------------------------
 // The controls table's own settings (port/include/port/controls.h), as Holyland's Controls rows: each row changes a
 // copy of the table in use and sets it
@@ -1000,7 +1036,8 @@ const auto binding_rows = make_binding_rows();
 
 const SettingTab tabs[] = {
     {"display", "Display", display_rows},        {"graphics", "Graphics", graphics_rows},
-    {"interface", "Interface", interface_rows},  {"controls", "Controls", controls_rows},
+    {"interface", "Interface", interface_rows},  {"sound", "Sound", sound_rows},
+    {"controls", "Controls", controls_rows},
     {"bindings", "Key Bindings", binding_rows},  {"gameplay", "Gameplay", gameplay_rows},
     {"report", "Report a Problem", report_rows},
 };

@@ -107,6 +107,36 @@ static int write_automap(cJSON *root, const PortAutomapSettings *automap) {
            cJSON_AddNumberToObject(object, "opacity", automap->opacity) != NULL;
 }
 
+/* "audio": its own object, each volume 0 to 100 and "mute", the others the fallback's */
+static PortVolumes read_audio(const cJSON *object, PortVolumes fallback) {
+    PortVolumes v = fallback;
+
+    if (!cJSON_IsObject(object)) {
+        return fallback;
+    }
+    for (int i = 0; i < PORT_VOLUME_COUNT; i++) {
+        v.percent[i] = read_int(object, port_volume_key(i), (Range){0, PORT_VOLUME_MOST}, fallback.percent[i]);
+    }
+    v.mute = read_bool(object, "mute", fallback.mute);
+    return v;
+}
+
+static int write_audio(cJSON *root, const PortVolumes *volumes) {
+    cJSON *object = cJSON_AddObjectToObject(root, "audio");
+
+    if (object == NULL || cJSON_AddNumberToObject(object, port_volume_key(PORT_VOLUME_MASTER),
+                                                  volumes->percent[PORT_VOLUME_MASTER]) == NULL ||
+        cJSON_AddBoolToObject(object, "mute", volumes->mute) == NULL) {
+        return 0;
+    }
+    for (int i = PORT_VOLUME_MUSIC; i < PORT_VOLUME_COUNT; i++) {
+        if (cJSON_AddNumberToObject(object, port_volume_key(i), volumes->percent[i]) == NULL) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     cJSON *root = json != NULL ? cJSON_Parse(json) : NULL;
     PortSettings s = fallback;
@@ -136,6 +166,7 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     s.quick_slot = read_int(root, "quick_slot", (Range){0, PORT_QUICK_SLOTS - 1}, fallback.quick_slot);
     s.setup_version = read_int(root, "setup_version", (Range){0, 1000000}, fallback.setup_version);
     s.automap = read_automap(cJSON_GetObjectItemCaseSensitive(root, "automap"), fallback.automap);
+    s.volumes = read_audio(cJSON_GetObjectItemCaseSensitive(root, "audio"), fallback.volumes);
     {
         const cJSON *shape = cJSON_GetObjectItemCaseSensitive(root, "widescreen");
         int choice = cJSON_IsString(shape) ? port_shape_from_name(shape->valuestring) : -1;
@@ -231,7 +262,7 @@ char *port_settings_text(const PortSettings *settings) {
             return NULL;
         }
     }
-    if (!write_automap(root, &settings->automap)) {
+    if (!write_automap(root, &settings->automap) || !write_audio(root, &settings->volumes)) {
         cJSON_Delete(root);
         return NULL;
     }

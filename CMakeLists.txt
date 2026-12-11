@@ -289,6 +289,7 @@ add_library(sta_port STATIC
     port/audio/se_player.c
     port/audio/spu_adpcm.c
     port/audio/sound_driver.c
+    port/audio/volume.c
     port/movie/mpeg2.c
     port/movie/movie_player.c
     port/movie/pss.c)
@@ -569,6 +570,10 @@ add_executable(hud_fade_test tests/hud_fade_test.c port/platform/hud_fade.c)
 target_include_directories(hud_fade_test PRIVATE port/include)
 target_link_libraries(hud_fade_test PRIVATE m)
 add_test(NAME hud_fade COMMAND hud_fade_test)
+add_executable(volume_test tests/volume_test.c port/audio/volume.c)
+target_include_directories(volume_test PRIVATE port/include)
+target_link_libraries(volume_test PRIVATE m)
+add_test(NAME volume COMMAND volume_test)
 add_executable(stats_test tests/stats_test.c port/platform/stats.c)
 target_include_directories(stats_test PRIVATE port/include)
 add_test(NAME stats COMMAND stats_test)
