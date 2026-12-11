@@ -620,6 +620,37 @@ static void test_between() {
         // the matrices the batch does not use are left as they are
         CHECK(near(moved[1].clip, frame.mesh_matrices[1].clip));
     }
+    // one shape drawn three times down a corridor (area 10's pillars, 2026-12-09), the camera walking on: a pillar near
+    // the eye comes into view as the farthest goes out of it. Each found again, the new one in none of the others'
+    // places; taken in drawing order, the new one took the nearest's, that one the middle's, and the middle one was
+    // moved half way to the farthest, 1,100 away: gone from its place for the picture between
+    {
+        Scene frame;
+        FrameMeshes before;
+        Scene before_scene;
+        const M4 near_pillar = place(0.0f, {-150.0f, 30.0f, 235.0f}), mid = place(0.0f, {-240.0f, 50.0f, 793.0f}),
+                 far = place(0.0f, {-140.0f, 30.0f, 1707.0f}), gone = place(0.0f, {-310.0f, 60.0f, 2792.0f});
+        const M4 step = place(0.0f, {0.0f, 0.0f, -15.0f}); // (the camera 15 on: everything 15 nearer)
+        add_batch(before_scene, before.instances, 13, seen_from(0.0f, mid));
+        add_batch(before_scene, before.instances, 13, seen_from(0.0f, far));
+        add_batch(before_scene, before.instances, 13, seen_from(0.0f, gone));
+        before.matrices = before_scene.mesh_matrices;
+        add_batch(frame, frame.mesh_instances, 13, seen_from(0.0f, mul(step, near_pillar)));
+        add_batch(frame, frame.mesh_instances, 13, seen_from(0.0f, mul(step, mid)));
+        add_batch(frame, frame.mesh_instances, 13, seen_from(0.0f, mul(step, far)));
+        BetweenCount count;
+        std::vector<MeshMatrices> moved = matrices_between(before, frame, 0.5f, count);
+        CHECK(count.moved == 2 && count.cut == 1 && count.unpaired == 0);
+        float half[16];
+        CHECK(near(moved[0].clip, frame.mesh_matrices[0].clip)); // the new one: where the frame has it
+        matrix_between(seen_from(0.0f, mid).clip, frame.mesh_matrices[4].clip, 0.5f, half);
+        CHECK(near(moved[4].clip, half));
+        matrix_between(seen_from(0.0f, far).clip, frame.mesh_matrices[8].clip, 0.5f, half);
+        CHECK(near(moved[8].clip, half));
+        // the distance from the eye says the new one is not the one gone, though both are in view
+        CHECK(is_cut(seen_from(0.0f, gone), seen_from(0.0f, mul(step, near_pillar))));
+        CHECK(!is_cut(seen_from(0.0f, far), seen_from(0.3f, mul(step, far)))); // a turn leaves the distance
+    }
     // a batch's shape: its places and matrix indices, not its colours or texture coordinates
     {
         PortGsMeshVertex v[3] = {{1.0f, 2.0f, 3.0f, 0, 0.1f, 0.2f, 1.0f, 0xFF00FF00u, 0},
@@ -635,6 +666,62 @@ static void test_between() {
         v[2].matrix = 0;
         v[2].z = 9.5f;
         CHECK(mesh_instance(v, 0).shape != a.shape);
+    }
+}
+
+// Mesh triangles wholly off the picture: left out at 30 (the GS draws nothing of them); with pictures between kept,
+// drawn in them only, when a picture between can bring them in (within between_max_move_pixels of the scissor)
+static void test_off_picture() {
+    // three triangles, as the strip's vertices put them: in the picture, 100 pixels off its right, 500 off it
+    const int32_t at[3] = {100, 640 + 100, 640 + 500};
+    PortGsMeshVertex v[9] = {};
+    for (int i = 0; i < 9; i++) {
+        v[i].x = static_cast<float>(i); // (the shape: any)
+        v[i].flags = PORT_GS_MESH_DRAWN;
+    }
+    PortGsMesh mesh{};
+    mesh.vertices = v;
+    mesh.count = 9;
+    for (int k = 0; k < 4; k++) {
+        for (int i = 0; i < 16; i += 5) {
+            mesh.screen[k][i] = 1.0f;
+            mesh.clip[k][i] = 1.0f;
+        }
+    }
+    mesh.clip_test = 1;
+    uint64_t privileged[30] = {};
+    privileged[0] = 2;
+    privileged[9 * 2] = 10ull << 9;
+    privileged[10 * 2] = 2559ull << 32 | 447ull << 44 | 3ull << 23;
+    for (int between = 0; between < 2; between++) {
+        Builder builder(1, 1);
+        builder.set_pictures_between(between != 0);
+        builder.begin_mesh(mesh, 1000);
+        for (int tri = 0; tri < 3; tri++) {
+            GsPrim p;
+            std::memset(&p, 0, sizeof(p));
+            p.type = GS_TRIANGLE;
+            p.flags = GS_PRIM_IIP;
+            p.ctx.frame = 10ull << 16;
+            p.ctx.scissor = 639ull << 16 | 447ull << 48;
+            for (int c = 0; c < 3; c++) {
+                p.v[c].x = (at[tri] + 10 * c) << 4;
+                p.v[c].y = (50 + 20 * (c == 2)) << 4;
+                p.v[c].serial = 1000u + static_cast<uint32_t>(tri * 3 + c);
+            }
+            builder.draw(p);
+        }
+        builder.end_mesh();
+        Scene scene;
+        Scanout scan;
+        builder.vblank(privileged, scene, scan);
+        uint32_t always = 0, between_only = 0;
+        for (const Draw &d : scene.draws) {
+            (d.shown == Shown::between_only ? between_only : always) += d.vertex_count;
+        }
+        CHECK(always == 3);
+        CHECK(between_only == (between != 0 ? 3u : 0u));
+        CHECK(builder.stats().mesh_prims_off_picture == (between != 0 ? 1u : 0u));
     }
 }
 
@@ -854,6 +941,7 @@ int main() {
     test_builder_state();
     test_gpu_texture_reused();
     test_between();
+    test_off_picture();
     test_budget();
     test_pull();
     test_repeat();

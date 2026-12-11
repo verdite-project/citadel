@@ -128,13 +128,16 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     (only textures let go of, which wait too) gets a picture between, at t = (vblanks since the frame) / (the frames'
     own interval, 2 to 4). Any other scene lets the kept frame go.
   - **Each batch found again** (scn_between.cpp): by its shape (its vertices' places and matrix indices hashed:
-    `MeshInstance`, made where its first triangle is drawn), the nearest by its first clip matrix where a shape is drawn
-    more than once, each of the frame before's taken once. Its matrices (those its vertices use) go t of the way,
+    `MeshInstance`, made where its first triangle is drawn). Where a shape is drawn more than once (a corridor's
+    pillars), the pairs are taken nearest first by the first clip matrix over all of them, each of the frame before's
+    taken once: taken in drawing order, one come into view took another's partner and that one a third's, the last
+    left with one far off, moved half way to it and gone from its place for the picture between. Its matrices (those its vertices use) go t of the way,
     element by element: each is the same projection times a rigid move, so this is the move t of the way, a turn
     shrunk to cos(a / 2) half way (0.13% at 0.1 radians a game frame). Holyland slerps its camera; Citadel's scene has
     no camera of its own. A batch that turned more than 0.8 radians (Holyland's INTERP_MAX_TURN, as the projection
-    sees it: the trace of clip(B) clip(A)^-1), or whose origin, in view in both, moved more than half the screen, is a
-    cut, drawn where the frame has it; when more batches are cuts than moved, the vblank shows the frame before, as
+    sees it: the trace of clip(B) clip(A)^-1), whose origin came more than 128 nearer the eye or went 128 further
+    (the player walks about 14 a frame; a turn leaves it as it is), or whose origin, in view in both, moved more than
+    half the screen, is a cut, drawn where the frame has it; when more batches are cuts than moved, the vblank shows the frame before, as
     the PS2. Batches not in the frame before (come into view) are drawn where the frame has them.
   - **Stand-ins.** The frame's steps are recorded again, and everything they write goes into a stand-in: each surface
     drawn or filled (copied from the surface as the frame left it), its feedback copy, the textures decoded on the GPU,
@@ -146,6 +149,15 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
   - **Not moved**: the 2D (the HUD, the menus) and what VU1's other programs draw (as packets):
     drawn as in frame B, a vblank early. Triangles VU1 culled for B (backs, outside) stay culled. A surface the frame
     reads before drawing it (none found in the first area) reads B's, not A's.
+  - **Triangles off the picture** (2026-12-09): a mesh triangle wholly beside B's picture (inside VU1's clip region,
+    so not clipped) draws nothing in B, and the builder left it out; but a picture between shows the view part of the
+    way back toward A, so where the turn came from the picture's edge stayed empty: a black strip half a turn's step
+    wide, in a turn back and forth at the edge the view swung back to (the first area's near wall at 15 degrees a game
+    frame: 60 pixels; the pad's turn: up to 8). With pictures between on (`Builder::set_pictures_between`) such a
+    triangle within `between_max_move_pixels` of the scissor rectangle is kept and drawn in the pictures between
+    only (`Shown::between_only`, the whole scissor rectangle and texture as a clipped one); the game's own frames
+    are as before (byte for byte), and at 30 nothing changes. Near the first area's walls, turning, about half again as many
+    mesh triangles reach the builder (`totals`: "off the picture"; 21% more draws), a run 3% slower headless.
   - `STA_SCENE_BETWEEN_LOG=1`: each picture between's batches (moved, cut, not found), and why a vblank had none.
   - The game's own frames are the same pixels at 60 as at 30 (`--dump-frames`, the walk, byte for byte). In a turn the
     picture is half way: the left turn of the walk moves the picture 21 pixels a game frame, the picture between 11

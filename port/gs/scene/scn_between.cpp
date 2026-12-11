@@ -108,6 +108,39 @@ std::optional<ScreenPlace> origin_on_screen(const MeshMatrices &m) {
     return ScreenPlace{m.screen[12] / w, m.screen[13] / w};
 }
 
+// How far the batch's origin is from the eye (in the batch's own units: the world's, for a batch not scaled); none when
+// the matrix cannot say. A turn of the camera leaves it as it is, so between two game frames it changes only by how
+// far the camera and the batch moved. Clip space is a projection P times a rigid move A (rows a0, a1, a2, translation
+// t): its w row is c a2, its x row kx a0 + px a2 (y alike), so the x row less its part along the w row is kx a0, and
+// t = ((x - px w / c) / kx, (y - py w / c) / ky, w / c), each row's length taken out.
+std::optional<double> eye_distance(const MeshMatrices &m) {
+    auto row = [&](size_t r) { return std::array<double, 3>{m.clip[at(0, r)], m.clip[at(1, r)], m.clip[at(2, r)]}; };
+    auto dot = [](const std::array<double, 3> &a, const std::array<double, 3> &b) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    };
+    const std::array<double, 3> w_row = row(3);
+    const double w_length2 = dot(w_row, w_row);
+    if (!(w_length2 > 0.0)) {
+        return std::nullopt;
+    }
+    const double w = m.clip[at(3, 3)];
+    double sum = w * w / w_length2;
+    for (size_t r = 0; r < 2; r++) {
+        std::array<double, 3> own = row(r);
+        const double along = dot(own, w_row) / w_length2;
+        for (size_t k = 0; k < 3; k++) {
+            own[k] -= along * w_row[k];
+        }
+        const double length2 = dot(own, own);
+        if (!(length2 > 0.0)) {
+            return std::nullopt;
+        }
+        const double across = m.clip[at(3, r)] - along * w;
+        sum += across * across / length2;
+    }
+    return std::sqrt(sum);
+}
+
 // How far two clip matrices are apart: the sum of their entries' differences
 double distance(const float a[16], const float b[16]) {
     double sum = 0.0;
@@ -157,6 +190,10 @@ bool is_cut(const MeshMatrices &a, const MeshMatrices &b) {
     if (!(turn <= between_max_turn)) {
         return true;
     }
+    std::optional<double> far_a = eye_distance(a), far_b = eye_distance(b);
+    if (far_a && far_b && std::fabs(*far_b - *far_a) > between_max_approach) {
+        return true;
+    }
     std::optional<ScreenPlace> from = origin_on_screen(a), to = origin_on_screen(b);
     return from && to && std::hypot(to->x - from->x, to->y - from->y) > between_max_move_pixels;
 }
@@ -164,7 +201,7 @@ bool is_cut(const MeshMatrices &a, const MeshMatrices &b) {
 std::vector<MeshMatrices> matrices_between(const FrameMeshes &before, const Scene &frame, float t,
                                            BetweenCount &count) {
     std::vector<MeshMatrices> out = frame.mesh_matrices;
-    std::unordered_multimap<uint64_t, size_t> by_shape; // the frame before's batches not yet taken
+    std::unordered_multimap<uint64_t, size_t> by_shape; // the frame before's batches by their shape
     by_shape.reserve(before.instances.size());
     for (size_t i = 0; i < before.instances.size(); i++) {
         const MeshInstance &a = before.instances[i];
@@ -172,28 +209,50 @@ std::vector<MeshMatrices> matrices_between(const FrameMeshes &before, const Scen
             by_shape.emplace(a.shape, i);
         }
     }
-    for (const MeshInstance &b : frame.mesh_instances) {
+    // Where a shape is drawn more than once (the same pillar along a corridor), the nearest pairs are taken first, over
+    // all of the frame's batches of that shape, not each batch in its drawing order the nearest left: one come into
+    // view would take another's and leave it to pair with a third elsewhere, moved half way to it, gone from its place
+    // for that picture
+    struct Candidate {
+        double distance;
+        size_t frame_index, before_index;
+    };
+    std::vector<Candidate> candidates;
+    for (size_t j = 0; j < frame.mesh_instances.size(); j++) {
+        const MeshInstance &b = frame.mesh_instances[j];
         if (b.matrices + 4 > frame.mesh_matrices.size() || b.used == 0) {
             continue;
         }
         const uint32_t k0 = first_used(b.used);
         auto [first, last] = by_shape.equal_range(b.shape);
-        auto nearest = by_shape.end();
-        double nearest_distance = std::numeric_limits<double>::infinity();
         for (auto it = first; it != last; ++it) {
             const MeshInstance &a = before.instances[it->second];
-            double d = distance(before.matrices[a.matrices + k0].clip, frame.mesh_matrices[b.matrices + k0].clip);
-            if (d < nearest_distance) {
-                nearest_distance = d;
-                nearest = it;
-            }
+            candidates.push_back(
+                {distance(before.matrices[a.matrices + k0].clip, frame.mesh_matrices[b.matrices + k0].clip), j,
+                 it->second});
         }
-        if (nearest == by_shape.end()) {
+    }
+    std::stable_sort(candidates.begin(), candidates.end(),
+                     [](const Candidate &x, const Candidate &y) { return x.distance < y.distance; });
+    constexpr size_t none = std::numeric_limits<size_t>::max();
+    std::vector<size_t> partner(frame.mesh_instances.size(), none);
+    std::vector<bool> taken(before.instances.size(), false);
+    for (const Candidate &c : candidates) {
+        if (partner[c.frame_index] == none && !taken[c.before_index]) {
+            partner[c.frame_index] = c.before_index;
+            taken[c.before_index] = true;
+        }
+    }
+    for (size_t j = 0; j < frame.mesh_instances.size(); j++) {
+        const MeshInstance &b = frame.mesh_instances[j];
+        if (b.matrices + 4 > frame.mesh_matrices.size() || b.used == 0) {
+            continue;
+        }
+        if (partner[j] == none) {
             count.unpaired++;
             continue;
         }
-        const MeshInstance &a = before.instances[nearest->second];
-        by_shape.erase(nearest);
+        const MeshInstance &a = before.instances[partner[j]];
         if (batch_cut(before, a, frame, b)) {
             count.cut++;
             continue;

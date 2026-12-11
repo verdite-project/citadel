@@ -2897,10 +2897,11 @@ void trace(const Scene &s, const Scanout &scan) {
     }
     const BuildStats &b = g->builder->stats();
     std::fprintf(stderr,
-                 "totals: prims %llu (meshes' %llu, %llu of them clipped) draws %llu fills %llu spills %llu to_gpu %llu gpu_uploads %llu textures cpu %llu "
+                 "totals: prims %llu (meshes' %llu, %llu of them clipped, %llu off the picture) draws %llu fills %llu spills %llu to_gpu %llu gpu_uploads %llu textures cpu %llu "
                  "gpu %llu reused %llu feedback %llu uploads skipped %llu done %llu (%llu KB)\n",
                  (unsigned long long)b.prims, (unsigned long long)b.mesh_prims,
-                 (unsigned long long)b.mesh_prims_clipped, (unsigned long long)b.draws, (unsigned long long)b.fills,
+                 (unsigned long long)b.mesh_prims_clipped, (unsigned long long)b.mesh_prims_off_picture,
+                 (unsigned long long)b.draws, (unsigned long long)b.fills,
                  (unsigned long long)b.spills, (unsigned long long)b.blocks_to_gpu, (unsigned long long)b.gpu_uploads,
                  (unsigned long long)b.textures_cpu, (unsigned long long)b.textures_gpu,
                  (unsigned long long)b.textures_reused, (unsigned long long)b.feedback_copies,
@@ -4066,6 +4067,8 @@ void note_textures_held() {
 void vsync_now(VblankPicture &v) {
     g->frame_rate = v.frame_rate;
     g->builder->vblank(v.privileged.data(), g->scene, g->scanout);
+    // (the next vblank's draws: the rate as this vblank has it)
+    g->builder->set_pictures_between(g->frame_rate >= 60);
     if (const char *t = std::getenv("STA_SCENE_TRACE"); t != nullptr && std::strtoull(t, nullptr, 10) == g->vblanks) {
         trace(g->scene, g->scanout);
     }

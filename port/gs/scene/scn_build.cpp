@@ -172,6 +172,7 @@ struct Builder::State {
     const PortGsMesh *mesh = nullptr;
     uint32_t mesh_first_serial = 0;
     bool frame_piece = false; // (begin_frame_piece to end_frame_piece)
+    bool pictures_between = false; // (set_pictures_between)
     uint32_t mesh_matrices = no_matrices; // its four in scene.mesh_matrices; none until its first triangle
     // The last batch that was no piece (PORT_GS_MESH_PIECE): its pieces after it are drawn with its matrices, and
     // found again in the next frame as it is (their own corners move with the camera), so they move with it
@@ -830,6 +831,25 @@ bool prim_box(const GsPrim &p, Rect &out) {
     return out.x0 <= out.x1 && out.y0 <= out.y1;
 }
 
+// Whether the primitive comes within `margin` pixels of its scissor rectangle (a picture between moves it by less:
+// further is a cut, scn_between.h's between_max_move_pixels)
+bool near_scissor(const GsPrim &p, int32_t margin) {
+    int n = p.type == GS_TRIANGLE ? 3 : p.type == GS_POINT ? 1 : 2;
+    int32_t lx = p.v[0].x, hx = lx, ly = p.v[0].y, hy = ly;
+    uint64_t sc = p.ctx.scissor;
+
+    for (int i = 1; i < n; i++) {
+        lx = std::min(lx, p.v[i].x);
+        hx = std::max(hx, p.v[i].x);
+        ly = std::min(ly, p.v[i].y);
+        hy = std::max(hy, p.v[i].y);
+    }
+    return (hx >> 4) >= static_cast<int32_t>(field(sc, 0, 11)) - margin &&
+           (lx >> 4) <= static_cast<int32_t>(field(sc, 16, 11)) + margin &&
+           (hy >> 4) >= static_cast<int32_t>(field(sc, 32, 11)) - margin &&
+           (ly >> 4) <= static_cast<int32_t>(field(sc, 48, 11)) + margin;
+}
+
 Vertex make_vertex(const GsVertex &v, bool uv) {
     Vertex o;
     o.x = static_cast<float>(v.x) / 16.0f;
@@ -984,6 +1004,10 @@ void Builder::end_frame_piece() {
     s_->frame_piece = false;
 }
 
+void Builder::set_pictures_between(bool on) {
+    s_->pictures_between = on;
+}
+
 void Builder::end_mesh() {
     State &s = *s_;
     if (s.mesh != nullptr && !is_piece(*s.mesh)) {
@@ -1034,11 +1058,26 @@ void Builder::draw(const GsPrim &prim) {
     const PortGsMeshVertex *mesh_v[3] = {};
     bool from_mesh = mesh_triangle(s.mesh, s.mesh_first_serial, prim, mesh_v);
     GsPrim clipped;
-    if (from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_CLIPPED)) {
+    bool whole = from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_CLIPPED);
+    Rect box;
+    // A mesh triangle wholly off the picture (beside it, inside VU1's clip region: not clipped) draws nothing in the
+    // game's frame, but the pictures between move it, and as the view swings back toward the frame before it comes
+    // into the picture: left out, the edge of the picture it came into stayed empty, a black strip a turn's step wide
+    // (the wall faced, in a turn back and forth). So with pictures between one within a cut's move of the picture
+    // is kept, drawn in them only, and takes the whole scissor rectangle and texture as a clipped one does. VU1's
+    // clipper pieces (the game's frame only) are left out as before.
+    bool off_picture = false;
+    if (from_mesh && !whole && !prim_box(prim, box)) {
+        if (!s.pictures_between || s.frame_piece ||
+            !near_scissor(prim, static_cast<int32_t>(between_max_move_pixels))) {
+            return;
+        }
+        off_picture = true;
+    }
+    if (whole || off_picture) {
         clipped = whole_scissor(prim);
     }
-    const GsPrim &p = from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_CLIPPED) ? clipped : prim;
-    Rect box;
+    const GsPrim &p = whole || off_picture ? clipped : prim;
     uint64_t frame = p.ctx.frame, zbuf = p.ctx.zbuf, test = p.ctx.test;
     uint32_t fbp = field(frame, 0, 9) * 32, fbw = field(frame, 16, 6), fpsm = field(frame, 24, 6);
     uint32_t fbmsk = field(frame, 32, 32);
@@ -1056,6 +1095,7 @@ void Builder::draw(const GsPrim &prim) {
     if (from_mesh) {
         s.stats.mesh_prims++;
         s.stats.mesh_prims_clipped += (mesh_v[2]->flags & PORT_GS_MESH_CLIPPED) ? 1 : 0;
+        s.stats.mesh_prims_off_picture += off_picture ? 1 : 0;
     }
     if (zte && ztst == 0) {
         return; // the depth test never passes
@@ -1137,9 +1177,9 @@ void Builder::draw(const GsPrim &prim) {
     }
     d.pipeline.colour_mask = writes_colour ? mask : 0;
     d.pipeline.mesh = from_mesh;
-    d.shown = s.frame_piece                                                       ? Shown::frame_only
-              : from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_BETWEEN_ONLY) ? Shown::between_only
-                                                                            : Shown::always;
+    d.shown = s.frame_piece ? Shown::frame_only
+              : off_picture || (from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_BETWEEN_ONLY)) ? Shown::between_only
+                                                                                             : Shown::always;
     if ((p.flags & GS_PRIM_ABE) != 0) {
         d.pipeline.blend = choose_blend(p.ctx.alpha);
         if (!d.pipeline.blend.exact) {
