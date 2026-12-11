@@ -239,6 +239,8 @@ add_library(sta_port STATIC
     port/platform/settings.c
     port/platform/settings_json.c
     port/platform/controls_json.c
+    port/platform/play_controls.c
+    port/platform/play_input.c
     port/platform/mouse_look.c
     port/platform/widescreen.c
     port/platform/fov.c
@@ -749,7 +751,7 @@ target_include_directories(picture_shrink_test PRIVATE port/include)
 add_test(NAME picture_shrink COMMAND picture_shrink_test)
 add_executable(settings_test tests/settings_test.c port/platform/settings_json.c port/platform/screen_shader.c
     port/platform/pacing.c port/platform/adaptive_sync.c port/platform/game_speed.c tests/game_speed_stubs.c
-    port/platform/controls_json.c
+    port/platform/controls_json.c port/platform/play_controls.c
                third_party/cjson/cJSON.c)
 target_include_directories(settings_test PRIVATE port/include third_party/cjson)
 target_link_libraries(settings_test PRIVATE m) # (pacing.c)
@@ -761,6 +763,14 @@ else()
     target_sources(settings_test PRIVATE port/platform/controls_none.c)
 endif()
 add_test(NAME settings COMMAND settings_test)
+if(SDL3_FOUND) # the play actions' presets (port/include/port/play_controls.h): each plays as the game's Control Type
+    add_executable(play_controls_test tests/play_controls_test.c port/platform/play_controls.c
+                   port/platform/controls_sdl.c)
+    target_include_directories(play_controls_test PRIVATE port/include)
+    target_link_libraries(play_controls_test PRIVATE SDL3::SDL3)
+    target_compile_options(play_controls_test PRIVATE -Wall -Wextra -Wshadow)
+    add_test(NAME play_controls COMMAND play_controls_test)
+endif()
 add_executable(vu1_programs_test tests/vu1_programs_test.c ${vu1_sources} port/platform/vif1.c)
 target_include_directories(vu1_programs_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(vu1_programs_test PRIVATE m)

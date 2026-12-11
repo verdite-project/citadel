@@ -1,10 +1,64 @@
 # Controls
 
-The keyboard, the mouse's buttons and a game controller all work at once, as the DualShock 2. Each action has four
-slots: two for keys or mouse buttons, two for a controller's buttons, triggers or extra buttons. This is Holyland's
-binding table (`port/include/port/controls.h`, `port/platform/controls_sdl.c`), cut to what Citadel has.
+The keyboard, the mouse's buttons and a game controller all work at once. Each action has four slots: two for keys or
+mouse buttons, two for a controller's buttons, triggers, sticks or extra buttons. This is Holyland's binding table
+(`port/include/port/controls.h`, `port/platform/controls_sdl.c`), cut to what Citadel has, with the play actions
+added.
 
-## The defaults
+The actions come in three groups:
+
+- **The play actions**: what the player does in play (walk forward, turn left, look up, attack up, fire, magic,
+  interact...), bound directly. They replace the game's own Control Type (below).
+- **The menus' buttons**: the DualShock 2 as the game's menus, messages, prompts and map scripts read it (Cross,
+  Circle, the d-pad, the sticks).
+- **The port's own**: save states, quick saves, the flash recorder, fullscreen, the stats panel, the map.
+
+## The play actions and their presets
+
+On the PS2 the game's Options > Controller > Key Assign chose one of six Control Types, each moving what the pad's
+buttons and sticks did in play. The port binds the actions themselves instead (`port/include/port/play_controls.h`),
+and the six types are its presets. Each fills the play actions' slots so that a controller plays exactly as that
+type did; `tests/play_controls_test.c` checks this against the game's own `Player_MapControls` and its gun, bow and
+melee code, restated, for every button and stick. The game's Key Assign row is gone (its Controller page keeps
+Vibration), the game always runs as Type 4 underneath (`Option_GetControlType`), and the type a save keeps changes
+nothing.
+
+| Preset | Left stick, d-pad | Right stick | L1 / R1 | L2 / R2 | Fire / lower | Level the view |
+| --- | --- | --- | --- | --- | --- | --- |
+| Type 1 | walk, turn | attack | step left / right | look up / down | R3 / hold attack down | L2 + R2 |
+| Type 2 | walk, step aside | attack | turn left / right | look up / down | R3 / hold attack down | L2 + R2 |
+| Type 3 | walk, turn | step aside, look | attack right / left | attack up / down | R1 / L1 | R3 |
+| Type 4 (default) | walk, step aside | turn, look | attack right / left | attack up / down | R1 / L1 | R3 |
+| Type 3 / 4 Reverse | as Type 3 / 4, the right stick's look up and down turned around | | | | | |
+
+All six: Circle interacts (talk, open, climb, take), Cross opens the status menu, Triangle switches hands, Square
+casts magic, Start uses the shortcut item, Select opens the pause menu.
+
+The keys and the mouse are the same in all six, except A and D, which turn in Types 1 and 3 and step aside in 2 and 4:
+
+| Action | Keys and mouse |
+| --- | --- |
+| Walk | W / S |
+| Step aside (Types 2, 4) or turn (Types 1, 3) | A / D |
+| Turn and look | the mouse (mouse look) |
+| Attack right / left | left / right mouse button |
+| Attack up / down | wheel up / down |
+| Fire / lower a gun or bow | left / right mouse button |
+| Interact / status menu / switch hands / magic | F / Tab / Q / E |
+| Use the shortcut item / pause menu | Return / Escape |
+
+The game's two rules for Types 1 and 2 are kept, decided by the bindings: with no controller button for Lower
+weapon, Attack down held for 10 frames lowers the gun; Look up and Look down held together bring the view level.
+
+How the game reads them: each vblank, with the pad, the devices are read through the play actions' slots
+(`port_play_capture`); when the game reads the pad (`scePadRead`) those amounts become its frame, with what was
+pressed since its last read (`port_play_latch`). The player code (`Player_MapControls`, `patches/game/player.patch`)
+takes its twelve amounts and its button bits from that frame (`port/include/port/play_input.h`). A stick is read as
+the game reads one (its dead zone and curve, `play_stick_amount`). While the player menu or the developer menu holds
+input the play actions are all off, and one held as they close stays off until let go. A pad script (`--press`)
+plays the pad as Type 4 instead, as the game reads it, so scripted runs are as before.
+
+## The menus' buttons and the port's own
 
 | Action | Keys | Controller |
 | --- | --- | --- |
@@ -15,7 +69,7 @@ binding table (`port/include/port/controls.h`, `port/platform/controls_sdl.c`), 
 | L3 / R3 | | stick presses |
 | Start / Select | Return / Escape | Start / Back |
 | Left stick | | left stick |
-| Right stick | (the mouse looks) | right stick |
+| Right stick | | right stick |
 | Save state / load state | F5 / F7 | |
 | Quick save / quick load | F2 / F4 | |
 | Flash recorder | F8 | |
@@ -23,22 +77,18 @@ binding table (`port/include/port/controls.h`, `port/platform/controls_sdl.c`), 
 | Stats panel (`stats_panel`) | F6 | with extended stats on (docs/EXTENDED_STATS.md) |
 | Map (`automap`) | M | with the automap on (docs/AUTOMAP.md) |
 
-A gun or bow on the mouse is turned around (Control Types 3 and 4): the button on L1 fires and the one on R1 puts it
-away, so that the left button fires. A controller and the keyboard keep the PS2's: R1 fires, L1 puts away.
+The menus' defaults match the play actions' (Circle and Interact are both F), so a prompt answers to the key that
+opened it. They are separate tables: a play action rebound does not move a menu's button.
 
 F1 and L3 + R3 (the player menu, docs/PLAYER_MENU.md), Shift+F1 (the developer menu), Pause and Shift+P (the
 profiler) are not rebound.
 
 ## Mouse look
 
-In play the window holds the mouse, and moving it turns and tilts the view, on top of the pad's turning (Holyland's
-mouse look, `port/include/port/mouse_look.h`). It is let go in the menus, with the developer menu open, when the
-game is paused and when the window loses the keyboard. Settings: `mouse_look` (on), `mouse_sensitivity` (1.0 is
-0.15 degrees a pixel, 0.05 to 10), `invert_y`. Runs that press buttons by script get none.
-
-A new game starts on Control Type 4 (the PS2 starts on type 1): the left stick moves and steps to the side, the right
-stick turns and tilts, and the swing's direction is on L1, R1, L2 and R2. The game's own options change it, and a save
-keeps the type it was made with.
+In play the window holds the mouse, and moving it turns and tilts the view, on top of the play actions' turning
+(Holyland's mouse look, `port/include/port/mouse_look.h`). It is let go in the menus, with the developer menu open,
+when the game is paused and when the window loses the keyboard. Settings: `mouse_look` (on), `mouse_sensitivity` (1.0
+is 0.15 degrees a pixel, 0.05 to 10), `invert_y`. Runs that press buttons by script get none.
 
 ## Changing them
 
@@ -52,33 +102,44 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
     "mouse_look": true,
     "mouse_sensitivity": 1.0,
     "invert_y": false,
+    "play_preset": "type_4",
     "bindings": {
-        "cross": ["key:Space", "mouse:left", "pad:a", "joy:11"],
-        "game_save": ["key:F6", "none", "pad:misc1", "none"]
+        "fire": ["mouse:left", "none", "trigger:righttrigger", "none"],
+        "turn_left": ["key:Left", "none", "stick:right_left", "none"],
+        "cross": ["key:Space", "mouse:left", "pad:a", "joy:11"]
     }
 }
 ```
 
-- `bindings` holds only the actions changed from the defaults, each with its four slots (fewer given: the rest are
-  none). Actions: `up down left right cross circle square triangle l1 r1 l2 r2 l3 r3 start select`,
-  `left_stick_up` (`_down`, `_left`, `_right`), `right_stick_up` (...), `state_save state_load game_save game_load
-  flash_record fullscreen`.
+- `play_preset`: the play actions' preset, `type_1 type_2 type_3 type_3_reverse type_4 type_4_reverse` (`type_4`).
+  The play actions start from it; `bindings` changes some.
+- `bindings` holds only the actions changed from their defaults (a play action's: its preset's), each with its four
+  slots (fewer given: the rest are none). Actions:
+  - play: `walk_forward walk_back turn_left turn_right strafe_left strafe_right look_up look_down level_view
+    attack_up attack_down attack_left attack_right fire lower_weapon magic switch_hands interact status_menu use_item
+    pause_menu`;
+  - menus: `up down left right cross circle square triangle l1 r1 l2 r2 l3 r3 start select`, `left_stick_up`
+    (`_down`, `_left`, `_right`), `right_stick_up` (...);
+  - the port's own: `state_save state_load game_save game_load flash_record fullscreen stats_panel automap`.
 - A binding: `key:NAME` (SDL's key names: `Space`, `Left Shift`, `F6`), `mouse:left|middle|right|x1|x2|wheelup|wheeldown` (a notch of the
   wheel, held a moment as a press),
   `pad:NAME` (SDL's: `a b x y back guide start leftstick rightstick leftshoulder rightshoulder dpup dpdown dpleft
   dpright misc1 paddle1 paddle2 paddle3 paddle4 touchpad`), `trigger:lefttrigger|righttrigger`, `joy:N` (a button
-  SDL's mapping of the controller does not name: its joystick button number), or `none`.
+  SDL's mapping of the controller does not name: its joystick button number), `stick:left_up` (`left_down`,
+  `left_left`, `left_right`, `right_up`, ...: a stick pushed one way, by how far; as a button, past half way), or
+  `none`.
 - `trigger_press`: how far a trigger is pulled before it presses, 5 to 95 percent (50).
 - `invert_stick_x`, `invert_stick_y`: the controller's right stick turned around.
-- An unknown action or binding is logged and left as it was. The start's log names the actions rebound.
+- An unknown action, binding or preset is logged and left as it was. The start's log names the preset and the actions
+  rebound.
 
 Runs that are tests (`--headless`, `--press` and the like) keep no settings, so they always have the defaults.
 
-The player menu's Key Bindings section (docs/PLAYER_MENU.md) rebinds every action in play:
-`port_controls_set_binding`, and `port_controls_listen` for the next key or button pressed, which
-`port_controls_event` takes in the window's event loop before the menus see it. Its Controls section sets the table's
-other settings (the right stick's inversion, the triggers' press point, mouse look, its sensitivity, invert Y) by
-setting a changed copy of the table. `settings.json` keeps the table as the menu leaves it.
+The player menu's Key Bindings section (docs/PLAYER_MENU.md) chooses the preset and rebinds every action:
+`port_controls_set_binding`, and `port_controls_listen` for the next key, button or stick pushed most of the way,
+which `port_controls_event` takes in the window's event loop before the menus see it. Its Controls section sets the
+table's other settings (the right stick's inversion, the triggers' press point, mouse look, its sensitivity, invert
+Y) by setting a changed copy of the table. `settings.json` keeps the table as the menu leaves it.
 
 ## Low-Latency Mouse Look
 
@@ -95,9 +156,3 @@ Not yet: walls so near they reach behind the eye are drawn as VU1's clipper cut 
 (a seam on a very near wall in a fast turn). `STA_MOUSE_LEAD_PROBE=DEGREES[,TILT]` (developers) turns every picture
 by a fixed amount (and tilts it TILT degrees down), in a run in a window in real time (not `--fast` or headless,
 which give the pictures no time), to check the turn on the game's own batches.
-
-## Not here yet
-
-Holyland's twin-stick and stick turn speed (STA's Control Type 4 is twin-stick, with the game's own turn speed), and its controller layouts:
-Shadow Tower Abyss has its own Control Type in its options, which moves the game's actions; a layout of the port's
-would need STA's actions under each type.

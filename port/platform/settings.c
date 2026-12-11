@@ -12,6 +12,7 @@
 #include "port/gs_backend.h"
 #include "port/host.h"
 #include "port/platform.h"
+#include "port/play_controls.h"
 #include "port/settings.h"
 #include "port/window.h"
 
@@ -158,6 +159,8 @@ static void write_file(void) {
 /* the actions the player rebound, by name */
 static void log_controls(const PortControls *controls) {
     PortControls defaults = port_controls_defaults();
+
+    port_controls_apply_preset(&defaults, controls->play_preset);
     char names[512] = "";
     size_t used = 0;
     int count = 0;
@@ -170,6 +173,7 @@ static void log_controls(const PortControls *controls) {
             count++;
         }
     }
+    port_log("settings: controls: play actions from %s", play_preset_label(controls->play_preset));
     if (count > 0) {
         port_log("settings: controls: %d actions rebound (%s)", count, names);
     }

@@ -25,11 +25,14 @@ the game's again only once let go, so the Enter or Circle that closed it does no
 The mouse: a row under it takes the focus, a click is Enter, the arrows either side of a value step it, a click on a
 section shows it, the right button is Back, the wheel scrolls; a click on a key binding's slot waits for its key.
 
-**Key Bindings**, as Holyland's: a row for each action with its four slots (two keys, mouse buttons or turns of the
-wheel, then two controller buttons, a trigger or an extra button SDL gives). Left / Right choose the slot; Enter (or a click) waits
-for the next key or button pressed into it, F1 or five seconds stop the waiting, Delete (Square) empties it, and the
-keys along the bottom say so. Reset to Defaults puts every slot back. A change works at once and settings.json keeps
-it.
+**Key Bindings**, as Holyland's: first **Control Preset**, the game's six Control Types as the play actions' bindings
+(docs/CONTROLS.md; Custom once a slot differs from every preset), then a row for each action with its four slots (two
+keys, mouse buttons or turns of the wheel, then two controller buttons, a trigger, a stick pushed one way or an extra
+button SDL gives), under Movement, Combat and Actions (the play actions), Menus: The Controller's Buttons, Menus: The
+Sticks, and The Port's Own. Left / Right choose the slot; Enter (or a click) waits for the next key or button pressed
+into it (a stick: pushed most of the way), F1 or five seconds stop the waiting, Delete (Square) empties it, and the
+keys along the bottom say so. Reset to Defaults puts the play actions back as their preset gives them, and the rest
+as at the first start. A change works at once and settings.json keeps it.
 
 **Controller pictures**, as Holyland's: once a controller is used, the keys along the bottom show its buttons as
 pictures, in its own family's look: PlayStation's (Cross, Circle, L1), Xbox's (A, B, LB; also any other controller) or
@@ -77,7 +80,7 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | Interface | HUD Fade, Extended Stats, Automap and the minimap's rows | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md`, `docs/AUTOMAP.md` |
 | Sound | Master Volume, Mute; Volumes: Music and Movies, Area Music, Sound Effects, Menu Sounds | below, "Sound" |
 | Controls | Controller: Invert Right Stick X / Y, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis | `docs/CONTROLS.md` |
-| Key Bindings | Reset to Defaults; each action's four slots, under The Controller's Buttons, The Sticks, The Port's Own | `docs/CONTROLS.md` |
+| Key Bindings | Control Preset, Reset to Defaults; each action's four slots, under Movement, Combat, Actions, Menus: The Controller's Buttons, Menus: The Sticks, The Port's Own | `docs/CONTROLS.md` |
 | Gameplay | Game Speed; Quick Save: Quick Save Slot, Quick Save, Quick Load, Earlier Save, Load Earlier Save; Menu: Pause While Open | `docs/PACING.md` |
 | Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |
 

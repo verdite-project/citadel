@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <algorithm>
 #include <cstdio>
+#include <optional>
 #include <span>
 
 #include "key_glyphs.hpp"
@@ -90,23 +91,73 @@ void line(std::string &out, const std::string &keys, const char *what) {
     out += "</what></legend>";
 }
 
-// What the sticks or the keys do, with the choices on the page
+// What a controller's stick does under the play actions' bindings ("Move and Turn", "Look and Turn"), or empty
+std::string stick_does(int first_half) {
+    static const struct {
+        const char *what;
+        int actions[4];
+    } kinds[] = {
+        {"Move", {ACTION_WALK_FORWARD, ACTION_WALK_BACK, ACTION_STRAFE_LEFT, ACTION_STRAFE_RIGHT}},
+        {"Look", {ACTION_LOOK_UP, ACTION_LOOK_DOWN, -1, -1}},
+        {"Turn", {ACTION_TURN_LEFT, ACTION_TURN_RIGHT, -1, -1}},
+        {"Attack", {ACTION_ATTACK_UP, ACTION_ATTACK_DOWN, ACTION_ATTACK_LEFT, ACTION_ATTACK_RIGHT}},
+    };
+    const PortControls *controls = port_controls();
+    std::string out;
+    for (const auto &kind : kinds) {
+        bool on_stick = false;
+        for (int action : kind.actions) {
+            for (int slot = 0; action >= 0 && slot < BINDING_SLOTS; slot++) {
+                const int binding = controls->bindings[action][slot];
+                on_stick = on_stick || (BINDING_KIND(binding) == BINDING_STICK && BINDING_CODE(binding) >= first_half &&
+                                        BINDING_CODE(binding) < first_half + 4);
+            }
+        }
+        if (on_stick) {
+            out += out.empty() ? kind.what : std::string(" and ") + kind.what;
+        }
+    }
+    return out;
+}
+
+// The controller's button of an action's first controller slot as its picture; a dash when none is
+std::string pad_button_of(int action, PadFamily family) {
+    for (int slot = BINDING_PAD_SLOT; slot < BINDING_SLOTS; slot++) {
+        const std::optional<PadButton> button = pad_button_of_binding(port_controls()->bindings[action][slot]);
+        if (button) {
+            return pad_glyph_rml(family, *button);
+        }
+    }
+    return "-";
+}
+
+// What the sticks or the keys do, with the choices on the page (the play actions' bindings, port/include/port/
+// play_controls.h)
 std::string controls_preview(const SetupFlow &flow, PadFamily family) {
     std::string out = "<preview class=\"legend\">";
     if (flow.device() == SetupDevice::pad) {
-        line(out, pad_glyph_rml(family, PadButton::left_stick), "Move");
-        line(out, pad_glyph_rml(family, PadButton::right_stick), "Look and Turn");
-        line(out, pad_glyph_rml(family, PadButton::south), "Interact");
+        const std::string left = stick_does(STICK_HALF_LEFT_UP);
+        const std::string right = stick_does(STICK_HALF_RIGHT_UP);
+        if (!left.empty()) {
+            line(out, pad_glyph_rml(family, PadButton::left_stick), left.c_str());
+        }
+        if (!right.empty()) {
+            line(out, pad_glyph_rml(family, PadButton::right_stick), right.c_str());
+        }
+        line(out, pad_button_of(ACTION_INTERACT, family), "Interact");
     } else {
-        line(out, keys_of({ACTION_UP, ACTION_LEFT, ACTION_DOWN, ACTION_RIGHT}), "Move");
         line(out,
-             port_controls()->mouse_look != 0 ? key_glyph_rml("Mouse")
-                                              : keys_of({ACTION_RIGHT_STICK_UP, ACTION_RIGHT_STICK_LEFT,
-                                                         ACTION_RIGHT_STICK_DOWN, ACTION_RIGHT_STICK_RIGHT}),
+             keys_of({ACTION_WALK_FORWARD, ACTION_TURN_LEFT, ACTION_STRAFE_LEFT, ACTION_WALK_BACK, ACTION_TURN_RIGHT,
+                      ACTION_STRAFE_RIGHT}),
+             "Move");
+        line(out,
+             port_controls()->mouse_look != 0
+                 ? key_glyph_rml("Mouse")
+                 : keys_of({ACTION_LOOK_UP, ACTION_TURN_LEFT, ACTION_LOOK_DOWN, ACTION_TURN_RIGHT}),
              "Look and Turn");
-        line(out, keys_of({ACTION_CROSS}), "Interact");
+        line(out, keys_of({ACTION_INTERACT}), "Interact");
     }
-    out += caption("Rebind keys and buttons in F1 > Key Bindings.");
+    out += caption("Change the preset or any key and button in F1 > Key Bindings.");
     return out + "</preview>";
 }
 

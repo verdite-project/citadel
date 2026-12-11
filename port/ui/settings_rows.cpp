@@ -21,6 +21,7 @@ extern "C" {
 #include "port/hud_fade.h"
 #include "port/pacing.h"
 #include "port/platform.h"
+#include "port/play_controls.h"
 #include "port/problem_report.h"
 #include "port/quick_history.h"
 #include "port/quicksave.h"
@@ -988,16 +989,55 @@ const SettingRow controls_rows[] = {
 };
 
 // ---- Key Bindings ---------------------------------------------------------------------------------------------------
-// A row for each action (port/include/port/controls.h), under a heading for each group, after Reset to Defaults: made
-// from the action list, so a new action is a new row
+// The play actions' preset, Reset to Defaults, then a row for each action (port/include/port/controls.h) under a
+// heading for each group: made from the action list, so a new action is a new row
 
 constexpr const char *BINDING_HELP =
-    "Each action has four slots: two keys, mouse buttons or wheel turns, then two controller buttons. Left and Right "
-    "choose the slot; Enter waits for the next key or button pressed (F1 or five seconds stop the waiting); Delete or the "
-    "controller's Square empties the slot.";
+    "Each action has four slots: two keys, mouse buttons or wheel turns, then two controller buttons, triggers or "
+    "sticks. Left and Right choose the slot; Enter waits for the next key or button pressed (F1 or five seconds stop "
+    "the waiting); Delete or the controller's Square empties the slot.";
+constexpr const char *PLAY_BINDING_HELP =
+    "What you do in play. Each action has four slots: two keys, mouse buttons or wheel turns, then two controller "
+    "buttons, triggers or sticks (push a stick most of the way to bind it). Left and Right choose the slot; Enter "
+    "waits for the next key or button pressed (F1 or five seconds stop the waiting); Delete or the controller's "
+    "Square empties the slot.";
+constexpr const char *MENU_BINDING_HELP =
+    "The PlayStation 2 controller as the game's menus, messages and prompts read it. Each action has four slots: two "
+    "keys, mouse buttons or wheel turns, then two controller buttons. Left and Right choose the slot; Enter waits for "
+    "the next key or button pressed (F1 or five seconds stop the waiting); Delete or the controller's Square empties "
+    "the slot.";
+
+// The play actions' presets: the game's six Control Types; Custom once a slot is changed (shown, never chosen)
+bool never() { return false; }
+const auto play_preset_choices = [] {
+    std::array<Choice, PLAY_PRESET_COUNT + 1> choices{};
+    for (int preset = 0; preset < PLAY_PRESET_COUNT; preset++) {
+        choices[size_t(preset)] = {play_preset_label(preset), preset};
+    }
+    choices[PLAY_PRESET_COUNT] = {"Custom", -1, never};
+    return choices;
+}();
+int get_play_preset() { return port_controls_preset_of(port_controls()); }
+void set_play_preset(int preset) {
+    PortControls c = controls_now();
+    port_controls_apply_preset(&c, preset);
+    port_controls_set(&c);
+}
+constexpr const char *PLAY_PRESET_HELP =
+    "The game's own Control Types, as the play actions' keys and buttons below. Choosing one replaces them; change any "
+    "of them after.\n"
+    "Type 1: turn with the d-pad and left stick, step aside with L1 and R1, look with L2 and R2, attack with the "
+    "right stick, fire with R3.\n"
+    "Type 2: as Type 1, with turning on L1 and R1 and stepping aside on the d-pad and left stick.\n"
+    "Type 3: turn with the left stick, step aside and look with the right, attack with L1, R1, L2 and R2, fire with "
+    "R1, lower with L1.\n"
+    "Type 4: two sticks, move and step aside with the left, turn and look with the right; attack and fire as Type 3.\n"
+    "Reverse: the right stick's looking up and down turned around.\n"
+    "On the keyboard all are alike but for A and D, which turn in Types 1 and 3.";
 
 void reset_bindings() {
-    const PortControls defaults = port_controls_defaults();
+    PortControls defaults = port_controls_defaults();
+    port_controls_apply_preset(&defaults, port_controls()->play_preset);
     for (int action = 0; action < ACTION_COUNT; action++) {
         for (int slot = 0; slot < BINDING_SLOTS; slot++) {
             port_controls_set_binding(action, slot, defaults.bindings[action][slot]);
@@ -1018,23 +1058,33 @@ const char *listening_note() {
 constexpr struct {
     const char *heading;
     int first, last; // actions, both included
+    const char *help;
 } binding_groups[] = {
-    {"The Controller's Buttons", ACTION_UP, ACTION_SELECT},
-    {"The Sticks", ACTION_LEFT_STICK_UP, ACTION_RIGHT_STICK_RIGHT},
-    {"The Port's Own", PORT_ACTION_HOST_FIRST, ACTION_COUNT - 1},
+    {"Movement", ACTION_WALK_FORWARD, ACTION_LEVEL_VIEW, PLAY_BINDING_HELP},
+    {"Combat", ACTION_ATTACK_UP, ACTION_SWITCH_HANDS, PLAY_BINDING_HELP},
+    {"Actions", ACTION_INTERACT, ACTION_PAUSE_MENU, PLAY_BINDING_HELP},
+    {"Menus: The Controller's Buttons", ACTION_UP, ACTION_SELECT, MENU_BINDING_HELP},
+    {"Menus: The Sticks", ACTION_LEFT_STICK_UP, ACTION_RIGHT_STICK_RIGHT, MENU_BINDING_HELP},
+    {"The Port's Own", PORT_ACTION_HOST_FIRST, PORT_ACTION_PLAY_FIRST - 1, BINDING_HELP},
 };
 
-std::array<SettingRow, 1 + std::size(binding_groups) + ACTION_COUNT> make_binding_rows() noexcept {
-    std::array<SettingRow, 1 + std::size(binding_groups) + ACTION_COUNT> rows{};
+constexpr size_t BINDING_ROWS = 2 + std::size(binding_groups) + ACTION_COUNT;
+
+std::array<SettingRow, BINDING_ROWS> make_binding_rows() noexcept {
+    std::array<SettingRow, BINDING_ROWS> rows{};
     size_t n = 0;
-    rows[n++] = {"Reset to Defaults", "Every action's keys and buttons as they were at the first start.",
-                 RowKind::action};
-    rows[0].act = reset_bindings;
+    rows[n++] = {"Control Preset", PLAY_PRESET_HELP, RowKind::choice, play_preset_choices, {}, get_play_preset,
+                 set_play_preset};
+    rows[n] = {"Reset to Defaults",
+               "The play actions as their preset gives them, and the menus' buttons and the port's own keys as at the "
+               "first start.",
+               RowKind::action};
+    rows[n++].act = reset_bindings;
     for (const auto &group : binding_groups) {
         rows[n++] = {group.heading, "", RowKind::heading};
         for (int action = group.first; action <= group.last; action++) {
             SettingRow &r = rows[n++];
-            r = {port_controls_action_label(action), BINDING_HELP, RowKind::binding};
+            r = {port_controls_action_label(action), group.help, RowKind::binding};
             r.note = listening_note;
             r.action = action;
         }

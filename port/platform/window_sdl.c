@@ -26,6 +26,7 @@
 #include "port/mouse_look.h"
 #include "port/overlay.h"
 #include "port/platform.h"
+#include "port/play_controls.h"
 #include "port/png.h"
 #include "port/quicksave.h"
 #include "port/refresh_clock.h"
@@ -886,4 +887,33 @@ PortPadState port_input_host_state(void) {
     }
     state.buttons = dev_menu_pad_filter(state.buttons);
     return state;
+}
+
+/* The play actions held as the player menu or the developer menu closed (bit per action): 0 until let go, as the
+   pad's buttons are */
+static uint32_t play_held_as_menu_closed;
+_Static_assert(PLAY_ACTION_COUNT <= 32, "a bit per play action");
+
+void port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
+    uint32_t held = 0;
+
+    if (window == NULL) {
+        memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
+        return;
+    }
+    port_controls_read_play(SDL_GetKeyboardFocus() == window, gamepad, out);
+    for (int i = 0; i < PLAY_ACTION_COUNT; i++) {
+        held |= out[i] > 0.0f ? 1u << i : 0u;
+    }
+    if (port_overlay_holds_input() || dev_menu_holds_input()) {
+        play_held_as_menu_closed = held;
+        memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
+        return;
+    }
+    play_held_as_menu_closed &= held;
+    for (int i = 0; i < PLAY_ACTION_COUNT; i++) {
+        if (play_held_as_menu_closed & (1u << i)) {
+            out[i] = 0.0f;
+        }
+    }
 }
