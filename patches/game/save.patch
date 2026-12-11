@@ -1,5 +1,5 @@
 diff --git a/src/game/save/save_build.c b/src/game/save/save_build.c
-index 1cc76f0a057755f67def3c4ca5f04f55231a712d..ea61ecc907c6a6943ec6cb6951ff58026655fe6b 100644
+index 1cc76f0a057755f67def3c4ca5f04f55231a712d..28ddf19686ac26c49990d5d2c231ec99053641af 100644
 --- a/src/game/save/save_build.c
 +++ b/src/game/save/save_build.c
 @@ -2,6 +2,7 @@
@@ -10,6 +10,15 @@ index 1cc76f0a057755f67def3c4ca5f04f55231a712d..ea61ecc907c6a6943ec6cb6951ff5802
  
  SaveData save_image;
  
+@@ -177,7 +178,7 @@ void Save_BuildOptions(SaveOptions *opts) {
+     opts->options.bgm_level = 0x40;
+     opts->options.se_level = 0x40;
+     opts->options.unk_6 = 0x40;
+-    opts->options.control_type = 0;
++    opts->options.control_type = CONTROL_TYPE_4; /* PC: two sticks, move and look (the PS2 starts on type 1) */
+     opts->options.move_effect = 1;
+     opts->options.unk_9 = 1;
+     SaveChunk_Init(&opts->options_chunk, save_tag_options, sizeof(opts->options) + 0x20,
 @@ -211,6 +212,7 @@ void Save_InitOptions(void) {
  }
  

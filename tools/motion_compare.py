@@ -39,8 +39,8 @@ def cases():
     out = {"walk": (None, sta_runs.WALK, 500, 7600)}
     start = sta_runs.IN_AREA
     for area in sta_runs.AREAS:
-        presses = sta_runs.NEW_GAME + ["%d:lleft:90" % (start + 20), "%d:lup:150" % (start + 130),
-                                       "%d:lright:60" % (start + 300), "%d:r1" % (start + 380)]
+        presses = sta_runs.NEW_GAME + ["%d:rleft:90" % (start + 20), "%d:lup:150" % (start + 130),
+                                       "%d:rright:60" % (start + 300), "%d:lright" % (start + 380)]
         out["area_%d" % area] = (area, presses, start, start + 520)
     # the pause menu over a live area: opened, into its screens and back, down its list (the 2D over the 3D)
     for area in (10, 61):

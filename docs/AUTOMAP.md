@@ -74,7 +74,7 @@ Ways: in a window, a new game begun in area 22 (`--start-area 22`) turned 45 deg
 first walked crossing between areas in a scripted run): the log's "a way from area 22 (-4202, -1293, -16530) to
 area 11 (2998, 707, -3130)", area 11's full map with the square where the player came in and "Area 11 · ways to
 22"; walked back, area 22's full map with its square at the west end and "ways to 11", and no second way (the same
-doorway). The route: the New Game presses, then `--press 5000:lleft:45 --press 5055:lup:2500`.
+doorway). The route: the New Game presses, then `--press 5000:rleft:45 --press 5055:lup:2500`.
 
 Markers: in a window, area 12's remains and area 41's two items and remains where the game has them; a picked-up item
 leaving its marker was not seen in a run (the item's state is read the same way the game spawns it).

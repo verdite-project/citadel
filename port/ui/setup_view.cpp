@@ -89,15 +89,20 @@ void line(std::string &out, const std::string &keys, const char *what) {
 std::string controls_preview(const SetupFlow &flow, PadFamily family) {
     std::string out = "<preview class=\"legend\">";
     if (flow.device() == SetupDevice::pad) {
-        line(out, pad_glyph_rml(family, PadButton::left_stick), "Move and Turn");
+        line(out, pad_glyph_rml(family, PadButton::left_stick), "Move");
         line(out, pad_glyph_rml(family, PadButton::right_stick), "Look and Turn");
         line(out, pad_glyph_rml(family, PadButton::south), "Interact");
     } else {
         line(out,
              key_of(ACTION_LEFT_STICK_UP) + key_of(ACTION_LEFT_STICK_LEFT) + key_of(ACTION_LEFT_STICK_DOWN) +
                  key_of(ACTION_LEFT_STICK_RIGHT),
-             "Move and Turn");
-        line(out, port_controls()->mouse_look != 0 ? key_glyph_rml("Mouse") : key_of(ACTION_RIGHT_STICK_UP), "Look");
+             "Move");
+        line(out,
+             port_controls()->mouse_look != 0
+                 ? key_glyph_rml("Mouse")
+                 : key_of(ACTION_RIGHT_STICK_UP) + key_of(ACTION_RIGHT_STICK_LEFT) + key_of(ACTION_RIGHT_STICK_DOWN) +
+                       key_of(ACTION_RIGHT_STICK_RIGHT),
+             "Look and Turn");
         line(out, key_of(ACTION_CROSS), "Interact");
     }
     out += caption("Rebind keys and buttons in F1 > Key Bindings.");

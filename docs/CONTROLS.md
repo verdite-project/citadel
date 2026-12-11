@@ -33,8 +33,9 @@ mouse look, `port/include/port/mouse_look.h`). It is let go in the menus, with t
 game is paused and when the window loses the keyboard. Settings: `mouse_look` (on), `mouse_sensitivity` (1.0 is
 0.15 degrees a pixel, 0.05 to 10), `invert_y`. Runs that press buttons by script get none.
 
-For two sticks on a controller, STA's own options have it: Control Type 4 moves with the left stick and turns and
-tilts with the right.
+A new game starts on Control Type 4 (the PS2 starts on type 1): the left stick moves and steps to the side, the right
+stick turns and tilts, and the swing's direction is on L1, R1, L2 and R2. The game's own options change it, and a save
+keeps the type it was made with.
 
 ## Changing them
 

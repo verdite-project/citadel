@@ -22,7 +22,7 @@ import sys
 
 # the walk into the first area (docs/plans/holyland-features-loop.md)
 WALK = ["600:circle", "1500:start", "1800:circle", "2400:circle", "3000:circle", "3300:cross", "3600:cross",
-        "4300:start", "5400:lup:700", "6200:lleft:240", "6600:lup:1500"]
+        "4300:start", "5400:lup:700", "6200:rleft:240", "6600:lup:1500"]
 
 
 def run(args, work, extra, dump):
