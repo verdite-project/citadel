@@ -57,6 +57,7 @@ void test_key_label_text() {
     CHECK(key_label_text("Left Shift") == "SHIFT");
     CHECK(key_label_text("Up") == std::string(1, arrow_up));
     CHECK(key_label_text("Mouse left") == "LMB");
+    CHECK(key_label_text("Mouse wheel up") == std::string("WH") + arrow_up);
     CHECK(key_label_text("Keypad 5") == "5");
     CHECK(key_label_text("a") == "A");
     CHECK(key_label_text("ScrollLock").size() == 5);

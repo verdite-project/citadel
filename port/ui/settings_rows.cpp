@@ -982,8 +982,8 @@ const SettingRow controls_rows[] = {
 // from the action list, so a new action is a new row
 
 constexpr const char *BINDING_HELP =
-    "Each action has four slots: two keys or mouse buttons, then two controller buttons. Left and Right choose the "
-    "slot; Enter waits for the next key or button pressed (F1 or five seconds stop the waiting); Delete or the "
+    "Each action has four slots: two keys, mouse buttons or wheel turns, then two controller buttons. Left and Right "
+    "choose the slot; Enter waits for the next key or button pressed (F1 or five seconds stop the waiting); Delete or the "
     "controller's Square empties the slot.";
 
 void reset_bindings() {

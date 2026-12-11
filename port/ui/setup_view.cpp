@@ -3,6 +3,7 @@
 // on it the gauges where the HUD's placement puts them; what the keys or the sticks do; each page's choices.
 #include "setup_view.hpp"
 
+#include <initializer_list>
 #include <algorithm>
 #include <cstdio>
 #include <span>
@@ -69,14 +70,18 @@ std::string screen_preview() {
            caption(text) + "</preview>";
 }
 
-// The key bound to an action (its first slot) as its picture; a dash when none is
-std::string key_of(int action) {
-    char text[32] = "";
-    port_controls_binding_label(port_controls()->bindings[action][0], text, sizeof(text));
-    if (text[0] == 0) {
-        return "-";
+// The keys bound to some actions (each one's first slot) as their pictures; a dash when none is
+std::string keys_of(std::initializer_list<int> actions) {
+    std::string out;
+    for (int action : actions) {
+        const int binding = port_controls()->bindings[action][0];
+        if (binding != BINDING_NONE) {
+            char text[32] = "";
+            port_controls_binding_label(binding, text, sizeof(text));
+            out += key_glyph_rml(text);
+        }
     }
-    return key_glyph_rml(text);
+    return out.empty() ? "-" : out;
 }
 
 void line(std::string &out, const std::string &keys, const char *what) {
@@ -89,16 +94,17 @@ void line(std::string &out, const std::string &keys, const char *what) {
 std::string controls_preview(const SetupFlow &flow, PadFamily family) {
     std::string out = "<preview class=\"legend\">";
     if (flow.device() == SetupDevice::pad) {
-        line(out, pad_glyph_rml(family, PadButton::left_stick), "Move and Turn");
+        line(out, pad_glyph_rml(family, PadButton::left_stick), "Move");
         line(out, pad_glyph_rml(family, PadButton::right_stick), "Look and Turn");
         line(out, pad_glyph_rml(family, PadButton::south), "Interact");
     } else {
+        line(out, keys_of({ACTION_UP, ACTION_LEFT, ACTION_DOWN, ACTION_RIGHT}), "Move");
         line(out,
-             key_of(ACTION_LEFT_STICK_UP) + key_of(ACTION_LEFT_STICK_LEFT) + key_of(ACTION_LEFT_STICK_DOWN) +
-                 key_of(ACTION_LEFT_STICK_RIGHT),
-             "Move and Turn");
-        line(out, port_controls()->mouse_look != 0 ? key_glyph_rml("Mouse") : key_of(ACTION_RIGHT_STICK_UP), "Look");
-        line(out, key_of(ACTION_CROSS), "Interact");
+             port_controls()->mouse_look != 0 ? key_glyph_rml("Mouse")
+                                              : keys_of({ACTION_RIGHT_STICK_UP, ACTION_RIGHT_STICK_LEFT,
+                                                         ACTION_RIGHT_STICK_DOWN, ACTION_RIGHT_STICK_RIGHT}),
+             "Look and Turn");
+        line(out, keys_of({ACTION_CROSS}), "Interact");
     }
     out += caption("Rebind keys and buttons in F1 > Key Bindings.");
     return out + "</preview>";

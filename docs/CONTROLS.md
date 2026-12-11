@@ -8,20 +8,23 @@ binding table (`port/include/port/controls.h`, `port/platform/controls_sdl.c`), 
 
 | Action | Keys | Controller |
 | --- | --- | --- |
-| D-pad | arrows | d-pad |
-| Cross / Circle / Square / Triangle | Backspace / Return / F / T | A / B / X / Y (south, east, west, north) |
-| L1 / R1 | Q / E | LB / RB |
-| L2 / R2 | Z / C | LT / RT |
-| L3 / R3 | Left Shift / Right Shift | stick presses |
-| Start / Select | Escape / Tab | Start / Back |
-| Left stick | W A S D | left stick |
-| Right stick | I J K L | right stick |
+| D-pad | W A S D | d-pad |
+| Cross / Circle / Square / Triangle | Tab / F / E / Q | A / B / X / Y (south, east, west, north) |
+| L1 / R1 | left / right mouse button | LB / RB |
+| L2 / R2 | wheel up / down | LT / RT |
+| L3 / R3 | | stick presses |
+| Start / Select | Return / Escape | Start / Back |
+| Left stick | | left stick |
+| Right stick | (the mouse looks) | right stick |
 | Save state / load state | F5 / F7 | |
 | Quick save / quick load | F2 / F4 | |
 | Flash recorder | F8 | |
 | Fullscreen | F11 | |
 | Stats panel (`stats_panel`) | F6 | with extended stats on (docs/EXTENDED_STATS.md) |
 | Map (`automap`) | M | with the automap on (docs/AUTOMAP.md) |
+
+A gun or bow on the mouse is turned around (Control Types 3 and 4): the button on L1 fires and the one on R1 puts it
+away, so that the left button fires. A controller and the keyboard keep the PS2's: R1 fires, L1 puts away.
 
 F1 and L3 + R3 (the player menu, docs/PLAYER_MENU.md), Shift+F1 (the developer menu), Pause and Shift+P (the
 profiler) are not rebound.
@@ -33,8 +36,9 @@ mouse look, `port/include/port/mouse_look.h`). It is let go in the menus, with t
 game is paused and when the window loses the keyboard. Settings: `mouse_look` (on), `mouse_sensitivity` (1.0 is
 0.15 degrees a pixel, 0.05 to 10), `invert_y`. Runs that press buttons by script get none.
 
-For two sticks on a controller, STA's own options have it: Control Type 4 moves with the left stick and turns and
-tilts with the right.
+A new game starts on Control Type 4 (the PS2 starts on type 1): the left stick moves and steps to the side, the right
+stick turns and tilts, and the swing's direction is on L1, R1, L2 and R2. The game's own options change it, and a save
+keeps the type it was made with.
 
 ## Changing them
 
@@ -59,7 +63,8 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
   none). Actions: `up down left right cross circle square triangle l1 r1 l2 r2 l3 r3 start select`,
   `left_stick_up` (`_down`, `_left`, `_right`), `right_stick_up` (...), `state_save state_load game_save game_load
   flash_record fullscreen`.
-- A binding: `key:NAME` (SDL's key names: `Space`, `Left Shift`, `F6`), `mouse:left|middle|right|x1|x2`,
+- A binding: `key:NAME` (SDL's key names: `Space`, `Left Shift`, `F6`), `mouse:left|middle|right|x1|x2|wheelup|wheeldown` (a notch of the
+  wheel, held a moment as a press),
   `pad:NAME` (SDL's: `a b x y back guide start leftstick rightstick leftshoulder rightshoulder dpup dpdown dpleft
   dpright misc1 paddle1 paddle2 paddle3 paddle4 touchpad`), `trigger:lefttrigger|righttrigger`, `joy:N` (a button
   SDL's mapping of the controller does not name: its joystick button number), or `none`.

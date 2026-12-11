@@ -15,7 +15,7 @@ CLOCK = "2026-01-01T12:00:00"
 # The scripted walk (docs/SCENE_RENDERER.md): the title, a new game, the prologue's menus, then into the first area,
 # a left turn and on
 WALK = ["600:circle", "1500:start", "1800:circle", "2400:circle", "3000:circle", "3300:cross", "3600:cross",
-        "4300:start", "5400:lup:700", "6200:lleft:240", "6600:lup:1500"]
+        "4300:start", "5400:lup:700", "6200:rleft:240", "6600:lup:1500"]
 
 
 # The map files a new game can begin in (--start-area N, at the file's own start): the ones on the disc, found by

@@ -141,8 +141,9 @@ class Key final : public Shape {
 };
 
 // A mouse seen from above, its front up, a U square: its two buttons split by a groove, the wheel between them and
-// two buttons on its left side; the button bound lit in the legend's colour
-enum class MouseButton { none, left, middle, right, back, forward };
+// two buttons on its left side; the button bound lit in the legend's colour (a turn of the wheel: the wheel lit, and an
+// arrow on the palm for which way)
+enum class MouseButton { none, left, middle, right, back, forward, wheel_up, wheel_down };
 
 constexpr float mouse_x = key_unit / 2, mouse_y = key_unit / 2 - 0.3f; // (its middle)
 constexpr float mouse_half_width = 5.9f, mouse_half_length = 9.4f;
@@ -180,6 +181,10 @@ class Mouse final : public Shape {
             return y < mouse_split - groove_width && x > mouse_x + groove_width && !on_wheel(x, y);
         case MouseButton::middle:
             return on_wheel(x, y);
+        case MouseButton::wheel_up:
+            return on_wheel(x, y) || on_arrow(x, y, -1.0f);
+        case MouseButton::wheel_down:
+            return on_wheel(x, y) || on_arrow(x, y, 1.0f);
         case MouseButton::back:
             return x < mouse_x - side && y > mouse_y + 0.4f && y < mouse_y + 3.4f;
         case MouseButton::forward:
@@ -206,18 +211,26 @@ class Mouse final : public Shape {
                y < mouse_y - 0.3f * mouse_half_length;
     }
 
+    // An arrow on the palm, pointing up the picture (way -1) or down it (1): its head, then its stem
+    static bool on_arrow(float x, float y, float way) {
+        const float dx = std::abs(x - mouse_x), along = (y - (mouse_y + 3.4f)) * way; // (toward its point)
+        return (along >= 0.0f && along < 3.0f && dx < 3.0f - along) || (along >= -3.0f && along < 0.0f && dx < 1.0f);
+    }
+
     MouseButton lit_;
 };
 
 // The mouse button a binding's name is, if it is one
 bool mouse_button_of(std::string_view key_name, MouseButton &out) {
-    static constexpr std::array<std::pair<std::string_view, MouseButton>, 6> named = {{
+    static constexpr std::array<std::pair<std::string_view, MouseButton>, 8> named = {{
         {"Mouse", MouseButton::none},
         {"Mouse left", MouseButton::left},
         {"Mouse middle", MouseButton::middle},
         {"Mouse right", MouseButton::right},
         {"Mouse 4", MouseButton::back},
         {"Mouse 5", MouseButton::forward},
+        {"Mouse wheel up", MouseButton::wheel_up},
+        {"Mouse wheel down", MouseButton::wheel_down},
     }};
     for (const auto &[name, button] : named) {
         if (name == key_name) {
@@ -239,7 +252,7 @@ std::unique_ptr<Shape> shape_of(std::string_view key_name, float width_u) {
 } // namespace
 
 std::string key_label_text(std::string_view key_name) {
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 30> named = {{
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 32> named = {{
         {"Escape", "ESC"},         {"Space", "SPACE"},     {"Tab", "TAB"},          {"Return", "ENTER"},
         {"Keypad Enter", "ENTER"}, {"Backspace", "BKSP"},  {"Left Shift", "SHIFT"}, {"Right Shift", "SHIFT"},
         {"Left Ctrl", "CTRL"},     {"Right Ctrl", "CTRL"}, {"Left Alt", "ALT"},     {"Right Alt", "ALT"},
@@ -247,7 +260,8 @@ std::string key_label_text(std::string_view key_name) {
         {"Insert", "INS"},         {"Home", "HOME"},       {"End", "END"},          {"PageUp", "PGUP"},
         {"PageDown", "PGDN"},      {"Up", "\x18"},         {"Down", "\x19"},        {"Right", "\x1a"},
         {"Left", "\x1b"},          {"Mouse left", "LMB"},  {"Mouse right", "RMB"},  {"Mouse middle", "MMB"},
-        {"Mouse 4", "M4"},         {"Mouse 5", "M5"},
+        {"Mouse 4", "M4"},         {"Mouse 5", "M5"},      {"Mouse wheel up", "WH\x18"},
+        {"Mouse wheel down", "WH\x19"},
     }};
     for (const auto &[name, text] : named) {
         if (name == key_name) {

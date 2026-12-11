@@ -27,8 +27,8 @@ def pace(args, rate):
     extra = []
     if args.area is not None:
         start = sta_runs.IN_AREA
-        presses = sta_runs.NEW_GAME + ["%d:lleft:200" % (start + 20), "%d:lup:600" % (start + 300),
-                                       "%d:lright:300" % (start + 1000), "%d:r1" % (start + 1400)]
+        presses = sta_runs.NEW_GAME + ["%d:rleft:200" % (start + 20), "%d:lup:600" % (start + 300),
+                                       "%d:rright:300" % (start + 1000), "%d:lright" % (start + 1400)]
         extra = ["--start-area", str(args.area)]
     out = sta_runs.run(args.exe, args.disc, args.frames, ["--frame-rate", str(rate)] + extra +
                        sta_runs.presses(presses) + args.extra, headless=False, fast=False)
