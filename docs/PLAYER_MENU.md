@@ -25,8 +25,8 @@ the game's again only once let go, so the Enter or Circle that closed it does no
 The mouse: a row under it takes the focus, a click is Enter, the arrows either side of a value step it, a click on a
 section shows it, the right button is Back, the wheel scrolls; a click on a key binding's slot waits for its key.
 
-**Key Bindings**, as Holyland's: a row for each action with its four slots (two keys or mouse buttons, then two
-controller buttons, a trigger or an extra button SDL gives). Left / Right choose the slot; Enter (or a click) waits
+**Key Bindings**, as Holyland's: a row for each action with its four slots (two keys, mouse buttons or turns of the
+wheel, then two controller buttons, a trigger or an extra button SDL gives). Left / Right choose the slot; Enter (or a click) waits
 for the next key or button pressed into it, F1 or five seconds stop the waiting, Delete (Square) empties it, and the
 keys along the bottom say so. Reset to Defaults puts every slot back. A change works at once and settings.json keeps
 it.
@@ -41,7 +41,8 @@ family comes from SDL's type of the controller; the pictures are Kenney's Input 
 **Key pictures**, as Holyland's: the keyboard's keys and the mouse's buttons are drawn as pictures wherever the menu
 shows them (the keys along the bottom, the Key Bindings slots, the hint, the setup's Controls preview): a black key
 seen a little from above, as wide as on a real keyboard (Return 2.25 keys, Space 3), its label in Barlow (ESC, SHIFT,
-arrows for the arrow keys); a mouse button as a mouse with that button lit. `port/ui/key_pictures.h` draws them (into
+arrows for the arrow keys); a mouse button as a mouse with that button lit (a turn of the wheel: the wheel lit, an arrow
+for which way). `port/ui/key_pictures.h` draws them (into
 an image the size the menu asks for), `key_letters.h` holds Barlow's letters as pictures
 (`tools/make_key_letters.py` writes `key_letters_data.h` from `third_party/barlow`), and `key_glyphs.hpp` names each
 key's image in the RML (`keycap/<the key's name in hex>.tex`), which the overlays' renderer loads through its

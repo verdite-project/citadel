@@ -72,7 +72,10 @@ typedef enum {
 /* A binding is a kind and SDL's code for the input */
 #define BINDING_NONE 0
 #define BINDING_KEY 0x10000     /* | SDL_Scancode */
-#define BINDING_MOUSE 0x20000   /* | SDL's mouse button: 1 left, 2 middle, 3 right, 4 and 5 the side ones */
+#define BINDING_MOUSE 0x20000   /* | SDL's mouse button: 1 left, 2 middle, 3 right, 4 and 5 the side ones; or a notch */
+#define MOUSE_WHEEL_UP 6        /*   of the wheel (BINDING_MOUSE | MOUSE_WHEEL_UP), held a moment as a press */
+#define MOUSE_WHEEL_DOWN 7
+#define MOUSE_INPUT_LAST MOUSE_WHEEL_DOWN
 #define BINDING_PAD 0x30000     /* | SDL_GamepadButton */
 #define BINDING_TRIGGER 0x40000 /* | SDL_GamepadAxis: the two triggers */
 #define BINDING_JOY 0x50000     /* | a joystick button SDL's mapping does not give a gamepad button (0 to 255) */
@@ -137,8 +140,8 @@ int port_controls_host_action(const void *sdl_event);
    One slot of the table in use set to a binding (port/ui's Key Bindings: a slot emptied with BINDING_NONE, the
    defaults put back); settings.json keeps the table as the menu leaves it (port/platform/settings.c). */
 void port_controls_set_binding(int action, int slot, int binding);
-/* The next key or mouse button (slots 0 and 1), or controller button, trigger or extra button (slots 2 and 3)
-   pressed goes into the slot. F1 or five seconds stop the waiting; Delete empties the slot. */
+/* The next key, mouse button or notch of the wheel (slots 0 and 1), or controller button, trigger or extra button
+   (slots 2 and 3) pressed goes into the slot. F1 or five seconds stop the waiting; Delete empties the slot. */
 void port_controls_listen(int action, int slot);
 /* 1 while a slot waits (its action and slot written where asked) */
 int port_controls_listening(int *action, int *slot);

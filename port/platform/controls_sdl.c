@@ -121,8 +121,10 @@ int port_controls_action_from_id(const char *id) {
 }
 
 /* ---- Names ------------------------------------------------------------------------------------ */
-static const char *const mouse_ids[6] = {"", "left", "middle", "right", "x1", "x2"};
-static const char *const mouse_labels[6] = {"", "Mouse left", "Mouse middle", "Mouse right", "Mouse 4", "Mouse 5"};
+static const char *const mouse_ids[MOUSE_INPUT_LAST + 1] = {"",   "left", "middle",  "right",
+                                                            "x1", "x2",   "wheelup", "wheeldown"};
+static const char *const mouse_labels[MOUSE_INPUT_LAST + 1] = {
+    "", "Mouse left", "Mouse middle", "Mouse right", "Mouse 4", "Mouse 5", "Mouse wheel up", "Mouse wheel down"};
 
 /* the controller's own name, as SDL lays the buttons out (Xbox's) */
 static const char *pad_label(int button) {
@@ -162,7 +164,7 @@ void port_controls_binding_label(int binding, char *out, size_t size) {
         snprintf(out, size, "%s", name != NULL && *name != 0 ? name : "?");
         return;
     case BINDING_MOUSE:
-        snprintf(out, size, "%s", code >= 1 && code <= 5 ? mouse_labels[code] : "Mouse ?");
+        snprintf(out, size, "%s", code >= 1 && code <= MOUSE_INPUT_LAST ? mouse_labels[code] : "Mouse ?");
         return;
     case BINDING_PAD:
         name = pad_label(code);
@@ -195,7 +197,7 @@ void port_controls_binding_text(int binding, char *out, size_t size) {
         snprintf(out, size, "key:%s", name != NULL ? name : "");
         return;
     case BINDING_MOUSE:
-        snprintf(out, size, "mouse:%s", code >= 1 && code <= 5 ? mouse_ids[code] : "");
+        snprintf(out, size, "mouse:%s", code >= 1 && code <= MOUSE_INPUT_LAST ? mouse_ids[code] : "");
         return;
     case BINDING_PAD:
         name = SDL_GetGamepadStringForButton((SDL_GamepadButton)code);
@@ -239,7 +241,7 @@ static int parse(const char *text) {
         return key != SDL_SCANCODE_UNKNOWN && text[4] != 0 ? BINDING_KEY | (int)key : -1;
     }
     if (strncmp(text, "mouse:", 6) == 0) {
-        for (int i = 1; i <= 5; i++) {
+        for (int i = 1; i <= MOUSE_INPUT_LAST; i++) {
             if (strcmp(text + 6, mouse_ids[i]) == 0) {
                 return BINDING_MOUSE | i;
             }
@@ -276,6 +278,60 @@ static int trigger_down(void) {
     return port_controls()->trigger_press * 32767 / 100;
 }
 
+/* ---- The wheel -------------------------------------------------------------------------------- */
+/* A notch has no release, so it is held this long (the game reads the pad once a frame) and then let go as long, so
+   that the next notch is a press of its own. One more notch waits its turn; the rest of a fast spin is dropped. */
+#define WHEEL_HOLD_MS 66u
+#define WHEEL_GAP_MS 66u
+
+static float wheel_turned;          /* of the notch under way (a touchpad turns in parts) */
+static uint64_t wheel_press_ms[2][2]; /* up and down: when the last two presses start (0: none) */
+
+/* SDL's clock, from 1: its first millisecond is 0, which here is no press */
+static uint64_t wheel_ms(void) {
+    return SDL_GetTicks() + 1;
+}
+
+/* The binding of the notch this event completes, or BINDING_NONE */
+static int wheel_binding(const SDL_Event *event) {
+    float turn = event->wheel.y;
+
+    if (turn * wheel_turned < 0.0f) {
+        wheel_turned = 0.0f;
+    }
+    wheel_turned += turn;
+    if (wheel_turned > -1.0f && wheel_turned < 1.0f) {
+        return BINDING_NONE;
+    }
+    wheel_turned = 0.0f;
+    return BINDING_MOUSE | (turn > 0.0f ? MOUSE_WHEEL_UP : MOUSE_WHEEL_DOWN);
+}
+
+static void wheel_press(int binding) {
+    uint64_t *at = wheel_press_ms[BINDING_CODE(binding) - MOUSE_WHEEL_UP];
+    uint64_t now = wheel_ms();
+
+    if (at[1] > now) {
+        return; /* (one waits already) */
+    }
+    uint64_t free_ms = at[1] != 0 ? at[1] + WHEEL_HOLD_MS + WHEEL_GAP_MS : 0;
+
+    at[0] = at[1];
+    at[1] = free_ms > now ? free_ms : now;
+}
+
+static int wheel_down(int code) {
+    const uint64_t *at = wheel_press_ms[code - MOUSE_WHEEL_UP];
+    uint64_t now = wheel_ms();
+
+    for (int i = 0; i < 2; i++) {
+        if (at[i] != 0 && now >= at[i] && now - at[i] < WHEEL_HOLD_MS) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int binding_down(int binding, const bool *keys, SDL_MouseButtonFlags mouse, SDL_Gamepad *gamepad) {
     int code = BINDING_CODE(binding);
 
@@ -283,6 +339,9 @@ static int binding_down(int binding, const bool *keys, SDL_MouseButtonFlags mous
     case BINDING_KEY:
         return keys != NULL && code < SDL_SCANCODE_COUNT && keys[code];
     case BINDING_MOUSE:
+        if (code == MOUSE_WHEEL_UP || code == MOUSE_WHEEL_DOWN) {
+            return keys != NULL && wheel_down(code); /* (the window's keyboard: its mouse too) */
+        }
         return code >= 1 && code <= 5 && (mouse & SDL_BUTTON_MASK(code)) != 0;
     case BINDING_PAD:
         return gamepad != NULL && SDL_GetGamepadButton(gamepad, (SDL_GamepadButton)code);
@@ -367,6 +426,8 @@ static int event_binding(const SDL_Event *event) {
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         return event->button.button >= 1 && event->button.button <= 5 ? BINDING_MOUSE | event->button.button
                                                                       : BINDING_NONE;
+    case SDL_EVENT_MOUSE_WHEEL:
+        return wheel_binding(event);
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         return BINDING_PAD | event->gbutton.button;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
@@ -396,6 +457,9 @@ int port_controls_host_action(const void *sdl_event) {
 
     if (binding == BINDING_NONE) {
         return -1;
+    }
+    if (BINDING_KIND(binding) == BINDING_MOUSE && BINDING_CODE(binding) >= MOUSE_WHEEL_UP) {
+        wheel_press(binding); /* (for port_controls_read) */
     }
     for (int action = PORT_ACTION_HOST_FIRST; action < ACTION_COUNT; action++) {
         for (int slot = 0; slot < BINDING_SLOTS; slot++) {
@@ -431,6 +495,7 @@ void port_controls_listen(int action, int slot) {
     listen.action = action;
     listen.slot = slot;
     listen.until_ms = SDL_GetTicks() + LISTEN_MS;
+    wheel_turned = 0.0f;
 }
 
 int port_controls_listening(int *action, int *slot) {
@@ -483,7 +548,7 @@ static int joystick_button_mapped(SDL_JoystickID id, int button) {
 }
 
 /* While a slot waits the keyboard, the mouse and the controller go to it, not to the menu: the first two slots take
-   a key or a mouse button, the last two a controller's button, trigger or extra button. Releases pass. */
+   a key, a mouse button or a notch of the wheel, the last two a controller's button, trigger or extra button. Releases pass. */
 int port_controls_event(const void *sdl_event) {
     const SDL_Event *event = sdl_event;
     int pad_slot;
@@ -527,8 +592,16 @@ int port_controls_event(const void *sdl_event) {
             listened(BINDING_JOY | (int)event->jbutton.button);
         }
         return 1;
-    case SDL_EVENT_TEXT_INPUT:
     case SDL_EVENT_MOUSE_WHEEL:
+        if (!pad_slot) {
+            int binding = wheel_binding(event);
+
+            if (binding != BINDING_NONE) {
+                listened(binding);
+            }
+        }
+        return 1;
+    case SDL_EVENT_TEXT_INPUT:
         return 1;
     default:
         return 0;

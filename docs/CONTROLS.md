@@ -59,7 +59,8 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
   none). Actions: `up down left right cross circle square triangle l1 r1 l2 r2 l3 r3 start select`,
   `left_stick_up` (`_down`, `_left`, `_right`), `right_stick_up` (...), `state_save state_load game_save game_load
   flash_record fullscreen`.
-- A binding: `key:NAME` (SDL's key names: `Space`, `Left Shift`, `F6`), `mouse:left|middle|right|x1|x2`,
+- A binding: `key:NAME` (SDL's key names: `Space`, `Left Shift`, `F6`), `mouse:left|middle|right|x1|x2|wheelup|wheeldown` (a notch of the
+  wheel, held a moment as a press),
   `pad:NAME` (SDL's: `a b x y back guide start leftstick rightstick leftshoulder rightshoulder dpup dpdown dpleft
   dpright misc1 paddle1 paddle2 paddle3 paddle4 touchpad`), `trigger:lefttrigger|righttrigger`, `joy:N` (a button
   SDL's mapping of the controller does not name: its joystick button number), or `none`.

@@ -43,7 +43,8 @@ static int same(PortSettings a, PortSettings b) {
 
 /* port/platform/controls_sdl.c and controls_json.c: the bindings' text, and "controls" read and written */
 static void controls(void) {
-    static const char *const texts[] = {"key:Space", "key:F2", "mouse:left", "mouse:x2", "pad:a", "pad:paddle1",
+    static const char *const texts[] = {"key:Space", "key:F2", "mouse:left", "mouse:x2", "mouse:wheelup",
+                                        "mouse:wheeldown", "pad:a", "pad:paddle1",
                                         "trigger:lefttrigger", "joy:12", "none"};
     static const char *const bad[] = {"key:", "key:NoSuchKey", "mouse:x9", "pad:nothing", "trigger:leftx",
                                       "joy:256", "joy:-1", "joy:", "joy:1x", "space", ""};
@@ -141,6 +142,22 @@ static void rebinding(void) {
     CHECK(!port_controls_listening(NULL, NULL));
     port_controls_listen(ACTION_COUNT, 0); /* (no such action: nothing waits) */
     CHECK(!port_controls_listening(NULL, NULL));
+
+    /* the wheel: a whole notch binds a slot (a touchpad's parts add up), and in play is a press for a moment */
+    memset(&event, 0, sizeof(event));
+    event.type = SDL_EVENT_MOUSE_WHEEL;
+    event.wheel.y = -0.5f;
+    port_controls_listen(ACTION_SQUARE, 0);
+    CHECK(port_controls_event(&event) == 1 && port_controls_listening(NULL, NULL));
+    CHECK(port_controls_event(&event) == 1 && !port_controls_listening(NULL, NULL));
+    CHECK(port_controls()->bindings[ACTION_SQUARE][0] == (BINDING_MOUSE | MOUSE_WHEEL_DOWN));
+    CHECK((port_controls_read(1, NULL).buttons & PAD_SQUARE) == 0); /* (binding it is not a press) */
+    event.wheel.y = -1.0f;
+    port_controls_host_action(&event);
+    CHECK((port_controls_read(1, NULL).buttons & PAD_SQUARE) != 0);
+    CHECK((port_controls_read(0, NULL).buttons & PAD_SQUARE) == 0); /* (not the window's) */
+    SDL_Delay(100);
+    CHECK((port_controls_read(1, NULL).buttons & PAD_SQUARE) == 0); /* (let go) */
 }
 #endif
 
