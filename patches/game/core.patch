@@ -674,7 +674,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e107e7c7cac
 --- /dev/null
 +++ b/src/game/core/quicksave.c
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,213 @@
 +/* Quick saves, the game's side (port/include/port/quicksave.h; the host's side is port/platform/quicksave.c), as
 +   Holyland's game/quicksave.c: a save takes the image a save point's save writes (Save_StoreGame) and puts back
 +   everything that made, so the game goes on as if nothing had happened; a load checks the image's chunks against the
@@ -734,17 +734,27 @@ index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e10
 +    memcpy(PlayerData_Get(), &quick_kept_player, sizeof(PlayerData));
 +}
 +
-+/* In play: the player there and alive, no menu, event or loading */
-+static s32 Quick_InPlay(void) {
-+    return Player_Exists() && Player_GetHp() > 0 && Game_GetBusy() == 0 && hud_world_active &&
-+           menu_current == MENU_HUD;
++/* In play (the player there and alive, no menu, event or loading): NULL, else why not, as the player is told
++   (port_quick_refuse) */
++static const char *Quick_NotInPlay(void) {
++    if (!Player_Exists()) {
++        return "not in play";
++    }
++    if (Player_GetHp() <= 0) {
++        return "the player is dead";
++    }
++    if (Game_GetBusy() != 0 || !hud_world_active || menu_current != MENU_HUD) {
++        return "a menu, a message or an event is under way";
++    }
++    return NULL;
 +}
 +
 +static void Quick_Save(void) {
++    const char *why = Quick_NotInPlay();
 +    PortQuickInfo info;
 +
-+    if (!Quick_InPlay()) {
-+        port_quick_refuse("not in play (a menu, an event or a loading screen; quick saves are taken in play)");
++    if (why != NULL) {
++        port_quick_refuse(why);
 +        return;
 +    }
 +    Quick_StoreGame();
@@ -867,6 +877,8 @@ index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e10
 +    case PORT_QUICK_SAVE:
 +        if (in_play) {
 +            Quick_Save();
++        } else {
++            port_quick_refuse("not in play");
 +        }
 +        break;
 +    case PORT_QUICK_LOAD:

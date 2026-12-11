@@ -10,6 +10,8 @@
 #include "port/overlay.h"
 #include "port/platform.h"
 #include "port/problem_report.h"
+#include "port/quicksave.h"
+#include "port/savestate.h"
 #include "port/stats.h"
 #include "port/window.h"
 
@@ -112,6 +114,24 @@ static void do_scale6(void) {
     scale_to(6);
 }
 
+/* F2, F4, F5 and F7 as the keys ask (port/platform/window_sdl.c): the quick saves to the menu's slot, the states to
+   slot 0 */
+static void do_quick_save(void) {
+    port_quick_request_save(port_options.quick_slot);
+}
+
+static void do_quick_load(void) {
+    port_quick_request_load(port_options.quick_slot);
+}
+
+static void do_state_save(void) {
+    port_state_request_save(0);
+}
+
+static void do_state_load(void) {
+    port_state_request_load(0);
+}
+
 static const struct {
     const char *name;
     void (*act)(void);
@@ -139,6 +159,10 @@ static const struct {
     {"scale4", do_scale4},
     {"scale5", do_scale5},
     {"scale6", do_scale6},
+    {"quick-save", do_quick_save},
+    {"quick-load", do_quick_load},
+    {"state-save", do_state_save},
+    {"state-load", do_state_load},
 };
 
 static struct {

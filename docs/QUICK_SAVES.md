@@ -11,6 +11,22 @@ Save, Quick Load (dimmed with the slot empty), Earlier Save (the history's saves
 HP, MP and play time under the help) and Load Earlier Save. The rows ask, as the keys do; the game takes the
 request once the menu closes.
 
+## What the player is told
+
+Each request ends in a notice near the foot of the picture for 2.5 seconds (`port_overlay_notice`; logged too, so a
+headless run's log has them), the keys' and the menu's rows alike:
+
+- **Quick saved to slot N**, once the quick save's file is written (its exact state follows in the background).
+- **Quick loaded slot N** (or "the earlier save", a history file's): once its exact state is loaded; from the save
+  image, once the player is back in play, with why not exactly: **(from the save: this build can't use its exact
+  state)** after an update, **(from the save: it has no exact state)** when there is none beside it.
+- Refused: **Can't quick save now: a menu, a message or an event is under way** (or **the player is dead**, or
+  **not in play**: the title screen, a loading screen), **Can't quick load here (only in play or on the title
+  screen)**, **Nothing to quick load: slot N is empty**, and a failure's reason (**Quick save failed: the file could
+  not be written**, **Can't quick load slot N: the file is damaged (its hash does not match)**...).
+
+The command line's requests that wait for the game (`--quick-save-at`, `--quick-load`) say nothing while they wait.
+
 ## What it keeps
 
 Exactly what a save point's save keeps: the area, the player's place and heading, HP and MP, stats, items and
@@ -44,7 +60,7 @@ newest few. A history file loads from the menu's Earlier Save rows, or with `--q
   The first frame of play that knows the player's area again (the game sets it to 0 until it finds the floor under
   him) checks where the player is against the file ("as saved", "a step from where it
   was saved": the game puts the player back to the unit, and may drop him onto the ground).
-- A key's request the game cannot take within a second is dropped with a message (in the log: `[port] quick:`).
+- A key's request the game cannot take within a second is dropped with a notice (and in the log: `[port] quick:`).
 
 ## The file
 

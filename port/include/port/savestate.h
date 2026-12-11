@@ -3,7 +3,11 @@
    vblank, with every EE thread parked in the kernel), never in the middle of the game's code.
 
    A state loads only in the build that saved it, with the same disc and the same renderer (a state holds the
-   renderer's own picture of the GS). */
+   renderer's own picture of the GS).
+
+   The player is told how F5 and F7 (and the command line's slots) ended in a notice (port/include/port/overlay.h):
+   "State saved to slot 0" once the file is written, "State loaded from slot 0", or why not. A file's request says
+   what its caller asks for (port_state_file_notices), else nothing. */
 #ifndef PORT_SAVESTATE_H
 #define PORT_SAVESTATE_H
 
@@ -25,6 +29,9 @@ void port_state_request_save_file(const char *path);
 /* The same, and once written a copy at copy_path too ("": none; the quick save history's) */
 void port_state_request_save_file_and_copy(const char *path, const char *copy_path);
 void port_state_request_load_file(const char *path);
+/* (after one of those) what the player is told when that request is done (a save: written; a load: loaded), and when
+   it fails (": why" added); copied; NULL or "": nothing. Each request above starts with none. */
+void port_state_file_notices(const char *done, const char *failed);
 /* NULL when `path` holds a state this program can load (this build, this disc, this renderer), with when it was
    written in *time (seconds since 1970); else why not */
 const char *port_state_file_usable(const char *path, long long *time);

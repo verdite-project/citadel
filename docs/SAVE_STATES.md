@@ -9,6 +9,13 @@ A state loads only in the build that saved it (a hash of the program's code), wi
 renderer. It is taken at a vblank, with every EE thread parked in a kernel call; while a movie plays or a memory
 card file is open the request waits for the next vblank.
 
+Each ends in a notice near the foot of the picture for 2.5 seconds (`port_overlay_notice`, logged too): **State
+saved to slot 0** once the writer has written the file (not when F5 is pressed), **State loaded from slot 0**, or
+why not: **No state in slot 0 to load**, **Can't load the state from slot 0: it was made by another build of
+Citadel** (or with another renderer, another disc; the file is damaged), **Can't save the state to slot 0: the
+native renderer has no save states yet**, **The state will be saved once the movie ends**. A quick save's exact
+state (docs/QUICK_SAVES.md) says nothing of its own; its load says **Quick loaded slot N**.
+
 ## What a state holds
 
 `port/platform/savestate.c` lists the parts in their order (`parts[]`; a new part is a new row and `STATE_VERSION`
@@ -33,11 +40,14 @@ addresses and the program is linked without ASLR (`-no-pie`, `--disable-dynamicb
   can come out the other way, and an effect that blends the frame before carries that on (a few levels in a few
   thousand pixels; within 3 in the test below). The first two pictures after a load have no dump: the renderer
   gives a picture two vblanks after its own.
-- `native`: not yet; F5 says so.
+- `native`: not yet; F5 and F7 say so (the request is dropped, not kept waiting; a quick save there has no exact
+  state, and loads from its save image).
 
 ## Options and checks
 
 - `--state-save-at V[:SLOT],...` saves at vblank V; `--state-load [V:]SLOT` loads before the game starts (or at V).
+- `--debug-at state-save@V,state-load@V` (and `quick-save`, `quick-load`) asks as F5 and F7 (F2, F4) do, notices and
+  all.
 - `tools/state_test.py --disc ISO --renderer gs` runs the scripted walk saving at vblank 5000, then again loading
   that state, and compares the pictures after it byte for byte (20 of 20 the same with paraLLEl-GS, also under ASan
   and UBSan, 2026-12-09). With `--renderer scene --near 3` it passes pictures within 3 levels and prints how far

@@ -43,6 +43,7 @@
 #include "port/file_replace.h"
 #include "port/host.h"
 #include "port/lz4_block.h"
+#include "port/overlay.h"
 #include "port/platform.h"
 #include "port/sanitize.h"
 #include "port/savestate.h"
@@ -61,6 +62,8 @@
 #define BLOCK_SIZE 0x400000u
 #define MAX_SAVE_AT 64
 #define PATH_BYTES 1100
+#define NOTICE_BYTES 128
+#define NOTICE_SECONDS 2.5
 
 typedef struct {
     char magic[8];
@@ -120,6 +123,7 @@ static volatile int request_slot;
 static int file_request;
 static char file_request_path[PATH_BYTES];
 static char file_request_copy[PATH_BYTES]; /* (its copy once written, or "") */
+static char file_request_done[NOTICE_BYTES], file_request_failed[NOTICE_BYTES]; /* (its notices, or "") */
 
 typedef struct {
     uint64_t vblank;
@@ -139,9 +143,10 @@ static int load_slot;
 static int started;
 static char message[512] = "no save state taken or loaded yet";
 
-static void set_message(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static int set_message(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
-static void set_message(const char *fmt, ...) {
+/* 1 when the message is new (and so logged) */
+static int set_message(const char *fmt, ...) {
     char text[sizeof(message)];
     va_list args;
     uint32_t mode = port_host_float_begin(); /* (printf rounds as MXCSR says) */
@@ -154,6 +159,58 @@ static void set_message(const char *fmt, ...) {
     if (strcmp(text, message) != 0) {
         memcpy(message, text, sizeof(message));
         port_log("state: %s", message);
+        return 1;
+    }
+    return 0;
+}
+
+/* ---- What the player is told (port/include/port/overlay.h): a notice, logged as well ----------------- */
+static void notice(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+static void notice(const char *fmt, ...) {
+    char text[NOTICE_BYTES + 128];
+    va_list args;
+
+    va_start(args, fmt);
+    vsnprintf(text, sizeof(text), fmt, args);
+    va_end(args);
+    port_overlay_notice(text, NOTICE_SECONDS);
+}
+
+/* A reason (the log's) in the player's words */
+static const char *short_why(const char *why) {
+    static char renderer_why[64];
+
+    if (strstr(why, "another build") != NULL) {
+        return "it was made by another build of Citadel";
+    }
+    if (strstr(why, "another renderer") != NULL) {
+        return "it was made with another renderer";
+    }
+    if (strstr(why, "another disc") != NULL) {
+        return "it was made with another disc";
+    }
+    if (strstr(why, "another version") != NULL) {
+        return "it is of another version";
+    }
+    if (strstr(why, "damaged") != NULL) {
+        return "the file is damaged";
+    }
+    if (strstr(why, "save states are off") != NULL) {
+        return "save states are off in this run";
+    }
+    if (strstr(why, "renderer takes no save states") != NULL) {
+        snprintf(renderer_why, sizeof(renderer_why), "the %s renderer has no save states yet",
+                 port_gs_renderer_name());
+        return renderer_why;
+    }
+    return why;
+}
+
+/* `failed` (the request's, "" for none) with why */
+static void say_failed(const char *failed, const char *why) {
+    if (failed[0] != 0) {
+        notice("%s: %s", failed, short_why(why));
     }
 }
 
@@ -170,6 +227,7 @@ void port_state_request_load(int slot) {
 void port_state_request_save_file_and_copy(const char *path, const char *copy_path) {
     snprintf(file_request_path, sizeof(file_request_path), "%s", path);
     snprintf(file_request_copy, sizeof(file_request_copy), "%s", copy_path);
+    file_request_done[0] = file_request_failed[0] = 0;
     file_request = REQUEST_SAVE;
 }
 
@@ -179,7 +237,13 @@ void port_state_request_save_file(const char *path) {
 
 void port_state_request_load_file(const char *path) {
     snprintf(file_request_path, sizeof(file_request_path), "%s", path);
+    file_request_done[0] = file_request_failed[0] = 0;
     file_request = REQUEST_LOAD;
+}
+
+void port_state_file_notices(const char *done, const char *failed) {
+    snprintf(file_request_done, sizeof(file_request_done), "%s", done != NULL ? done : "");
+    snprintf(file_request_failed, sizeof(file_request_failed), "%s", failed != NULL ? failed : "");
 }
 
 const char *port_state_message(void) {
@@ -544,6 +608,7 @@ typedef struct {
     char path[PATH_BYTES];
     char name[PATH_BYTES + 16]; /* "slot N", or the file */
     char copy_path[PATH_BYTES]; /* a copy made once it is written, or "" */
+    char done_notice[NOTICE_BYTES], failed_notice[NOTICE_BYTES]; /* what the player is told ("": nothing) */
     int threaded; /* written by the writer thread (else here: no thread could be started) */
     StateBuffer buffer;
     StateHeader header;
@@ -654,10 +719,14 @@ static void finish_write(int until_written) {
     }
     if (!w->ok) {
         set_message("cannot write the state to %s", w->path);
+        say_failed(w->failed_notice, "the file could not be written");
     } else {
         set_message("saved to %s at vblank %llu (%.1f MB; the game waited %.0f ms, written in %.0f ms)", w->name,
                     (unsigned long long)w->header.vblank, (double)w->buffer.size / 1048576.0, w->taken_ms,
                     w->written_ms);
+        if (w->done_notice[0] != 0) {
+            notice("%s", w->done_notice);
+        }
     }
     if (w->copy_path[0] != 0) {
         port_log(w->copy_ok ? "state: copied to %s" : "state: cannot copy to %s", w->copy_path);
@@ -705,21 +774,35 @@ static int save(int slot, const char *path, const char *copy_path) {
     const char *why = unavailable();
     double start = port_wall_seconds();
     StateBuffer buffer;
-    char name[PATH_BYTES + 16];
+    char name[PATH_BYTES + 16], done[NOTICE_BYTES], failed[NOTICE_BYTES];
     Write *w;
 
     if (path != NULL) {
         snprintf(name, sizeof(name), "%s", path);
+        memcpy(done, file_request_done, sizeof(done));
+        memcpy(failed, file_request_failed, sizeof(failed));
     } else {
         snprintf(name, sizeof(name), "slot %d", slot);
+        snprintf(done, sizeof(done), "State saved to slot %d", slot);
+        snprintf(failed, sizeof(failed), "Can't save the state to slot %d", slot);
     }
     if (why != NULL) {
         set_message("%s", why);
+        say_failed(failed, why);
         return 1;
     }
     why = busy();
+    if (why != NULL && port_gs_state_busy() != NULL) {
+        /* (the renderer's: so for the whole run, not waited for) */
+        set_message("cannot save to %s: %s", name, why);
+        say_failed(failed, why);
+        return 1;
+    }
     if (why != NULL) {
-        set_message("waiting to save to %s: %s", name, why);
+        if (set_message("waiting to save to %s: %s", name, why) && path == NULL) {
+            notice("The state will be saved once %s", strstr(why, "movie") != NULL ? "the movie ends"
+                                                                               : "the memory card is free");
+        }
         return 0;
     }
     finish_write(1); /* (one write at a time: the memory of two states is not held) */
@@ -734,12 +817,15 @@ static int save(int slot, const char *path, const char *copy_path) {
     if (w == NULL || (path == NULL && !slot_path(w->path, sizeof(w->path), slot, 1)) ||
         (path != NULL && snprintf(w->path, sizeof(w->path), "%s", path) >= (int)sizeof(w->path))) {
         set_message("cannot save to %s: %s", name, w == NULL ? "out of memory" : "no states folder");
+        say_failed(failed, w == NULL ? "out of memory" : "no states folder in the data folder");
         keep_spare(&buffer);
         free(w);
         return 1;
     }
     memcpy(w->name, name, sizeof(w->name));
     snprintf(w->copy_path, sizeof(w->copy_path), "%s", copy_path);
+    memcpy(w->done_notice, done, sizeof(done));
+    memcpy(w->failed_notice, failed, sizeof(failed));
     w->buffer = buffer;
     w->header = header_now(buffer.size);
     w->taken_ms = (port_wall_seconds() - start) * 1000.0;
@@ -749,7 +835,7 @@ static int save(int slot, const char *path, const char *copy_path) {
 
 /* 1 when the state was loaded. file NULL: slot's. */
 static int load(int slot, const char *file) {
-    char path[PATH_BYTES], name[PATH_BYTES + 16];
+    char path[PATH_BYTES], name[PATH_BYTES + 16], done[NOTICE_BYTES], failed[NOTICE_BYTES];
     const char *why = unavailable();
     double start = port_wall_seconds();
     StateHeader header;
@@ -757,22 +843,29 @@ static int load(int slot, const char *file) {
 
     if (file != NULL) {
         snprintf(name, sizeof(name), "%s", file);
+        memcpy(done, file_request_done, sizeof(done));
+        memcpy(failed, file_request_failed, sizeof(failed));
     } else {
         snprintf(name, sizeof(name), "slot %d", slot);
+        snprintf(done, sizeof(done), "State loaded from slot %d", slot);
+        snprintf(failed, sizeof(failed), "Can't load the state from slot %d", slot);
     }
     if (why != NULL) {
         set_message("%s", why);
+        say_failed(failed, why);
         return 0;
     }
     why = busy();
     if (why != NULL) {
         set_message("cannot load %s now: %s", name, why);
+        say_failed(failed, why);
         return 0;
     }
     finish_write(1); /* (it may be this very file) */
     if ((file == NULL && !slot_path(path, sizeof(path), slot, 0)) ||
         (file != NULL && snprintf(path, sizeof(path), "%s", file) >= (int)sizeof(path))) {
         set_message("cannot load %s: the path is too long", name);
+        say_failed(failed, "the path is too long");
         return 0;
     }
     memset(&buffer, 0, sizeof(buffer));
@@ -781,6 +874,11 @@ static int load(int slot, const char *file) {
     why = read_state(path, &header, &buffer);
     if (why != NULL) {
         set_message("cannot load %s: %s", name, why);
+        if (file == NULL && strcmp(why, "there is no such state") == 0) {
+            notice("No state in slot %d to load", slot);
+        } else {
+            say_failed(failed, why);
+        }
         return 0;
     }
     sync_all(&buffer.io);
@@ -797,6 +895,9 @@ static int load(int slot, const char *file) {
     }
     set_message("loaded %s, saved at vblank %llu (%.0f ms)", name, (unsigned long long)header.vblank,
                 (port_wall_seconds() - start) * 1000.0);
+    if (done[0] != 0) {
+        notice("%s", done);
+    }
     return 1;
 }
 

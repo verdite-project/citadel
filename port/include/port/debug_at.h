@@ -13,6 +13,10 @@
      menu       the player menu opened (the game going on, for pictures), or closed (port/include/port/overlay.h)
      menu-down, menu-right, menu-next, menu-confirm
                 the menu's Down, Right, the next section, Enter
+     quick-save, quick-load
+                F2, F4: a quick save to the menu's slot, or a load from it (port/include/port/quicksave.h)
+     state-save, state-load
+                F5, F7: a save state to slot 0, or a load from it (port/include/port/savestate.h)
 
    port/platform/debug_at.c. The game's thread. */
 #ifndef PORT_DEBUG_AT_H
