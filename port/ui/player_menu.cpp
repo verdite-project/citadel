@@ -154,6 +154,10 @@ struct PlayerMenu::State final : Rml::EventListener {
     bool l3 = false, r3 = false;
     int stick_x = 0, stick_y = 0, stick = -1;
     std::string shown_tabs, shown_heading, shown_rows, shown_help, shown_prompts;
+    // The list's scrolling: it follows the focus after a key or a button, not after the pointer (the wheel's place is
+    // kept), and starts from the top on another section or setup page
+    bool follow_focus = false;
+    int shown_page = -1;
     Rml::ElementDocument *hint_document = nullptr; // the "how to open" hint (menu_hint.hpp)
     MenuHint hint;
     bool hint_visible = false;
@@ -172,6 +176,7 @@ struct PlayerMenu::State final : Rml::EventListener {
     bool chord(const SDL_Event &event);
     void stick_moved(const SDL_Event &event);
     void write();
+    void scroll_rows(int page, const MenuModel &shown);
     void update_hint();
     PadFamily first_pad_family(bool &connected) const;
     void use_pad(SDL_JoystickID id);
@@ -222,6 +227,7 @@ void play(MenuCue cue) {
 // An input into the model, the menu closed when it asks; the sound it calls for (none when it closed the menu, which
 // makes its own)
 MenuCue PlayerMenu::State::step(MenuInput input) {
+    follow_focus = true;
     if (in_setup) {
         const SetupResult result = setup.press(input);
         const MenuCue cue = setup.take_cue();
@@ -312,6 +318,7 @@ void PlayerMenu::State::set_open(bool now) {
         }
         SDL_free(pads);
         model.open_at(model.tab());
+        shown_page = -1; // (from the top)
         document->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
         document->PullToFront(); // (over the profiler)
     } else {
@@ -427,25 +434,45 @@ void PlayerMenu::State::part(const char *id, std::string &shown, std::string now
     shown = std::move(now);
 }
 
+// The rows scrolled to what has the focus, once they are written. The new rows are laid out first: before that they
+// have no place or size, and scrolling to one goes to the top
+void PlayerMenu::State::scroll_rows(int page, const MenuModel &shown) {
+    const bool turned = page != shown_page;
+    shown_page = page;
+    const bool follow = follow_focus || turned;
+    follow_focus = false;
+    if (!follow) {
+        return;
+    }
+    document->UpdateDocument();
+    if (Rml::Element *list = document->GetElementById("rows"); list != nullptr && turned) {
+        list->SetScrollTop(0.0f);
+    }
+    if (shown.row() < 0) {
+        return;
+    }
+    Rml::Element *element = shown.list_open()
+                                ? document->QuerySelector("#rows choice.highlighted")
+                                : document->GetElementById("row-" + std::to_string(shown.row()));
+    if (element != nullptr) {
+        element->ScrollIntoView(
+            Rml::ScrollIntoViewOptions(Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest));
+    }
+}
+
 void PlayerMenu::State::write() {
     if (body_setup != in_setup) {
         document->SetClass("setup", in_setup); // (the document is the body: menu.rcss's body.setup)
         body_setup = in_setup;
     }
     if (in_setup) {
-        const bool rows_changed = setup_rows_rml(setup) != shown_rows;
         part("tabs", shown_tabs, setup_steps_rml(setup));
         part("heading", shown_heading, setup_heading_rml(setup));
         part("rows", shown_rows, setup_rows_rml(setup));
         part("help", shown_help, setup_help_rml(setup, pad_family));
         part("prompts", shown_prompts, setup_prompts_rml());
-        if (rows_changed && setup.model().row() >= 0) {
-            const std::string id = "row-" + std::to_string(setup.model().row());
-            if (Rml::Element *element = document->GetElementById(id)) {
-                element->ScrollIntoView(
-                    Rml::ScrollIntoViewOptions(Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest));
-            }
-        }
+        // (past the sections' numbers: a setup page and a section are never the same page)
+        scroll_rows(rows.tab_count() + setup.page(), setup.model());
         return;
     }
     std::string tabs;
@@ -458,17 +485,10 @@ void PlayerMenu::State::write() {
     std::string heading;
     rml_escaped(heading, rows.tab(model.tab()).name);
     part("heading", shown_heading, heading);
-    const bool rows_changed = rows_rml(rows, model) != shown_rows;
     part("rows", shown_rows, rows_rml(rows, model));
     part("help", shown_help, help_rml(rows, model));
     part("prompts", shown_prompts, prompts_rml());
-    if (rows_changed && model.row() >= 0) {
-        const std::string id = "row-" + std::to_string(model.row());
-        if (Rml::Element *element = document->GetElementById(id)) {
-            element->ScrollIntoView(
-                Rml::ScrollIntoViewOptions(Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest));
-        }
-    }
+    scroll_rows(model.tab(), model);
 }
 
 // The setup, from its first page; again: from the menu (Cancel puts back what was there)
