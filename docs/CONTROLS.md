@@ -23,6 +23,9 @@ binding table (`port/include/port/controls.h`, `port/platform/controls_sdl.c`), 
 | Stats panel (`stats_panel`) | F6 | with extended stats on (docs/EXTENDED_STATS.md) |
 | Map (`automap`) | M | with the automap on (docs/AUTOMAP.md) |
 
+A gun or bow on the mouse is turned around (Control Types 3 and 4): the button on L1 fires and the one on R1 puts it
+away, so that the left button fires. A controller and the keyboard keep the PS2's: R1 fires, L1 puts away.
+
 F1 and L3 + R3 (the player menu, docs/PLAYER_MENU.md), Shift+F1 (the developer menu), Pause and Shift+P (the
 profiler) are not rebound.
 

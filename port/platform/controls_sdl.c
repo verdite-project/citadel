@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "port/controls.h"
+#include "port/mouse_fire.h"
 #include "port/mouse_look.h"
 
 #define KEY(name) (BINDING_KEY | SDL_SCANCODE_##name)
@@ -381,6 +382,12 @@ static int gamepad_stick(SDL_Gamepad *gamepad, int axis, uint8_t *out) {
     return 1;
 }
 
+static int mouse_fire; /* L1 or R1 was last pressed by a mouse button (port/include/port/mouse_fire.h) */
+
+int port_mouse_fire(void) {
+    return mouse_fire;
+}
+
 PortPadState port_controls_read(int keyboard_focused, void *sdl_gamepad) {
     PortPadState state = {0, 0x80, 0x80, 0x80, 0x80};
     uint8_t *sticks[4] = {&state.lx, &state.ly, &state.rx, &state.ry};
@@ -395,6 +402,9 @@ PortPadState port_controls_read(int keyboard_focused, void *sdl_gamepad) {
 
         for (int slot = 0; slot < BINDING_SLOTS && !held; slot++) {
             held = binding_down(controls->bindings[action][slot], keys, mouse, gamepad);
+            if (held && (action == ACTION_L1 || action == ACTION_R1)) {
+                mouse_fire = BINDING_KIND(controls->bindings[action][slot]) == BINDING_MOUSE;
+            }
         }
         if (!held) {
             continue;

@@ -113,18 +113,19 @@ index e2d88babab1647070267b47f8571d552aeeece2e..50cfb9ba0587c3d5637808a4e300b811
          list.place = EquipProc_Place;
          list.elem_of = 0;
 diff --git a/src/game/player/player.c b/src/game/player/player.c
-index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..dc1ef3ae536297d25142996becf4d6fe43d8d3b7 100644
+index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..d600ba2538673e619712069ed8638907ed9fb9ad 100644
 --- a/src/game/player/player.c
 +++ b/src/game/player/player.c
-@@ -15,6 +15,7 @@
+@@ -15,6 +15,8 @@
  #include "game/item_id.h"
  #include "game/file_hash.h"
  #include "game/math.h"
 +#include "port/mouse_look.h"
++#include "port/mouse_fire.h"
  
  PlayerData player_data_storage;
  Vec player_climb_normal;
-@@ -323,7 +324,11 @@ void Player_DrawArms(Actor *actor) {
+@@ -323,7 +325,11 @@ void Player_DrawArms(Actor *actor) {
      Fog_ApplyDefault();
      for (i = 0; i < actor->mesh_count; i++) {
          def_idx = actor->bone_draw_parts[i];
@@ -136,7 +137,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..dc1ef3ae536297d25142996becf4d6fe
          if ((u32)i <= 1 || i == 15 || i == 29) {
              continue;
          }
-@@ -998,6 +1003,17 @@ void PlayerProc_Update(Actor *actor, f32 dt) {
+@@ -998,6 +1004,17 @@ void PlayerProc_Update(Actor *actor, f32 dt) {
          }
  
          Player_UpdatePitch(actor, &input);
@@ -154,7 +155,53 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..dc1ef3ae536297d25142996becf4d6fe
          Player_UpdateWeaponInput(actor, &input);
      } else {
          sceVu0CopyVector(&ctl->velocity, &vec_zero);
-@@ -3724,7 +3740,11 @@ void Player_OnHitEnemy(Actor *target, u32 damage, s32 part, u8 flag) {
+@@ -1755,13 +1772,13 @@ static void Player_HandleGunInput(Actor *actor, PlayerInput *input) {
+     if (Option_GetControlType() < CONTROL_TYPE_3) {
+         raise_mask = PAD_R3;
+     } else {
+-        raise_mask = PAD_R1;
++        raise_mask = port_mouse_fire() ? PAD_L1 : PAD_R1; /* PC: port/include/port/mouse_fire.h */
+     }
+ 
+     if (Option_GetControlType() < CONTROL_TYPE_3) {
+         fire_mask = PAD_R3;
+     } else {
+-        fire_mask = PAD_R1;
++        fire_mask = port_mouse_fire() ? PAD_L1 : PAD_R1; /* PC */
+     }
+ 
+     if (ctl->in_water) {
+@@ -1863,7 +1880,7 @@ static void Player_HandleGunInput(Actor *actor, PlayerInput *input) {
+                 }
+             } else {
+                 ctl->aim_timer = 10;
+-                if (input->pressed & PAD_L1) {
++                if (input->pressed & (port_mouse_fire() ? PAD_R1 : PAD_L1)) { /* PC */
+                     ctl->aim_timer = 0;
+                 }
+             }
+@@ -1881,7 +1898,9 @@ static void Player_HandleBowInput(Actor *actor, PlayerInput *input) {
+     ActorCtl *ctl2;
+ 
+     ctl = &actor->body->ctl;
+-    mask = (Option_GetControlType() < CONTROL_TYPE_3) ? PAD_R3 : PAD_R1;
++    mask = (Option_GetControlType() < CONTROL_TYPE_3) ? PAD_R3
++           : port_mouse_fire()                 ? PAD_L1 /* PC */
++                                                      : PAD_R1;
+     if (ctl->weapon_type == WEAPON_BOW) {
+         if (Inventory_CountRounds(ITEM_ARROWS) <= 0) {
+             if (ctl->arm_state == PLAYER_ARM_READY) {
+@@ -1934,7 +1953,8 @@ static void Player_HandleBowInput(Actor *actor, PlayerInput *input) {
+             }
+ 
+             Player_PlayBowReleaseSe();
+-        } else if (Option_GetControlType() >= CONTROL_TYPE_3 && (input->pressed & PAD_L1)) {
++        } else if (Option_GetControlType() >= CONTROL_TYPE_3 &&
++                   (input->pressed & (port_mouse_fire() ? PAD_R1 : PAD_L1))) { /* PC */
+             Player_StartBowMotion(PLAYER_BOW_MOTION_LOWER);
+             PlayerData_GetEquipEntry()->rounds = 0;
+         }
+@@ -3724,7 +3744,11 @@ void Player_OnHitEnemy(Actor *target, u32 damage, s32 part, u8 flag) {
              wear = 8;
          }
  
@@ -166,7 +213,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..dc1ef3ae536297d25142996becf4d6fe
          Equip_WearWeaponOnHit(wear, (*part_def)->material);
          Player_PlayHitEnemySe(ctl->attack_kind, (*part_def)->material);
      }
-@@ -4328,6 +4348,21 @@ void Camera_Update(Mtx *view) {
+@@ -4328,6 +4352,21 @@ void Camera_Update(Mtx *view) {
      }
  }
  
@@ -188,7 +235,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..dc1ef3ae536297d25142996becf4d6fe
  void Player_Push(Vec *impulse) {
      ActorBody *body;
      ActorCtl *ctl;
-@@ -4669,6 +4704,33 @@ void Player_Destroy(void) {
+@@ -4669,6 +4708,33 @@ void Player_Destroy(void) {
      Player_ReleaseHeldItem();
  }
  
@@ -222,7 +269,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..dc1ef3ae536297d25142996becf4d6fe
  void Player_InitActor(Actor *actor, f32 dt) {
      ActorCtl *ctl;
      s32 size;
-@@ -4677,10 +4739,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
+@@ -4677,10 +4743,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
      player_actor = actor;
      Enemy_UpdateModelMatrix(actor);
      actor->animate = PlayerProc_Animate;

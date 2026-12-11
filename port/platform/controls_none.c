@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "port/controls.h"
+#include "port/mouse_fire.h"
 
 PortControls port_controls_defaults(void) {
     PortControls controls;
@@ -88,5 +89,9 @@ void port_controls_listen_cancel(void) {}
 
 int port_controls_event(const void *sdl_event) {
     (void)sdl_event;
+    return 0;
+}
+
+int port_mouse_fire(void) {
     return 0;
 }
