@@ -532,7 +532,12 @@ static void crash_callers(const CONTEXT *crashed) {
 }
 
 static LONG WINAPI crash_report(EXCEPTION_POINTERS *e) {
+    static volatile LONG reported;
     char where[MAX_PATH + 32];
+
+    if (InterlockedExchange(&reported, 1) != 0) {
+        return EXCEPTION_CONTINUE_SEARCH; /* (said once) */
+    }
 
     crash_where(e->ExceptionRecord->ExceptionAddress, where, sizeof(where));
     fprintf(stderr, "[port] crashed: exception 0x%08lx at %p (%s)\n", (unsigned long)e->ExceptionRecord->ExceptionCode,
@@ -544,6 +549,29 @@ static LONG WINAPI crash_report(EXCEPTION_POINTERS *e) {
                 (void *)e->ExceptionRecord->ExceptionInformation[1]);
     }
     crash_callers(e->ContextRecord);
+    fflush(stderr);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/* The game runs on fibers of our own (port/platform/fiber.c): a crash on one never reaches the unhandled exception
+   filter, which Windows calls from a thread's start, so the program ended with 0xC0000005 and not a word. The
+   game's code handles no exceptions (an integer division is int_divide.c's, which goes first), so one there is the
+   end: said here, as the filter would. */
+static LONG WINAPI crash_on_fiber(EXCEPTION_POINTERS *e) {
+    switch (e->ExceptionRecord->ExceptionCode) {
+    case EXCEPTION_ACCESS_VIOLATION:
+    case EXCEPTION_ILLEGAL_INSTRUCTION:
+    case EXCEPTION_PRIV_INSTRUCTION:
+    case EXCEPTION_IN_PAGE_ERROR:
+    case EXCEPTION_INT_DIVIDE_BY_ZERO:
+    case EXCEPTION_STACK_OVERFLOW:
+        if (port_fiber_stack_has((const void *)(uintptr_t)e->ContextRecord->Rsp)) {
+            return crash_report(e);
+        }
+        break;
+    default:
+        break;
+    }
     return EXCEPTION_CONTINUE_SEARCH;
 }
 #endif
@@ -564,6 +592,7 @@ int main(int argc, char **argv) {
     port_play_thread();          /* (the game's thread, in Windows's "Games" scheduling) */
 #ifdef _WIN32
     SetUnhandledExceptionFilter(crash_report);
+    AddVectoredExceptionHandler(0, crash_on_fiber); /* (last in line: int_divide.c's comes first) */
 #endif
     /* settings.json and saves/ of the working folder (where they were until 2026-12-09) into a new data folder */
     data_dir_take_working_folder(data_dir_this_system(), read_env, ".");
