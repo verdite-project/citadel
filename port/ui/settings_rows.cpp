@@ -163,6 +163,8 @@ void describe_frame_rate(int rate, char *out, size_t size) {
 }
 int get_ps2_scanout() { return port_options.ps2_scanout; }
 void set_ps2_scanout(int on) { port_options.ps2_scanout = on != 0 ? 1 : 0; }
+int get_flicker_filter() { return port_options.flicker_filter; }
+void set_flicker_filter(int on) { port_options.flicker_filter = on != 0 ? 1 : 0; }
 int get_vsync() { return port_options.vsync; }
 void set_vsync(int on) { port_window_set_vsync(on); }
 int get_adaptive_sync() { return port_options.adaptive_sync; }
@@ -326,6 +328,14 @@ const SettingRow graphics_rows[] = {
      {},
      get_ps2_scanout,
      set_ps2_scanout},
+    {"PS2 Flicker Filter",
+     "The game's own softening for an interlaced TV: each frame blended over itself a little off. On a PC screen it "
+     "only blurs the picture. Always on with PS2 Scanout.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_flicker_filter,
+     set_flicker_filter},
     {"Screen Shader",
      "The picture as an old screen would show it: scanlines, a CRT's mask, or a tape's look.",
      RowKind::choice,

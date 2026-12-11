@@ -31,7 +31,7 @@ static int same(PortSettings a, PortSettings b) {
            a.extended_stats == b.extended_stats && a.pause_when_open == b.pause_when_open &&
            a.quick_slot == b.quick_slot && a.setup_version == b.setup_version &&
            memcmp(&a.automap, &b.automap, sizeof(a.automap)) == 0 && a.native_draw == b.native_draw &&
-           a.ps2_scanout == b.ps2_scanout && a.fullscreen == b.fullscreen && a.sharp == b.sharp &&
+           a.ps2_scanout == b.ps2_scanout && a.flicker_filter == b.flicker_filter && a.fullscreen == b.fullscreen && a.sharp == b.sharp &&
            a.widescreen == b.widescreen && a.widescreen_hud == b.widescreen_hud && a.fov == b.fov &&
            a.antialias == b.antialias && a.anisotropy == b.anisotropy && a.screen_shader == b.screen_shader &&
            memcmp(&a.screen_look, &b.screen_look, sizeof(a.screen_look)) == 0 &&
@@ -169,6 +169,7 @@ int main(void) {
                               0,
                               0,
                               0,
+                              0,
                               PORT_SHAPE_4_3,
                               PORT_HUD_EDGES,
                               PORT_FOV_GAME,
@@ -188,6 +189,7 @@ int main(void) {
                            3,
                            240,
                            0,
+                           1,
                            1,
                            1,
                            1,
@@ -246,6 +248,8 @@ int main(void) {
           s.automap.minimap_corner == 2 && s.automap.opacity == 85);
     s = port_settings_parse("{\"automap\": true}", defaults);
     CHECK(memcmp(&s.automap, &defaults.automap, sizeof(s.automap)) == 0);
+    s = port_settings_parse("{\"flicker_filter\": true}", defaults);
+    CHECK(s.flicker_filter == 1 && s.ps2_scanout == 0);
     s = port_settings_parse("{\"pause_when_open\": false}", defaults);
     CHECK(s.pause_when_open == 0);
     s = port_settings_parse("{\"pause_when_open\": 7}", defaults); /* (not a bool: the default) */

@@ -150,6 +150,7 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     s.frame_rate = read_frame_rate(root, fallback.frame_rate);
     s.native_draw = read_bool(root, "native_draw", fallback.native_draw);
     s.ps2_scanout = read_bool(root, "ps2_scanout", fallback.ps2_scanout);
+    s.flicker_filter = read_bool(root, "flicker_filter", fallback.flicker_filter);
     s.vsync = read_bool(root, "vsync", fallback.vsync);
     s.adaptive_sync = read_bool(root, "adaptive_sync", fallback.adaptive_sync);
     s.game_speed_q = read_game_speed(root, fallback.game_speed_q);
@@ -230,6 +231,7 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddStringToObject(root, "hud_fade", port_hud_fade_choice(settings->hud_fade)->name) == NULL ||
         cJSON_AddBoolToObject(root, "native_draw", settings->native_draw) == NULL ||
         cJSON_AddBoolToObject(root, "ps2_scanout", settings->ps2_scanout) == NULL ||
+        cJSON_AddBoolToObject(root, "flicker_filter", settings->flicker_filter) == NULL ||
         cJSON_AddBoolToObject(root, "fullscreen", settings->fullscreen) == NULL ||
         cJSON_AddBoolToObject(root, "sharp", settings->sharp) == NULL ||
         cJSON_AddBoolToObject(root, "extended_stats", settings->extended_stats) == NULL ||

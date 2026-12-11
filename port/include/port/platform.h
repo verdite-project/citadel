@@ -28,6 +28,7 @@ typedef struct {
     long long dump_from;     /* --dump-from V: none before vblank V (0) */
     const char *saves;       /* --saves DIR: where the memory card's folder is (saves) */
     int ps2_scanout;         /* --ps2-scanout: the game's pictures for an interlaced TV (port_whole_frame() 0) */
+    int flicker_filter;      /* --flicker-filter: the game's flicker filter, as on the PS2 (port_flicker_filter()) */
     int vu1;                 /* --vu1: PORT_VU1_* */
     int native_draw;         /* --native-draw on|off: VU1's mesh batches to a renderer that takes them as meshes */
     int frame_rate;          /* --frame-rate 30|60-360|screen: pictures a second in play (port/include/port/pacing.h;
@@ -75,6 +76,12 @@ extern PortOptions port_options;
    screen, which shows both fields at once, it is a hatching of horizontal lines over the picture while
    the camera turns. The same switch as Holyland's port_whole_frame(). port/platform/main_host.c. */
 int port_whole_frame(void);
+
+/* port_flicker_filter(): 1 while the game draws its flicker filter (ScreenFx_DrawMotionBlur's echo[0], always on in
+   play): the frame drawn over itself half a pixel each way and a row lower, at half and a third, which softened an
+   interlaced TV's flicker. On a PC screen it blurs the picture, so it is off by default; on with --flicker-filter,
+   --ps2-scanout or Graphics > PS2 Flicker Filter. Holyland's port_flicker_filter(). port/platform/main_host.c. */
+int port_flicker_filter(void);
 
 /* ---- Host time (port/platform/host_time.c) --------------------------------------------------- */
 

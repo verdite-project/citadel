@@ -23,6 +23,7 @@ typedef struct {
     int frame_rate;  /* 30, 60 to 360, or "screen" (PORT_PACING_SCREEN): port/include/port/pacing.h */
     int native_draw; /* 0 or 1 */
     int ps2_scanout; /* 0 or 1 */
+    int flicker_filter; /* the game's flicker filter (port_flicker_filter()): 0 or 1 */
     int fullscreen;  /* 0 or 1 */
     int sharp;       /* the picture scaled with each pixel a block: 0 or 1 */
     int widescreen;  /* PORT_SHAPE_* (port/include/port/widescreen.h): "off", "16:9", ... */
