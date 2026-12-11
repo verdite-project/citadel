@@ -2,7 +2,8 @@
    Sony's sequencer and synthesizer, done directly. Each channel (0 to 7) has a bank: its .hd and .sq files in IOP
    RAM and its .bd samples in the SPU's memory. A sound is a sequence of the channel's bank; it plays on a slot of the
    channel (0 to 31), whose bit the game reads back to see it end, and whose volume and pitch the game sets each
-   frame. Mixed at 48 kHz on the game's clock, once a vblank, into the sound output's effects line.
+   frame. Mixed at 48 kHz on the game's clock, once a vblank, into the sound output's effects line (held a margin
+   ahead of the device: port/include/port/audio_feed.h).
 
    Not done: the envelopes (ADSR) of the timbres, reverb, the timbres' other fields. Game thread only. */
 #ifndef PORT_SE_PLAYER_H
@@ -53,8 +54,9 @@ void se_player_vblank(void);
 /* Starts sequence `seq` of set `set` of the channel's bank at these volumes (0 to 0x3FFF a side); the oldest menu
    sound gives its slot up when all are busy. 1 when it plays. */
 int se_player_start_menu(int channel, uint32_t set, uint32_t seq, int volume_l, int volume_r);
-/* Mixes one 60th of a second of the menu's sounds and queues it: from se_player_vblank in play, and from the
-   window's loop while a menu holds the game (no vblanks then). */
+/* Mixes the menu's sounds and queues them, as much as tops their line up to its margin (70 ms) on the device's
+   clock: from se_player_vblank in play, and from the window's loop while a menu holds the game (no vblanks then).
+   With no output, a 60th of a second. */
 void se_player_menu_mix(void);
 
 struct PortStateIo;

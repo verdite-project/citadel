@@ -1,9 +1,11 @@
 /* The areas' music (port/include/port/bgm_player.h). Each port keeps its own copy of its track, as the IOP's buffer
    did (the game reuses its EE buffer for the next port's track), decodes it as an SPU voice would and resamples it to
-   48 kHz by linear interpolation. */
+   48 kHz by linear interpolation. Its line is fed every vblank, silence included, and held a margin ahead of the
+   device (port/include/port/audio_feed.h). */
 #include <string.h>
 
 #include "port/game_speed.h"
+#include "port/audio_feed.h"
 #include "port/audio_out.h"
 #include "port/bgm_player.h"
 #include "port/savestate.h"
@@ -12,7 +14,6 @@
 #define FULL_VOLUME 0x3FFF
 #define VBLANK_HZ_X100 5994
 #define FADE_VBLANKS 60 /* the fade before a stop: about a second */
-#define LEAD_FRAMES (AUDIO_OUT_RATE_HZ / 10)
 #define FRAC_ONE 65536u
 
 typedef struct {
@@ -31,6 +32,7 @@ static BgmStatus status = BGM_STATUS_IDLE;
 static int master_l = FULL_VOLUME, master_r = FULL_VOLUME;
 static int fade_left; /* vblanks of fade left, while fading out */
 static uint32_t vblank_remainder;
+static AudioFeed feed;
 
 static int clamp(int value, int low, int high) {
     return value < low ? low : value > high ? high : value;
@@ -129,11 +131,8 @@ void bgm_player_vblank(void) {
     int64_t fade = (int64_t)(fade_left > 0 ? fade_left : FADE_VBLANKS) * (1 << 14) / FADE_VBLANKS;
     int any = 0;
 
-    if (status != BGM_STATUS_PLAYING) {
-        return;
-    }
     memset(mix, 0, frames * 2 * sizeof(mix[0]));
-    for (int i = 0; i < BGM_PLAYER_PORTS; i++) {
+    for (int i = 0; status == BGM_STATUS_PLAYING && i < BGM_PLAYER_PORTS; i++) {
         Port *p = &ports[i];
         /* port volume x master volume x the fade, as a fraction in 2^-28ths */
         int64_t gain_l = (int64_t)p->volume_l * master_l * fade / FULL_VOLUME / FULL_VOLUME * (1 << 14);
@@ -144,27 +143,18 @@ void bgm_player_vblank(void) {
             any |= p->playing;
         }
     }
-    if (fade_left > 0) {
-        fade_left--;
-        if (fade_left == 0) {
-            bgm_player_stop();
-            return;
+    if (status == BGM_STATUS_PLAYING) {
+        if (fade_left > 0 && --fade_left == 0) {
+            bgm_player_stop(); /* (this vblank's frames, the fade's last and quietest, still go out) */
+        } else if (!any) {
+            status = BGM_STATUS_FINISHED; /* (as before a stop: a track that ends while fading ends there) */
         }
-    }
-    if (!any) {
-        status = BGM_STATUS_FINISHED;
-    }
-    if (!port_audio_out_is_open() || port_audio_out_queued_frames(AUDIO_LINE_AREA_MUSIC) > LEAD_FRAMES) {
-        return;
-    }
-    if (port_audio_out_queued_frames(AUDIO_LINE_AREA_MUSIC) == 0) {
-        memset(out, 0, frames * 2 * sizeof(out[0])); /* a vblank of silence first, as the effects line */
-        port_audio_out_put(AUDIO_LINE_AREA_MUSIC, out, frames);
     }
     for (size_t i = 0; i < frames * 2; i++) {
         out[i] = (int16_t)clamp(mix[i], -32768, 32767);
     }
-    port_audio_out_put(AUDIO_LINE_AREA_MUSIC, out, frames);
+    /* (silence too, when nothing plays: the line never runs dry while the game runs, so its margin holds) */
+    audio_feed_put(&feed, AUDIO_LINE_AREA_MUSIC, out, frames);
 }
 
 /* (a save state, port_sound_state) the tracks and where each plays */
