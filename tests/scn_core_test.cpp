@@ -921,6 +921,16 @@ static void test_shadow_watch() {
     CHECK(f.volumes[1].x == 50.0f && f.volumes[2].y == 210.0f && f.volumes[0].z == 1800.0f); // 2.5 across, 1.75 down
     CHECK(f.depth_base == 8960 && f.depth_width_64 == 10 && f.depth_psm == GS_PSMZ16S);
     CHECK(std::fabs(f.darken - 0.625f) < 1e-6f); // 0x80 * 0x50 >> 7, of 128
+    CHECK(f.tint[0] == 0.0f && f.tint[1] == 0.0f && f.tint[2] == 0.0f); // a black vertex: darkened only
+    // a coloured vertex (0, 0, 16, 0x32: what the PC's stack once gave), the shadow moved toward it, still the PC's
+    CHECK(w.see(copy) == ShadowWatch::Part::depth_copy);
+    CHECK(w.see(vol) == ShadowWatch::Part::volume);
+    GsPrim blue = stretch;
+    blue.v[1].rgba = 0x32100000u;
+    CHECK(w.see(blue) == ShadowWatch::Part::stretch);
+    CHECK(std::fabs(w.found().darken - 50.0f / 128.0f) < 1e-6f);
+    CHECK(w.found().tint[0] == 0.0f && w.found().tint[1] == 0.0f &&
+          std::fabs(w.found().tint[2] - 31.0f / 255.0f) < 1e-6f); // 248 * 16 >> 7
     // a mask that darkens the unshadowed too (TA0 not 0) is left to the game
     CHECK(w.see(copy) == ShadowWatch::Part::depth_copy);
     CHECK(w.see(vol) == ShadowWatch::Part::volume);

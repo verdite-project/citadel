@@ -11,12 +11,14 @@ layout(push_constant) uniform ShadowCount {
     vec2 target_size; // the frame's GS pixels
     float scale_x, scale_y;
     float depth_scale; // 1 / the depth format's largest Z
-    float bias_z;      // the GS's Z
+    float bias_z;      // the GS's Z ...
+    float bias_ref;    // ... times (Z / bias_ref) squared above bias_ref (0: flat)
 } sc;
 
 void main() {
     vec2 scale = vec2(sc.scale_x, sc.scale_y);
     vec2 at = (in_pos.xy * scale + 0.5) / (sc.target_size * scale);
-    gl_Position = vec4(at * 2.0 - 1.0, (in_pos.z - sc.bias_z) * sc.depth_scale, 1.0);
+    float near = sc.bias_ref > 0.0 ? max(in_pos.z / sc.bias_ref, 1.0) : 1.0;
+    gl_Position = vec4(at * 2.0 - 1.0, (in_pos.z - sc.bias_z * near * near) * sc.depth_scale, 1.0);
     v_sign = in_stqf.x;
 }

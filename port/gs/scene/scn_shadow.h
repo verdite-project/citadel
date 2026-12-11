@@ -7,7 +7,7 @@
 //      equal): those facing one way add (Cs * FIX + Cd), the others subtract (Cd - Cs * FIX); where more subtract
 //      than add, the pixel is in shadow. A few sprites then turn the count into a mask;
 //   3. the stretch: the mask, a 16-bit texture whose stored alpha bit marks the shadow, stretched bilinear over the
-//      frame, darkening it ((Cs - Cd) * As + Cd, Cs black).
+//      frame, darkening it ((Cs - Cd) * As + Cd, Cs the vertex's colour times the mask's: black).
 // At 256x256 against a copied 16-bit depth the shadow is blocky, and where a volume meets the body that casts it the
 // count is decided by a level of Z either way: blotches over the characters.
 //
@@ -35,6 +35,7 @@ struct ShadowFound {
     uint32_t depth_base = 0, depth_width_64 = 0, depth_psm = 0; // the depth buffer the volumes were tested against
     std::vector<Vertex> volumes; // triangles in the frame's GS pixels, Z as the GS's; s: +1 adds, -1 subtracts
     float darken = 0;            // of the colour, what a pixel in shadow loses: 0 to 1
+    float tint[3] = {};          // ... and the colour it is moved toward by as much (Cs): 0 to 1, black in most areas
 };
 
 class ShadowWatch {

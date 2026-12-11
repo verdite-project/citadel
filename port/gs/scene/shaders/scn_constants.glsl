@@ -5,7 +5,8 @@ layout(push_constant) uniform DrawConstants {
     vec2 image_inv;   // 1 / the image's texels
     float scale_x;    // the renderer's scale across
     uint flags;
-    uint tex;         // TFX 0-1, ATST 2-4, AREF 8-15, the blend's source scale 16-17, C 18-19, FIX 24-31
+    uint tex;         // TFX 0-1, ATST 2-4, AREF 8-15, the blend's source scale 16-17, C 18-19,
+                      // its destination factor 20-21, FIX 24-31
     uint fogcol;
     uvec2 dimx;
     float depth_scale;
