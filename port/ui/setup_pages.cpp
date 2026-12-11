@@ -33,6 +33,7 @@ constexpr SetupRowRef welcome_rows[] = {
 
 constexpr SetupRowRef controls_rows[] = {
     own(SetupOwn::device),
+    {"bindings", "Control Preset"},
     {"controls", "Invert Right Stick X", pad},
     {"controls", "Invert Right Stick Y", pad},
     {"controls", "Mouse Look", keyboard},

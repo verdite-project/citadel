@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "port/controls.h"
 #include "port/mouse_look.h"
+#include "port/play_controls.h"
 
 #define BINDING_TEXT 64
 
@@ -41,6 +42,22 @@ static void read_bindings(const cJSON *table, PortControls *controls) {
     }
 }
 
+/* "play_preset": the play actions' slots its preset's (before "bindings" changes some of them) */
+static void read_preset(const cJSON *object, PortControls *controls) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, "play_preset");
+    int preset = cJSON_IsString(item) ? play_preset_from_id(item->valuestring) : -1;
+
+    if (item == NULL) {
+        return;
+    }
+    if (preset < 0) {
+        fprintf(stderr, "[port] settings: controls: no preset called \"%s\"\n",
+                cJSON_IsString(item) ? item->valuestring : "");
+        return;
+    }
+    port_controls_apply_preset(controls, preset);
+}
+
 static int read_flag(const cJSON *object, const char *key, int fallback) {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, key);
     return cJSON_IsBool(item) ? cJSON_IsTrue(item) : fallback;
@@ -53,6 +70,7 @@ void port_controls_from_json(const cJSON *object, PortControls *controls) {
     if (!cJSON_IsObject(object)) {
         return;
     }
+    read_preset(object, controls);
     if (cJSON_IsNumber(press) && press->valuedouble >= PORT_TRIGGER_PRESS_MIN &&
         press->valuedouble <= PORT_TRIGGER_PRESS_MAX) {
         controls->trigger_press = (int)press->valuedouble;
@@ -98,6 +116,8 @@ static int add_action(cJSON *bindings, const PortControls *controls, int action)
 
 cJSON *port_controls_to_json(const PortControls *controls) {
     PortControls defaults = port_controls_defaults();
+
+    port_controls_apply_preset(&defaults, controls->play_preset); /* (a play action written when not its preset's) */
     cJSON *object = cJSON_CreateObject();
     cJSON *bindings;
     int ok;
@@ -111,7 +131,8 @@ cJSON *port_controls_to_json(const PortControls *controls) {
          cJSON_AddBoolToObject(object, "mouse_look", controls->mouse_look) != NULL &&
          cJSON_AddNumberToObject(object, "mouse_sensitivity", controls->mouse_sensitivity) != NULL &&
          cJSON_AddBoolToObject(object, "invert_y", controls->invert_y) != NULL &&
-         cJSON_AddBoolToObject(object, "mouse_lead", controls->mouse_lead) != NULL;
+         cJSON_AddBoolToObject(object, "mouse_lead", controls->mouse_lead) != NULL &&
+         cJSON_AddStringToObject(object, "play_preset", play_preset_id(controls->play_preset)) != NULL;
     bindings = ok ? cJSON_AddObjectToObject(object, "bindings") : NULL;
     ok = bindings != NULL;
     for (int action = 0; ok && action < ACTION_COUNT; action++) {
@@ -130,5 +151,5 @@ int port_controls_same(const PortControls *a, const PortControls *b) {
     return memcmp(a->bindings, b->bindings, sizeof(a->bindings)) == 0 && a->trigger_press == b->trigger_press &&
            a->invert_stick_x == b->invert_stick_x && a->invert_stick_y == b->invert_stick_y &&
            a->mouse_look == b->mouse_look && a->mouse_sensitivity == b->mouse_sensitivity &&
-           a->invert_y == b->invert_y && a->mouse_lead == b->mouse_lead;
+           a->invert_y == b->invert_y && a->mouse_lead == b->mouse_lead && a->play_preset == b->play_preset;
 }

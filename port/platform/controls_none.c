@@ -4,7 +4,7 @@
 #include <string.h>
 
 #include "port/controls.h"
-#include "port/mouse_fire.h"
+#include "port/play_controls.h"
 
 PortControls port_controls_defaults(void) {
     PortControls controls;
@@ -12,7 +12,19 @@ PortControls port_controls_defaults(void) {
     memset(&controls, 0, sizeof(controls));
     controls.trigger_press = PORT_TRIGGER_PRESS_DEFAULT;
     controls.mouse_sensitivity = 1.0;
+    controls.play_preset = PLAY_PRESET_DEFAULT;
     return controls;
+}
+
+/* (no devices: every preset's slots are none) */
+void port_controls_apply_preset(PortControls *controls, int preset) {
+    if (preset >= 0 && preset < PLAY_PRESET_COUNT) {
+        controls->play_preset = preset;
+    }
+}
+
+int port_controls_preset_of(const PortControls *controls) {
+    return controls->play_preset;
 }
 
 static PortControls table;
@@ -63,6 +75,12 @@ PortPadState port_controls_read(int keyboard_focused, void *sdl_gamepad) {
     return state;
 }
 
+void port_controls_read_play(int keyboard_focused, void *sdl_gamepad, float out[PLAY_ACTION_COUNT]) {
+    (void)keyboard_focused;
+    (void)sdl_gamepad;
+    memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
+}
+
 int port_controls_host_action(const void *sdl_event) {
     (void)sdl_event;
     return -1;
@@ -89,9 +107,5 @@ void port_controls_listen_cancel(void) {}
 
 int port_controls_event(const void *sdl_event) {
     (void)sdl_event;
-    return 0;
-}
-
-int port_mouse_fire(void) {
     return 0;
 }

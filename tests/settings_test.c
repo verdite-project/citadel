@@ -9,6 +9,7 @@
 #include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/pacing.h"
+#include "port/play_controls.h"
 #include "port/screen_shader.h"
 #include "port/fov.h"
 #include "port/widescreen.h"
@@ -41,13 +42,16 @@ static int same(PortSettings a, PortSettings b) {
 #ifdef CITADEL_TEST_CONTROLS
 #include <SDL3/SDL.h>
 
+static void play_preset_settings(void);
+
 /* port/platform/controls_sdl.c and controls_json.c: the bindings' text, and "controls" read and written */
 static void controls(void) {
     static const char *const texts[] = {"key:Space", "key:F2", "mouse:left", "mouse:x2", "mouse:wheelup",
                                         "mouse:wheeldown", "pad:a", "pad:paddle1",
-                                        "trigger:lefttrigger", "joy:12", "none"};
+                                        "trigger:lefttrigger", "joy:12", "stick:left_up", "stick:right_right",
+                                        "none"};
     static const char *const bad[] = {"key:", "key:NoSuchKey", "mouse:x9", "pad:nothing", "trigger:leftx",
-                                      "joy:256", "joy:-1", "joy:", "joy:1x", "space", ""};
+                                      "joy:256", "joy:-1", "joy:", "joy:1x", "stick:", "stick:up", "space", ""};
     char out[64];
     int binding;
 
@@ -98,6 +102,42 @@ static void controls(void) {
     CHECK(s.controls.mouse_sensitivity == 1.0 && s.controls.mouse_look == 1); /* (out of range; not a bool) */
     s = port_settings_parse("{\"controls\": {\"mouse_sensitivity\": 0.5, \"mouse_look\": false}}", defaults);
     CHECK(s.controls.mouse_sensitivity == 0.5 && s.controls.mouse_look == 0);
+    play_preset_settings();
+}
+
+/* "play_preset": the play actions from that preset, "bindings" changing some; only those differing written */
+static void play_preset_settings(void) {
+    int binding;
+
+    CHECK(defaults.controls.play_preset == PLAY_PRESET_DEFAULT &&
+          port_controls_preset_of(&defaults.controls) == PLAY_PRESET_DEFAULT);
+    PortSettings s = port_settings_parse("{\"controls\": {\"play_preset\": \"type_1\","
+                                         " \"bindings\": {\"fire\": [\"key:G\"]}}}",
+                                         defaults);
+    CHECK(s.controls.play_preset == PLAY_PRESET_TYPE_1 && port_controls_preset_of(&s.controls) == -1);
+    CHECK(port_controls_binding_parse("key:G", &binding) && s.controls.bindings[ACTION_FIRE][0] == binding);
+    PortControls type_1 = defaults.controls;
+    port_controls_apply_preset(&type_1, PLAY_PRESET_TYPE_1);
+    CHECK(memcmp(s.controls.bindings[ACTION_TURN_LEFT], type_1.bindings[ACTION_TURN_LEFT],
+                 sizeof(type_1.bindings[ACTION_TURN_LEFT])) == 0);
+    CHECK(memcmp(s.controls.bindings[ACTION_CROSS], defaults.controls.bindings[ACTION_CROSS],
+                 sizeof(type_1.bindings[ACTION_CROSS])) == 0); /* (the menus' buttons are not the preset's) */
+
+    char *text = port_settings_text(&s);
+    CHECK(text != NULL && strstr(text, "\"type_1\"") != NULL && strstr(text, "\"fire\"") != NULL &&
+          strstr(text, "\"turn_left\"") == NULL);
+    CHECK(same(port_settings_parse(text, defaults), s));
+    free(text);
+
+    s = port_settings_parse("{\"controls\": {\"play_preset\": \"type_9\"}}", defaults); /* (no such: kept) */
+    CHECK(s.controls.play_preset == PLAY_PRESET_DEFAULT && port_controls_preset_of(&s.controls) == PLAY_PRESET_DEFAULT);
+    for (int preset = 0; preset < PLAY_PRESET_COUNT; preset++) {
+        PortControls c = defaults.controls;
+        port_controls_apply_preset(&c, preset);
+        CHECK(port_controls_preset_of(&c) == preset && c.play_preset == preset);
+        CHECK(play_preset_from_id(play_preset_id(preset)) == preset && play_preset_label(preset)[0] != 0);
+    }
+    CHECK(play_preset_from_id("type_5") == -1);
 }
 
 /* controls_sdl.c's rebinding: a slot set, and a slot waiting for the next key or button */
@@ -158,6 +198,25 @@ static void rebinding(void) {
     CHECK((port_controls_read(0, NULL).buttons & PAD_SQUARE) == 0); /* (not the window's) */
     SDL_Delay(100);
     CHECK((port_controls_read(1, NULL).buttons & PAD_SQUARE) == 0); /* (let go) */
+
+    /* a controller's slot takes a stick pushed most of the way, not a nudge; a key's slot not at all */
+    memset(&event, 0, sizeof(event));
+    event.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    event.gaxis.axis = SDL_GAMEPAD_AXIS_RIGHTX;
+    event.gaxis.value = -9000;
+    port_controls_listen(ACTION_TURN_LEFT, BINDING_PAD_SLOT + 1);
+    CHECK(port_controls_event(&event) == 1 && port_controls_listening(NULL, NULL));
+    event.gaxis.value = -30000;
+    CHECK(port_controls_event(&event) == 1 && !port_controls_listening(NULL, NULL));
+    CHECK(port_controls()->bindings[ACTION_TURN_LEFT][BINDING_PAD_SLOT + 1] == (BINDING_STICK | STICK_HALF_RIGHT_LEFT));
+    event.gaxis.axis = SDL_GAMEPAD_AXIS_LEFTY;
+    event.gaxis.value = 30000;
+    port_controls_listen(ACTION_WALK_BACK, 1);
+    CHECK(port_controls_event(&event) == 1 && port_controls_listening(NULL, NULL));
+    port_controls_listen_cancel();
+    port_controls_listen(ACTION_WALK_BACK, BINDING_PAD_SLOT);
+    CHECK(port_controls_event(&event) == 1 &&
+          port_controls()->bindings[ACTION_WALK_BACK][BINDING_PAD_SLOT] == (BINDING_STICK | STICK_HALF_LEFT_DOWN));
 }
 #endif
 

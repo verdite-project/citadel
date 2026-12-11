@@ -1,10 +1,12 @@
 /* Built without SDL3: no window, and the host's devices give nothing (port/include/port/window.h, input.h). */
 #include <stdio.h>
+#include <string.h>
 
 #include "port/dev_menu.h"
 #include "port/input.h"
 #include "port/overlay.h"
 #include "port/platform.h"
+#include "port/play_controls.h"
 #include "port/window.h"
 
 int port_window_open(const PortGsDevice *gpu) {
@@ -164,4 +166,8 @@ PortPadState port_input_host_state(void) {
 
 PortPadState port_input_devices(void) {
     return port_input_host_state();
+}
+
+void port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
+    memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
 }

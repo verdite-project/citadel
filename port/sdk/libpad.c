@@ -6,6 +6,7 @@
 #include "port/host.h"
 #include "port/input.h"
 #include "port/platform.h"
+#include "port/play_controls.h"
 #include "port/savestate.h"
 #include "sdk/libpad.h"
 
@@ -17,6 +18,7 @@ static PortPadMode pad_mode = PORT_PAD_ANALOG; /* pressure once the game enters 
 
 void port_pad_poll(long long vblank) {
     port_pad_report(port_input_state(vblank), pad_mode, held);
+    port_play_capture(); /* (the play actions with the pad: port/include/port/play_controls.h) */
 }
 
 int scePadInit(int mode) {
@@ -47,6 +49,7 @@ int scePadRead(int port, int slot, void *rdata) {
     if (port != 0) {
         return 0;
     }
+    port_play_latch(); /* (the game's frame of the play actions, read as the pad is) */
     memcpy(rdata, held, sizeof(held));
     return (int)sizeof(held);
 }
