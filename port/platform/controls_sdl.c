@@ -10,6 +10,7 @@
 #include "port/mouse_look.h"
 
 #define KEY(name) (BINDING_KEY | SDL_SCANCODE_##name)
+#define MOUSE(button) (BINDING_MOUSE | (button))
 #define PAD(name) (BINDING_PAD | SDL_GAMEPAD_BUTTON_##name)
 #define TRIGGER(name) (BINDING_TRIGGER | SDL_GAMEPAD_AXIS_##name##_TRIGGER)
 
@@ -23,30 +24,30 @@ static const struct {
     int stick, direction;
     int defaults[BINDING_SLOTS];
 } actions[ACTION_COUNT] = {
-    [ACTION_UP] = {"up", "Up", PAD_UP, STICK_NONE, 0, {KEY(UP), 0, PAD(DPAD_UP)}},
-    [ACTION_DOWN] = {"down", "Down", PAD_DOWN, STICK_NONE, 0, {KEY(DOWN), 0, PAD(DPAD_DOWN)}},
-    [ACTION_LEFT] = {"left", "Left", PAD_LEFT, STICK_NONE, 0, {KEY(LEFT), 0, PAD(DPAD_LEFT)}},
-    [ACTION_RIGHT] = {"right", "Right", PAD_RIGHT, STICK_NONE, 0, {KEY(RIGHT), 0, PAD(DPAD_RIGHT)}},
-    [ACTION_CROSS] = {"cross", "Cross", PAD_CROSS, STICK_NONE, 0, {KEY(BACKSPACE), 0, PAD(SOUTH)}},
-    [ACTION_CIRCLE] = {"circle", "Circle", PAD_CIRCLE, STICK_NONE, 0, {KEY(RETURN), 0, PAD(EAST)}},
-    [ACTION_SQUARE] = {"square", "Square", PAD_SQUARE, STICK_NONE, 0, {KEY(F), 0, PAD(WEST)}},
-    [ACTION_TRIANGLE] = {"triangle", "Triangle", PAD_TRIANGLE, STICK_NONE, 0, {KEY(T), 0, PAD(NORTH)}},
-    [ACTION_L1] = {"l1", "L1", PAD_L1, STICK_NONE, 0, {KEY(Q), 0, PAD(LEFT_SHOULDER)}},
-    [ACTION_R1] = {"r1", "R1", PAD_R1, STICK_NONE, 0, {KEY(E), 0, PAD(RIGHT_SHOULDER)}},
-    [ACTION_L2] = {"l2", "L2", PAD_L2, STICK_NONE, 0, {KEY(Z), 0, TRIGGER(LEFT)}},
-    [ACTION_R2] = {"r2", "R2", PAD_R2, STICK_NONE, 0, {KEY(C), 0, TRIGGER(RIGHT)}},
-    [ACTION_L3] = {"l3", "L3", PAD_L3, STICK_NONE, 0, {KEY(LSHIFT), 0, PAD(LEFT_STICK)}},
-    [ACTION_R3] = {"r3", "R3", PAD_R3, STICK_NONE, 0, {KEY(RSHIFT), 0, PAD(RIGHT_STICK)}},
-    [ACTION_START] = {"start", "Start", PAD_START, STICK_NONE, 0, {KEY(ESCAPE), 0, PAD(START)}},
-    [ACTION_SELECT] = {"select", "Select", PAD_SELECT, STICK_NONE, 0, {KEY(TAB), 0, PAD(BACK)}},
-    [ACTION_LEFT_STICK_UP] = {"left_stick_up", "Left stick up", 0, STICK_LY, -1, {KEY(W)}},
-    [ACTION_LEFT_STICK_DOWN] = {"left_stick_down", "Left stick down", 0, STICK_LY, 1, {KEY(S)}},
-    [ACTION_LEFT_STICK_LEFT] = {"left_stick_left", "Left stick left", 0, STICK_LX, -1, {KEY(A)}},
-    [ACTION_LEFT_STICK_RIGHT] = {"left_stick_right", "Left stick right", 0, STICK_LX, 1, {KEY(D)}},
-    [ACTION_RIGHT_STICK_UP] = {"right_stick_up", "Right stick up", 0, STICK_RY, -1, {KEY(I)}},
-    [ACTION_RIGHT_STICK_DOWN] = {"right_stick_down", "Right stick down", 0, STICK_RY, 1, {KEY(K)}},
-    [ACTION_RIGHT_STICK_LEFT] = {"right_stick_left", "Right stick left", 0, STICK_RX, -1, {KEY(J)}},
-    [ACTION_RIGHT_STICK_RIGHT] = {"right_stick_right", "Right stick right", 0, STICK_RX, 1, {KEY(L)}},
+    [ACTION_UP] = {"up", "Up", PAD_UP, STICK_NONE, 0, {KEY(W), 0, PAD(DPAD_UP)}},
+    [ACTION_DOWN] = {"down", "Down", PAD_DOWN, STICK_NONE, 0, {KEY(S), 0, PAD(DPAD_DOWN)}},
+    [ACTION_LEFT] = {"left", "Left", PAD_LEFT, STICK_NONE, 0, {KEY(A), 0, PAD(DPAD_LEFT)}},
+    [ACTION_RIGHT] = {"right", "Right", PAD_RIGHT, STICK_NONE, 0, {KEY(D), 0, PAD(DPAD_RIGHT)}},
+    [ACTION_CROSS] = {"cross", "Cross", PAD_CROSS, STICK_NONE, 0, {KEY(TAB), 0, PAD(SOUTH)}},
+    [ACTION_CIRCLE] = {"circle", "Circle", PAD_CIRCLE, STICK_NONE, 0, {KEY(F), 0, PAD(EAST)}},
+    [ACTION_SQUARE] = {"square", "Square", PAD_SQUARE, STICK_NONE, 0, {KEY(E), 0, PAD(WEST)}},
+    [ACTION_TRIANGLE] = {"triangle", "Triangle", PAD_TRIANGLE, STICK_NONE, 0, {KEY(Q), 0, PAD(NORTH)}},
+    [ACTION_L1] = {"l1", "L1", PAD_L1, STICK_NONE, 0, {MOUSE(1), 0, PAD(LEFT_SHOULDER)}},
+    [ACTION_R1] = {"r1", "R1", PAD_R1, STICK_NONE, 0, {MOUSE(3), 0, PAD(RIGHT_SHOULDER)}},
+    [ACTION_L2] = {"l2", "L2", PAD_L2, STICK_NONE, 0, {MOUSE(MOUSE_WHEEL_UP), 0, TRIGGER(LEFT)}},
+    [ACTION_R2] = {"r2", "R2", PAD_R2, STICK_NONE, 0, {MOUSE(MOUSE_WHEEL_DOWN), 0, TRIGGER(RIGHT)}},
+    [ACTION_L3] = {"l3", "L3", PAD_L3, STICK_NONE, 0, {0, 0, PAD(LEFT_STICK)}},
+    [ACTION_R3] = {"r3", "R3", PAD_R3, STICK_NONE, 0, {0, 0, PAD(RIGHT_STICK)}},
+    [ACTION_START] = {"start", "Start", PAD_START, STICK_NONE, 0, {KEY(RETURN), 0, PAD(START)}},
+    [ACTION_SELECT] = {"select", "Select", PAD_SELECT, STICK_NONE, 0, {KEY(ESCAPE), 0, PAD(BACK)}},
+    [ACTION_LEFT_STICK_UP] = {"left_stick_up", "Left stick up", 0, STICK_LY, -1, {0}},
+    [ACTION_LEFT_STICK_DOWN] = {"left_stick_down", "Left stick down", 0, STICK_LY, 1, {0}},
+    [ACTION_LEFT_STICK_LEFT] = {"left_stick_left", "Left stick left", 0, STICK_LX, -1, {0}},
+    [ACTION_LEFT_STICK_RIGHT] = {"left_stick_right", "Left stick right", 0, STICK_LX, 1, {0}},
+    [ACTION_RIGHT_STICK_UP] = {"right_stick_up", "Right stick up", 0, STICK_RY, -1, {0}},
+    [ACTION_RIGHT_STICK_DOWN] = {"right_stick_down", "Right stick down", 0, STICK_RY, 1, {0}},
+    [ACTION_RIGHT_STICK_LEFT] = {"right_stick_left", "Right stick left", 0, STICK_RX, -1, {0}},
+    [ACTION_RIGHT_STICK_RIGHT] = {"right_stick_right", "Right stick right", 0, STICK_RX, 1, {0}},
     [ACTION_STATE_SAVE] = {"state_save", "Save state", 0, STICK_NONE, 0, {KEY(F5)}},
     [ACTION_STATE_LOAD] = {"state_load", "Load state", 0, STICK_NONE, 0, {KEY(F7)}},
     [ACTION_GAME_SAVE] = {"game_save", "Quick save", 0, STICK_NONE, 0, {KEY(F2)}},

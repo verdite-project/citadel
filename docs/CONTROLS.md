@@ -8,14 +8,14 @@ binding table (`port/include/port/controls.h`, `port/platform/controls_sdl.c`), 
 
 | Action | Keys | Controller |
 | --- | --- | --- |
-| D-pad | arrows | d-pad |
-| Cross / Circle / Square / Triangle | Backspace / Return / F / T | A / B / X / Y (south, east, west, north) |
-| L1 / R1 | Q / E | LB / RB |
-| L2 / R2 | Z / C | LT / RT |
-| L3 / R3 | Left Shift / Right Shift | stick presses |
-| Start / Select | Escape / Tab | Start / Back |
-| Left stick | W A S D | left stick |
-| Right stick | I J K L | right stick |
+| D-pad | W A S D | d-pad |
+| Cross / Circle / Square / Triangle | Tab / F / E / Q | A / B / X / Y (south, east, west, north) |
+| L1 / R1 | left / right mouse button | LB / RB |
+| L2 / R2 | wheel up / down | LT / RT |
+| L3 / R3 | | stick presses |
+| Start / Select | Return / Escape | Start / Back |
+| Left stick | | left stick |
+| Right stick | (the mouse looks) | right stick |
 | Save state / load state | F5 / F7 | |
 | Quick save / quick load | F2 / F4 | |
 | Flash recorder | F8 | |

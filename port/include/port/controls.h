@@ -98,8 +98,8 @@ typedef struct {
     int mouse_lead;     /* instant mouse look (port/include/port/mouse_lead.h): 0 (the default) or 1 */
 } PortControls;
 
-/* The defaults: the keys Citadel had before (arrows, Return, Backspace, W A S D, I J K L, F2 ...) and a controller's
-   buttons as the DualShock's (south is cross) */
+/* The defaults: W A S D on the d-pad (Control Type 4 walks and steps with it), the mouse's buttons and wheel on L1 to
+   R2, no keys on the sticks; and a controller's buttons as the DualShock's (south is cross) */
 PortControls port_controls_defaults(void);
 
 /* settings.json's name ("cross", "left_stick_up", "game_save") and back (-1: none of that name) */
