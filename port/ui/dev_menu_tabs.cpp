@@ -566,6 +566,13 @@ void picture_tab(Session &s) {
     }
     help("--ps2-scanout: the frame before shifted over the even lines as the view turns, for an interlaced TV. On a PC "
          "screen it shows as hatching.");
+    row_label("Flicker Filter");
+    bool flicker = port_options.flicker_filter != 0;
+    if (ImGui::Checkbox("##flicker_filter", &flicker)) {
+        port_options.flicker_filter = flicker ? 1 : 0;
+    }
+    help("--flicker-filter: the game's flicker filter, the frame blended over itself half a pixel each way and a row "
+         "lower. On a PC screen it blurs; always on with PS2 Scanout.");
 
     heading("Window");
     row_label("Fullscreen");

@@ -333,7 +333,7 @@ index 437bca092c9349edabdb4e521e458476ca4738ce..a2e3a16274f646956c703e5fd1061be0
      dst->q = tag.q;
      GsPkt_Commit();
 diff --git a/src/game/gfx/screen_fx.c b/src/game/gfx/screen_fx.c
-index c759223acea4cc01b751e615aef9d223a6bb2abe..84307b1b4da043a71973f2a6edf00cacd0656678 100644
+index c759223acea4cc01b751e615aef9d223a6bb2abe..152307d661a4627ceef1ca6f5bf14ac27368766d 100644
 --- a/src/game/gfx/screen_fx.c
 +++ b/src/game/gfx/screen_fx.c
 @@ -2,6 +2,9 @@
@@ -346,7 +346,23 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..84307b1b4da043a71973f2a6edf00cac
  
  Qword screen_fx_origin[] = { { .f = { 0.0f, 0.0f, 0.0f, 1.0f } } };
  Qword depth_clear_color = { .w = { 0, 0, 0, 0x3f800000 } };
-@@ -758,7 +761,14 @@ void ScreenFx_DrawAll(void) {
+@@ -413,6 +416,15 @@ void ScreenFx_DrawMotionBlur(ScreenFxEcho *echo) {
+     GsPkt_SetReg(6, (u64)(fbp >> 8) | 0x68028000 | ((u64)2 << 32));
+     GsPkt_SetReg(0x14, 0);
+     GsPkt_Flush();
++#if !PLATFORM_PS2
++    /* PC: echo[0], always on in play, is no motion: the frame drawn over itself half a pixel each way and a row
++       lower, a flicker filter for an interlaced TV. On a PC screen it only blurs, so it is left out unless
++       port_flicker_filter() (--flicker-filter, --ps2-scanout). Its registers are set either way. */
++    if (echo == &screen_effects.echo[0] && !port_flicker_filter()) {
++        Tex_FlushAll();
++        return;
++    }
++#endif
+     memset(&rect, 0, sizeof(rect));
+     rect.gouraud = 1;
+     rect.textured = 1;
+@@ -758,7 +770,14 @@ void ScreenFx_DrawAll(void) {
  
      if (screen_effects.flags.shift) {
          ScreenFx_ProjectPoint(&dx, &dy);

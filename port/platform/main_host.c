@@ -116,7 +116,10 @@ static void usage(void) {
         "  --clock YYYY-MM-DDTHH:MM:SS  the PS2's clock starts there and runs with the game (a run is the same\n"
         "                     every time); the host's time by default\n"
         "  --saves DIR        the memory card is the folder DIR/mc0 (the data folder's saves/mc0)\n"
-        "  --ps2-scanout      draw for an interlaced TV, as the PS2 did (the even-line shift as the view turns)\n"
+        "  --ps2-scanout      draw for an interlaced TV, as the PS2 did (the even-line shift as the view turns, and\n"
+        "                     the flicker filter)\n"
+        "  --flicker-filter   the game's flicker filter, as on the PS2: the frame blended over itself half a pixel\n"
+        "                     each way and a row lower, softening the picture (off)\n"
         "  --vu1 c|interp|check  (developers) VU1's programs in C (the default), interpreted, or both,\n"
         "                     compared run by run\n"
         "  --native-draw on|off  with --renderer scene: VU1's mesh batches drawn from their vertices and matrices\n"
@@ -187,6 +190,10 @@ static void usage(void) {
 
 int port_whole_frame(void) {
     return !port_options.ps2_scanout;
+}
+
+int port_flicker_filter(void) {
+    return port_options.flicker_filter || port_options.ps2_scanout;
 }
 
 static float flash_asked = -1.0f; /* --flash-recorder's seconds (-1: not given) */
@@ -428,6 +435,8 @@ static void parse_options(int argc, char **argv) {
             }
         } else if (strcmp(arg, "--ps2-scanout") == 0) {
             port_options.ps2_scanout = 1;
+        } else if (strcmp(arg, "--flicker-filter") == 0) {
+            port_options.flicker_filter = 1;
         } else if (strcmp(arg, "--captures") == 0 && i + 1 < argc) {
             port_captures_set_folder(argv[++i]);
         } else if (strcmp(arg, "--flash-recorder") == 0 && i + 1 < argc) {

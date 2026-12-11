@@ -35,6 +35,7 @@ static PortSettings now(void) {
     s.frame_rate = port_options.frame_rate;
     s.native_draw = port_options.native_draw;
     s.ps2_scanout = port_options.ps2_scanout;
+    s.flicker_filter = port_options.flicker_filter;
     s.fullscreen = port_window_is_open() ? port_window_fullscreen() : settings.kept.fullscreen;
     s.sharp = port_window_is_open() ? port_window_sharp() : settings.kept.sharp;
     s.widescreen = port_options.widescreen;
@@ -180,6 +181,7 @@ void port_settings_load(void) {
                              port_options.frame_rate,
                              port_options.native_draw,
                              port_options.ps2_scanout,
+                             port_options.flicker_filter,
                              0,
                              0,
                              port_options.widescreen,
@@ -211,6 +213,7 @@ void port_settings_load(void) {
     port_options.frame_rate = settings.kept.frame_rate;
     port_options.native_draw = settings.kept.native_draw;
     port_options.ps2_scanout = settings.kept.ps2_scanout;
+    port_options.flicker_filter = settings.kept.flicker_filter;
     port_options.widescreen = settings.kept.widescreen;
     port_options.widescreen_hud = settings.kept.widescreen_hud;
     port_options.fov = settings.kept.fov;
@@ -261,6 +264,7 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.frame_rate, was->frame_rate, is->frame_rate);
     changed |= take(&settings.kept.native_draw, was->native_draw, is->native_draw);
     changed |= take(&settings.kept.ps2_scanout, was->ps2_scanout, is->ps2_scanout);
+    changed |= take(&settings.kept.flicker_filter, was->flicker_filter, is->flicker_filter);
     changed |= take(&settings.kept.fullscreen, was->fullscreen, is->fullscreen);
     changed |= take(&settings.kept.sharp, was->sharp, is->sharp);
     changed |= take(&settings.kept.widescreen, was->widescreen, is->widescreen);
