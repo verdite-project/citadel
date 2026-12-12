@@ -474,6 +474,7 @@ static void handle_events(void) {
             break;
         }
     }
+    port_mouse_look_sweep(port_wall_seconds());
     hold_mouse_for_look();
 }
 

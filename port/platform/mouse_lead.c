@@ -32,6 +32,7 @@ typedef struct {
 
 /* under lead_lock */
 static MouseTurn spent_total; /* the game's */
+static MouseTurn spent_at_mark; /* spent_total as the last frame's mark was kept: what the next frame's view has */
 static MouseTurn hand_total;  /* the window's */
 static MouseLeadFrame newest_frame;
 static Reading readings[MOUSE_LEAD_READINGS]; /* oldest first */
@@ -63,7 +64,10 @@ void port_mouse_lead_frame(const MouseLeadView *view, const float view_screen[2]
     if (view != NULL) {
         newest_frame.view = *view;
     }
-    newest_frame.spent = spent_total;
+    /* (the view is a pass behind the spending: Actors_UpdateAll copies rot into prev_rot before Player_Update adds
+       the mouse's turn, so this view has what was spent by the frame before's mark, not this pass's turn too) */
+    newest_frame.spent = spent_at_mark;
+    spent_at_mark = spent_total;
     memcpy(newest_frame.view_screen, view_screen, sizeof(newest_frame.view_screen));
     memcpy(newest_frame.view_clip, view_clip, sizeof(newest_frame.view_clip));
     UNLOCK();
@@ -171,6 +175,7 @@ double port_mouse_lead_newest_s(void) {
 void port_mouse_lead_reset(void) {
     LOCK();
     memset(&spent_total, 0, sizeof(spent_total));
+    memset(&spent_at_mark, 0, sizeof(spent_at_mark));
     memset(&hand_total, 0, sizeof(hand_total));
     memset(&newest_frame, 0, sizeof(newest_frame));
     reading_count = 0;

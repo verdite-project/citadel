@@ -147,6 +147,9 @@ As Holyland's instant mouse look (port/include/port/mouse_lead.h): Settings > Co
 `"controls": {"mouse_lead": false}`, off by default. With pictures between the game's frames (a frame rate of 60 or
 more), every picture of the player's view is drawn turned by what the mouse has moved that the game has not spent yet,
 the game's own frames too: the turn is on the screen about two vblanks after the hand, not the game's four or five.
+At a game frame's vblank the picture is the frame being shown drawn again whole and turned at its own time, as the
+pictures between are (its own drawing, made two vblanks earlier, had only the hand from then: until 2026-12-11 every
+game frame stepped back from the picture before it, a stutter 30 times a second).
 The game's culling is widened by 0.3 rad a side while it is on, so what the turn brings into view is drawn, and the
 turn ahead is held to that 0.3 rad (past it the picture would show empty wedges the game never drew). A turned batch's
 triangles are all clipped by the GPU against the turned view: placed as the GS reads them, a grass blade beside the
@@ -155,4 +158,11 @@ time), not when the window read its events (once a vblank: the turn stepped 60 t
 Not yet: walls so near they reach behind the eye are drawn as VU1's clipper cut them, and those pieces are not turned
 (a seam on a very near wall in a fast turn). `STA_MOUSE_LEAD_PROBE=DEGREES[,TILT]` (developers) turns every picture
 by a fixed amount (and tilts it TILT degrees down), in a run in a window in real time (not `--fast` or headless,
-which give the pictures no time), to check the turn on the game's own batches.
+which give the pictures no time), to check the turn on the game's own batches. `STA_MOUSE_SWEEP=PIXELS_PER_S`
+(developers) sweeps the mouse steadily to the right in play, and `STA_MOUSE_LEAD_LOG=FILE` writes each turned
+picture's time and the yaw it shows (its kind: `between`, `whole`, `own`, `own-unshown`): under a steady sweep the
+yaw a shown picture has should rise evenly with its time. Measured 2026-12-11 at 120 a second, 600 pixels a second
+(90 degrees a second), loading a state in the first area: each picture's step off the even one 0.03 degrees
+(median) and 0.06 at most, none backwards (before: 1.39 and 1.54, every fourth picture backwards); with the sweep
+stopping and starting, the view within 0.1 degrees of the hand two vblanks before, where it had lagged a pass more
+while the mouse moved.

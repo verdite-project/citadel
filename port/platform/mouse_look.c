@@ -147,6 +147,34 @@ void port_mouse_look_motion(float dx, float dy, double at_s) {
     port_mouse_lead_moved(lead_turn(x, y), at_s);
 }
 
+#define SWEEP_STEP_S 0.001 /* a sweep's motion each millisecond, as a mouse read 1000 times a second */
+
+void port_mouse_look_sweep(double now_s) {
+    static int read;
+    static double pixels_per_s, swept_s;
+
+    if (!read) {
+        const char *text = getenv("STA_MOUSE_SWEEP");
+
+        read = 1;
+        pixels_per_s = text != NULL ? strtod(text, NULL) : 0.0;
+        if (!isfinite(pixels_per_s) || fabs(pixels_per_s) > 100000.0) {
+            pixels_per_s = 0.0;
+        }
+    }
+    if (pixels_per_s == 0.0) {
+        return;
+    }
+    if (!port_mouse_look_wanted() || swept_s <= 0.0 || now_s - swept_s > 1.0) {
+        swept_s = now_s; /* (out of play, or the first: the sweep starts from now) */
+        return;
+    }
+    while (swept_s + SWEEP_STEP_S <= now_s) {
+        swept_s += SWEEP_STEP_S;
+        port_mouse_look_motion((float)(pixels_per_s * SWEEP_STEP_S), 0.0f, swept_s);
+    }
+}
+
 void port_mouse_look_released(void) {
     int64_t x = __atomic_exchange_n(&motion_x, 0, __ATOMIC_RELAXED);
     int64_t y = __atomic_exchange_n(&motion_y, 0, __ATOMIC_RELAXED);

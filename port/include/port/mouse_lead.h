@@ -10,13 +10,19 @@
        the hand - (spent at the frame shown, A, mixed t of the way to the spent at the frame drawn, B)
 
    "Spent" is the mouse turn the game had added when it built that frame's view (MouseLeadFrame, posted to the
-   renderer with each vblank); "the hand" is all the motion the window was given, the same amounts the game spends
-   (Holyland's is the spent and what waits, read every half millisecond: Citadel's motion comes as the window's
-   events, each a step of the hand). Both are kept wrapped to [-pi, pi); their differences are wrapped too. Each
-   picture is given the hand MOUSE_LEAD_DELAY_S before its time.
+   renderer with each vblank): the total as the frame before's mark was kept, since the view is a pass behind the
+   spending (Actors_UpdateAll copies rot into prev_rot before Player_Update adds the pass's turn; with this pass's
+   turn counted too, every picture fell back by one pass's motion, a lag that changed with the mouse's speed);
+   "the hand" is all the motion the window was given, the same amounts the game spends (Holyland's is the spent and
+   what waits, read every half millisecond: Citadel's motion comes as the window's events, each a step of the hand).
+   Both are kept wrapped to [-pi, pi); their differences are wrapped too. Each picture is given the hand
+   MOUSE_LEAD_DELAY_S before its time.
 
    The game's own frames are turned too, by the hand at their time less what they spent (t = 1): Citadel shows them
    between its pictures between (Holyland's every picture is one), and a lead in those alone would fall back on each.
+   A frame's own drawing is made two vblanks before it is shown, when the hand at its time is not read yet; so at
+   that vblank the picture is the frame drawn again whole, as a picture between at t = 1 (scn_vulkan.cpp's
+   frame_turned_whole), and the frame's own drawing is shown only where that cannot be made.
 
    Where Citadel differs: Holyland turns a camera of its own; Citadel's scene renderer has none (it moves each
    batch's clip matrix, docs/SCENE_RENDERER.md). So the turn is given to the renderer as one matrix, C, that each

@@ -113,10 +113,19 @@ static void frames(void) {
     port_mouse_lead_frame(NULL, (const float (*)[4][4])vs, (const float (*)[4][4])vc);
     f = port_mouse_lead_newest_frame();
     CHECK(f.valid == 0 && f.view_screen[0][0][0] == 2); /* (no view: not the player's) */
+    /* a pass: the mark (Camera_UpdateView), then the turn spent (Player_Update): the next frame's view is a pass
+       behind it, so it has what was spent by this mark (none), and the one after it this pass's turn */
     port_mouse_lead_spent(s);
     port_mouse_lead_frame(&v, (const float (*)[4][4])vs, (const float (*)[4][4])vc);
     f = port_mouse_lead_newest_frame();
-    CHECK(f.valid == 1 && f.view.yaw_rad == 1.0f && near(f.spent.yaw_rad, 0.3, 1e-9));
+    CHECK(f.valid == 1 && f.view.yaw_rad == 1.0f && near(f.spent.yaw_rad, 0.0, 1e-9));
+    port_mouse_lead_spent(s);
+    port_mouse_lead_frame(&v, (const float (*)[4][4])vs, (const float (*)[4][4])vc);
+    f = port_mouse_lead_newest_frame();
+    CHECK(near(f.spent.yaw_rad, 0.3, 1e-9) && near(f.spent.pitch_rad, 0.2, 1e-9));
+    port_mouse_lead_frame(&v, (const float (*)[4][4])vs, (const float (*)[4][4])vc); /* (a pass spending nothing) */
+    f = port_mouse_lead_newest_frame();
+    CHECK(near(f.spent.yaw_rad, 0.6, 1e-9));
 }
 
 static void turned(void) {
