@@ -105,10 +105,17 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     clipped by the GPU: a turn of instant mouse look shows the world past the frame's edge (Holyland's fast-spin
     drawing, 567fe3dd). Where instant mouse look turns a batch the GPU clips all of it, and a second instance of
     each clipped draw draws what the VU keeps behind the eye, mirrored (its clip place negated, scn_mesh.vert).
-    The batches the game draws in its view layers (5 and on: the first-person arms and held item, the HUD,
-    `port/include/port/draw_layers.h`) are fixed to the view: instant mouse look leaves them where the game put them
-    on the screen (`mesh_view_fixed`). Until 2026-12-12 they were turned with the world, and the sword swung away from
-    the hand at each turn and came back as the game caught up.
+    The batches the game draws in layer 5's front entries (`GsPkt_SetLayer`'s: the first-person arms and held item,
+    their effects, the HUD, `port/include/port/draw_layers.h`) are fixed to the view: instant mouse look leaves them
+    where the game put them on the screen (`mesh_view_fixed`). Until 2026-12-12 they were turned with the world, and
+    the sword swung away from the hand at each turn and came back as the game caught up; then, for a day, all of
+    layer 5 was taken for the view's, and the map's see-through pass there (the water) slid with the camera.
+    The world's triangles VU1 kicks as packets, not meshes (a batch in a mode the native draws leave to it, the
+    effects' billboards: `PORT_GS_KICKS_WORLD`, `PortGsRenderer::world_gif`, outside the front entries) are kept as
+    `Scene::world_points` and turned in each picture as the shadow volumes are (`turn_screen_points`, their S T Q
+    divided by the turned w). They hold only what the frame drew: past its edge a turn shows none of them. The exit
+    log counts them (`triangles VU1 placed on the frame turned`); a tour of the 28 areas' starts found none in play,
+    every world batch there a mesh.
     VU1's 0x094 batches (a model drawn again light-mapped: the grass) are meshes too, both passes. Before them 15 of the 28 areas
     were 25 to 99% of pixels off paraLLEl-GS (whole areas drawn where the PS2 shows only the fog colour); after, every
     area's median at most 0.05%, every case's worst picture at most 0.69%.

@@ -39,14 +39,20 @@ static unsigned long long meshes, pieces, path1_packets, mesh_vertices_checked, 
 static uint32_t mesh_top; /* the batch's TOP, for check_mesh */
 static void check_mesh(const PortGsMesh *mesh);
 
+static PortGsKicks kicks_now;
+static unsigned long long world_packets; /* PATH1 packets kicked while VU1 said they were the world's */
+
+PortGsKicks vu1_programs_kicks(uint32_t pc); /* (port/platform/vu1_internal.h) */
+
 void port_gs_gif(int path, const void *bytes, size_t size) {
     (void)bytes;
     (void)size;
     path1_packets += path == 1;
+    world_packets += path == 1 && kicks_now == PORT_GS_KICKS_WORLD;
 }
 
-void port_gs_kicks_2d(int is_2d) {
-    (void)is_2d;
+void port_gs_kicks_from(PortGsKicks kicks) {
+    kicks_now = kicks;
 }
 
 int port_gs_takes_meshes(void) {
@@ -569,6 +575,13 @@ int main(void) {
     CHECK(port_vu1_check_runs == RUNS_EACH * KINDS); /* every run done in C */
     CHECK(port_vu1_check_differ == 0);
     CHECK(port_vu1_interpreted == 0);
+    /* what each program kicks: the meshes' and billboards' the world on the screen (instant mouse look turns them),
+       0x786's the 2D, the rest neither; nothing kicked is left marked after its run */
+    CHECK(world_packets > 0 && kicks_now == PORT_GS_KICKS_OTHER);
+    CHECK(vu1_programs_kicks(0x094) == PORT_GS_KICKS_WORLD && vu1_programs_kicks(0x096) == PORT_GS_KICKS_WORLD);
+    CHECK(vu1_programs_kicks(0x372) == PORT_GS_KICKS_WORLD && vu1_programs_kicks(0x4EE) == PORT_GS_KICKS_WORLD);
+    CHECK(vu1_programs_kicks(0x786) == PORT_GS_KICKS_2D);
+    CHECK(vu1_programs_kicks(0x678) == PORT_GS_KICKS_OTHER && vu1_programs_kicks(0x123) == PORT_GS_KICKS_OTHER);
 
     port_options.vu1 = PORT_VU1_C;
     takes_meshes = 1;

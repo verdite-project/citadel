@@ -172,6 +172,7 @@ struct Builder::State {
     const PortGsMesh *mesh = nullptr;
     uint32_t mesh_first_serial = 0;
     bool frame_piece = false; // (begin_frame_piece to end_frame_piece)
+    bool world_points = false; // (begin_world_points to end_world_points)
     bool pictures_between = false; // (set_pictures_between)
     uint32_t mesh_matrices = no_matrices; // its four in scene.mesh_matrices; none until its first triangle
     // the last texture looked up, and the books as they were then (it stands while nothing has changed)
@@ -844,6 +845,27 @@ Vertex make_vertex(const GsVertex &v, bool uv) {
     return o;
 }
 
+// The primitive's triangles (`count` corners from `first` in Scene::vertices) kept as the world's points on the frame,
+// joined to the last kept when they follow it with the same offset and texture
+void note_world_points(std::vector<ScreenPoints> &kept, const GsPrim &p, uint32_t first, uint32_t count) {
+    ScreenPoints n;
+    n.first_vertex = first;
+    n.vertex_count = count;
+    n.offset[0] = static_cast<float>(p.xyoffset[0]) / 16.0f;
+    n.offset[1] = static_cast<float>(p.xyoffset[1]) / 16.0f;
+    const bool stq = (p.flags & GS_PRIM_TME) && !(p.flags & GS_PRIM_FST);
+    n.texture = stq ? PointTexture::perspective : PointTexture::unchanged;
+    if (!kept.empty()) {
+        ScreenPoints &last = kept.back();
+        if (last.first_vertex + last.vertex_count == first && last.offset[0] == n.offset[0] &&
+            last.offset[1] == n.offset[1] && last.texture == n.texture) {
+            last.vertex_count += count;
+            return;
+        }
+    }
+    kept.push_back(n);
+}
+
 // The primitive's triangles' corners
 void corners(const GsPrim &p, std::vector<Vertex> &out) {
     bool uv = (p.flags & GS_PRIM_FST) != 0;
@@ -971,6 +993,14 @@ void Builder::begin_frame_piece() {
 
 void Builder::end_frame_piece() {
     s_->frame_piece = false;
+}
+
+void Builder::begin_world_points() {
+    s_->world_points = true;
+}
+
+void Builder::end_world_points() {
+    s_->world_points = false;
 }
 
 void Builder::set_pictures_between(bool on) {
@@ -1260,6 +1290,9 @@ void Builder::draw(const GsPrim &prim) {
         corners(p, s.scene.vertices);
     }
     uint32_t added = static_cast<uint32_t>(s.scene.vertices.size() - first_vertex);
+    if (s.world_points && !from_mesh && (p.type == GS_TRIANGLE || p.type == GS_SPRITE)) {
+        note_world_points(s.scene.world_points, p, static_cast<uint32_t>(first_vertex), added);
+    }
     bool gpu_clipped = whole || off_picture;
     if (s.batch_open && s.batch_count == static_cast<size_t>(pass_count)) {
         bool same = true;

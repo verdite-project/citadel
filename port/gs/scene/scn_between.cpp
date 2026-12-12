@@ -320,12 +320,14 @@ LeadCount turn_ahead(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &
     return count;
 }
 
-bool turn_screen_points(std::span<Vertex> points, const MouseLeadFrame &frame, MouseTurn ahead, const float offset[2]) {
+bool turn_screen_points(std::span<Vertex> points, const MouseLeadFrame &frame, MouseTurn ahead, const float offset[2],
+                        PointTexture texture) {
     float c[4][4];
     if (mouse_lead_clip_turn(frame.view_screen[0], frame.view, ahead, c) == 0) {
         return false;
     }
     // (x, y, z, 1) is the point's place through view_screen up to its w: times C, the turned place up to its own
+    // (out's w: the turned point's w over the frame's, which S T Q, divided by the frame's, are divided by too)
     for (size_t first = 0; first + 3 <= points.size(); first += 3) {
         bool behind = false;
         Vertex turned[3];
@@ -342,6 +344,11 @@ bool turn_screen_points(std::span<Vertex> points, const MouseLeadFrame &frame, M
             turned[k].x = static_cast<float>(out[0] / out[3] - offset[0]);
             turned[k].y = static_cast<float>(out[1] / out[3] - offset[1]);
             turned[k].z = static_cast<float>(out[2] / out[3]);
+            if (texture == PointTexture::perspective) {
+                turned[k].s = static_cast<float>(v.s / out[3]);
+                turned[k].t = static_cast<float>(v.t / out[3]);
+                turned[k].q = static_cast<float>(v.q / out[3]);
+            }
         }
         const Vertex left_out = points[first]; // (a point where the triangle was: no area, and a finite place)
         for (int k = 0; k < 3; k++) {

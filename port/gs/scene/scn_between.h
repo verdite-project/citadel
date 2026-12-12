@@ -71,11 +71,14 @@ struct LeadCount {
 // left where they are on the screen, as a turn of the view leaves them
 LeadCount turn_ahead(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &frame, MouseTurn ahead);
 
-// Triangles the game placed on the frame itself (its shadow volumes, three points each: x, y the frame's GS pixels,
-// less `offset`, its XYOFFSET; z the GS's), as turn_ahead turns the batches: seen through the frame's main
-// projection, the view turned on by `ahead` about the eye; a triangle with a corner turned behind the eye left out
-// (its corners made one). False (the points as they were) when that projection cannot be turned.
-bool turn_screen_points(std::span<Vertex> points, const MouseLeadFrame &frame, MouseTurn ahead, const float offset[2]);
+// Triangles placed on the frame (the game's shadow volumes, the world's triangles VU1 kicked: ScreenPoints; three
+// points each: x, y the frame's GS pixels, less `offset`, its XYOFFSET; z the GS's), as turn_ahead turns the
+// batches: seen through the frame's main projection, the view turned on by `ahead` about the eye; with
+// PointTexture::perspective their S T Q too (divided by the turned point's w, not the frame's). A triangle with a
+// corner turned behind the eye is left out (its corners made one). False (the points as they were) when that
+// projection cannot be turned.
+bool turn_screen_points(std::span<Vertex> points, const MouseLeadFrame &frame, MouseTurn ahead, const float offset[2],
+                        PointTexture texture);
 
 // A batch as the scene keeps it (its matrices the four from `matrices`): the shape of its vertices (object space, and
 // the matrix that places each), and which matrices they use

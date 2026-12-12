@@ -218,9 +218,18 @@ extern uint64_t port_vu1_check_runs, port_vu1_check_differ, port_vu1_interpreted
 
 /* A GIF packet on PATH1, 2 or 3: whole qwords. */
 void port_gs_gif(int path, const void *data, size_t bytes);
-/* (VU1, port/platform/vu1.c) Whether the PATH1 kicks to come are 2D: the game's program at 0x786 kicks the packets
-   of Draw_*, the font and the menus as they are; the widescreen squeezes them (port/include/port/gs_squeeze.h) */
-void port_gs_kicks_2d(int is_2d);
+/* What VU1's PATH1 kicks are, by the program kicking them (port/platform/vu1_programs.c) */
+typedef enum {
+    PORT_GS_KICKS_OTHER, /* nothing known of them (another program, or none of the game's) */
+    PORT_GS_KICKS_2D,    /* the game's program at 0x786 kicks the packets of Draw_*, the font and the menus as they
+                            are; the widescreen squeezes them (port/include/port/gs_squeeze.h) */
+    PORT_GS_KICKS_WORLD, /* the world projected through the frame's view onto the screen (the mesh batches drawn as
+                            packets, the clipper's pieces, the effects' billboards): outside the view's layers
+                            (port/include/port/draw_layers.h) the renderer is told (PortGsRenderer::world_gif), for
+                            instant mouse look turns them as it turns the meshes */
+} PortGsKicks;
+/* (VU1, port/platform/vu1.c) The PATH1 kicks to come are these */
+void port_gs_kicks_from(PortGsKicks kicks);
 
 /* ---- What the kernel calls once a vblank (each defined where its part lives) ----------------- */
 /* --event VBLANK:ID (port/platform/dev_events.c): 1 when understood; the vblank hook asks for the events due */

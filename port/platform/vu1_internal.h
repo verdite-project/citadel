@@ -11,6 +11,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "port/platform.h"
+
 #if defined(__x86_64__) || defined(__i386__)
 #include <xmmintrin.h>
 /* vu1.c's run sets the SSE unit's denormals-are-zero (DAZ): IEEE's operands then read as the VU's, a
@@ -346,6 +348,9 @@ int vu1_programs_recognise(const uint8_t *micro);
    flight, a run a program turns down). Called with the rounding mode and DAZ set as for the
    interpreter. */
 int vu1_programs_run(Vu1State *vu, uint8_t *data, uint32_t pc, uint32_t top);
+/* vu1_programs.c: what the program that starts at pc kicks (PORT_GS_KICKS_OTHER for a start not its own), run in C
+   or interpreted */
+PortGsKicks vu1_programs_kicks(uint32_t pc);
 
 /* vu1.c: sends the GIF packet at a VU1 address down PATH1, as XGKICK does (outside the run's DAZ). */
 void vu1_xgkick(uint32_t address);

@@ -9,6 +9,9 @@
    - 0x4E2 (not called by the game), 0x4EE: the effects' billboards, vu1_billboard.c
    - 0x678: a model's overlay, drawn over the screen (ScreenFx_DrawModelOverlay), vu1_screen_model.c
    - 0x786: a GIF packet kicked as it is (the 2D, the HUD, the font), vu1_prim.c
+   Each entry says what its kicks are (PortGsKicks): the meshes' and the billboards' the world on the screen,
+   0x786's the 2D, 0x678's neither (the sides of the shadows' volumes, which the scene renderer finds and turns
+   itself: port/gs/scene/scn_shadow.h).
    The C runs on a copy of the registers (vu1_insn.h's Vu) and leaves VU1's memory, packets, registers and flags as
    the interpreter would. Anything else is interpreted: another start address (an MSCNT), anything in flight, a run
    a program's accepts turns down, or micro memory holding something else.
@@ -28,17 +31,18 @@ typedef struct {
     uint32_t entry; /* MSCAL's address */
     int (*accepts)(uint32_t pc, const uint8_t *data, uint32_t top);
     uint32_t (*run)(Vu *v, uint32_t pc, uint32_t top);
+    PortGsKicks kicks;
 } ProgramInC;
 
 static const ProgramInC programs[] = {
-    {0x000, vu1_mesh_accepts, vu1_mesh_run},
-    {0x094, vu1_mesh_accepts, vu1_mesh_run},
-    {0x096, vu1_mesh_accepts, vu1_mesh_run},
-    {0x372, vu1_mesh_accepts, vu1_mesh_run},
-    {0x4E2, NULL, vu1_billboard_run},
-    {0x4EE, NULL, vu1_billboard_run},
-    {0x678, NULL, vu1_screen_model_run},
-    {0x786, NULL, vu1_prim_run},
+    {0x000, vu1_mesh_accepts, vu1_mesh_run, PORT_GS_KICKS_OTHER}, /* (kicks nothing) */
+    {0x094, vu1_mesh_accepts, vu1_mesh_run, PORT_GS_KICKS_WORLD},
+    {0x096, vu1_mesh_accepts, vu1_mesh_run, PORT_GS_KICKS_WORLD},
+    {0x372, vu1_mesh_accepts, vu1_mesh_run, PORT_GS_KICKS_WORLD},
+    {0x4E2, NULL, vu1_billboard_run, PORT_GS_KICKS_WORLD},
+    {0x4EE, NULL, vu1_billboard_run, PORT_GS_KICKS_WORLD},
+    {0x678, NULL, vu1_screen_model_run, PORT_GS_KICKS_OTHER},
+    {0x786, NULL, vu1_prim_run, PORT_GS_KICKS_2D},
 };
 
 static uint64_t micro_hash(const uint8_t *micro, unsigned pairs) {
@@ -105,6 +109,12 @@ static void registers_out(const Vu *v, Vu1State *vu) {
     }
     vu->cycle += 4096; /* past anything due; nothing is in flight */
     vu->next_due = UINT64_MAX;
+}
+
+PortGsKicks vu1_programs_kicks(uint32_t pc) {
+    const ProgramInC *program = program_at(pc);
+
+    return program != NULL ? program->kicks : PORT_GS_KICKS_OTHER;
 }
 
 int vu1_programs_run(Vu1State *vu, uint8_t *data, uint32_t pc, uint32_t top) {

@@ -40,6 +40,14 @@ int main(void) {
     CHECK(port_draw_layers_view_fixed());
     port_draw_layers_tag(table + 3264u * 32u); /* (past the table: the chain's END) */
     CHECK(port_draw_layers_view_fixed());
+    /* the rest of layer 5 is the world's: the map's see-through pass (the water, SetLayerTop(5)) and the effects sorted
+       by depth (SetLayerB(5, slot): 0x10 + slot) */
+    port_draw_layers_tag(table + (uint32_t)(0x0F + 5 * 0x220) * 32u);
+    CHECK(!port_draw_layers_view_fixed());
+    port_draw_layers_tag(table + (uint32_t)(0x10 + 300 + 5 * 0x220) * 32u);
+    CHECK(!port_draw_layers_view_fixed());
+    port_draw_layers_tag(entry(table, 5, 0));
+    CHECK(port_draw_layers_view_fixed());
 
     /* another chain on channel 1 (an upload): no layer of the frame's */
     port_draw_layers_chain_begins();

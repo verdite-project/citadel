@@ -637,6 +637,7 @@ static uint32_t micro_word(uint32_t pc, int upper) {
 static unsigned run_csr; /* MXCSR as run found it, rounding toward zero: what XGKICK runs with */
 #endif
 
+static uint32_t started_at; /* the last MSCAL's address: an MSCNT goes on in the program it started */
 static int program_in_c; /* micro memory holds the game's program: it can run in C */
 static int check_kicks; /* --vu1 check: XGKICK records its packets (check_kick) instead of, or as well as, sending them */
 static int check_kick(uint32_t address);
@@ -1279,8 +1280,6 @@ static void check_run(uint32_t pc, uint32_t top, uint32_t itop) {
     }
 }
 
-#define VU1_PRIM_ENTRY 0x786 /* STA's program's 2D: a packet kicked as it is (vu1_prim.c) */
-
 static void run(uint32_t pc, uint32_t top, uint32_t itop) {
     int saved_round = fegetround();
 
@@ -1294,7 +1293,7 @@ static void run(uint32_t pc, uint32_t top, uint32_t itop) {
     run_csr = _mm_getcsr();
     _mm_setcsr(run_csr | MXCSR_DAZ);
 #endif
-    port_gs_kicks_2d(program_in_c && pc == VU1_PRIM_ENTRY);
+    port_gs_kicks_from(program_in_c ? vu1_programs_kicks(started_at) : PORT_GS_KICKS_OTHER);
     if (program_in_c && port_options.vu1 == PORT_VU1_CHECK) {
         check_run(pc, top, itop);
     } else if (!program_in_c || port_options.vu1 == PORT_VU1_INTERP) {
@@ -1303,7 +1302,7 @@ static void run(uint32_t pc, uint32_t top, uint32_t itop) {
         port_vu1_interpreted++; /* a run the programs in C leave to the interpreter */
         interpret(pc, top, itop);
     }
-    port_gs_kicks_2d(0);
+    port_gs_kicks_from(PORT_GS_KICKS_OTHER);
 #if VU_DAZ
     _mm_setcsr(run_csr);
 #endif
@@ -1337,6 +1336,7 @@ static void run_zoned(uint32_t address, uint32_t top, uint32_t itop) {
 }
 
 void port_vu1_start(uint32_t address, uint32_t top, uint32_t itop) {
+    started_at = address;
     run_zoned(address, top, itop);
 }
 

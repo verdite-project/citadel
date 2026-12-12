@@ -326,6 +326,52 @@ static void test_builder() {
 }
 
 
+// The world's triangles VU1 placed on the frame (PortGsRenderer::world_gif): kept in Scene::world_points (a textured
+// triangle's S T Q to be turned with it, a sprite's texels not), and only between begin and end_world_points
+static void test_builder_world_points() {
+    Builder builder(1, 1);
+    GsPrim tri;
+    std::memset(&tri, 0, sizeof(tri));
+    tri.type = GS_TRIANGLE;
+    tri.flags = GS_PRIM_TME;
+    tri.xyoffset[0] = 1728 << 4;
+    tri.xyoffset[1] = 1824 << 4;
+    const int corners[3][2] = {{10, 10}, {200, 30}, {90, 150}};
+    for (int i = 0; i < 3; i++) {
+        tri.v[i].x = corners[i][0] << 4;
+        tri.v[i].y = corners[i][1] << 4;
+        tri.v[i].q = 1.0f;
+        tri.v[i].rgba = 0x80808080u;
+    }
+    tri.ctx.frame = 10ull << 16;
+    tri.ctx.scissor = 639ull << 16 | 447ull << 48;
+    tri.ctx.tex0 = 4000ull | 1ull << 14 | 4ull << 26 | 4ull << 30;
+    GsPrim sprite = tri;
+    sprite.type = GS_SPRITE;
+    sprite.flags = GS_PRIM_TME | GS_PRIM_FST;
+
+    builder.draw(tri); // (before: not the world's)
+    builder.begin_world_points();
+    builder.draw(tri);
+    builder.draw(tri);
+    builder.draw(sprite);
+    builder.end_world_points();
+    builder.draw(tri);
+
+    uint64_t privileged[30] = {};
+    Scene scene;
+    Scanout scan;
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.vertices.size() == 3 + 6 + 6 + 3);
+    CHECK(scene.world_points.size() == 2);
+    if (scene.world_points.size() == 2) {
+        const ScreenPoints &a = scene.world_points[0], &b = scene.world_points[1];
+        CHECK(a.first_vertex == 3 && a.vertex_count == 6 && a.texture == PointTexture::perspective);
+        CHECK(a.offset[0] == 1728.0f && a.offset[1] == 1824.0f);
+        CHECK(b.first_vertex == 9 && b.vertex_count == 6 && b.texture == PointTexture::unchanged);
+    }
+}
+
 // A save state's io over a vector (port/include/port/savestate.h): appends when saving, reads in turn when loading
 struct VectorIo {
     PortStateIo io{};
@@ -980,8 +1026,9 @@ static void test_turn_lead() {
     CHECK(std::fabs(still.lead_s() - TurnLead::start_s) < 1e-12);
 }
 
-// Instant mouse look's turn of points the game placed on the frame (its shadow volumes, scn_between.h's
-// turn_screen_points): each lands where a batch through the same projection, turned by turn_ahead, puts it
+// Instant mouse look's turn of points placed on the frame (the game's shadow volumes, the world's triangles VU1
+// kicked: scn_between.h's turn_screen_points): each lands where a batch through the same projection, turned by
+// turn_ahead, puts it, and a textured one's S T Q are divided by the turned point's w as VU1 would divide them
 static void test_turn_screen_points() {
     MouseLeadFrame frame{};
     frame.valid = 1;
@@ -1002,6 +1049,7 @@ static void test_turn_screen_points() {
     // three points in front of the eye: on the frame (x, y less XYOFFSET, z the GS's) and turned both ways
     const float points[3][3] = {{-30, 20, 400}, {50, -10, 900}, {5, 60, 2500}};
     std::vector<Vertex> placed(3);
+    float w_frame[3], w_turned[3];
     for (int i = 0; i < 3; i++) {
         float out[4], moved[4];
         for (int col = 0; col < 4; col++) {
@@ -1010,21 +1058,39 @@ static void test_turn_screen_points() {
             moved[col] = points[i][0] * turned[0].screen[col] + points[i][1] * turned[0].screen[4 + col] +
                          points[i][2] * turned[0].screen[8 + col] + turned[0].screen[12 + col];
         }
+        w_frame[i] = out[3];
+        w_turned[i] = moved[3];
         placed[i] = Vertex{out[0] / out[3] - offset[0], out[1] / out[3] - offset[1], out[2] / out[3], 0, 1, 0, 0, 0};
         Vertex want{moved[0] / moved[3] - offset[0], moved[1] / moved[3] - offset[1], moved[2] / moved[3], 0, 1, 0, 0, 0};
         placed.push_back(want); // (kept after the three, to compare)
     }
     std::vector<Vertex> volume(placed.begin(), placed.begin() + 3);
-    CHECK(turn_screen_points(volume, frame, turn, offset));
+    CHECK(turn_screen_points(volume, frame, turn, offset, PointTexture::unchanged));
     for (int i = 0; i < 3; i++) {
         const Vertex &want = placed[3 + i];
         CHECK(std::fabs(volume[i].x - want.x) < 0.05f && std::fabs(volume[i].y - want.y) < 0.05f);
         CHECK(std::fabs(volume[i].z - want.z) < 0.002f * std::fabs(want.z));
         CHECK(volume[i].s == 1.0f);
     }
+    // a textured triangle (a billboard VU1 placed): the same places, S T Q as VU1 makes them through the turned view
+    std::vector<Vertex> textured(placed.begin(), placed.begin() + 3);
+    const float s_object[3] = {0.1f, 0.9f, 0.5f}, t_object[3] = {0.2f, 0.3f, 0.95f};
+    for (int i = 0; i < 3; i++) {
+        textured[i].s = s_object[i] / w_frame[i];
+        textured[i].t = t_object[i] / w_frame[i];
+        textured[i].q = 1.0f / w_frame[i];
+    }
+    CHECK(turn_screen_points(textured, frame, turn, offset, PointTexture::perspective));
+    for (int i = 0; i < 3; i++) {
+        const Vertex &want = placed[3 + i];
+        CHECK(std::fabs(textured[i].x - want.x) < 0.05f && std::fabs(textured[i].y - want.y) < 0.05f);
+        CHECK(std::fabs(textured[i].q * w_turned[i] - 1.0f) < 1e-3f);
+        CHECK(std::fabs(textured[i].s * w_turned[i] - s_object[i]) < 1e-3f);
+        CHECK(std::fabs(textured[i].t * w_turned[i] - t_object[i]) < 1e-3f);
+    }
     // turned half way round, the triangle goes behind the eye: left out, its corners one finite point
     std::vector<Vertex> behind(placed.begin(), placed.begin() + 3);
-    CHECK(turn_screen_points(behind, frame, MouseTurn{3.0, 0.0}, offset));
+    CHECK(turn_screen_points(behind, frame, MouseTurn{3.0, 0.0}, offset, PointTexture::unchanged));
     CHECK(behind[0].x == behind[1].x && behind[1].x == behind[2].x && std::isfinite(behind[0].x));
     CHECK(behind[0].y == behind[2].y && std::isfinite(behind[0].z));
     // a batch fixed to the view (the first-person arms) is not turned
@@ -1066,6 +1132,7 @@ int main() {
     test_blocks();
     test_blend();
     test_builder();
+    test_builder_world_points();
     test_builder_state();
     test_gpu_texture_reused();
     test_between();

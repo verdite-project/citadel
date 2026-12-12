@@ -342,12 +342,13 @@ struct VkState {
     std::vector<std::vector<Vertex>> shadows_before;
     float between_t = 1.0f;      // the picture between being made's time (moved_matrices'): 1, the frame's own
     // ... and the turn instant mouse look gave its batches (lead_matrices'), seen from the frame's view: its shadow
-    // volumes turned by it too (none: not turned)
+    // volumes and the world's triangles VU1 placed on it (Scene::world_points) turned by it too (none: not turned)
     std::optional<MouseTurn> between_turn;
     // instant mouse look (port/include/port/mouse_lead.h): the frames' marks, as their vblanks posted them (valid 0:
     // off, or not the player's view)
     MouseLeadFrame scene_lead{}, frame_lead{}, before_lead{};
     LeadCount lead_count;
+    uint64_t world_triangles_turned = 0; // (Scene::world_points': instant mouse look's)
     TurnLead turn_lead; // when instant mouse look takes the hand for a picture (lead_matrices)
     Drops frame_drops;           // what the frame (and the vblanks after it) let go of: dropped with it
     uint32_t shown = no_surface, shown_before = no_surface; // the buffer the PCRTC reads out, and the one before it
@@ -3337,10 +3338,12 @@ void scene_close() {
         if (g->lead_count.turned + g->lead_count.other != 0) {
             std::fprintf(stderr,
                          "[port] scene renderer: instant mouse look: batches turned %llu, fixed to the view %llu, "
-                         "through neither of the frame's projections %llu\n",
+                         "through neither of the frame's projections %llu; triangles VU1 placed on the frame "
+                         "turned %llu\n",
                          static_cast<unsigned long long>(g->lead_count.turned),
                          static_cast<unsigned long long>(g->lead_count.view_fixed),
-                         static_cast<unsigned long long>(g->lead_count.other));
+                         static_cast<unsigned long long>(g->lead_count.other),
+                         static_cast<unsigned long long>(g->world_triangles_turned));
         }
         if (g->pulled.offered != 0) {
             std::fprintf(stderr,
@@ -3522,23 +3525,39 @@ std::vector<std::vector<Vertex>> shadow_volumes(const Scene &s) {
 MouseTurn view_turn(const MouseLeadFrame &from, const MouseLeadFrame &to);
 bool turn_taken_out();
 
-// The kept frame's vertices with its shadow volumes where a picture between at t has them (false: where the frame has
-// them): t of the way from the frame before's (a pass taken where the frame before had one as its index with as many
-// vertices: the same body's, the game's volumes being the same mesh each frame), seen as the batches are (from the
-// frame's view, turn_taken_out; then turned by the picture's turn, between_turn)
-bool shadows_between(const Scene &frame, float t, std::vector<Vertex> &out) {
+// The kept frame's vertices placed on the frame (not by matrices) where a picture between at t has them (false: where
+// the frame has them, none to move): its shadow volumes t of the way from the frame before's (a pass taken where the
+// frame before had one as its index with as many vertices: the same body's, the game's volumes being the same mesh
+// each frame), seen as the batches are (from the frame's view, turn_taken_out; then turned by the picture's turn,
+// between_turn); the world's triangles VU1 placed (Scene::world_points) turned by it too, from where the frame has
+// them (they are not found again in the frame before)
+bool placed_between(const Scene &frame, float t, std::vector<Vertex> &out) {
     const bool moving = t > 0.0f && t < 1.0f && !g->shadows_before.empty();
-    if (frame.shadows.empty() || (!moving && !g->between_turn)) {
+    const bool shadows = !frame.shadows.empty() && (moving || g->between_turn);
+    const bool world = !frame.world_points.empty() && g->between_turn;
+    if (!shadows && !world) {
         return false;
     }
     out = frame.vertices;
+    if (world) {
+        for (const ScreenPoints &w : frame.world_points) {
+            std::span<Vertex> points(out.data() + w.first_vertex, w.vertex_count);
+            if (turn_screen_points(points, g->frame_lead, *g->between_turn, w.offset, w.texture)) {
+                g->world_triangles_turned += w.vertex_count / 3;
+            }
+        }
+    }
+    if (!shadows) {
+        return true;
+    }
     for (size_t i = 0; i < frame.shadows.size(); i++) {
         const ShadowPass &sp = frame.shadows[i];
         std::span<Vertex> volumes(out.data() + sp.first_vertex, sp.vertex_count);
         if (moving && i < g->shadows_before.size() && g->shadows_before[i].size() == sp.vertex_count) {
             std::vector<Vertex> a = g->shadows_before[i];
             if (turn_taken_out()) {
-                turn_screen_points(a, g->before_lead, view_turn(g->before_lead, g->frame_lead), sp.offset);
+                turn_screen_points(a, g->before_lead, view_turn(g->before_lead, g->frame_lead), sp.offset,
+                                   PointTexture::unchanged);
             }
             for (uint32_t k = 0; k < sp.vertex_count; k++) {
                 Vertex &v = volumes[k];
@@ -3548,7 +3567,7 @@ bool shadows_between(const Scene &frame, float t, std::vector<Vertex> &out) {
             }
         }
         if (g->between_turn) {
-            turn_screen_points(volumes, g->frame_lead, *g->between_turn, sp.offset);
+            turn_screen_points(volumes, g->frame_lead, *g->between_turn, sp.offset, PointTexture::unchanged);
         }
     }
     return true;
@@ -3624,10 +3643,10 @@ bool record_between(Slot &slot, const Scanout &scan, unsigned want, const std::v
     }
     barrier();
     std::vector<Vertex> moved_vertices;
-    const bool shadows_moved = shadows_between(g->frame, g->between_t, moved_vertices);
+    const bool placed_moved = placed_between(g->frame, g->between_t, moved_vertices);
     g->between_t = 1.0f;
     g->between_turn.reset();
-    put_scene(r, g->frame, matrices, shadows_moved ? &moved_vertices : nullptr);
+    put_scene(r, g->frame, matrices, placed_moved ? &moved_vertices : nullptr);
     record_steps(r, g->frame);
     Scanout shows = scan;
     for (Scanout::Circuit &c : shows.c) {
@@ -3772,9 +3791,14 @@ uint32_t float_mode_now() {
 }
 
 // What the game's thread sends
+enum class PacketKind : uint8_t {
+    gif,         // PortGsRenderer::gif's
+    frame_piece, // ... frame_piece's: in the game's own frame only
+    world        // ... world_gif's: the world's triangles VU1 placed on the frame, turned by instant mouse look
+};
 struct GifPacket {
     int path = 0;
-    bool frame_piece = false; // (PortGsRenderer::frame_piece's: in the game's own frame only)
+    PacketKind kind = PacketKind::gif;
     uint32_t float_mode = 0;
     std::vector<uint8_t> bytes;
 };
@@ -4715,12 +4739,16 @@ void process(Message &m) {
         ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
         uint32_t mode = port_host_float_begin();
         port_host_float_end(gif->float_mode);
-        if (gif->frame_piece) {
-            g->builder->begin_frame_piece();
+        switch (gif->kind) {
+        case PacketKind::frame_piece: g->builder->begin_frame_piece(); break;
+        case PacketKind::world: g->builder->begin_world_points(); break;
+        case PacketKind::gif: break;
         }
         gs_front_gif(g->front, gif->path, gif->bytes.data(), gif->bytes.size());
-        if (gif->frame_piece) {
-            g->builder->end_frame_piece();
+        switch (gif->kind) {
+        case PacketKind::frame_piece: g->builder->end_frame_piece(); break;
+        case PacketKind::world: g->builder->end_world_points(); break;
+        case PacketKind::gif: break;
         }
         port_host_float_end(mode);
     } else if (MeshPacket *mesh = std::get_if<MeshPacket>(&m)) {
@@ -4812,7 +4840,16 @@ void scene_gif(int path, const void *data, size_t bytes) {
 void scene_frame_piece(const void *data, size_t bytes) {
     GifPacket p;
     p.path = 1;
-    p.frame_piece = true;
+    p.kind = PacketKind::frame_piece;
+    p.float_mode = float_mode_now();
+    p.bytes.assign(static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + bytes);
+    post(std::move(p), false);
+}
+
+void scene_world_gif(const void *data, size_t bytes) {
+    GifPacket p;
+    p.path = 1;
+    p.kind = PacketKind::world;
     p.float_mode = float_mode_now();
     p.bytes.assign(static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + bytes);
     post(std::move(p), false);
@@ -4997,4 +5034,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_set_anisotropy,
                                                  scn::scene_set_screen,
                                                  scn::scene_set_scale,
-                                                 scn::scene_describe};
+                                                 scn::scene_describe,
+                                                 scn::scene_world_gif};

@@ -252,10 +252,10 @@ static int squeeze_ready;
 static uint64_t *squeeze_copy;
 static size_t squeeze_copy_bytes;
 
-static int kicks_2d; /* (VU1's 2D program is running: port_gs_kicks_2d) */
+static PortGsKicks kicks; /* (what VU1's program running kicks: port_gs_kicks_from) */
 
-void port_gs_kicks_2d(int is_2d) {
-    kicks_2d = is_2d;
+void port_gs_kicks_from(PortGsKicks from) {
+    kicks = from;
 }
 
 static const void *squeezed(int path, const void *data, size_t bytes) {
@@ -265,7 +265,7 @@ static const void *squeezed(int path, const void *data, size_t bytes) {
     }
     squeeze.shape = port_picture_shape();
     squeeze.hud_inset = port_widescreen_hud_inset();
-    squeeze.squeezed_paths = 1 << 2 | 1 << 3 | (kicks_2d ? 1 << 1 : 0);
+    squeeze.squeezed_paths = 1 << 2 | 1 << 3 | (kicks == PORT_GS_KICKS_2D ? 1 << 1 : 0);
     if (!port_widescreen()) {
         uint64_t scratch[2 * 64];
         const uint8_t *at = data;
@@ -309,7 +309,10 @@ void port_gs_gif(int path, const void *data, size_t bytes) {
         gs_stream_gif(recording, path, data, bytes);
     }
     zoned = port_zone_begin(port_zone_named(&zone, "gs: GIF packets", ZONE_WORK));
-    if (renderer != NULL) {
+    if (renderer != NULL && renderer->world_gif != NULL && path == 1 && kicks == PORT_GS_KICKS_WORLD &&
+        !port_draw_layers_view_fixed()) {
+        renderer->world_gif(data, bytes);
+    } else if (renderer != NULL) {
         renderer->gif(path, data, bytes);
     }
     if (reference != NULL) {

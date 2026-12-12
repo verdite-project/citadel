@@ -186,6 +186,20 @@ struct ShadowPass {
     float depth_scale = 0; // 1 / the depth format's largest Z
 };
 
+// How a vertex's S T Q are turned with its place (turn_screen_points)
+enum class PointTexture : uint8_t {
+    unchanged,  // as they are (texels, FST; or no texture: the shadow volumes' S is their sign)
+    perspective // S T Q, each divided by the GS's w as the VU divides them: by the turned point's
+};
+
+// Triangles of the world placed on the frame by VU1 (PortGsRenderer::world_gif: the mesh batches drawn as packets,
+// the clipper's pieces, the effects' billboards), which instant mouse look turns as it turns the meshes
+struct ScreenPoints {
+    uint32_t first_vertex = 0, vertex_count = 0; // (Scene::vertices, three a triangle)
+    float offset[2] = {};                        // the frame's XYOFFSET, pixels
+    PointTexture texture = PointTexture::unchanged;
+};
+
 struct GpuUpload {
     uint64_t bitbltbuf, trxpos, trxreg;
     std::vector<uint8_t> data; // the whole rectangle's
@@ -207,6 +221,7 @@ struct Scene {
     std::vector<LocalCopy> copies;
     std::vector<PixelRect> feedback_rects;
     std::vector<ShadowPass> shadows;
+    std::vector<ScreenPoints> world_points;
     std::vector<TextureMake> textures; // made this vblank (CPU ones uploaded before every step)
     std::vector<uint32_t> textures_dropped;
     // surfaces made (or remade) and dropped this vblank: made before every step, dropped after
@@ -225,6 +240,7 @@ struct Scene {
         copies.clear();
         feedback_rects.clear();
         shadows.clear();
+        world_points.clear();
         textures.clear();
         textures_dropped.clear();
         surfaces_made.clear();

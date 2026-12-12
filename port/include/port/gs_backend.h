@@ -170,6 +170,11 @@ typedef struct {
     /* Its GPU and driver for a problem report (port/include/port/problem_report.h), a fact a line into out (size
        bytes, always ended). Any thread, from open to close. NULL: the renderer says nothing of it. */
     void (*describe)(char *out, size_t size);
+    /* A GIF packet on PATH1 of the world projected by VU1 through the frame's view onto it (PORT_GS_KICKS_WORLD
+       outside the view's layers: the mesh batches drawn as packets, the clipper's pieces, the effects' billboards):
+       drawn as gif draws it, its triangles turned by instant mouse look as the meshes are
+       (port/include/port/mouse_lead.h). NULL: given to gif. */
+    void (*world_gif)(const void *data, size_t bytes);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */
