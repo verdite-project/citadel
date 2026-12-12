@@ -22,8 +22,12 @@
    too, at its tick, so none falls back from the one before (a frame's own drawing, made two vblanks before it is
    shown, could have only the hand from then). The pictures between take the view's turn out of their moving (the
    frame before seen from the frame's view) and turn the picture as one, so a fast turn neither shrinks the picture
-   nor cuts its batches; they draw what the game's frame left out past its edge (docs/SCENE_RENDERER.md), so the turn
-   ahead can reach MOUSE_LEAD_MARGIN_RAD.
+   nor cuts its batches; they draw what the game's frame left out past its edge (docs/SCENE_RENDERER.md), and the game
+   leaves out nothing around the eye while this is on (Gfx_SphereInFrustum: as Holyland's pictures between draw what
+   its game leaves out behind the player), so the turn ahead is never held: a fast turn's is 100 degrees and more (the
+   game's picture is about 110 ms behind the hand). Until 2026-12-12 the game's culling was widened by 48 degrees a
+   side and the turn held to it: past about 450 degrees a second the picture fell up to 60 degrees behind the hand and
+   caught up once the mouse slowed, a drag then a lurch.
 
    Where Citadel differs: Holyland turns a camera of its own; Citadel's scene renderer has none (it moves each
    batch's clip matrix, docs/SCENE_RENDERER.md). So the turn is given to the renderer as one matrix, C, that each
@@ -45,11 +49,6 @@ extern "C" {
     (2.0 / 59.94)               /* a picture shows the hand this long before its time (Holyland's two                  \
                                    vblanks) */
 #define MOUSE_LEAD_READINGS 512 /* readings kept: two a motion event */
-#define MOUSE_LEAD_MARGIN_RAD                                                                                          \
-    0.84 /* the game's culling frustum widened by this on each side while on, so what a turn ahead brings into view is \
-            drawn, and the turn held to it: with the frame's half width (0.65 rad) it reaches 1.49, short of the       \
-            widening's cap (1.5); 1,450 degrees a second over the delay (Holyland's lead is about 0.4 rad at 6 rad/s,  \
-            a flick) */
 
 typedef struct {
     double yaw_rad;   /* added to the player's yaw (ActorBody.rot.y's way: port_mouse_look's) */
@@ -118,9 +117,6 @@ MouseLeadView mouse_lead_turned(MouseLeadView view, MouseTurn turn);
    built from the view turned on by `turn` about the eye: C = projection^-1 * Q * projection, Q the turn in the
    view's space. 0 (C the identity) when the projection has no inverse. */
 int mouse_lead_clip_turn(const float projection[4][4], MouseLeadView view, MouseTurn turn, float c[4][4]);
-/* The game's culling frustum's extent (pixels from the middle, at focal length `focal` in pixels) widened by
-   MOUSE_LEAD_MARGIN_RAD: focal * tan(atan(extent / focal) + margin), held below a right angle */
-double mouse_lead_wider_extent(double extent, double focal);
 /* Which of the frame's projections a batch's matrices (screen, clip: libvu0's layout, as `float[16]`) were built
    through: 0 the main, 1 VU1's, -1 neither. With clip: screen is clip * view_clip^-1 * view_screen, within 1e-5 of
    its largest element (its Z column not compared: found again through the clip's z less its w, it has lost its

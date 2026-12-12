@@ -186,12 +186,6 @@ static double ahead_of(double hand, double shown, double drawn, double t) {
     return wrap(hand - mixed(shown, drawn, t));
 }
 
-/* A turn ahead held within MOUSE_LEAD_MARGIN_RAD: past it the game culled what the turn would bring into view, and
-   the picture would show empty wedges at its edge (Citadel's, not Holyland's, whose camera is its own) */
-static double held_to_margin(double turn) {
-    return turn < -MOUSE_LEAD_MARGIN_RAD ? -MOUSE_LEAD_MARGIN_RAD : turn > MOUSE_LEAD_MARGIN_RAD ? MOUSE_LEAD_MARGIN_RAD : turn;
-}
-
 MouseTurn port_mouse_lead_ahead(MouseTurn spent_shown, MouseTurn spent_drawn, double t, double picture_s) {
     MouseTurn hand = {0, 0}, ahead = {0, 0};
     int read;
@@ -205,8 +199,8 @@ MouseTurn port_mouse_lead_ahead(MouseTurn spent_shown, MouseTurn spent_drawn, do
     if (!read) {
         return ahead; /* (before the first reading: nothing ahead) */
     }
-    ahead.yaw_rad = held_to_margin(ahead_of(hand.yaw_rad, spent_shown.yaw_rad, spent_drawn.yaw_rad, t));
-    ahead.pitch_rad = held_to_margin(ahead_of(hand.pitch_rad, spent_shown.pitch_rad, spent_drawn.pitch_rad, t));
+    ahead.yaw_rad = ahead_of(hand.yaw_rad, spent_shown.yaw_rad, spent_drawn.yaw_rad, t);
+    ahead.pitch_rad = ahead_of(hand.pitch_rad, spent_shown.pitch_rad, spent_drawn.pitch_rad, t);
     return ahead;
 }
 
@@ -364,19 +358,6 @@ int mouse_lead_clip_turn(const float projection[4][4], MouseLeadView view, Mouse
         }
     }
     return 1;
-}
-
-double mouse_lead_wider_extent(double extent, double focal) {
-    double angle;
-
-    if (!(focal > 0) || !(extent > 0)) {
-        return extent;
-    }
-    angle = atan(extent / focal) + MOUSE_LEAD_MARGIN_RAD;
-    if (angle > 1.5) {
-        angle = 1.5; /* (short of a right angle: the plane stays one) */
-    }
-    return focal * tan(angle);
 }
 
 /* m (libvu0's float[16], m[row * 4 + col]) as doubles */

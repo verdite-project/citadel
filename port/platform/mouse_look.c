@@ -64,7 +64,7 @@ int port_mouse_look(float *yaw, float *pitch) {
 /* STA_MOUSE_LEAD_PROBE=DEGREES[,TILT] (developers): instant mouse look on in any run, scripted too, its hand that far
    to the right (and TILT degrees down, STA's positive pitch) from the start and never spent: every picture of the
    player's view drawn turned by it (a check of the turn on the game's own batches) */
-/* "DEGREES[,TILT]" read into its two angles: 1, or 0 when it is not that (each within 90 degrees) */
+/* "DEGREES[,TILT]" read into its two angles: 1, or 0 when it is not that (the turn within 180 degrees, the tilt 90) */
 static int read_probe(const char *text, double *degrees, double *tilt) {
     char *end = NULL;
 
@@ -81,7 +81,7 @@ static int read_probe(const char *text, double *degrees, double *tilt) {
             return 0;
         }
     }
-    return *end == '\0' && fabs(*degrees) <= 90.0 && fabs(*tilt) <= 90.0;
+    return *end == '\0' && fabs(*degrees) <= 180.0 && fabs(*tilt) <= 90.0;
 }
 
 static int probe_on(void) {

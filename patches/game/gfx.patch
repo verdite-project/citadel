@@ -52,19 +52,18 @@ index 73ba1518c50ddc546b5b3f5eb484e66f4d3c4657..5fb6b2b4580cf59d812d2294d17e3f55
          sceVu0CopyVector(&entry->color, &vec_zero);
          glow_fx_slots[slot].radius = 0.0f;
 diff --git a/src/game/gfx/gs_packet.c b/src/game/gfx/gs_packet.c
-index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77964e9ec8 100644
+index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..574f9803272241ab12dd59a6bb74e4044c339c2d 100644
 --- a/src/game/gfx/gs_packet.c
 +++ b/src/game/gfx/gs_packet.c
-@@ -7,6 +7,8 @@
+@@ -7,6 +7,7 @@
  #include "sdk/eekernel.h"
  #include "sdk/libdma.h"
  #include "sdk/eeregs.h"
-+#include "port/mouse_lead.h"
 +#include "port/mouse_look.h"
  
  void GsPkt_BeginFrame(void) {
      GsPkt_ResetFrame();
-@@ -69,7 +71,7 @@ static inline void GsPkt_EndADInline(void) {
+@@ -69,7 +70,7 @@ static inline void GsPkt_EndADInline(void) {
      Qword *hdr;
  
      hdr = gs_pkt.tag;
@@ -73,7 +72,54 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      dmatag.q = 0;
      dmatag.w[1] = 0;
      dmatag.w[0] = (nloop + 1) | 0x10000000;
-@@ -281,7 +283,7 @@ void GsPkt_EndADDirect(void) {
+@@ -198,6 +199,13 @@ void GsPkt_DrawClearRect(void) {
+     LightTex_ResetBound();
+ }
+ 
++/* PC: whether this frame leaves out what lies past the view's sides or behind the eye (Gfx_BuildViewMatrices). Not
++   with instant mouse look (port/include/port/mouse_lead.h): its pictures turn the frame on by the mouse's turn the
++   game has not spent yet, at any angle (a fast turn's 100 degrees and more), so all around the eye is drawn, as
++   Holyland's pictures between draw what its game leaves out behind the player (its game/draw_distance.c); what lies
++   outside the view is sent to be clipped, and VU1 and the pictures between draw what of it is in a picture. */
++static s32 cull_around = 1;
++
+ s32 Gfx_SphereInFrustum(Vec *sphere) {
+     Vec pos;
+     f32 *pw;
+@@ -222,28 +230,13 @@ s32 Gfx_SphereInFrustum(Vec *sphere) {
+     gx_neg = pos.x * -guard_x + *pw * guard_xw;
+     gy_pos = pos.y * guard_y + *pw * guard_yw;
+     gy_neg = pos.y * -guard_y + *pw * guard_yw;
+-    if (x_pos + radius < 0.0f) {
+-        return -1;
+-    }
+-
+-    if (x_neg + radius < 0.0f) {
+-        return -1;
+-    }
+-
+-    if (y_pos + radius < 0.0f) {
+-        return -1;
+-    }
+-
+-    if (y_neg + radius < 0.0f) {
+-        return -1;
+-    }
+-
+-    if (*pw + radius < 0.0f) {
++    if (!(*pw - radius <= cull_far)) {
+         return -1;
+     }
+ 
+-    if (!(*pw - radius <= cull_far)) {
+-        return -1;
++    if (x_pos + radius < 0.0f || x_neg + radius < 0.0f || y_pos + radius < 0.0f || y_neg + radius < 0.0f ||
++            *pw + radius < 0.0f) {
++        return cull_around ? -1 : 2; /* PC: drawn, clipped, with instant mouse look (cull_around) */
+     }
+ 
+     if (!(x_pos - radius <= 0.0f || x_neg - radius <= 0.0f || y_pos - radius <= 0.0f ||
+@@ -281,7 +274,7 @@ void GsPkt_EndADDirect(void) {
      Qword *hdr;
  
      hdr = gs_pkt.tag;
@@ -82,7 +128,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      dmatag.q = 0;
      dmatag.w[1] = 0;
      dmatag.w[0] = (nloop + 1) | 0x10000000;
-@@ -351,7 +353,7 @@ void GsPkt_EndAD(void) {
+@@ -351,7 +344,7 @@ void GsPkt_EndAD(void) {
      Qword *hdr;
  
      hdr = gs_pkt.tag;
@@ -91,7 +137,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      dmatag.q = 0;
      dmatag.w[1] = 0;
      dmatag.w[0] = (nloop + 1) | 0x10000000;
-@@ -369,7 +371,7 @@ void GsPkt_Flush(void) {
+@@ -369,7 +362,7 @@ void GsPkt_Flush(void) {
      DmaTag entry;
      GsLayer *layer;
  
@@ -100,7 +146,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      layer = gs_pkt.cur;
      entry.q = layer->chain.q;
      tag.q = 0;
-@@ -381,10 +383,10 @@ void GsPkt_Flush(void) {
+@@ -381,10 +374,10 @@ void GsPkt_Flush(void) {
      tag.d[0] = (u64)(u32)nloop | (0x8000 | ((u64)0x10000000 << 32));
      tag.d[1] = 0xE;
      *(DmaTag *)&gs_pkt.tag[1] = tag;
@@ -114,7 +160,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      layer->chain.q = entry.q;
      gs_pkt.tag = 0;
      gs_pkt.next = gs_pkt.wp;
-@@ -451,10 +453,10 @@ void GsPkt_CloseChain(void) {
+@@ -451,10 +444,10 @@ void GsPkt_CloseChain(void) {
          tag.s.id = 0x20000000;
          tag.s.addr = entry.s.first;
          *(DmaTag *)pkt->wp = tag;
@@ -128,7 +174,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
          layer->chain.q = entry.q;
          end = pkt->wp + 1;
          pkt->wp = end;
-@@ -482,7 +484,7 @@ void *GsPkt_Alloc(s32 qwc) {
+@@ -482,7 +475,7 @@ void *GsPkt_Alloc(s32 qwc) {
  }
  
  s32 GsPkt_GetUsedQw(void) {
@@ -137,7 +183,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
  }
  
  void GsPkt_ResetLayer(void) {
-@@ -490,7 +492,7 @@ void GsPkt_ResetLayer(void) {
+@@ -490,7 +483,7 @@ void GsPkt_ResetLayer(void) {
  }
  
  void GsPkt_UploadMatrices(void *src_in) {
@@ -146,7 +192,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      DmaTag tag;
      Qword *dst = gs_pkt.wp;
  
-@@ -502,7 +504,7 @@ void GsPkt_UploadMatrices(void *src_in) {
+@@ -502,7 +495,7 @@ void GsPkt_UploadMatrices(void *src_in) {
      tag.q = 0;
      gs_pkt.wp += 1;
      tag.s.id = 0x30000010;
@@ -155,7 +201,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      tag.w[3] = 0x6C100000;
      dst->q = tag.q;
      GsPkt_CloseChain();
-@@ -514,7 +516,7 @@ void Gfx_BeginFramePacket(void) {
+@@ -514,7 +507,7 @@ void Gfx_BeginFramePacket(void) {
  
      gs_pkt.start = (Qword *)(gs_pkt.base + 0xCC1);
      FlushCache(0);
@@ -164,7 +210,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      gs_pkt.wp = 0;
      gs_pkt.tag = 0;
      gs_pkt.depth = 0;
-@@ -529,12 +531,12 @@ void Gfx_BeginFramePacket(void) {
+@@ -529,12 +522,12 @@ void Gfx_BeginFramePacket(void) {
      gs_pkt.wp += 5;
      tag.q = 0;
      tag.w[0] = 0x30000010;
@@ -179,7 +225,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      tag.w[3] = 0x6C040010;
      dst[1].q = tag.q;
      if (!Game_IsPaused()) {
-@@ -551,7 +553,7 @@ void Gfx_BeginFramePacket(void) {
+@@ -551,7 +544,7 @@ void Gfx_BeginFramePacket(void) {
      vu1_wave0_params[3] = *(s32 *)&vu1_wave0_amp;
      tag.q = 0;
      tag.w[0] = 0x30000001;
@@ -188,7 +234,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      tag.w[3] = 0x6C01005B;
      dst[2].q = tag.q;
      if (!Game_IsPaused()) {
-@@ -568,7 +570,7 @@ void Gfx_BeginFramePacket(void) {
+@@ -568,7 +561,7 @@ void Gfx_BeginFramePacket(void) {
      vu1_wave1_params[3] = *(s32 *)&vu1_wave1_amp;
      tag.q = 0;
      tag.w[0] = 0x30000001;
@@ -197,7 +243,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      tag.w[3] = 0x6C01005E;
      dst[3].q = tag.q;
      vu1_wave_giftag[0] = 0x8001 | ((u64)0x10000000 << 32);
-@@ -577,7 +579,7 @@ void Gfx_BeginFramePacket(void) {
+@@ -577,7 +570,7 @@ void Gfx_BeginFramePacket(void) {
      vu1_wave_giftag[3] = 0;
      tag.q = 0;
      tag.w[0] = 0x30000002;
@@ -206,25 +252,15 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      tag.w[3] = 0x6C02005C;
      dst[4].q = tag.q;
      GsPkt_CloseChain();
-@@ -610,8 +612,15 @@ static void Gfx_BuildViewMatrices(void) {
+@@ -610,6 +603,7 @@ static void Gfx_BuildViewMatrices(void) {
      Mtx shift;
  
      sceVu0CopyMatrix(&projection, &frame_mtx.view_screen);
--    Gfx_FrustumPlane(320.0f, projection.m[0].x, &frustum_xw, &frustum_x);
--    Gfx_FrustumPlane(224.0f, projection.m[1].y, &frustum_yw, &frustum_y);
-+    if (port_mouse_look_lead()) { /* PC: instant mouse look draws what its turn ahead brings into view */
-+        Gfx_FrustumPlane((f32)mouse_lead_wider_extent(320.0, projection.m[0].x), projection.m[0].x, &frustum_xw,
-+                &frustum_x);
-+        Gfx_FrustumPlane((f32)mouse_lead_wider_extent(224.0, projection.m[1].y), projection.m[1].y, &frustum_yw,
-+                &frustum_y);
-+    } else {
-+        Gfx_FrustumPlane(320.0f, projection.m[0].x, &frustum_xw, &frustum_x);
-+        Gfx_FrustumPlane(224.0f, projection.m[1].y, &frustum_yw, &frustum_y);
-+    }
++    cull_around = !port_mouse_look_lead(); /* PC: instant mouse look's frame (Gfx_SphereInFrustum) */
+     Gfx_FrustumPlane(320.0f, projection.m[0].x, &frustum_xw, &frustum_x);
+     Gfx_FrustumPlane(224.0f, projection.m[1].y, &frustum_yw, &frustum_y);
      Gfx_FrustumPlane(2000.0f, projection.m[0].x, &guard_xw, &guard_x);
-     Gfx_FrustumPlane(2000.0f, projection.m[1].y, &guard_yw, &guard_y);
-     sceVu0CopyMatrix(&view, &frame_view);
-@@ -634,13 +643,14 @@ static void Gfx_BuildViewMatrices(void) {
+@@ -634,13 +628,14 @@ static void Gfx_BuildViewMatrices(void) {
      sceVu0MulMatrix(&frustum_mtx_alt, &clip, &view_alt);
  }
  
@@ -241,7 +277,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
          }
  
          FlushCache(0);
-@@ -666,6 +676,7 @@ void Gfx_FlipBuffers(void) {
+@@ -666,6 +661,7 @@ void Gfx_FlipBuffers(void) {
          gs_packet_sent = 0;
          sceGsSyncPath(0, 0);
          while (*D1_CHCR & 0x100) {
@@ -249,7 +285,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
          }
  
          sceGsSyncPath(0, 0);
-@@ -691,7 +702,7 @@ static inline void Gfx_InitLayerChain(u32 *p) {
+@@ -691,7 +687,7 @@ static inline void Gfx_InitLayerChain(u32 *p) {
          ((u128 *)p)[1] = 0;
          p[0] = 0x20000000;
          p[1] = EE_PHYS(p + 8);
@@ -258,7 +294,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
          p[7] = EE_PHYS(p + 8);
      }
  
-@@ -720,22 +731,23 @@ void Gfx_UploadVu1Program(sptr buf_in, sptr size_in) {
+@@ -720,22 +716,23 @@ void Gfx_UploadVu1Program(sptr buf_in, sptr size_in) {
      ch->chcr.TTE = 1;
      sceDmaSend(ch, vu1_program);
      while (*D1_CHCR & 0x100) {
@@ -292,7 +328,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
              0x1982);
  }
  
-@@ -750,7 +762,7 @@ void GsPkt_EndLayer(void) {
+@@ -750,7 +747,7 @@ void GsPkt_EndLayer(void) {
  
      gs_pkt.depth--;
      gs_pkt.cur = gs_pkt.stack[gs_pkt.depth];
@@ -301,7 +337,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      if ((u32)entry_idx < 1632) {
          gs_alt_view = 1;
      } else {
-@@ -770,7 +782,7 @@ void GsPkt_PushLayer(s32 slot) {
+@@ -770,7 +767,7 @@ void GsPkt_PushLayer(s32 slot) {
      gs_pkt.cur = gs_pkt.base + slot;
      gs_pkt.stack[gs_pkt.depth] = gs_pkt.cur;
      gs_pkt.depth++;
@@ -310,7 +346,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..54b5028db409ab37db603422b9467f77
      if ((u32)entry_idx < 1632) {
          gs_alt_view = 1;
      } else {
-@@ -779,7 +791,7 @@ void GsPkt_PushLayer(s32 slot) {
+@@ -779,7 +776,7 @@ void GsPkt_PushLayer(s32 slot) {
  }
  
  s32 GsPkt_GetLayerCount(void) {

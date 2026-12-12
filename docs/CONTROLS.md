@@ -152,11 +152,14 @@ from the one before (until 2026-12-11 each game frame's own drawing, made two vb
 then, stepped back 30 times a second; then the frames were drawn again whole on the PS2's 59.94 a second, between
 pictures on another clock: at adaptive sync's 116 a second they came 5 and 12 ms apart in turn, a judder in every
 turn). The pictures between take the view's turn out of their moving and turn the picture as one: moved with the
-turn in them, a fast turn shrank the picture and cut its batches, snapping to the next frame. The game's culling is
-widened by 0.84 rad (48 degrees) a side while it is on, and the pictures between draw what the game's frame left out
-past its edge (triangles wholly off it, batches VU1 drew nothing of, near walls reaching behind the eye whole:
-docs/SCENE_RENDERER.md), so the turn ahead reaches 48 degrees, 1,450 degrees a second over the delay (until
-2026-12-11 it was held to 17 degrees: anything faster than about 500 degrees a second lagged and snapped). A turned
+turn in them, a fast turn shrank the picture and cut its batches, snapping to the next frame. The game leaves
+out nothing around the eye while it is on (it sends what lies past the view's sides or behind the eye to be clipped,
+as Holyland's pictures between draw what its game leaves out behind the player), and the pictures between draw what
+the game's frame left out past its edge (triangles wholly off it, batches VU1 drew nothing of, near walls reaching
+behind the eye whole: docs/SCENE_RENDERER.md), so the turn ahead is never held. It is large: the game's picture is
+about 110 ms behind the hand, so a turn of 1,000 degrees a second is 100 degrees ahead. (Until 2026-12-11 it was held
+to 17 degrees, then to 48 with the culling widened that much: past about 450 degrees a second the picture fell up to
+60 degrees behind the hand and caught up once the mouse slowed, a drag then a lurch.) A turned
 batch's triangles are all clipped by the GPU against the turned view: placed as the GS reads them, a grass blade
 beside the eye that the turn took behind it was thrown across the whole screen. The hand moves when the mouse did
 (SDL's event time), not when the window read its events (once a vblank: the turn stepped 60 times a second under 120

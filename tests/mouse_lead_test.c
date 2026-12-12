@@ -57,13 +57,13 @@ static void readings(void) {
     CHECK(near(ahead.yaw_rad, 0.05, 1e-9) && near(ahead.pitch_rad, -0.025, 1e-9));
     ahead = port_mouse_lead_ahead(a, a, 1, 11);
     CHECK(near(ahead.yaw_rad, 0, 1e-9));
-    /* a turn ahead past the culling's margin held to it: the game drew nothing beyond */
+    /* a fast turn's: never held (the game leaves out nothing around the eye) */
     {
-        MouseTurn flick = {1.0, -0.9};
+        MouseTurn flick = {2.0, -0.9};
 
         port_mouse_lead_moved(flick, 10.5);
         ahead = port_mouse_lead_ahead(none, none, 0.5, 10.5 + d);
-        CHECK(near(ahead.yaw_rad, MOUSE_LEAD_MARGIN_RAD, 1e-9) && near(ahead.pitch_rad, -MOUSE_LEAD_MARGIN_RAD, 1e-9));
+        CHECK(near(ahead.yaw_rad, 2.1, 1e-9) && near(ahead.pitch_rad, -0.95, 1e-9));
         port_mouse_lead_dropped(flick, 10.6);
     }
     /* motion let go of unspent: the hand back */
@@ -308,20 +308,11 @@ static void projection_of_game(void) {
     }
 }
 
-static void wider(void) {
-    double e = mouse_lead_wider_extent(320, 417);
-
-    CHECK(near(atan(e / 417) - atan(320.0 / 417), MOUSE_LEAD_MARGIN_RAD, 1e-9));
-    CHECK(near(atan(mouse_lead_wider_extent(1e6, 1)), 1.5, 1e-9)); /* (held short of a right angle) */
-    CHECK(mouse_lead_wider_extent(320, 0) == 320 && mouse_lead_wider_extent(0, 417) == 0);
-}
-
 int main(void) {
     readings();
     frames();
     projection_of();
     projection_of_game();
-    wider();
     turned();
     clip_turn();
     if (failures != 0) {
