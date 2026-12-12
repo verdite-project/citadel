@@ -172,12 +172,9 @@ struct Builder::State {
     const PortGsMesh *mesh = nullptr;
     uint32_t mesh_first_serial = 0;
     bool frame_piece = false; // (begin_frame_piece to end_frame_piece)
+    bool world_points = false; // (begin_world_points to end_world_points)
     bool pictures_between = false; // (set_pictures_between)
     uint32_t mesh_matrices = no_matrices; // its four in scene.mesh_matrices; none until its first triangle
-    // The last batch that was no piece (PORT_GS_MESH_PIECE): its pieces after it are drawn with its matrices, and
-    // found again in the next frame as it is (their own corners move with the camera), so they move with it
-    uint32_t parent_matrices = no_matrices;
-    MeshInstance parent_instance; // (its shape and the matrices it uses)
     // the last texture looked up, and the books as they were then (it stands while nothing has changed)
     struct LastSample {
         bool valid = false;
@@ -729,24 +726,15 @@ struct Builder::State {
         if (f.volumes.empty()) {
             return true; // nothing in shadow
         }
-        // where it darkens: the volumes, a pixel more each side for the softened edge, inside the scissor
-        float lx = f.volumes[0].x, hx = lx, ly = f.volumes[0].y, hy = ly;
-        for (const Vertex &v : f.volumes) {
-            lx = std::min(lx, v.x);
-            hx = std::max(hx, v.x);
-            ly = std::min(ly, v.y);
-            hy = std::max(hy, v.y);
-        }
+        // where it darkens (shadow_box)
         const uint64_t sc = f.scissor;
-        Rect box{std::max(static_cast<int32_t>(std::floor(lx)) - 2, static_cast<int32_t>(field(sc, 0, 11))),
-                 std::max(static_cast<int32_t>(std::floor(ly)) - 2, static_cast<int32_t>(field(sc, 32, 11))),
-                 std::min(static_cast<int32_t>(std::ceil(hx)) + 2, static_cast<int32_t>(field(sc, 16, 11))),
-                 std::min(static_cast<int32_t>(std::ceil(hy)) + 2, static_cast<int32_t>(field(sc, 48, 11)))};
-        box.x0 = std::max(box.x0, 0);
-        box.y0 = std::max(box.y0, 0);
-        if (box.x0 > box.x1 || box.y0 > box.y1) {
+        const int32_t scissor[4] = {static_cast<int32_t>(field(sc, 0, 11)), static_cast<int32_t>(field(sc, 32, 11)),
+                                    static_cast<int32_t>(field(sc, 16, 11)), static_cast<int32_t>(field(sc, 48, 11))};
+        const ShadowBox darkened = shadow_box(f.volumes, scissor);
+        if (darkened.empty()) {
             return true;
         }
+        Rect box{darkened.x0, darkened.y0, darkened.x1, darkened.y1};
         const uint32_t fbp = field(f.frame, 0, 9) * 32, fbw = field(f.frame, 16, 6), fpsm = field(f.frame, 24, 6);
         const uint32_t colour = surface(fbp, fbw, surface_psm(fpsm), false, static_cast<uint32_t>(box.y1) + 1);
         const uint32_t depth = find_surface(f.depth_base, f.depth_width_64, depth_psm, true); // (again: surface() may
@@ -770,10 +758,8 @@ struct Builder::State {
         pass.depth = surfaces[depth].id;
         pass.first_vertex = static_cast<uint32_t>(scene.vertices.size());
         pass.vertex_count = static_cast<uint32_t>(f.volumes.size());
-        pass.box[0] = box.x0;
-        pass.box[1] = box.y0;
-        pass.box[2] = box.x1;
-        pass.box[3] = box.y1;
+        std::copy(std::begin(scissor), std::end(scissor), std::begin(pass.scissor));
+        std::copy(std::begin(f.offset), std::end(f.offset), std::begin(pass.offset));
         pass.darken = f.darken;
         std::copy(std::begin(f.tint), std::end(f.tint), std::begin(pass.tint));
         pass.bias_z = shadow_bias_z;
@@ -840,25 +826,6 @@ bool prim_box(const GsPrim &p, Rect &out) {
     return out.x0 <= out.x1 && out.y0 <= out.y1;
 }
 
-// Whether the primitive comes within `margin` pixels of its scissor rectangle (a picture between moves it by less:
-// further is a cut, scn_between.h's between_max_move_pixels)
-bool near_scissor(const GsPrim &p, int32_t margin) {
-    int n = p.type == GS_TRIANGLE ? 3 : p.type == GS_POINT ? 1 : 2;
-    int32_t lx = p.v[0].x, hx = lx, ly = p.v[0].y, hy = ly;
-    uint64_t sc = p.ctx.scissor;
-
-    for (int i = 1; i < n; i++) {
-        lx = std::min(lx, p.v[i].x);
-        hx = std::max(hx, p.v[i].x);
-        ly = std::min(ly, p.v[i].y);
-        hy = std::max(hy, p.v[i].y);
-    }
-    return (hx >> 4) >= static_cast<int32_t>(field(sc, 0, 11)) - margin &&
-           (lx >> 4) <= static_cast<int32_t>(field(sc, 16, 11)) + margin &&
-           (hy >> 4) >= static_cast<int32_t>(field(sc, 32, 11)) - margin &&
-           (ly >> 4) <= static_cast<int32_t>(field(sc, 48, 11)) + margin;
-}
-
 Vertex make_vertex(const GsVertex &v, bool uv) {
     Vertex o;
     o.x = static_cast<float>(v.x) / 16.0f;
@@ -876,6 +843,27 @@ Vertex make_vertex(const GsVertex &v, bool uv) {
     }
     o.fog = static_cast<float>(v.fog);
     return o;
+}
+
+// The primitive's triangles (`count` corners from `first` in Scene::vertices) kept as the world's points on the frame,
+// joined to the last kept when they follow it with the same offset and texture
+void note_world_points(std::vector<ScreenPoints> &kept, const GsPrim &p, uint32_t first, uint32_t count) {
+    ScreenPoints n;
+    n.first_vertex = first;
+    n.vertex_count = count;
+    n.offset[0] = static_cast<float>(p.xyoffset[0]) / 16.0f;
+    n.offset[1] = static_cast<float>(p.xyoffset[1]) / 16.0f;
+    const bool stq = (p.flags & GS_PRIM_TME) && !(p.flags & GS_PRIM_FST);
+    n.texture = stq ? PointTexture::perspective : PointTexture::unchanged;
+    if (!kept.empty()) {
+        ScreenPoints &last = kept.back();
+        if (last.first_vertex + last.vertex_count == first && last.offset[0] == n.offset[0] &&
+            last.offset[1] == n.offset[1] && last.texture == n.texture) {
+            last.vertex_count += count;
+            return;
+        }
+    }
+    kept.push_back(n);
 }
 
 // The primitive's triangles' corners
@@ -973,10 +961,10 @@ GsPrim whole_scissor(const GsPrim &p) {
 }
 
 // A mesh triangle's corners for scn_mesh.vert: object space, S T Q before the divide, its matrices' index in fog
-// (bit 31: VU1 left the triangle to its clipper, and the GPU clips it; mesh_clipped_bit)
-void mesh_corners(const GsPrim &p, const PortGsMeshVertex *const v[3], uint32_t matrices, std::vector<Vertex> &out) {
+// with `clipped` (mesh_clipped_bit: placed by its matrices and clipped by the GPU; or 0)
+void mesh_corners(const GsPrim &p, const PortGsMeshVertex *const v[3], uint32_t matrices, uint32_t clipped,
+                  std::vector<Vertex> &out) {
     bool gouraud = (p.flags & GS_PRIM_IIP) != 0;
-    uint32_t clipped = (v[2]->flags & PORT_GS_MESH_CLIPPED) ? mesh_clipped_bit : 0u;
 
     for (int i = 0; i < 3; i++) {
         Vertex o;
@@ -993,16 +981,10 @@ void mesh_corners(const GsPrim &p, const PortGsMeshVertex *const v[3], uint32_t 
     }
 }
 
-namespace {
-bool is_piece(const PortGsMesh &mesh) {
-    return mesh.count > 0 && (mesh.vertices[0].flags & PORT_GS_MESH_PIECE) != 0;
-}
-} // namespace
-
 void Builder::begin_mesh(const PortGsMesh &mesh, uint32_t first_serial) {
     s_->mesh = &mesh;
     s_->mesh_first_serial = first_serial;
-    s_->mesh_matrices = is_piece(mesh) ? s_->parent_matrices : no_matrices;
+    s_->mesh_matrices = no_matrices;
 }
 
 void Builder::begin_frame_piece() {
@@ -1013,19 +995,20 @@ void Builder::end_frame_piece() {
     s_->frame_piece = false;
 }
 
+void Builder::begin_world_points() {
+    s_->world_points = true;
+}
+
+void Builder::end_world_points() {
+    s_->world_points = false;
+}
+
 void Builder::set_pictures_between(bool on) {
     s_->pictures_between = on;
 }
 
 void Builder::end_mesh() {
-    State &s = *s_;
-    if (s.mesh != nullptr && !is_piece(*s.mesh)) {
-        s.parent_matrices = s.mesh_matrices;
-        if (s.mesh_matrices == no_matrices) { // (none drawn: its pieces may be, and are found again by its shape)
-            s.parent_instance = mesh_instance({s.mesh->vertices, s.mesh->count}, no_matrices);
-        }
-    }
-    s.mesh = nullptr;
+    s_->mesh = nullptr;
 }
 
 float vu_float(float value) {
@@ -1049,7 +1032,7 @@ uint32_t place_matrices(Scene &scene, const PortGsMesh &mesh, const GsPrim &p) {
         m[k].offset[0] = static_cast<float>(p.xyoffset[0]) / 16.0f;
         m[k].offset[1] = static_cast<float>(p.xyoffset[1]) / 16.0f;
         m[k].clip_test = mesh.clip_test ? 1u : 0u;
-        m[k].flags = 0;
+        m[k].flags = mesh.view_fixed ? mesh_view_fixed : 0u;
     }
     size_t n = scene.mesh_matrices.size();
     if (n >= 4 && std::equal(m, m + 4, scene.mesh_matrices.end() - 4)) {
@@ -1072,13 +1055,14 @@ void Builder::draw(const GsPrim &prim) {
     // A mesh triangle wholly off the picture (beside it, inside VU1's clip region: not clipped) draws nothing in the
     // game's frame, but the pictures between move it, and as the view swings back toward the frame before it comes
     // into the picture: left out, the edge of the picture it came into stayed empty, a black strip a turn's step wide
-    // (the wall faced, in a turn back and forth). So with pictures between one within a cut's move of the picture
-    // is kept, drawn in them only, and takes the whole scissor rectangle and texture as a clipped one does. VU1's
-    // clipper pieces (the game's frame only) are left out as before.
+    // (the wall faced, in a turn back and forth), and instant mouse look's turn ahead showed nothing past a third of
+    // a picture beyond the frame's. So with pictures between every one is kept, drawn in them only, placed by its
+    // matrices and clipped by the GPU as a clipped one is (its strip's place, the GS's 16 bits, wraps that far off),
+    // and takes the whole scissor rectangle and texture. VU1's clipper pieces (the game's frame only) are left out
+    // as before.
     bool off_picture = false;
     if (from_mesh && !whole && !prim_box(prim, box)) {
-        if (!s.pictures_between || s.frame_piece ||
-            !near_scissor(prim, static_cast<int32_t>(between_max_move_pixels))) {
+        if (!s.pictures_between || s.frame_piece) {
             return;
         }
         off_picture = true;
@@ -1299,20 +1283,17 @@ void Builder::draw(const GsPrim &prim) {
     if (from_mesh) {
         if (s.mesh_matrices == no_matrices) {
             s.mesh_matrices = place_matrices(s.scene, *s.mesh, p);
-            MeshInstance instance = mesh_instance({s.mesh->vertices, s.mesh->count}, s.mesh_matrices);
-            if (is_piece(*s.mesh)) { // (its batch drew nothing itself: the batch's place, found by its shape)
-                instance = s.parent_instance;
-                instance.matrices = s.mesh_matrices;
-                s.parent_matrices = s.mesh_matrices;
-            }
-            s.scene.mesh_instances.push_back(instance);
+            s.scene.mesh_instances.push_back(mesh_instance({s.mesh->vertices, s.mesh->count}, s.mesh_matrices));
         }
-        mesh_corners(p, mesh_v, s.mesh_matrices, s.scene.vertices);
+        mesh_corners(p, mesh_v, s.mesh_matrices, whole || off_picture ? mesh_clipped_bit : 0u, s.scene.vertices);
     } else {
         corners(p, s.scene.vertices);
     }
     uint32_t added = static_cast<uint32_t>(s.scene.vertices.size() - first_vertex);
-    bool vu1_clipped = from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_CLIPPED) != 0;
+    if (s.world_points && !from_mesh && (p.type == GS_TRIANGLE || p.type == GS_SPRITE)) {
+        note_world_points(s.scene.world_points, p, static_cast<uint32_t>(first_vertex), added);
+    }
+    bool gpu_clipped = whole || off_picture;
     if (s.batch_open && s.batch_count == static_cast<size_t>(pass_count)) {
         bool same = true;
         for (int i = 0; i < pass_count && same; i++) {
@@ -1328,7 +1309,7 @@ void Builder::draw(const GsPrim &prim) {
             for (int i = 0; i < pass_count; i++) {
                 Draw &b = s.scene.draws[s.batch_first + static_cast<size_t>(i)];
                 b.vertex_count += added;
-                b.clipped = b.clipped || vu1_clipped;
+                b.clipped = b.clipped || gpu_clipped;
             }
             return;
         }
@@ -1339,7 +1320,7 @@ void Builder::draw(const GsPrim &prim) {
     for (int i = 0; i < pass_count; i++) {
         passes[i].first_vertex = static_cast<uint32_t>(first_vertex);
         passes[i].vertex_count = added;
-        passes[i].clipped = vu1_clipped;
+        passes[i].clipped = gpu_clipped;
         s.scene.draws.push_back(passes[i]);
         s.scene.steps.push_back(Step{Step::Kind::draw, static_cast<uint32_t>(s.scene.draws.size() - 1), no_surface});
         s.stats.draws++;
@@ -1519,7 +1500,6 @@ bool Builder::state(PortStateIo *io, std::span<const uint8_t> gpu_copy) {
 
 void Builder::vblank(const uint64_t *privileged, Scene &out, Scanout &scan) {
     State &s = *s_;
-    s.parent_matrices = no_matrices; // (the scene's matrices start again)
     auto reg = [&](size_t r) { return privileged[r * 2]; };
     uint64_t pmode = reg(0), smode2 = reg(2);
     bool field_mode = field(smode2, 0, 1) && field(smode2, 1, 1);

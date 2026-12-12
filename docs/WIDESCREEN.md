@@ -20,7 +20,7 @@ across as their vertices go to the renderers (`port/platform/gs_squeeze.c`), abo
 their shape: in the middle of the wide picture, with the world filling the sides. Which drawing is 2D:
 
 - STA draws its HUD, menus and text through one VU1 program (at 0x786, `vu1_prim.c`) that kicks the game's packet as
-  it is; while it runs, PATH1 counts as 2D (`port_gs_kicks_2d`). PATH2 and PATH3 are always 2D. The world's other
+  it is; while it runs, PATH1 counts as 2D (`port_gs_kicks_from`, `PORT_GS_KICKS_2D`). PATH2 and PATH3 are always 2D. The world's other
   VU1 programs are not.
 - Only what is drawn at the frame's own draw offset (0x6C00), into a buffer as wide as the frame (640): the game's
   draws into textures are left alone, and so is anything textured with a picture the GS drew, of the frame or of

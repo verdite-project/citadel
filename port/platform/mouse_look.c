@@ -64,7 +64,7 @@ int port_mouse_look(float *yaw, float *pitch) {
 /* STA_MOUSE_LEAD_PROBE=DEGREES[,TILT] (developers): instant mouse look on in any run, scripted too, its hand that far
    to the right (and TILT degrees down, STA's positive pitch) from the start and never spent: every picture of the
    player's view drawn turned by it (a check of the turn on the game's own batches) */
-/* "DEGREES[,TILT]" read into its two angles: 1, or 0 when it is not that (each within 90 degrees) */
+/* "DEGREES[,TILT]" read into its two angles: 1, or 0 when it is not that (the turn within 180 degrees, the tilt 90) */
 static int read_probe(const char *text, double *degrees, double *tilt) {
     char *end = NULL;
 
@@ -81,7 +81,7 @@ static int read_probe(const char *text, double *degrees, double *tilt) {
             return 0;
         }
     }
-    return *end == '\0' && fabs(*degrees) <= 90.0 && fabs(*tilt) <= 90.0;
+    return *end == '\0' && fabs(*degrees) <= 180.0 && fabs(*tilt) <= 90.0;
 }
 
 static int probe_on(void) {
@@ -145,6 +145,42 @@ void port_mouse_look_motion(float dx, float dy, double at_s) {
     __atomic_fetch_add(&motion_x, x, __ATOMIC_RELAXED);
     __atomic_fetch_add(&motion_y, y, __ATOMIC_RELAXED);
     port_mouse_lead_moved(lead_turn(x, y), at_s);
+}
+
+#define SWEEP_STEP_S 0.001 /* a sweep's motion each millisecond, as a mouse read 1000 times a second */
+
+void port_mouse_look_sweep(double now_s) {
+    static int read;
+    static double pixels_per_s, circle_s, swept_s;
+
+    if (!read) {
+        const char *text = getenv("STA_MOUSE_SWEEP");
+        char *end = NULL;
+
+        read = 1;
+        pixels_per_s = text != NULL ? strtod(text, &end) : 0.0;
+        circle_s = end != NULL && *end == ',' ? strtod(end + 1, NULL) : 0.0;
+        if (!isfinite(pixels_per_s) || fabs(pixels_per_s) > 100000.0) {
+            pixels_per_s = 0.0;
+        }
+        if (!isfinite(circle_s) || circle_s < 0.1) {
+            circle_s = 0.0;
+        }
+    }
+    if (pixels_per_s == 0.0) {
+        return;
+    }
+    if (!port_mouse_look_wanted() || swept_s <= 0.0 || now_s - swept_s > 1.0) {
+        swept_s = now_s; /* (out of play, or the first: the sweep starts from now) */
+        return;
+    }
+    while (swept_s + SWEEP_STEP_S <= now_s) {
+        double angle = circle_s > 0.0 ? 2.0 * PI * fmod(swept_s, circle_s) / circle_s : 0.0;
+
+        swept_s += SWEEP_STEP_S;
+        port_mouse_look_motion((float)(pixels_per_s * SWEEP_STEP_S * cos(angle)),
+                               (float)(pixels_per_s * SWEEP_STEP_S * sin(angle)), swept_s);
+    }
 }
 
 void port_mouse_look_released(void) {

@@ -32,21 +32,28 @@ typedef struct {
 
 /* under lead_lock */
 static MouseTurn spent_total; /* the game's */
+static MouseTurn spent_at_mark; /* spent_total as the last frame's mark was kept: what the next frame's view has */
 static MouseTurn hand_total;  /* the window's */
 static MouseLeadFrame newest_frame;
-static Reading readings[MOUSE_LEAD_READINGS]; /* oldest first */
-static int reading_count;
+static Reading readings[MOUSE_LEAD_READINGS]; /* a ring: the oldest at reading_first */
+static int reading_first, reading_count;
 
 /* An angle in [-pi, pi) */
 static double wrap(double a) { return a - TWO_PI * floor((a + PI) / TWO_PI); }
 
+/* The yaw is a circle, kept wrapped; the pitch is not (the view's is held within MOUSE_LEAD_PITCH_LIMIT_RAD): its
+   totals are plain sums. Until 2026-12-12 the pitch was wrapped too, so a flick up of more than pi not yet spent
+   (past 1,600 degrees a second, the game's picture 110 ms behind the hand) came out as a turn down, and the view
+   looking up showed the floor. */
 static MouseTurn turn_sum(MouseTurn a, MouseTurn b) {
-    MouseTurn sum = {wrap(a.yaw_rad + b.yaw_rad), wrap(a.pitch_rad + b.pitch_rad)};
+    MouseTurn sum = {wrap(a.yaw_rad + b.yaw_rad), a.pitch_rad + b.pitch_rad};
 
     return sum;
 }
 
-static double mixed(double a, double b, double f) { return wrap(a + f * wrap(b - a)); }
+/* a mixed f of the way to b: yaws round the circle, pitches along the line */
+static double yaw_mixed(double a, double b, double f) { return wrap(a + f * wrap(b - a)); }
+static double pitch_mixed(double a, double b, double f) { return a + f * (b - a); }
 
 /* ---- The game's thread ---------------------------------------------------------------------------- */
 
@@ -63,7 +70,10 @@ void port_mouse_lead_frame(const MouseLeadView *view, const float view_screen[2]
     if (view != NULL) {
         newest_frame.view = *view;
     }
-    newest_frame.spent = spent_total;
+    /* (the view is a pass behind the spending: Actors_UpdateAll copies rot into prev_rot before Player_Update adds
+       the mouse's turn, so this view has what was spent by the frame before's mark, not this pass's turn too) */
+    newest_frame.spent = spent_at_mark;
+    spent_at_mark = spent_total;
     memcpy(newest_frame.view_screen, view_screen, sizeof(newest_frame.view_screen));
     memcpy(newest_frame.view_clip, view_clip, sizeof(newest_frame.view_clip));
     UNLOCK();
@@ -80,23 +90,40 @@ MouseLeadFrame port_mouse_lead_newest_frame(void) {
 
 /* ---- The window's thread -------------------------------------------------------------------------- */
 
-/* A reading of the hand now; under lead_lock. One no later than the one before replaces it; one more than a second
-   before it starts the readings again (the clock is the wall's: only a fault would) */
-static void read_hand(double at_s) {
-    Reading reading = {at_s, hand_total};
+/* The reading k from the oldest; under lead_lock */
+static Reading *reading(int k) { return &readings[(reading_first + k) % MOUSE_LEAD_READINGS]; }
 
-    if (reading_count > 0 && readings[reading_count - 1].at_s > at_s + 1.0) {
+/* A reading of the hand now; under lead_lock. One no later than the newest replaces it; one more than a second
+   before it starts the readings again (the clock is the wall's: only a fault would); one of a hand where the two
+   newest are moves the newest on to it (a still mouse read every half millisecond keeps two readings, not
+   thousands). The oldest goes when the ring is full. */
+static void read_hand(double at_s) {
+    Reading *newest = reading_count > 0 ? reading(reading_count - 1) : NULL;
+
+    if (newest != NULL && newest->at_s > at_s + 1.0) {
         reading_count = 0;
+        newest = NULL;
     }
-    if (reading_count > 0 && readings[reading_count - 1].at_s >= at_s) {
-        readings[reading_count - 1].hand = reading.hand;
+    if (newest != NULL && newest->at_s >= at_s) {
+        newest->hand = hand_total;
         return;
     }
+    if (reading_count >= 2) {
+        const Reading *before = reading(reading_count - 2);
+
+        if (before->hand.yaw_rad == hand_total.yaw_rad && before->hand.pitch_rad == hand_total.pitch_rad &&
+            newest->hand.yaw_rad == hand_total.yaw_rad && newest->hand.pitch_rad == hand_total.pitch_rad) {
+            newest->at_s = at_s;
+            return;
+        }
+    }
     if (reading_count == MOUSE_LEAD_READINGS) {
-        memmove(readings, readings + 1, sizeof(readings[0]) * (MOUSE_LEAD_READINGS - 1));
+        reading_first = (reading_first + 1) % MOUSE_LEAD_READINGS;
         reading_count--;
     }
-    readings[reading_count++] = reading;
+    reading(reading_count)->at_s = at_s;
+    reading(reading_count)->hand = hand_total;
+    reading_count++;
 }
 
 static void move_hand(MouseTurn by, double at_s) {
@@ -115,6 +142,12 @@ void port_mouse_lead_dropped(MouseTurn dropped, double at_s) {
     move_hand(back, at_s);
 }
 
+void port_mouse_lead_read(double at_s) {
+    LOCK();
+    read_hand(at_s);
+    UNLOCK();
+}
+
 /* ---- The renderer's thread ------------------------------------------------------------------------ */
 
 /* The hand at `at`, mixed between the readings about it; the oldest before them, the newest after. Under
@@ -123,27 +156,27 @@ static MouseTurn hand_at(double at) {
     MouseTurn hand;
     int lo = 0, hi = reading_count - 1;
 
-    if (at <= readings[0].at_s) {
-        return readings[0].hand;
+    if (at <= reading(0)->at_s) {
+        return reading(0)->hand;
     }
-    if (at >= readings[hi].at_s) {
-        return readings[hi].hand;
+    if (at >= reading(hi)->at_s) {
+        return reading(hi)->hand;
     }
-    while (hi - lo > 1) { /* readings[lo].at_s < at <= readings[hi].at_s */
+    while (hi - lo > 1) { /* reading(lo)->at_s < at <= reading(hi)->at_s */
         int mid = (lo + hi) / 2;
 
-        if (readings[mid].at_s < at) {
+        if (reading(mid)->at_s < at) {
             lo = mid;
         } else {
             hi = mid;
         }
     }
     {
-        const Reading *a = &readings[lo], *b = &readings[hi];
+        const Reading *a = reading(lo), *b = reading(hi);
         double f = (at - a->at_s) / (b->at_s - a->at_s);
 
-        hand.yaw_rad = mixed(a->hand.yaw_rad, b->hand.yaw_rad, f);
-        hand.pitch_rad = mixed(a->hand.pitch_rad, b->hand.pitch_rad, f);
+        hand.yaw_rad = yaw_mixed(a->hand.yaw_rad, b->hand.yaw_rad, f);
+        hand.pitch_rad = pitch_mixed(a->hand.pitch_rad, b->hand.pitch_rad, f);
     }
     return hand;
 }
@@ -163,7 +196,7 @@ double port_mouse_lead_newest_s(void) {
     double at;
 
     LOCK();
-    at = reading_count > 0 ? readings[reading_count - 1].at_s : -1;
+    at = reading_count > 0 ? reading(reading_count - 1)->at_s : -1;
     UNLOCK();
     return at;
 }
@@ -171,37 +204,29 @@ double port_mouse_lead_newest_s(void) {
 void port_mouse_lead_reset(void) {
     LOCK();
     memset(&spent_total, 0, sizeof(spent_total));
+    memset(&spent_at_mark, 0, sizeof(spent_at_mark));
     memset(&hand_total, 0, sizeof(hand_total));
     memset(&newest_frame, 0, sizeof(newest_frame));
+    reading_first = 0;
     reading_count = 0;
     UNLOCK();
 }
 
-static double ahead_of(double hand, double shown, double drawn, double t) {
-    return wrap(hand - mixed(shown, drawn, t));
-}
-
-/* A turn ahead held within MOUSE_LEAD_MARGIN_RAD: past it the game culled what the turn would bring into view, and
-   the picture would show empty wedges at its edge (Citadel's, not Holyland's, whose camera is its own) */
-static double held_to_margin(double turn) {
-    return turn < -MOUSE_LEAD_MARGIN_RAD ? -MOUSE_LEAD_MARGIN_RAD : turn > MOUSE_LEAD_MARGIN_RAD ? MOUSE_LEAD_MARGIN_RAD : turn;
-}
-
-MouseTurn port_mouse_lead_ahead(MouseTurn spent_shown, MouseTurn spent_drawn, double t, double picture_s) {
+MouseTurn port_mouse_lead_ahead(MouseTurn spent_shown, MouseTurn spent_drawn, double t, double hand_s) {
     MouseTurn hand = {0, 0}, ahead = {0, 0};
     int read;
 
     LOCK();
     read = reading_count > 0;
     if (read) {
-        hand = hand_at(picture_s - MOUSE_LEAD_DELAY_S);
+        hand = hand_at(hand_s);
     }
     UNLOCK();
     if (!read) {
         return ahead; /* (before the first reading: nothing ahead) */
     }
-    ahead.yaw_rad = held_to_margin(ahead_of(hand.yaw_rad, spent_shown.yaw_rad, spent_drawn.yaw_rad, t));
-    ahead.pitch_rad = held_to_margin(ahead_of(hand.pitch_rad, spent_shown.pitch_rad, spent_drawn.pitch_rad, t));
+    ahead.yaw_rad = wrap(hand.yaw_rad - yaw_mixed(spent_shown.yaw_rad, spent_drawn.yaw_rad, t));
+    ahead.pitch_rad = hand.pitch_rad - pitch_mixed(spent_shown.pitch_rad, spent_drawn.pitch_rad, t);
     return ahead;
 }
 
@@ -361,19 +386,6 @@ int mouse_lead_clip_turn(const float projection[4][4], MouseLeadView view, Mouse
     return 1;
 }
 
-double mouse_lead_wider_extent(double extent, double focal) {
-    double angle;
-
-    if (!(focal > 0) || !(extent > 0)) {
-        return extent;
-    }
-    angle = atan(extent / focal) + MOUSE_LEAD_MARGIN_RAD;
-    if (angle > 1.5) {
-        angle = 1.5; /* (short of a right angle: the plane stays one) */
-    }
-    return focal * tan(angle);
-}
-
 /* m (libvu0's float[16], m[row * 4 + col]) as doubles */
 static void widen(const float m[16], double out[4][4]) {
     int row, col;
@@ -385,58 +397,83 @@ static void widen(const float m[16], double out[4][4]) {
     }
 }
 
-/* A model stretched along one of its axes by at most this (the game's grass bobs to 1.2 times its height) is still
-   told by its screen matrix alone, when one projection clearly fits it better: the other must stretch it by this
-   much more again (the game's two projections differ by 2.5 times across) */
-#define MODEL_STRETCH_MOST 1.5
-#define PROJECTION_STRETCH_APART 1.25
-
-/* How stretched the model is that s (a screen matrix) puts through the projection vs (s = model * vs): the largest
-   ratio of s vs^-1's three axes' lengths (its columns, the view's x, y and z as the model sees them), 1 for a
-   uniformly scaled rigid move. Through the other projection its x and y come out stretched by the focal lengths'
-   ratio. HUGE_VAL where vs has no inverse or s vs^-1 is no model (not affine: another projection's centre). */
-static double stretch_through(const double s[4][4], const double vs[4][4]) {
-    double vs_inverse[4][4], x[4][4], length[3], shortest, longest;
-    int col;
+/* The model a screen matrix s puts through the projection vs (s = model * vs): s vs^-1's three rows, the model's own
+   axes as the world sees them (libvu0's row vectors), into axes; 0 where vs has no inverse or s vs^-1 is no model (not
+   affine: another projection's centre) */
+static int model_through(const double s[4][4], const double vs[4][4], double axes[3][3]) {
+    double vs_inverse[4][4], x[4][4];
+    int row, col;
 
     if (!invert(vs, vs_inverse)) {
-        return HUGE_VAL;
+        return 0;
     }
     multiply(s, vs_inverse, x);
-    for (col = 0; col < 3; col++) {
-        length[col] = sqrt(x[0][col] * x[0][col] + x[1][col] * x[1][col] + x[2][col] * x[2][col]);
+    if (fabs(x[0][3]) > 1e-4 || fabs(x[1][3]) > 1e-4 || fabs(x[2][3]) > 1e-4 || fabs(x[3][3] - 1) > 1e-4) {
+        return 0;
     }
-    shortest = fmin(length[0], fmin(length[1], length[2]));
-    longest = fmax(length[0], fmax(length[1], length[2]));
-    if (!(shortest > 0) || fabs(x[0][3]) > 1e-4 || fabs(x[1][3]) > 1e-4 || fabs(x[2][3]) > 1e-4 ||
-        fabs(x[3][3] - 1) > 1e-4) {
-        return HUGE_VAL;
-    }
-    return longest / shortest;
-}
-
-/* Which projection a screen matrix alone was built through (a draw VU1 does not clip: its clip matrix is not its
-   own): the first it is a uniformly scaled rigid move through (its axes the same length within 1e-3), else the one
-   that stretches its model least, within MODEL_STRETCH_MOST and PROJECTION_STRETCH_APART less than the other; -1
-   neither */
-static int projection_of_screen(const MouseLeadFrame *frame, const double s[4][4]) {
-    double stretch[2];
-    int which, best;
-
-    for (which = 0; which < 2; which++) {
-        double vs[4][4];
-
-        widen(&frame->view_screen[which][0][0], vs);
-        stretch[which] = stretch_through(s, vs);
-        if (stretch[which] <= 1 + 1e-3) {
-            return which;
+    for (row = 0; row < 3; row++) {
+        for (col = 0; col < 3; col++) {
+            axes[row][col] = x[row][col];
         }
     }
-    best = stretch[1] < stretch[0] ? 1 : 0;
-    if (stretch[best] <= MODEL_STRETCH_MOST && stretch[1 - best] >= stretch[best] * PROJECTION_STRETCH_APART) {
-        return best;
+    return 1;
+}
+
+static double axis_length(const double a[3]) { return sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); }
+
+/* How far a model's axes are from square to each other: the largest cosine between two of them (0 for a model turned
+   and stretched along its own axes, as the game builds every one: a rock, grass bobbing, a body's bones). Through
+   the other projection, the model comes out stretched along the view's x and y too, and its axes lean: square only
+   while one of them points straight along the view. HUGE_VAL for an axis of no length. */
+static double skew_of(const double axes[3][3]) {
+    double worst = 0;
+    int i, j;
+
+    for (i = 0; i < 3; i++) {
+        for (j = i + 1; j < 3; j++) {
+            double li = axis_length(axes[i]), lj = axis_length(axes[j]), cosine;
+
+            if (!(li > 0) || !(lj > 0)) {
+                return HUGE_VAL;
+            }
+            cosine = fabs(axes[i][0] * axes[j][0] + axes[i][1] * axes[j][1] + axes[i][2] * axes[j][2]) / (li * lj);
+            worst = cosine > worst ? cosine : worst;
+        }
     }
-    return -1;
+    return worst;
+}
+
+/* How stretched a model is: its longest axis over its shortest (1 for a uniformly scaled rigid move) */
+static double stretch_of(const double axes[3][3]) {
+    double a = axis_length(axes[0]), b = axis_length(axes[1]), c = axis_length(axes[2]);
+
+    return fmax(a, fmax(b, c)) / fmin(a, fmin(b, c));
+}
+
+/* A model's axes square to within this cosine (the game's matrices are floats: theirs are within 1e-5) */
+#define MODEL_SKEW_MOST 1e-3
+
+/* Which projection a screen matrix alone was built through (a draw VU1 does not clip: its clip matrix is not its
+   own): the one through which it is a model, turned and stretched along its own axes (its axes square). Through both
+   (one of its axes along the view, where the two cannot be told apart by its shape) the one that stretches it least.
+   -1 neither. Until 2026-12-12 the test was the stretch alone, at most 1.5: the rocks of area 11, stretched twice
+   along their own axes, were left unturned and dragged behind the rest of the picture. */
+static int projection_of_screen(const MouseLeadFrame *frame, const double s[4][4]) {
+    double stretch[2];
+    int square[2];
+    int which;
+
+    for (which = 0; which < 2; which++) {
+        double vs[4][4], axes[3][3];
+
+        widen(&frame->view_screen[which][0][0], vs);
+        square[which] = model_through(s, vs, axes) && skew_of(axes) <= MODEL_SKEW_MOST;
+        stretch[which] = square[which] ? stretch_of(axes) : HUGE_VAL;
+    }
+    if (square[0] && square[1]) {
+        return stretch[1] < stretch[0] ? 1 : 0;
+    }
+    return square[0] ? 0 : square[1] ? 1 : -1;
 }
 
 int mouse_lead_projection_of(const MouseLeadFrame *frame, const float screen[16], const float clip[16]) {

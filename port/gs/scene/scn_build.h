@@ -71,6 +71,10 @@ public:
     // frame only (PortGsRenderer::frame_piece)
     void begin_frame_piece();
     void end_frame_piece();
+    // A packet of the world VU1 placed on the frame the front end is about to be given, until end_world_points
+    // (PortGsRenderer::world_gif): its triangles kept in Scene::world_points, to be turned
+    void begin_world_points();
+    void end_world_points();
     // Whether the scene's frames are drawn again as pictures between (--frame-rate 60 and up): then a mesh triangle
     // wholly off the picture is kept, drawn in the pictures between only (off: left out, as the GS draws nothing)
     void set_pictures_between(bool on);

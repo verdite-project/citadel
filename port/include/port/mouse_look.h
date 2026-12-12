@@ -40,6 +40,11 @@ void port_mouse_look_motion(float dx, float dy, double at_s);
    and now_s the wall clock now; never after now, and no more than MOUSE_LOOK_EVENT_AGE_S before it (a stale stamp) */
 #define MOUSE_LOOK_EVENT_AGE_S 0.25
 double port_mouse_look_event_s(uint64_t event_ns, uint64_t now_ns, double now_s);
+/* (the window's thread, as it reads its events) STA_MOUSE_SWEEP=PIXELS_PER_S[,CIRCLE_S] (developers): a steady sweep of
+   the mouse to the right, PIXELS_PER_S pixels a second (or round a circle once every CIRCLE_S seconds, at least 0.1),
+   given as a motion each millisecond up to now_s with mouse look on (in play, no script), the window holding the
+   mouse or not: a check of instant mouse look's evenness (STA_MOUSE_LEAD_LOG) */
+void port_mouse_look_sweep(double now_s);
 /* (the window's thread) The mouse let go: motion not yet spent is dropped */
 void port_mouse_look_released(void);
 

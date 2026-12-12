@@ -94,15 +94,28 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     placed as the GS reads XYZF2 (X and Y in 1/16 pixel, their low 16 bits) with w 1 and not clipped (one wholly
     behind the camera is drawn mirrored on the PS2); one it clips is drawn in the game's frame as VU1's own clipper
     pieces (`PortGsRenderer::frame_piece`, `Draw::shown` frame_only) and in the pictures between whole, moved with
-    its batch and clipped by the GPU (`PORT_GS_MESH_BETWEEN_ONLY`, between_only); but where a batch's clipped
-    triangle reaches behind the camera the GPU's cut is wrong moved or not (tools/between_check.py found area 70's lit
-    passes dark in its pictures between: the GPU puts screen-space attributes where it cuts by the screen's places, and
-    a corner behind the eye has none), so there the pictures between draw VU1's pieces too, each corner put back in
-    the batch's space as the mix of its triangle's corners the clipper made it (`PORT_GS_MESH_PIECE`,
-    port_gs_mesh_moving_piece): drawn with the batch's matrices and found again by its shape, they move and turn with
-    it. (Until 2026-12-09 they stood still in every picture: near walls came loose in squares at 60+ and under
-    instant mouse look.) Where instant mouse look turns a batch the GPU clips all of it, and a second instance of
+    its batch and clipped by the GPU (`PORT_GS_MESH_BETWEEN_ONLY`, between_only), at the eye too where a corner lies
+    behind it: such a triangle's attributes are interpolated in its own space (scn_mesh.vert's `v_whole`), as
+    Holyland's whole_triangle.h has them, not on the screen as the GS's are (a corner behind the eye has no place on
+    the screen: tools/between_check.py found area 70's lit passes dark and area 63 black so). Until 2026-12-11 those
+    batches' pictures between drew VU1's pieces moved instead, made for the frame's view: a picture turned past it
+    by instant mouse look showed nothing of the rest of a near wall. Mesh triangles wholly off the frame's picture,
+    and the batches VU1 draws nothing of (every corner off one side of its clip volume, `port_gs_mesh_left_out`,
+    lit for them on a copy of VU1's state), are drawn in the pictures between too, placed by their matrices and
+    clipped by the GPU: a turn of instant mouse look shows the world past the frame's edge (Holyland's fast-spin
+    drawing, 567fe3dd). Where instant mouse look turns a batch the GPU clips all of it, and a second instance of
     each clipped draw draws what the VU keeps behind the eye, mirrored (its clip place negated, scn_mesh.vert).
+    The batches the game draws in layer 5's front entries (`GsPkt_SetLayer`'s: the first-person arms and held item,
+    their effects, the HUD, `port/include/port/draw_layers.h`) are fixed to the view: instant mouse look leaves them
+    where the game put them on the screen (`mesh_view_fixed`). Until 2026-12-12 they were turned with the world, and
+    the sword swung away from the hand at each turn and came back as the game caught up; then, for a day, all of
+    layer 5 was taken for the view's, and the map's see-through pass there (the water) slid with the camera.
+    The world's triangles VU1 kicks as packets, not meshes (a batch in a mode the native draws leave to it, the
+    effects' billboards: `PORT_GS_KICKS_WORLD`, `PortGsRenderer::world_gif`, outside the front entries) are kept as
+    `Scene::world_points` and turned in each picture as the shadow volumes are (`turn_screen_points`, their S T Q
+    divided by the turned w). They hold only what the frame drew: past its edge a turn shows none of them. The exit
+    log counts them (`triangles VU1 placed on the frame turned`); a tour of the 28 areas' starts found none in play,
+    every world batch there a mesh.
     VU1's 0x094 batches (a model drawn again light-mapped: the grass) are meshes too, both passes. Before them 15 of the 28 areas
     were 25 to 99% of pixels off paraLLEl-GS (whole areas drawn where the PS2 shows only the fog colour); after, every
     area's median at most 0.05%, every case's worst picture at most 0.69%.
@@ -261,7 +274,11 @@ decided by a level of the copied depth). The scene renderer draws them the PC's 
   white texel, 248: black) where more subtract than add, the edge softened by a 3x3 tent of about a GS pixel.
 - In a picture between (`--frame-rate` 60 and up) the volumes move with the meshes: each vertex t of the way from the
   frame before's (the same pass, as many vertices). Left where the frame had them, the shadows jumped at each game
-  frame while the bodies and the view moved smoothly under them.
+  frame while the bodies and the view moved smoothly under them. With instant mouse look the volumes are turned as
+  the batches are (`turn_screen_points`: each corner, a point on the frame through its main projection, turned by
+  the picture's turn about the eye; the frame before's first seen from the frame's view), and where the frame is
+  darkened is found from where the volumes are in that picture (`shadow_box`). Until 2026-12-12 they stayed where the
+  game's frame had them while the world under them turned to the hand: shadows dragged behind a turn and caught up.
 - The shadow's colour was the PC's stack (Enemies_DrawAll's `Vec v` had only its alpha set): a dark blue on Windows,
   black on the PS2, where those stack words hold a return address and GsPkt_Flush's saved 0xE, denormals that come out
   0. Taken only when black, the blue one was left to the game's own stretch, drawn by the scene renderer as a long

@@ -43,6 +43,10 @@ void port_window_present_later(const PortGsImage *image) {
 void port_window_poll(void) {
 }
 
+int port_window_read_motion(void) {
+    return 0;
+}
+
 /* (the developer menu draws in the window: port/include/port/dev_menu.h) */
 int dev_menu_add_shots(const char *spec) {
     (void)spec;

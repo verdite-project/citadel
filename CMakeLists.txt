@@ -227,6 +227,7 @@ add_library(sta_port STATIC
     port/platform/int_divide.c
     port/platform/kernel.c
     port/platform/dmac.c
+    port/platform/draw_layers.c
     port/platform/disc.c
     port/platform/disc_image.c
     port/platform/iso9660.c
@@ -587,6 +588,10 @@ add_executable(teleport_test tests/teleport_test.c port/platform/teleport.c)
 target_include_directories(teleport_test PRIVATE port/include)
 target_compile_options(teleport_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME teleport COMMAND teleport_test)
+add_executable(draw_layers_test tests/draw_layers_test.c port/platform/draw_layers.c)
+target_include_directories(draw_layers_test PRIVATE port/include)
+target_compile_options(draw_layers_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME draw_layers COMMAND draw_layers_test)
 add_executable(mouse_lead_test tests/mouse_lead_test.c port/platform/mouse_lead.c port/math/libvu0.c)
 target_include_directories(mouse_lead_test PRIVATE port/include)
 target_compile_options(mouse_lead_test PRIVATE -Wall -Wextra -Wshadow)

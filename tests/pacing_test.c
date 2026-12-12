@@ -1,8 +1,7 @@
 /* port/platform/pacing.c: the rates the option takes, the rate for a screen
-   (its own, kept in range, under adaptive sync's cap), and the moments between
-   a vblank's pictures: the old whole fractions at 120 and 240 on the vblank's
-   own clock, a refresh clock's ticks, none near either end, none past the room
-   given.
+   (its own, kept in range, under adaptive sync's cap), and a vblank's pictures
+   on one clock: the whole fractions at 120 and 240, 116 on the host's clock,
+   a game speed's vblanks without a tick, none past the room given.
 
      pacing_test */
 #include <math.h>
@@ -37,90 +36,60 @@ int main(void) {
     check(port_pacing_rate(240, 0, 1) == 240, "no cap where the screen is not known");
     check(port_pacing_rate(60, 60, 1) == 60, "the cap under 60 taken (60 is the least)");
 
-    const double v = 1.0 / 60.0;
-    float phases[PORT_PACING_MOMENTS_MOST];
-    /* 120 on the vblank's own clock: the half */
-    int n = port_pacing_moments(10.0, v, 10.0, v / 2.0, phases, PORT_PACING_MOMENTS_MOST);
-    check(n == 1 && near(phases[0], 0.5), "120: not the half");
-    /* 240: the quarters */
-    n = port_pacing_moments(10.0, v, 10.0, v / 4.0, phases, PORT_PACING_MOMENTS_MOST);
-    check(n == 3 && near(phases[0], 0.25) && near(phases[1], 0.5) && near(phases[2], 0.75), "240: not the quarters");
-    /* 60: none between */
-    n = port_pacing_moments(10.0, v, 10.0, v, phases, PORT_PACING_MOMENTS_MOST);
-    check(n == 0, "60: a picture between");
-    /* 144 on its own clock: 2 or 1 a vblank (144 / 60 is 2.4), each well inside
-     */
-    int total = 0;
-    for (int i = 0; i < 600; i++) {
-        n = port_pacing_moments(100.0 + i * v, v, 0.0, 1.0 / 144.0, phases, PORT_PACING_MOMENTS_MOST);
-        check(n >= 1 && n <= 2, "144: not 1 or 2 a vblank");
-        for (int j = 0; j < n; j++) {
-            check(phases[j] > 0.5 * 60.0 / 144.0 - 1e-6 && phases[j] < 1.0 - 0.5 * 60.0 / 144.0 + 1e-6,
-                  "144: a moment near an end");
-            check(j == 0 || phases[j] > phases[j - 1], "144: out of order");
-        }
-        total += n;
-    }
-    check(total > 600 * 1.0 && total < 600 * 1.6, "144: not about 1.4 a vblank (the rest are the vblanks')");
-    /* the room given */
-    n = port_pacing_moments(10.0, v, 10.0, v / 8.0, phases, 2);
-    check(n == 2, "past the room given");
-    check(port_pacing_moments(10.0, 0.0, 0.0, 0.01, phases, 4) == 0 &&
-              port_pacing_moments(10.0, v, 0.0, 0.0, phases, 4) == 0 &&
-              port_pacing_moments(10.0, v, 0.0, 0.01, NULL, 4) == 0,
-          "no vblank, no tick or no room: moments");
-
-    /* the own pictures above 1x: as many as the clock's ticks, each tick one vblank's */
-    check(port_pacing_own_shown(10.0, v, 0.0, v) && port_pacing_own_shown(10.0, v, 0.0, v / 2.0),
-          "a vblank as long as a tick left out");
     {
-        int shown = 0;
-        const double fast = v / 1.5; /* 1.5x */
-        for (int i = 0; i < 900; i++) {
-            shown += port_pacing_own_shown(100.0 + i * fast, fast, 0.0, v);
-        }
-        check(shown >= 599 && shown <= 601, "1.5x: not 2 of 3 vblanks shown");
-        shown = 0;
-        for (int i = 0; i < 1200; i++) {
-            shown += port_pacing_own_shown(100.0 + i * (v / 2.0), v / 2.0, 0.0, v);
-        }
-        check(shown >= 599 && shown <= 601, "2x: not every other vblank shown");
-    }
+        /* one clock at 120 on the vblank's own clock (a whole number a vblank): the own picture at its moment, one
+           between at the half */
+        const double v = 1001.0 / 60000.0;
+        double own_at, at[PORT_PACING_MOMENTS_MOST];
+        float phases[PORT_PACING_MOMENTS_MOST];
+        int n = port_pacing_clock_moments(10.0 * v, v, 0.0, v / 2.0, &own_at, phases, at, PORT_PACING_MOMENTS_MOST);
 
-    /* On the refreshes: at a refresh twice a vblank, one picture between, always the half, wherever the vblank falls
-       against the refreshes, due half a refresh before the refresh after the own picture's */
-    {
-        const double vb = 1.0 / 59.94, period = vb / 2.0;
-        double due[PORT_PACING_MOMENTS_MOST];
-
-        for (int i = 0; i < 100; i++) {
-            double own = 50.0 + i * 0.000173; /* (the vblank at many places between two refreshes) */
-            double own_on = 50.0 + ceil((own - 50.0) / period) * period;
-
-            n = port_pacing_refresh_moments(own, vb, 50.0, period, phases, due, PORT_PACING_MOMENTS_MOST);
-            check(n == 1 && near(phases[0], 0.5), "refreshes at 120: not one at the half");
-            check(n == 1 && fabs(due[0] - (own_on + 0.5 * period)) < 1e-9, "refreshes at 120: not due half before");
-        }
-        /* 240: the quarters */
-        n = port_pacing_refresh_moments(50.001, vb, 50.0, vb / 4.0, phases, due, PORT_PACING_MOMENTS_MOST);
+        check(n == 1 && fabs(own_at - 10.0 * v) < 1e-9 && near(phases[0], 0.5), "one clock at 120: not the half");
+        n = port_pacing_clock_moments(10.0 * v, v, 0.0, v / 4.0, &own_at, phases, at, PORT_PACING_MOMENTS_MOST);
         check(n == 3 && near(phases[0], 0.25) && near(phases[1], 0.5) && near(phases[2], 0.75),
-              "refreshes at 240: not the quarters");
-        /* 60: none */
-        n = port_pacing_refresh_moments(50.001, vb, 50.0, vb, phases, due, PORT_PACING_MOMENTS_MOST);
-        check(n == 0, "refreshes at 60: a picture between");
-        /* 144: 1 or 2, in order, below 1, each due before the next vblank's picture is on the screen */
-        for (int i = 0; i < 600; i++) {
-            double own = 100.0 + i * vb;
+              "one clock at 240: not the quarters");
+        n = port_pacing_clock_moments(10.0 * v, v, 0.0, v, &own_at, phases, at, PORT_PACING_MOMENTS_MOST);
+        check(n == 0 && own_at > 0.0, "one clock at 60: a picture between, or the own left out");
+        n = port_pacing_clock_moments(10.0 * v, v, 0.0, v / 8.0, &own_at, phases, at, 2);
+        check(n == 2, "one clock: more than the room given");
+    }
+    {
+        /* one clock: at 116 on the host's clock every picture a tick apart, the own pictures included; 0 or 1
+           between a vblank (1.93 ticks a vblank), after its own picture's tick, before the next's, phases within it */
+        const double vb = 1001.0 / 60000.0, period = 1.0 / 116.0;
+        double own_at, at[PORT_PACING_MOMENTS_MOST], last = 0.0;
+        float phases[PORT_PACING_MOMENTS_MOST];
+        int pictures = 0;
 
-            n = port_pacing_refresh_moments(own, vb, 0.0, 1.0 / 144.0, phases, due, PORT_PACING_MOMENTS_MOST);
-            check(n >= 1 && n <= 2, "refreshes at 144: not 1 or 2 a vblank");
+        for (int i = 0; i < 2000; i++) {
+            double own = 50.0 + i * vb;
+            int n = port_pacing_clock_moments(own, vb, 0.0, period, &own_at, phases, at, PORT_PACING_MOMENTS_MOST);
+
+            check(own_at >= own && own_at < own + period + 1e-9, "one clock: the own picture not at its first tick");
+            check(n >= 0 && n <= 1, "one clock at 116: not 0 or 1 between");
+            check(last == 0.0 || fabs(own_at - last - period) < 1e-9, "one clock: the own picture off the clock");
+            last = own_at;
+            pictures++;
             for (int j = 0; j < n; j++) {
-                check(phases[j] > 0.0f && phases[j] < 1.0f, "refreshes at 144: a phase out of the vblank");
-                check(j == 0 || phases[j] > phases[j - 1], "refreshes at 144: out of order");
-                check(due[j] < own + vb + 1.0 / 144.0, "refreshes at 144: due after the next own picture's refresh");
+                check(fabs(at[j] - last - period) < 1e-9, "one clock: a picture between off the clock");
+                check(phases[j] > 0.0f && phases[j] < 1.0f, "one clock: a phase out of the vblank");
+                check(near(phases[j], (at[j] - own) / vb), "one clock: a phase not its time's");
+                last = at[j];
+                pictures++;
             }
         }
-        check(port_pacing_refresh_moments(1.0, 0.0, 0.0, period, phases, due, 8) == 0, "no vblank: moments");
+        check(fabs(pictures / (2000 * vb) - 116.0) < 0.1, "one clock: not 116 a second");
+        /* a vblank shorter than a tick (a game speed): some vblanks without one, their own picture left out */
+        int left_out = 0;
+        for (int i = 0; i < 100; i++) {
+            int n = port_pacing_clock_moments(i * 0.005, 0.005, 0.0, 1.0 / 120.0, &own_at, phases, at, 8);
+
+            check(n == 0, "one clock: a picture between in a vblank shorter than a tick");
+            left_out += own_at == 0.0;
+        }
+        check(left_out > 30 && left_out < 50, "one clock: own pictures left out not 2 in 5");
+        check(port_pacing_clock_moments(1.0, 0.0, 0.0, period, &own_at, phases, at, 8) == 0 && own_at == 0.0,
+              "one clock: no vblank, moments");
     }
 
     if (failures == 0) {

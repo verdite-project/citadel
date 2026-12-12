@@ -37,6 +37,7 @@
 #include "port/se_player.h"
 #include "port/settings.h"
 #include "port/teleport.h"
+#include "port/window.h"
 #include "port/zones.h"
 #include "sdk/eekernel.h"
 
@@ -412,6 +413,12 @@ static void vblank_start(void) {
 
 /* Moves EE time on to `until`, raising the vblank and timer interrupts it passes, in their order. */
 static void advance_to(uint64_t until) {
+    { /* instant mouse look's readings while the game works too, as Holyland's (in the host's float mode) */
+        uint32_t mode = port_host_float_begin();
+
+        port_window_read_motion();
+        port_host_float_end(mode);
+    }
     for (;;) {
         uint64_t next = next_vblank_start < next_vblank_end ? next_vblank_start : next_vblank_end;
         int timer_due = -1;

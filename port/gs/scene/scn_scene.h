@@ -21,8 +21,9 @@ inline constexpr uint32_t no_texture = 0xFFFFFFFFu;
 // A primitive's corners as the shaders read them (scn_draw.vert): GS window coordinates (XYOFFSET taken off) in
 // pixels, Z as the GS's integer, the colour (R in the low byte), S T Q (or U V 1 in texels), fog (0 to 255).
 // A mesh's (PipelineKey::mesh, scn_mesh.vert): x y z in object space, S T Q before the divide by w, and in fog's
-// bits the index of its MeshMatrices in Scene::mesh_matrices, bit 31 set where VU1 left its triangle to the
-// clipper (mesh_clipped_bit).
+// bits the index of its MeshMatrices in Scene::mesh_matrices, bit 31 set where its triangle is placed by its
+// matrices and clipped by the GPU (mesh_clipped_bit): VU1 left it to its clipper, or it lies wholly off the picture
+// (drawn in pictures between only).
 inline constexpr uint32_t mesh_clipped_bit = 1u << 31;
 struct Vertex {
     float x, y, z;
@@ -39,7 +40,8 @@ struct MeshMatrices {
     float fog[4];     // VU1's fog constants
     float offset[2];  // XYOFFSET, pixels
     uint32_t clip_test; // 1: clipped against clip, fog by its w; 0: neither, fog by the screen's w
-    uint32_t flags;     // mesh_turned: the matrices turned by instant mouse look (scn_between.h's turn_ahead)
+    uint32_t flags;     // mesh_turned: the matrices turned by instant mouse look (scn_between.h's turn_ahead);
+                        // mesh_view_fixed
     bool operator==(const MeshMatrices &) const = default;
 };
 static_assert(sizeof(MeshMatrices) == 160);
@@ -47,6 +49,9 @@ static_assert(sizeof(MeshMatrices) == 160);
 // no longer holds: scn_mesh.vert has the GPU clip every triangle (a vertex the turn took behind the eye placed as the
 // GS would read it threw the triangle across the screen)
 constexpr uint32_t mesh_turned = 1u;
+// ... the batch drawn in the game's view layers (PortGsMesh::view_fixed: the first-person arms and held item): fixed
+// to the view, so instant mouse look leaves it as the game placed it on the screen (turn_ahead)
+constexpr uint32_t mesh_view_fixed = 2u;
 
 // A mesh batch drawn: its shape, to find it again in the next game frame, and its matrices (the four in
 // Scene::mesh_matrices from `matrices`). For the pictures between (scn_between.h).
@@ -132,7 +137,7 @@ struct Draw {
     Filter filter = Filter::nearest;
     bool clamp_u = false, clamp_v = false;
     bool grazing = false; // a triangle's texture read bilinear (the 3D's): read anisotropic when that is on
-    bool clipped = false; // (a mesh's) a triangle VU1 left to its clipper among them: drawn again mirrored
+    bool clipped = false; // (a mesh's) a triangle the GPU clips among them (mesh_clipped_bit): drawn again mirrored
                           // (scn_mesh.vert's second instance)
     int32_t scissor[4] = {}; // x0, y0, x1, y1 inclusive, GS pixels
     uint32_t first_vertex = 0, vertex_count = 0;
@@ -171,13 +176,28 @@ struct Step {
 struct ShadowPass {
     uint32_t colour = no_surface, depth = no_surface; // the frame darkened, and its depth tested
     uint32_t first_vertex = 0, vertex_count = 0;      // the volumes (Scene::vertices; s: +1 adds, -1 subtracts)
-    int32_t box[4] = {};  // x0, y0, x1, y1 inclusive, GS pixels: where it darkens (the volumes, inside the scissor)
+    int32_t scissor[4] = {}; // x0, y0, x1, y1 inclusive, GS pixels: the most it darkens (where: shadow_box)
+    float offset[2] = {};    // the frame's XYOFFSET, pixels (ShadowFound::offset)
     float darken = 0;     // of the colour, what a pixel in shadow loses: 0 to 1
     float tint[3] = {};   // ... and the colour it is moved toward by as much: 0 to 1 (black in most areas)
     float bias_z = 0;     // a volume counts only where it is this much (the GS's Z) in front of the frame's depth ...
     float bias_ref = 0;   // ... times (Z / bias_ref) squared where Z is above bias_ref (nearer): the same distance in the
                           // world, Z being the GS's 1/w (0: the bias the same at every Z)
     float depth_scale = 0; // 1 / the depth format's largest Z
+};
+
+// How a vertex's S T Q are turned with its place (turn_screen_points)
+enum class PointTexture : uint8_t {
+    unchanged,  // as they are (texels, FST; or no texture: the shadow volumes' S is their sign)
+    perspective // S T Q, each divided by the GS's w as the VU divides them: by the turned point's
+};
+
+// Triangles of the world placed on the frame by VU1 (PortGsRenderer::world_gif: the mesh batches drawn as packets,
+// the clipper's pieces, the effects' billboards), which instant mouse look turns as it turns the meshes
+struct ScreenPoints {
+    uint32_t first_vertex = 0, vertex_count = 0; // (Scene::vertices, three a triangle)
+    float offset[2] = {};                        // the frame's XYOFFSET, pixels
+    PointTexture texture = PointTexture::unchanged;
 };
 
 struct GpuUpload {
@@ -201,6 +221,7 @@ struct Scene {
     std::vector<LocalCopy> copies;
     std::vector<PixelRect> feedback_rects;
     std::vector<ShadowPass> shadows;
+    std::vector<ScreenPoints> world_points;
     std::vector<TextureMake> textures; // made this vblank (CPU ones uploaded before every step)
     std::vector<uint32_t> textures_dropped;
     // surfaces made (or remade) and dropped this vblank: made before every step, dropped after
@@ -219,6 +240,7 @@ struct Scene {
         copies.clear();
         feedback_rects.clear();
         shadows.clear();
+        world_points.clear();
         textures.clear();
         textures_dropped.clear();
         surfaces_made.clear();

@@ -218,9 +218,18 @@ extern uint64_t port_vu1_check_runs, port_vu1_check_differ, port_vu1_interpreted
 
 /* A GIF packet on PATH1, 2 or 3: whole qwords. */
 void port_gs_gif(int path, const void *data, size_t bytes);
-/* (VU1, port/platform/vu1.c) Whether the PATH1 kicks to come are 2D: the game's program at 0x786 kicks the packets
-   of Draw_*, the font and the menus as they are; the widescreen squeezes them (port/include/port/gs_squeeze.h) */
-void port_gs_kicks_2d(int is_2d);
+/* What VU1's PATH1 kicks are, by the program kicking them (port/platform/vu1_programs.c) */
+typedef enum {
+    PORT_GS_KICKS_OTHER, /* nothing known of them (another program, or none of the game's) */
+    PORT_GS_KICKS_2D,    /* the game's program at 0x786 kicks the packets of Draw_*, the font and the menus as they
+                            are; the widescreen squeezes them (port/include/port/gs_squeeze.h) */
+    PORT_GS_KICKS_WORLD, /* the world projected through the frame's view onto the screen (the mesh batches drawn as
+                            packets, the clipper's pieces, the effects' billboards): outside the view's layers
+                            (port/include/port/draw_layers.h) the renderer is told (PortGsRenderer::world_gif), for
+                            instant mouse look turns them as it turns the meshes */
+} PortGsKicks;
+/* (VU1, port/platform/vu1.c) The PATH1 kicks to come are these */
+void port_gs_kicks_from(PortGsKicks kicks);
 
 /* ---- What the kernel calls once a vblank (each defined where its part lives) ----------------- */
 /* --event VBLANK:ID (port/platform/dev_events.c): 1 when understood; the vblank hook asks for the events due */
@@ -265,9 +274,10 @@ void port_gs_mesh_piece(const void *data, size_t bytes);
    renderer that takes meshes, drawn in the game's own frame only (PortGsRenderer::frame_piece: its pictures between
    draw the mesh's triangle whole instead, PORT_GS_MESH_BETWEEN_ONLY) ... */
 void port_gs_mesh_frame_piece(const void *data, size_t bytes);
-/* ... and, where the batch's clipped triangles reach behind the camera, the same piece as a mesh in the batch's space
-   (PORT_GS_MESH_PIECE), for the pictures between of the renderer that takes meshes alone */
-void port_gs_mesh_moving_piece(const struct PortGsMesh *mesh);
+/* A batch VU1 drew nothing of (every corner off one side of its clip volume), lit as if drawn and every vertex
+   PORT_GS_MESH_BETWEEN_ONLY: to the renderer that takes meshes alone, for its pictures between, which turn past the
+   game's frame (instant mouse look, a fast turn) and would show none of it (Holyland's fast-spin drawing) */
+void port_gs_mesh_left_out(const struct PortGsMesh *mesh);
 /* Pictures between the game's frames (PortGsRenderer::set_frame_rate): 1 when the renderer makes them (the scene
    renderer, not compared with paraLLEl-GS); they need its meshes too (--native-draw on). port_gs_set_frame_rate
    (30, 60, 120, 180 or 240) changes --frame-rate at any vblank. */

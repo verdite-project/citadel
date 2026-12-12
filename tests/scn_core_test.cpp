@@ -15,6 +15,7 @@
 #include "scn_budget.h"
 #include "scn_pull.h"
 #include "scn_repeat.h"
+#include "scn_turn_lead.h"
 #include "scn_build.h"
 #include "scn_memory.h"
 #include "scn_shadow.h"
@@ -324,6 +325,52 @@ static void test_builder() {
           scene.feedback_rects[0].height == 18);
 }
 
+
+// The world's triangles VU1 placed on the frame (PortGsRenderer::world_gif): kept in Scene::world_points (a textured
+// triangle's S T Q to be turned with it, a sprite's texels not), and only between begin and end_world_points
+static void test_builder_world_points() {
+    Builder builder(1, 1);
+    GsPrim tri;
+    std::memset(&tri, 0, sizeof(tri));
+    tri.type = GS_TRIANGLE;
+    tri.flags = GS_PRIM_TME;
+    tri.xyoffset[0] = 1728 << 4;
+    tri.xyoffset[1] = 1824 << 4;
+    const int corners[3][2] = {{10, 10}, {200, 30}, {90, 150}};
+    for (int i = 0; i < 3; i++) {
+        tri.v[i].x = corners[i][0] << 4;
+        tri.v[i].y = corners[i][1] << 4;
+        tri.v[i].q = 1.0f;
+        tri.v[i].rgba = 0x80808080u;
+    }
+    tri.ctx.frame = 10ull << 16;
+    tri.ctx.scissor = 639ull << 16 | 447ull << 48;
+    tri.ctx.tex0 = 4000ull | 1ull << 14 | 4ull << 26 | 4ull << 30;
+    GsPrim sprite = tri;
+    sprite.type = GS_SPRITE;
+    sprite.flags = GS_PRIM_TME | GS_PRIM_FST;
+
+    builder.draw(tri); // (before: not the world's)
+    builder.begin_world_points();
+    builder.draw(tri);
+    builder.draw(tri);
+    builder.draw(sprite);
+    builder.end_world_points();
+    builder.draw(tri);
+
+    uint64_t privileged[30] = {};
+    Scene scene;
+    Scanout scan;
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.vertices.size() == 3 + 6 + 6 + 3);
+    CHECK(scene.world_points.size() == 2);
+    if (scene.world_points.size() == 2) {
+        const ScreenPoints &a = scene.world_points[0], &b = scene.world_points[1];
+        CHECK(a.first_vertex == 3 && a.vertex_count == 6 && a.texture == PointTexture::perspective);
+        CHECK(a.offset[0] == 1728.0f && a.offset[1] == 1824.0f);
+        CHECK(b.first_vertex == 9 && b.vertex_count == 6 && b.texture == PointTexture::unchanged);
+    }
+}
 
 // A save state's io over a vector (port/include/port/savestate.h): appends when saving, reads in turn when loading
 struct VectorIo {
@@ -669,8 +716,9 @@ static void test_between() {
     }
 }
 
-// Mesh triangles wholly off the picture: left out at 30 (the GS draws nothing of them); with pictures between kept,
-// drawn in them only, when a picture between can bring them in (within between_max_move_pixels of the scissor)
+// Mesh triangles wholly off the picture: left out at 30 (the GS draws nothing of them); with pictures between every one
+// kept, drawn in them only (a turn of instant mouse look can bring in any), placed by its matrices and clipped by the
+// GPU (mesh_clipped_bit: its strip's place wraps that far off)
 static void test_off_picture() {
     // three triangles, as the strip's vertices put them: in the picture, 100 pixels off its right, 500 off it
     const int32_t at[3] = {100, 640 + 100, 640 + 500};
@@ -719,9 +767,18 @@ static void test_off_picture() {
         for (const Draw &d : scene.draws) {
             (d.shown == Shown::between_only ? between_only : always) += d.vertex_count;
         }
+        uint32_t gpu_clipped = 0;
+        for (const Draw &d : scene.draws) {
+            for (uint32_t i = 0; i < d.vertex_count; i++) {
+                uint32_t index;
+                std::memcpy(&index, &scene.vertices[d.first_vertex + i].fog, 4);
+                gpu_clipped += (index & mesh_clipped_bit) != 0 && d.shown == Shown::between_only && d.clipped;
+            }
+        }
         CHECK(always == 3);
-        CHECK(between_only == (between != 0 ? 3u : 0u));
-        CHECK(builder.stats().mesh_prims_off_picture == (between != 0 ? 1u : 0u));
+        CHECK(between_only == (between != 0 ? 6u : 0u));
+        CHECK(gpu_clipped == between_only);
+        CHECK(builder.stats().mesh_prims_off_picture == (between != 0 ? 2u : 0u));
     }
 }
 
@@ -909,6 +966,8 @@ static void test_shadow_watch() {
     stretch.ctx.tex0 = 11200ull | 4ull << 14 | static_cast<uint64_t>(GS_PSMCT16S) << 20 | 1ull << 34;
     stretch.ctx.alpha = 0x44;
     stretch.texa = 0x80ull << 32;
+    stretch.xyoffset[0] = 1728 << 4;
+    stretch.xyoffset[1] = 1824 << 4;
 
     ShadowWatch w;
     CHECK(w.see(stretch) == ShadowWatch::Part::none); // (no volumes yet)
@@ -920,6 +979,7 @@ static void test_shadow_watch() {
     CHECK(f.volumes.size() == 6 && f.volumes[0].s == 1.0f && f.volumes[3].s == -1.0f);
     CHECK(f.volumes[1].x == 50.0f && f.volumes[2].y == 210.0f && f.volumes[0].z == 1800.0f); // 2.5 across, 1.75 down
     CHECK(f.depth_base == 8960 && f.depth_width_64 == 10 && f.depth_psm == GS_PSMZ16S);
+    CHECK(f.offset[0] == 1728.0f && f.offset[1] == 1824.0f); // (the stretch's XYOFFSET: the frame's)
     CHECK(std::fabs(f.darken - 0.625f) < 1e-6f); // 0x80 * 0x50 >> 7, of 128
     CHECK(f.tint[0] == 0.0f && f.tint[1] == 0.0f && f.tint[2] == 0.0f); // a black vertex: darkened only
     // a coloured vertex (0, 0, 16, 0x32: what the PC's stack once gave), the shadow moved toward it, still the PC's
@@ -939,7 +999,131 @@ static void test_shadow_watch() {
     CHECK(w.see(grey) == ShadowWatch::Part::none);
 }
 
+// Instant mouse look's hand taken a steady time before each picture (scn_turn_lead.h)
+static void test_turn_lead() {
+    TurnLead lead;
+    CHECK(std::fabs(lead.lead_s() - TurnLead::start_s) < 1e-12);
+    // readings 3 ms before the pictures: the lead comes down to them, a step a picture
+    double before = lead.lead_s();
+    for (int i = 0; i < 31; i++) {
+        lead.turned(0.003);
+    }
+    CHECK(lead.lead_s() <= before && before - lead.lead_s() <= 31 * TurnLead::step_s + 1e-12);
+    for (int i = 0; i < 2000; i++) {
+        lead.turned(0.003);
+    }
+    CHECK(std::fabs(lead.lead_s() - 0.003) < 1e-9);
+    // one in fifty later (a busy game's thread): past the 99th percentile, so the lead goes to it
+    for (int i = 0; i < 4000; i++) {
+        lead.turned(i % 50 == 0 ? 0.006 : 0.003);
+    }
+    CHECK(lead.lead_s() > 0.003 && lead.lead_s() <= 0.006 + 1e-9);
+    // a stale reading (the mouse not read: let go) not counted
+    TurnLead still;
+    for (int i = 0; i < 1000; i++) {
+        still.turned(1.0);
+    }
+    CHECK(std::fabs(still.lead_s() - TurnLead::start_s) < 1e-12);
+}
+
+// Instant mouse look's turn of points placed on the frame (the game's shadow volumes, the world's triangles VU1
+// kicked: scn_between.h's turn_screen_points): each lands where a batch through the same projection, turned by
+// turn_ahead, puts it, and a textured one's S T Q are divided by the turned point's w as VU1 would divide them
+static void test_turn_screen_points() {
+    MouseLeadFrame frame{};
+    frame.valid = 1;
+    frame.view = MouseLeadView{0.2f, 0.0f, 0.0f, 0.7f};
+    const float vs[4][4] = {{417.032f, 0, 0, 0}, {0, 417.032f, 0, 0}, {2048, 2048, -0.599635f, 1}, {0, 0, 1.04856e6f, 0}};
+    std::memcpy(frame.view_screen[0], vs, sizeof(vs));
+    const float vc[4][4] = {{0.38295f, 0, 0, 0}, {0, 0.419972f, 0, 0}, {0, 0, 1, 1}, {0, 0, -2, 0}};
+    std::memcpy(frame.view_clip[0], vc, sizeof(vc));
+    const MouseTurn turn{0.3, -0.1};
+    const float offset[2] = {1728, 1824};
+    // a batch drawn straight through the projection (its model the view's own space), not clipped by VU1
+    std::vector<MeshMatrices> batch(1);
+    std::memcpy(batch[0].screen, vs, sizeof(vs));
+    batch[0].clip_test = 0;
+    std::vector<MeshMatrices> turned = batch;
+    LeadCount count = turn_ahead(turned, frame, turn);
+    CHECK(count.turned == 1);
+    // three points in front of the eye: on the frame (x, y less XYOFFSET, z the GS's) and turned both ways
+    const float points[3][3] = {{-30, 20, 400}, {50, -10, 900}, {5, 60, 2500}};
+    std::vector<Vertex> placed(3);
+    float w_frame[3], w_turned[3];
+    for (int i = 0; i < 3; i++) {
+        float out[4], moved[4];
+        for (int col = 0; col < 4; col++) {
+            out[col] = points[i][0] * batch[0].screen[col] + points[i][1] * batch[0].screen[4 + col] +
+                       points[i][2] * batch[0].screen[8 + col] + batch[0].screen[12 + col];
+            moved[col] = points[i][0] * turned[0].screen[col] + points[i][1] * turned[0].screen[4 + col] +
+                         points[i][2] * turned[0].screen[8 + col] + turned[0].screen[12 + col];
+        }
+        w_frame[i] = out[3];
+        w_turned[i] = moved[3];
+        placed[i] = Vertex{out[0] / out[3] - offset[0], out[1] / out[3] - offset[1], out[2] / out[3], 0, 1, 0, 0, 0};
+        Vertex want{moved[0] / moved[3] - offset[0], moved[1] / moved[3] - offset[1], moved[2] / moved[3], 0, 1, 0, 0, 0};
+        placed.push_back(want); // (kept after the three, to compare)
+    }
+    std::vector<Vertex> volume(placed.begin(), placed.begin() + 3);
+    CHECK(turn_screen_points(volume, frame, turn, offset, PointTexture::unchanged));
+    for (int i = 0; i < 3; i++) {
+        const Vertex &want = placed[3 + i];
+        CHECK(std::fabs(volume[i].x - want.x) < 0.05f && std::fabs(volume[i].y - want.y) < 0.05f);
+        CHECK(std::fabs(volume[i].z - want.z) < 0.002f * std::fabs(want.z));
+        CHECK(volume[i].s == 1.0f);
+    }
+    // a textured triangle (a billboard VU1 placed): the same places, S T Q as VU1 makes them through the turned view
+    std::vector<Vertex> textured(placed.begin(), placed.begin() + 3);
+    const float s_object[3] = {0.1f, 0.9f, 0.5f}, t_object[3] = {0.2f, 0.3f, 0.95f};
+    for (int i = 0; i < 3; i++) {
+        textured[i].s = s_object[i] / w_frame[i];
+        textured[i].t = t_object[i] / w_frame[i];
+        textured[i].q = 1.0f / w_frame[i];
+    }
+    CHECK(turn_screen_points(textured, frame, turn, offset, PointTexture::perspective));
+    for (int i = 0; i < 3; i++) {
+        const Vertex &want = placed[3 + i];
+        CHECK(std::fabs(textured[i].x - want.x) < 0.05f && std::fabs(textured[i].y - want.y) < 0.05f);
+        CHECK(std::fabs(textured[i].q * w_turned[i] - 1.0f) < 1e-3f);
+        CHECK(std::fabs(textured[i].s * w_turned[i] - s_object[i]) < 1e-3f);
+        CHECK(std::fabs(textured[i].t * w_turned[i] - t_object[i]) < 1e-3f);
+    }
+    // turned half way round, the triangle goes behind the eye: left out, its corners one finite point
+    std::vector<Vertex> behind(placed.begin(), placed.begin() + 3);
+    CHECK(turn_screen_points(behind, frame, MouseTurn{3.0, 0.0}, offset, PointTexture::unchanged));
+    CHECK(behind[0].x == behind[1].x && behind[1].x == behind[2].x && std::isfinite(behind[0].x));
+    CHECK(behind[0].y == behind[2].y && std::isfinite(behind[0].z));
+    // a batch fixed to the view (the first-person arms) is not turned
+    std::vector<MeshMatrices> arms = batch;
+    arms[0].flags = mesh_view_fixed;
+    count = turn_ahead(arms, frame, turn);
+    CHECK(count.turned == 0 && count.view_fixed == 1);
+    CHECK(std::memcmp(arms[0].screen, batch[0].screen, sizeof(arms[0].screen)) == 0);
+}
+
+// Where a shadow darkens: its volumes' box, two GS pixels more each side, inside the scissor and at 0 or more
+static void test_shadow_box() {
+    const int32_t scissor[4] = {0, 0, 639, 447};
+    std::vector<Vertex> v(3);
+    v[0].x = 10.5f, v[0].y = 100;
+    v[1].x = 20, v[1].y = 100.2f;
+    v[2].x = 10.5f, v[2].y = 120;
+    ShadowBox box = shadow_box(v, scissor);
+    CHECK(box.x0 == 8 && box.y0 == 98 && box.x1 == 22 && box.y1 == 122 && !box.empty());
+    v[0].x = -40;
+    v[1].x = 700;
+    box = shadow_box(v, scissor);
+    CHECK(box.x0 == 0 && box.x1 == 639);
+    for (Vertex &c : v) {
+        c.x = 900; // (turned off the frame)
+    }
+    CHECK(shadow_box(v, scissor).empty());
+    CHECK(shadow_box({}, scissor).empty());
+}
+
 int main() {
+    test_turn_screen_points();
+    test_shadow_box();
     test_shadow_watch();
     test_upload();
     test_decode();
@@ -948,12 +1132,14 @@ int main() {
     test_blocks();
     test_blend();
     test_builder();
+    test_builder_world_points();
     test_builder_state();
     test_gpu_texture_reused();
     test_between();
     test_off_picture();
     test_budget();
     test_pull();
+    test_turn_lead();
     test_repeat();
     test_vu_float();
     if (failures != 0) {

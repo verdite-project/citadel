@@ -4,7 +4,7 @@
    (port/include/port/widescreen.h).
 
    What is 2D: STA draws its 3D world through VU1's mesh and effect programs (PATH1, or meshes), and its HUD, menus
-   and text through VU1's program at 0x786, which kicks the game's packet as it is (port_gs_kicks_2d), PATH2 and
+   and text through VU1's program at 0x786, which kicks the game's packet as it is (port_gs_kicks_from), PATH2 and
    PATH3; the caller says which paths are 2D now (squeezed_paths). The GS's registers (the draw offset, the
    texture) are one set, whichever path writes them: STA sets them on PATH2 and draws on PATH1. Left as
    they are, as Holyland leaves them:

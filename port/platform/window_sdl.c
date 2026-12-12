@@ -23,6 +23,7 @@
 #include "port/flash_recorder.h"
 #include "port/host.h"
 #include "port/input.h"
+#include "port/mouse_lead.h"
 #include "port/mouse_look.h"
 #include "port/overlay.h"
 #include "port/platform.h"
@@ -426,6 +427,14 @@ static void hold_mouse_for_look(void) {
     }
 }
 
+/* A motion of the mouse: mouse look's, while the window holds it */
+static void look_motion(const SDL_MouseMotionEvent *motion) {
+    if (mouse_held) {
+        port_mouse_look_motion(motion->xrel, motion->yrel,
+                               port_mouse_look_event_s(motion->timestamp, SDL_GetTicksNS(), port_wall_seconds()));
+    }
+}
+
 static void handle_events(void) {
     SDL_Event event;
 
@@ -441,11 +450,7 @@ static void handle_events(void) {
         }
         switch (event.type) {
         case SDL_EVENT_MOUSE_MOTION:
-            if (mouse_held) {
-                port_mouse_look_motion(event.motion.xrel, event.motion.yrel,
-                                       port_mouse_look_event_s(event.motion.timestamp, SDL_GetTicksNS(),
-                                                               port_wall_seconds()));
-            }
+            look_motion(&event.motion);
             break;
         case SDL_EVENT_QUIT:
             port_log("window closed");
@@ -474,7 +479,43 @@ static void handle_events(void) {
             break;
         }
     }
+    port_mouse_look_sweep(port_wall_seconds());
     hold_mouse_for_look();
+}
+
+int port_window_read_motion(void) {
+    static double next_s;
+    SDL_Event events[64];
+    double now;
+    int taken;
+
+    if (window == NULL || !mouse_held || !port_mouse_look_lead()) {
+        return 0;
+    }
+    now = port_wall_seconds();
+    if (now < next_s) {
+        return 1;
+    }
+    next_s = now + PORT_WINDOW_MOTION_EVERY_S;
+    SDL_PumpEvents(); /* (the other events wait in SDL's queue for the vblank's) */
+    do {
+        taken = SDL_PeepEvents(events, 64, SDL_GETEVENT, SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_MOTION);
+        for (int i = 0; i < taken; i++) {
+            look_motion(&events[i].motion);
+        }
+    } while (taken == 64);
+    if (taken < 0) {
+        static int said;
+
+        if (!said) {
+            said = 1;
+            port_log("window: the mouse's motion not read between vblanks: %s", SDL_GetError());
+        }
+        return 0;
+    }
+    port_mouse_look_sweep(port_wall_seconds());
+    port_mouse_lead_read(port_wall_seconds());
+    return 1;
 }
 
 /* the largest rectangle of the picture's shape (4:3, or the widescreen's: port/include/port/widescreen.h) in the
@@ -789,7 +830,7 @@ void port_window_forget_pictures(void) {
 }
 
 void port_window_present_later(const PortGsImage *image) {
-    PortGsFrame frame = {0, 0, NULL, PORT_GS_IMAGE, *image, 0};
+    PortGsFrame frame = {0, 0, NULL, PORT_GS_IMAGE, *image, 0, 0.0f};
 
     if (window == NULL || !take(&frame)) {
         return;

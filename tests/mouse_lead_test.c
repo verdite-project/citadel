@@ -30,7 +30,7 @@ static int near(double a, double b, double within) { return fabs(a - b) <= withi
 
 static void readings(void) {
     MouseTurn none = {0, 0}, a = {0.1, -0.05}, ahead, hand;
-    const double d = MOUSE_LEAD_DELAY_S;
+    const double d = 0.004; /* (the hand's time: the picture's less TurnLead's lead) */
 
     port_mouse_lead_reset();
     CHECK(port_mouse_lead_newest_s() == -1);
@@ -50,20 +50,20 @@ static void readings(void) {
     /* frames that spent nothing: the whole hand ahead, by the picture's time less the delay */
     ahead = port_mouse_lead_ahead(none, none, 0.5, 10.0 + d);
     CHECK(near(ahead.yaw_rad, 0.1, 1e-9) && near(ahead.pitch_rad, -0.05, 1e-9));
-    ahead = port_mouse_lead_ahead(none, none, 0.5, 10.0 + d - 0.001); /* (shown before the move reaches it) */
+    ahead = port_mouse_lead_ahead(none, none, 0.5, 10.0 - 0.001); /* (the hand taken before the move) */
     CHECK(near(ahead.yaw_rad, 0, 1e-9));
     /* a frame drawn with it spent: half way to it, half ahead; both with it: none */
     ahead = port_mouse_lead_ahead(none, a, 0.5, 11);
     CHECK(near(ahead.yaw_rad, 0.05, 1e-9) && near(ahead.pitch_rad, -0.025, 1e-9));
     ahead = port_mouse_lead_ahead(a, a, 1, 11);
     CHECK(near(ahead.yaw_rad, 0, 1e-9));
-    /* a turn ahead past the culling's margin held to it: the game drew nothing beyond */
+    /* a fast turn's: never held (the game leaves out nothing around the eye) */
     {
-        MouseTurn flick = {1.0, -0.8};
+        MouseTurn flick = {2.0, -0.9};
 
         port_mouse_lead_moved(flick, 10.5);
         ahead = port_mouse_lead_ahead(none, none, 0.5, 10.5 + d);
-        CHECK(near(ahead.yaw_rad, MOUSE_LEAD_MARGIN_RAD, 1e-9) && near(ahead.pitch_rad, -MOUSE_LEAD_MARGIN_RAD, 1e-9));
+        CHECK(near(ahead.yaw_rad, 2.1, 1e-9) && near(ahead.pitch_rad, -0.95, 1e-9));
         port_mouse_lead_dropped(flick, 10.6);
     }
     /* motion let go of unspent: the hand back */
@@ -84,6 +84,24 @@ static void readings(void) {
         CHECK(near(ahead.yaw_rad, 0.1, 1e-9));
     }
 
+    /* the pitch is no circle: a flick up of more than pi not yet spent stays up (wrapped, it was a turn down, and the
+       view looking up showed the floor), and the view's is held at the limit up */
+    port_mouse_lead_reset();
+    {
+        MouseTurn up = {0, -2.0}, spent = {0, 0};
+        MouseLeadView looking_up = {(float)-MOUSE_LEAD_PITCH_LIMIT_RAD, 0, 0, 0};
+        MouseLeadView t;
+
+        port_mouse_lead_moved(up, 1);
+        port_mouse_lead_moved(up, 1.01);
+        hand = port_mouse_lead_hand(2);
+        CHECK(near(hand.pitch_rad, -4.0, 1e-9));
+        ahead = port_mouse_lead_ahead(spent, spent, 0, 2 + d);
+        CHECK(near(ahead.pitch_rad, -4.0, 1e-9));
+        t = mouse_lead_turned(looking_up, ahead);
+        CHECK(near(t.pitch_rad, -MOUSE_LEAD_PITCH_LIMIT_RAD, 1e-6));
+    }
+
     /* the clock far back: the readings start again */
     port_mouse_lead_reset();
     port_mouse_lead_moved(a, 100);
@@ -100,6 +118,38 @@ static void readings(void) {
     }
     hand = port_mouse_lead_hand(-5); /* (before the oldest kept: the oldest, the hand half way along) */
     CHECK(near(hand.yaw_rad, 0.001 * (MOUSE_LEAD_READINGS / 2.0), 1e-9));
+    /* and round the ring again: still in order */
+    for (int i = 0; i < MOUSE_LEAD_READINGS / 3; i++) {
+        MouseTurn w = {0.001, 0};
+
+        port_mouse_lead_moved(w, MOUSE_LEAD_READINGS + i);
+    }
+    hand = port_mouse_lead_hand(MOUSE_LEAD_READINGS - 0.5);
+    CHECK(near(hand.yaw_rad, remainder(0.001 * MOUSE_LEAD_READINGS, 2 * 3.14159265358979323846), 1e-9));
+    CHECK(port_mouse_lead_newest_s() == MOUSE_LEAD_READINGS + MOUSE_LEAD_READINGS / 3 - 1);
+
+    /* the mouse read still, every half millisecond: the hand known unmoved to the newest read, the readings before
+       kept (the newest moved on, not one added a read) */
+    port_mouse_lead_reset();
+    port_mouse_lead_moved(a, 1.0);
+    for (int i = 1; i <= 4 * MOUSE_LEAD_READINGS; i++) {
+        port_mouse_lead_read(1.0 + 0.0005 * i);
+    }
+    CHECK(port_mouse_lead_newest_s() == 1.0 + 0.0005 * 4 * MOUSE_LEAD_READINGS);
+    hand = port_mouse_lead_hand(0.5); /* (the step at 1 s still kept: before it, nothing) */
+    CHECK(near(hand.yaw_rad, 0, 1e-9));
+    hand = port_mouse_lead_hand(2.0);
+    CHECK(near(hand.yaw_rad, 0.1, 1e-9));
+    /* moving on after it: mixed from the newest read, not from the step at 1 s */
+    {
+        double read_s = port_mouse_lead_newest_s();
+
+        port_mouse_lead_moved(a, read_s + 0.002);
+        hand = port_mouse_lead_hand(read_s + 0.001);
+        CHECK(near(hand.yaw_rad, 0.1, 1e-6)); /* (the step's: the hand before it kept to just before it) */
+        hand = port_mouse_lead_hand(read_s + 0.002);
+        CHECK(near(hand.yaw_rad, 0.2, 1e-9));
+    }
 }
 
 static void frames(void) {
@@ -113,10 +163,19 @@ static void frames(void) {
     port_mouse_lead_frame(NULL, (const float (*)[4][4])vs, (const float (*)[4][4])vc);
     f = port_mouse_lead_newest_frame();
     CHECK(f.valid == 0 && f.view_screen[0][0][0] == 2); /* (no view: not the player's) */
+    /* a pass: the mark (Camera_UpdateView), then the turn spent (Player_Update): the next frame's view is a pass
+       behind it, so it has what was spent by this mark (none), and the one after it this pass's turn */
     port_mouse_lead_spent(s);
     port_mouse_lead_frame(&v, (const float (*)[4][4])vs, (const float (*)[4][4])vc);
     f = port_mouse_lead_newest_frame();
-    CHECK(f.valid == 1 && f.view.yaw_rad == 1.0f && near(f.spent.yaw_rad, 0.3, 1e-9));
+    CHECK(f.valid == 1 && f.view.yaw_rad == 1.0f && near(f.spent.yaw_rad, 0.0, 1e-9));
+    port_mouse_lead_spent(s);
+    port_mouse_lead_frame(&v, (const float (*)[4][4])vs, (const float (*)[4][4])vc);
+    f = port_mouse_lead_newest_frame();
+    CHECK(near(f.spent.yaw_rad, 0.3, 1e-9) && near(f.spent.pitch_rad, 0.2, 1e-9));
+    port_mouse_lead_frame(&v, (const float (*)[4][4])vs, (const float (*)[4][4])vc); /* (a pass spending nothing) */
+    f = port_mouse_lead_newest_frame();
+    CHECK(near(f.spent.yaw_rad, 0.6, 1e-9));
 }
 
 static void turned(void) {
@@ -240,6 +299,21 @@ static void projection_of(void) {
         CHECK(mouse_lead_projection_of(&f, &tmp[0][0], NULL) == -1);
     }
     {
+        /* a model stretched twice along its own axis, then turned (area 11's rocks): through its projection, either */
+        Mat rock, s_rock;
+
+        sceVu0UnitMatrix(rock);
+        rock[0][0] = 2.0f;
+        sceVu0RotMatrixY(rock, rock, 0.4f);
+        sceVu0RotMatrixX(rock, rock, 0.3f);
+        rock[3][0] = 50, rock[3][1] = 10, rock[3][2] = -70;
+        sceVu0MulMatrix(world, view, rock);
+        sceVu0MulMatrix(s_rock, vs0, world);
+        CHECK(mouse_lead_projection_of(&f, &s_rock[0][0], NULL) == 0);
+        sceVu0MulMatrix(s_rock, vs1, world);
+        CHECK(mouse_lead_projection_of(&f, &s_rock[0][0], NULL) == 1);
+    }
+    {
         /* a model stretched 1.2 times along its own up (the game's grass bobbing): still through its projection,
            the screen alone (the game's projections, 2.5 times apart across) */
         Mat stretched, vs_far, s_far;
@@ -254,9 +328,9 @@ static void projection_of(void) {
         sceVu0MulMatrix(s_far, vs_far, world);
         CHECK(mouse_lead_projection_of(&f, &tmp[0][0], NULL) == 0);
         CHECK(mouse_lead_projection_of(&f, &s_far[0][0], NULL) == 1);
-        /* through two projections alike (the test's own, 1.4 and 1.56 times apart): neither stands out, neither */
+        /* through two projections alike (the test's own, 1.4 and 1.56 times apart): still told by its axes */
         memcpy(f.view_screen[1], vs1, sizeof(Mat));
-        CHECK(mouse_lead_projection_of(&f, &tmp[0][0], NULL) == -1);
+        CHECK(mouse_lead_projection_of(&f, &tmp[0][0], NULL) == 0);
         /* the screen of a projection with another centre: no model through either */
         memcpy(f.view_screen[1], vs_far, sizeof(Mat));
         memcpy(s_far, tmp, sizeof(Mat));
@@ -299,20 +373,11 @@ static void projection_of_game(void) {
     }
 }
 
-static void wider(void) {
-    double e = mouse_lead_wider_extent(320, 417);
-
-    CHECK(near(atan(e / 417) - atan(320.0 / 417), MOUSE_LEAD_MARGIN_RAD, 1e-9));
-    CHECK(near(atan(mouse_lead_wider_extent(1e6, 1)), 1.5, 1e-9)); /* (held short of a right angle) */
-    CHECK(mouse_lead_wider_extent(320, 0) == 320 && mouse_lead_wider_extent(0, 417) == 0);
-}
-
 int main(void) {
     readings();
     frames();
     projection_of();
     projection_of_game();
-    wider();
     turned();
     clip_turn();
     if (failures != 0) {

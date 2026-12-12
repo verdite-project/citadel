@@ -41,6 +41,10 @@ typedef struct {
     PortGsImage image;      /* with PORT_GS_IMAGE given */
     double shown_s;         /* asked: when the window shows this vblank's picture (port_wall_seconds); 0: now. A
                                renderer with take_picture hands its image out there, at that time, not here. */
+    float phase;            /* asked: the moment that picture shows, as a phase of the vblank from its own (0 to 1;
+                               on the pictures' clock it is shown at a tick up to one after the vblank's moment,
+                               port/include/port/pacing.h): a renderer making pictures between shows it at that
+                               phase, as it does its pictures between */
 } PortGsFrame;
 
 /* A renderer's Vulkan device, for a window that draws on it (port/include/port/window.h). The instance has the
@@ -64,10 +68,8 @@ enum {
     PORT_GS_MESH_CLIPPED = 2, /* ... and it crosses the clip volume: VU1 leaves it to its clipper, and the strip's
                                  XYZF2 for it is no place to go by */
     PORT_GS_MESH_BETWEEN_ONLY = 4, /* ... drawn in pictures between only: a game frame draws the clipper's pieces of
-                                      it (PortGsRenderer::frame_piece), which do not move */
-    PORT_GS_MESH_PIECE = 8, /* (every vertex of the mesh) a piece of the clipper's of the batch given before it, its
-                               corners put back in that batch's space: drawn with that batch's matrices, moved and
-                               turned with it, in pictures between only (with PORT_GS_MESH_BETWEEN_ONLY) */
+                                      it (PortGsRenderer::frame_piece), which do not move, or nothing of it (a batch
+                                      VU1 drew nothing of, port_gs_mesh_left_out) */
 };
 
 typedef struct {
@@ -92,6 +94,8 @@ typedef struct PortGsMesh {
     float fog[4];
     int clip_test; /* 1 (MSCAL 0x096): clipped against clip[], fog by its w; 0 (0x372): not clipped, fog by the
                       screen's w */
+    int view_fixed; /* 1: drawn in the game's view layers (port/include/port/draw_layers.h: the first-person arms and
+                       held item), fixed to the view, not to the world (port_gs_mesh sets it) */
 } PortGsMesh;
 
 /* When a vblank's picture comes out of vsync. */
@@ -166,6 +170,11 @@ typedef struct {
     /* Its GPU and driver for a problem report (port/include/port/problem_report.h), a fact a line into out (size
        bytes, always ended). Any thread, from open to close. NULL: the renderer says nothing of it. */
     void (*describe)(char *out, size_t size);
+    /* A GIF packet on PATH1 of the world projected by VU1 through the frame's view onto it (PORT_GS_KICKS_WORLD
+       outside the view's layers: the mesh batches drawn as packets, the clipper's pieces, the effects' billboards):
+       drawn as gif draws it, its triangles turned by instant mouse look as the meshes are
+       (port/include/port/mouse_lead.h). NULL: given to gif. */
+    void (*world_gif)(const void *data, size_t bytes);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

@@ -11,6 +11,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "port/platform.h"
+
 #if defined(__x86_64__) || defined(__i386__)
 #include <xmmintrin.h>
 /* vu1.c's run sets the SSE unit's denormals-are-zero (DAZ): IEEE's operands then read as the VU's, a
@@ -346,6 +348,9 @@ int vu1_programs_recognise(const uint8_t *micro);
    flight, a run a program turns down). Called with the rounding mode and DAZ set as for the
    interpreter. */
 int vu1_programs_run(Vu1State *vu, uint8_t *data, uint32_t pc, uint32_t top);
+/* vu1_programs.c: what the program that starts at pc kicks (PORT_GS_KICKS_OTHER for a start not its own), run in C
+   or interpreted */
+PortGsKicks vu1_programs_kicks(uint32_t pc);
 
 /* vu1.c: sends the GIF packet at a VU1 address down PATH1, as XGKICK does (outside the run's DAZ). */
 void vu1_xgkick(uint32_t address);
@@ -356,7 +361,7 @@ struct PortGsMesh;
 void vu1_mesh_kick(const struct PortGsMesh *mesh);
 /* ... one drawn in the game's frame only (port_gs_mesh_frame_piece) */
 void vu1_frame_piece_kick(uint32_t address);
-/* ... and that piece as a mesh in its batch's space, for the pictures between (port_gs_mesh_moving_piece) */
-void vu1_piece_mesh_kick(const struct PortGsMesh *mesh);
+/* ... and a batch VU1 drew nothing of, for the pictures between (port_gs_mesh_left_out) */
+void vu1_left_out_mesh_kick(const struct PortGsMesh *mesh);
 
 #endif

@@ -26,9 +26,6 @@ enum { M_W = 1, M_Z = 2, M_ZW = 3, M_Y = 4, M_YW = 5, M_YZ = 6, M_YZW = 7, M_X =
 enum { FX, FY, FZ, FW };
 #define ACC REG_ACC
 
-/* The most corners of a polygon the clipper keeps (a triangle cut by its six planes has at most nine) */
-#define VU_PIECE_MOST 16
-
 /* The registers as the program sees them, and what it has done to the flags. */
 typedef struct {
     V4 vf[33]; /* vf00..vf31, ACC */
@@ -46,12 +43,8 @@ typedef struct {
     int clip_test; /* MSCAL 0x096 (with the clip test), not 0x372 */
     uint32_t clip_marked; /* the vertices whose triangle the transform left to the clipper (bit a vertex) */
     uint32_t fog_carried; /* the vertices whose fog carried into XYZF2's ADC (bit a vertex): not drawn */
-    int clips_behind_camera; /* a clipped triangle of the batch reaches behind the camera: its clipper's pieces drawn
-                                in every picture, moved in the pictures between (mesh_kick) */
-    /* the clipper's polygon being kicked, each corner as it is before the divide: its clip place, S T Q */
-    uint32_t piece_count;
-    float piece_clip[VU_PIECE_MOST][4];
-    float piece_stq[VU_PIECE_MOST][3];
+    int left_out; /* lighting a batch VU1 drew nothing of, for the pictures between alone (vu1_mesh.c's
+                     colour_left_out): no clipper, nothing to the GS */
 } Vu;
 
 /* ---- Registers and memory ---------------------------------------------------------------------- */

@@ -45,8 +45,8 @@
    (PortGsMesh: the vertices in object space, their colours as lit here, the matrices; 0x094's light map
    pass a second mesh, its S T from the normals), and the clipper's kicks go to it too, for the game's frame
    alone, and to the renderers that take packets: its pictures between draw the clipped triangles whole,
-   moved with the mesh, or where one reaches behind the camera the pieces themselves, put back in the
-   batch's own space (piece_mesh_kick). Everything else runs as before, so VU1's memory and registers are
+   moved with the mesh, the GPU cutting them (at the eye too). A batch VU1 draws nothing of goes to it for its
+   pictures between alone (colour_left_out). Everything else runs as before, so VU1's memory and registers are
    the same.
 
    Only the DMA controller's thread calls in here, through vu1.c's run. */
@@ -1026,10 +1026,6 @@ static void point_lights(Vu *v) {
 /* ---- 0x207: the colours (ambient + lights, by the vertex colour, to 255), the strip kicked ------ */
 /* ---- --native-draw: the batch as a mesh ---------------------------------------------------- */
 
-/* The batch mesh_kick last gave the renderer (its vertices mesh_kick's), for its clipper's pieces (piece_mesh_kick).
-   Only the DMA controller's thread uses it, within one run. */
-static PortGsMesh batch;
-
 /* A piece of the clipper's: down PATH1, or with native draws to the renderer for the game's frame alone (and to the
    reference and recordings) */
 static void piece_kick(Vu *v, uint32_t address) {
@@ -1039,25 +1035,6 @@ static void piece_kick(Vu *v, uint32_t address) {
         vu1_frame_piece_kick(address);
     }
 }
-
-/* Whether a clipped triangle of the batch reaches behind the camera (a corner's clip w <= 0): there the GPU's
-   clipping (by w) is not the VU's (by |w|), whole or moved */
-static int clips_behind(const PortGsMesh *mesh) {
-    for (uint32_t i = 2; i < mesh->count; i++) {
-        if (!(mesh->vertices[i].flags & PORT_GS_MESH_CLIPPED)) {
-            continue;
-        }
-        for (uint32_t c = i - 2; c <= i; c++) {
-            const PortGsMeshVertex *p = &mesh->vertices[c];
-            const float *m = mesh->clip[p->matrix];
-            if (m[3] * p->x + m[7] * p->y + m[11] * p->z + m[15] <= 0.0f) {
-                return 1;
-            }
-        }
-    }
-    return 0;
-}
-
 
 static float word_float(const uint32_t *q, int field) {
     float f;
@@ -1120,25 +1097,20 @@ static void mesh_kick(Vu *v, uint32_t strip_at) {
     mesh.clip_test = v->clip_test;
     /* The batch's triangles left to the clipper: in the game's frame VU1's own pieces of them, exact (the VU clips by
        |w| and its own way, the GPU by w: area 70's lit passes were 55% of the picture off, area 40's swing 4.7%). In
-       the pictures between the triangles whole, as the mesh, moved with it and clipped by the GPU, unless one reaches
-       behind the camera: there the GPU's cut is not the VU's in any picture (between_check: area 70's lit passes dark
-       and tinted, area 63 black in the pictures between; the GPU puts the attributes where it cuts by the screen's
-       places, and a corner behind the eye has none), so the pictures between draw VU1's pieces too, put back in the
-       batch's space so that they move and turn with it (piece_mesh_kick; standing, they came loose from the ground
-       near the camera). */
-    v->clips_behind_camera = clips_behind(&mesh);
+       the pictures between the triangles whole, as the mesh, moved with it and cut by the GPU, at the eye too where
+       one reaches behind it (its attributes interpolated in the triangle's space there, scn_mesh.vert; VU1's pieces,
+       made for the frame's view, left the rest of such a triangle out of a picture turned past it). A batch VU1 drew
+       nothing of (colour_left_out): every triangle in the pictures between alone. */
     for (uint32_t i = 0; i < mesh.count; i++) {
-        if (!(vertices[i].flags & PORT_GS_MESH_CLIPPED)) {
-            continue;
-        }
-        if (v->clips_behind_camera) {
-            vertices[i].flags &= ~(uint32_t)PORT_GS_MESH_DRAWN;
-        } else {
+        if (v->left_out || (vertices[i].flags & PORT_GS_MESH_CLIPPED)) {
             vertices[i].flags |= PORT_GS_MESH_BETWEEN_ONLY;
         }
     }
-    batch = mesh;
-    vu1_mesh_kick(&mesh);
+    if (v->left_out) {
+        vu1_left_out_mesh_kick(&mesh);
+    } else {
+        vu1_mesh_kick(&mesh);
+    }
 }
 
 static void colour_and_kick(Vu *v) {
@@ -1352,94 +1324,10 @@ static void clip_polygon(Vu *v) {
 }
 
 /* ---- 0x3B1: each marked triangle clipped and kicked again as a fan ---------------------------- */
-/* (--native-draw) The polygon's corner the output loop has just loaded (vf10 its clip place, vf13 its S T Q), kept
-   for piece_mesh_kick */
-static void keep_piece_corner(Vu *v) {
-    if (v->piece_count < VU_PIECE_MOST) {
-        memcpy(v->piece_clip[v->piece_count], &v->vf[10], sizeof(v->piece_clip[0]));
-        memcpy(v->piece_stq[v->piece_count], &v->vf[13], sizeof(v->piece_stq[0]));
-    }
-    v->piece_count++;
-}
-
-/* Where corner `clip` (a clip place) lies among a triangle's corners `c` (theirs): the l_i, adding up to 1, with
-   sum l_i c_i nearest it (the clipper cuts the edges in clip space, so a corner of its pieces is exactly such a mix).
-   0 where the triangle is a line in clip space. */
-static int mix_of_corners(const double c[3][4], const float clip[4], double l[3]) {
-    double a[4], b[4], r[4], aa = 0, ab = 0, bb = 0, ar = 0, br = 0, det;
-
-    for (int k = 0; k < 4; k++) {
-        a[k] = c[1][k] - c[0][k];
-        b[k] = c[2][k] - c[0][k];
-        r[k] = (double)clip[k] - c[0][k];
-        aa += a[k] * a[k];
-        ab += a[k] * b[k];
-        bb += b[k] * b[k];
-        ar += a[k] * r[k];
-        br += b[k] * r[k];
-    }
-    det = aa * bb - ab * ab;
-    if (!(fabs(det) > 1e-12 * (aa * bb)) || !isfinite(det)) {
-        return 0;
-    }
-    l[1] = (ar * bb - br * ab) / det;
-    l[2] = (br * aa - ar * ab) / det;
-    l[0] = 1.0 - l[1] - l[2];
-    return 1;
-}
-
-/* The piece just kicked (its tag at 0x348, then ST, RGBAQ and XYZF2 for each corner) to the renderer as a mesh in the
-   batch's own space, for the pictures between: each corner put back where the mix of its triangle's corners (the
-   strip's vertices last - 2 to last) is, so it moves and turns with the batch. The game's frame draws VU1's piece. */
-static void piece_mesh_kick(Vu *v, uint32_t last) {
-    static PortGsMeshVertex corners[VU_PIECE_MOST];
-    static uint8_t packet[16 * (1 + 3 * VU_PIECE_MOST)];
-    uint32_t n = qword(v, 840)[0] & 0x7FFFu;
-    PortGsMesh piece = batch;
-    double c[3][4];
-
-    if (last < 2 || last >= batch.count || n != v->piece_count || n < 3 || n > VU_PIECE_MOST) {
-        return;
-    }
-    for (int i = 0; i < 3; i++) {
-        const PortGsMeshVertex *p = &batch.vertices[last - 2 + (uint32_t)i];
-        const float *m = batch.clip[p->matrix];
-
-        for (int k = 0; k < 4; k++) {
-            c[i][k] = (double)m[k] * p->x + (double)m[4 + k] * p->y + (double)m[8 + k] * p->z + m[12 + k];
-        }
-    }
-    for (uint32_t k = 0; k < n; k++) {
-        const PortGsMeshVertex *t = &batch.vertices[last - 2];
-        const uint32_t *rgbaq = qword(v, 0x349 + 3 * k + 1), *xyzf = qword(v, 0x349 + 3 * k + 2);
-        PortGsMeshVertex *o = &corners[k];
-        double l[3];
-        int most = 0;
-
-        if (!mix_of_corners(c, v->piece_clip[k], l)) {
-            return;
-        }
-        most = l[1] > l[most] ? 1 : most;
-        most = l[2] > l[most] ? 2 : most;
-        o->x = (float)(l[0] * t[0].x + l[1] * t[1].x + l[2] * t[2].x);
-        o->y = (float)(l[0] * t[0].y + l[1] * t[1].y + l[2] * t[2].y);
-        o->z = (float)(l[0] * t[0].z + l[1] * t[1].z + l[2] * t[2].z);
-        o->matrix = t[most].matrix; /* (the corners' own, unless they are on different bones) */
-        o->s = v->piece_stq[k][0];
-        o->t = v->piece_stq[k][1];
-        o->q = v->piece_stq[k][2];
-        o->rgba = (rgbaq[0] & 0xFFu) | (rgbaq[1] & 0xFFu) << 8 | (rgbaq[2] & 0xFFu) << 16 | (rgbaq[3] & 0xFFu) << 24;
-        o->flags = (xyzf[FW] & 0x8000u ? 0u : PORT_GS_MESH_DRAWN) | PORT_GS_MESH_BETWEEN_ONLY | PORT_GS_MESH_PIECE;
-    }
-    memcpy(packet, qword(v, 840), 16 * (1 + 3 * (size_t)n));
-    piece.strip = packet;
-    piece.strip_bytes = 16 * (1 + 3 * (size_t)n);
-    piece.vertices = corners;
-    piece.count = n;
-    vu1_piece_mesh_kick(&piece);
-}
-
 static void clip_triangles(Vu *v) {
+    if (v->left_out) {
+        return; /* (nothing of the batch drawn in the game's frame: no pieces) */
+    }
     isw(v, 913, FW, v->vi[15]);           /* 3B1 */
     isw(v, 913, FZ, v->vi[13]);
     v->vi[11] = v->vi[13];
@@ -1583,13 +1471,11 @@ static void clip_triangles(Vu *v) {
             v->vi[3] = 2;
             v->vi[12] = 0x349;
             piece_kick(v, v->vi[10]); /* 416 */
-            v->piece_count = 0;
             do {
                 v->vi[10] = ilw(v, AT(8, 0), FY); /* 417 */
                 lq(v, 10, AT(10, 928));
                 lq(v, 13, AT(10, 929));
                 lq(v, 16, AT(10, 930));
-                keep_piece_corner(v);
                 lq(v, 11, 190);
                 fop(v, ACC, M_ALL, A_MUL, v->vf[24], bc(v, 10, FX)); /* 41C */
                 v->vi[8]++;
@@ -1634,9 +1520,6 @@ static void clip_triangles(Vu *v) {
             isw(v, 840, FX, v->vi[2]);
             sq(v, M_YZW, 30, 840);
             piece_kick(v, v->vi[10]); /* 43E */
-            if (v->native && v->clips_behind_camera) {
-                piece_mesh_kick(v, (uint16_t)(v->vi[6] - v->vi[5] - 2) / 4u);
-            }
         }
     next:
         v->vi[7] = (uint16_t)(v->vi[7] + 3); /* 43F */
@@ -1692,6 +1575,21 @@ static uint16_t transform_for(Vu *v) {
     return v->vi[4];
 }
 
+/* A batch VU1 draws nothing of (every corner off one side of a plane of its clip volume), lit and handed to the
+   renderer for its pictures between alone (Holyland's fast spins: a picture turned past the game's frame showed
+   nothing where such batches lie), VU1 then put back as it was: its registers and its data memory, which the
+   lighting writes the strip into. The game's frame, the GS and the program after it are as the PS2's. */
+static void colour_left_out(Vu *v) {
+    static uint8_t data[DATA_QWORDS * 16];
+    Vu kept = *v;
+
+    memcpy(data, v->data, sizeof(data));
+    v->left_out = 1;
+    colour(v);
+    memcpy(v->data, data, sizeof(data));
+    *v = kept;
+}
+
 /* jalr vi04: the transform, then the colours */
 static void transform_and_colour(Vu *v, uint16_t transform_at) {
     if (transform_at == 0x17C) {
@@ -1702,6 +1600,8 @@ static void transform_and_colour(Vu *v, uint16_t transform_at) {
     transform_clipped(v);
     if (v->vi[8] == 0) {                  /* 178: not all off one side of a plane */
         colour(v);
+    } else if (v->native && port_gs_makes_pictures_between()) {
+        colour_left_out(v);
     }
 }
 
@@ -1981,6 +1881,7 @@ int vu1_mesh_accepts(uint32_t pc, const uint8_t *data, uint32_t top) {
 
 uint32_t vu1_mesh_run(Vu *v, uint32_t pc, uint32_t top) {
     v->native = mode_drawn_native(pc, v->data, top);
+    v->left_out = 0;
     v->clip_test = pc != ENTRY_NOCLIP;
     switch (pc) {
     case ENTRY_SETUP:

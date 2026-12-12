@@ -9,9 +9,19 @@ layout(set = 0, binding = 6) uniform sampler2D tex;
 
 #include "scn_filter.glsl"
 
-layout(location = 0) noperspective in vec4 v_rgba;
-layout(location = 1) noperspective in vec3 v_stq;
-layout(location = 2) noperspective in float v_fog;
+layout(location = 0) noperspective in vec4 v_gs_rgba;
+layout(location = 1) noperspective in vec3 v_gs_stq;
+layout(location = 2) noperspective in float v_gs_fog;
+// (a mesh triangle the GPU clips, scn_mesh.vert: the same interpolated in the triangle's space, right on the part in
+// front of the eye where a corner lies behind it)
+layout(location = 3) smooth in vec4 v_whole_rgba;
+layout(location = 4) smooth in vec3 v_whole_stq;
+layout(location = 5) smooth in float v_whole_fog;
+layout(location = 6) flat in uint v_whole;
+
+vec4 v_rgba; // (the one of the two the triangle has: main)
+vec3 v_stq;
+float v_fog;
 
 layout(location = 0, index = 0) out vec4 out_colour;
 layout(location = 0, index = 1) out vec4 out_factor;
@@ -98,6 +108,9 @@ uvec4 sample_texture() {
 }
 
 void main() {
+    v_rgba = v_whole != 0u ? v_whole_rgba : v_gs_rgba;
+    v_stq = v_whole != 0u ? v_whole_stq : v_gs_stq;
+    v_fog = v_whole != 0u ? v_whole_fog : v_gs_fog;
     uvec4 f = uvec4(clamp(floor(v_rgba), 0.0, 255.0));
     if ((pc.flags & DRAW_TEXTURE) != 0u) {
         uvec4 t = sample_texture();
