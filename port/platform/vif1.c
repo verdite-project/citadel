@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "port/draw_record.h"
 #include "port/host.h"
 #include "port/savestate.h"
 #include "port/platform.h"
@@ -274,6 +275,9 @@ static int begin(uint32_t code) {
         return 0;
     case 0x07: /* MARK */
         vif.mark = imm;
+        if (port_draw_check_on()) {
+            port_draw_check_mark(imm); /* (a draw record's: port/include/port/draw_record.h) */
+        }
         return 0;
     case 0x10: /* FLUSHE */
     case 0x11: /* FLUSH */

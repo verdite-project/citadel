@@ -1,0 +1,73 @@
+/* The draw records as port/platform/draw_record.c keeps them, for its check (draw_record_check.c). Private to
+   them. One thread: the game's. */
+#ifndef PORT_DRAW_RECORD_INTERNAL_H
+#define PORT_DRAW_RECORD_INTERNAL_H
+
+#include <stdint.h>
+
+#include "port/draw_record.h"
+
+#define DRAW_MARK_STATE 0x8000u /* a MARK's bit 15: a piece of the chain's state, else a record */
+
+/* A piece of VU1's state the chain sets, where its MARK is: what follows in the chain has it */
+typedef enum DrawStateKind {
+    DRAW_STATE_CAMERA, /* matrices (VU1 0x00-0x0F), and the view (0x10-0x13) if has_view */
+    DRAW_STATE_FOG,    /* VU1 0x59 */
+} DrawStateKind;
+
+/* As the frame's chain sends it: what the game sends by reference read when the frame was sent */
+typedef struct DrawStateKept {
+    DrawStateKind kind;
+    uint32_t serial;
+    int read; /* the frame was sent and the references read */
+    int has_view;
+    PortDrawMatrix matrices[4];
+    PortDrawMatrix view;
+    PortDrawFog fog;
+    const PortDrawMatrix *matrices_at; /* the game's, until read (NULL: a copy) */
+    const PortDrawMatrix *view_at;
+    const PortDrawFog *fog_at;
+} DrawStateKept;
+
+/* Point lights sent for the models after, read when the frame was sent */
+typedef struct DrawPointLightsKept {
+    PortDrawPointLight lights[PORT_DRAW_POINT_LIGHTS];
+    const PortDrawPointLight *at[PORT_DRAW_POINT_LIGHTS]; /* the game's (Glow.regs: the glows' fixed table) */
+    uint32_t count;
+    int read;
+} DrawPointLightsKept;
+
+/* A record with the state it took when it was made */
+typedef struct DrawRecordKept {
+    PortDrawRecord record;
+    PortDrawWaves waves;
+    uint64_t point_lights;     /* the serial of the point lights it took (draw_record_point_lights) */
+    uint32_t serial;           /* its number, from 0; its MARK is the low 15 bits */
+    uint32_t batch_count;
+    uint64_t first_batch;      /* the serial of its first batch */
+} DrawRecordKept;
+
+/* A batch with the effect colour set when it was made */
+typedef struct DrawBatchKept {
+    PortDrawBatch batch;
+    int32_t effect_colour[4];
+} DrawBatchKept;
+
+/* The record a MARK names, NULL when it is no longer kept (or never was) */
+const DrawRecordKept *draw_record_find(uint32_t mark);
+/* The state a MARK (DRAW_MARK_STATE set) names, NULL when no longer kept */
+const DrawStateKept *draw_record_state(uint32_t mark);
+/* Its batch n (below batch_count), NULL when no longer kept */
+const DrawBatchKept *draw_record_batch(const DrawRecordKept *kept, uint32_t n);
+/* The point lights a record took, NULL when no longer kept */
+const DrawPointLightsKept *draw_record_point_lights(const DrawRecordKept *kept);
+/* Records made so far */
+uint64_t draw_record_count(void);
+/* Forgets every record and the state set (the tests) */
+void draw_record_reset(void);
+/* (draw_record_check.c) Turns the check on without the variable and clears what it found (the tests) */
+void draw_record_check_start(void);
+/* (draw_record_check.c) The frame was sent: the checks so far are written to stderr when they found something new */
+void draw_record_check_frame(void);
+
+#endif

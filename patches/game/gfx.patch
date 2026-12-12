@@ -23,10 +23,18 @@ index 1fe403be6542025e1a4108251923d5acc7a8334f..86469bbe661331cb15e1f86bd55ccf9d
      memcpy(&spoke, &ring, 0x30);
      Vu0_LoadMatrixVf1(mtx);
 diff --git a/src/game/gfx/glow.c b/src/game/gfx/glow.c
-index 209acb568c226d90e6fd0bc1e826c9d365fc41f0..8767a35da138a78e50dc393132bed831ba9a7122 100644
+index 209acb568c226d90e6fd0bc1e826c9d365fc41f0..c70de6b27be472e7184c317c9c520df7f28d3e4b 100644
 --- a/src/game/gfx/glow.c
 +++ b/src/game/gfx/glow.c
-@@ -119,7 +119,7 @@ s32 Glow_UploadList(s32 count, s32 *ids) {
+@@ -2,6 +2,7 @@
+ #include "game/gfx_types.h"
+ #include "game/math.h"
+ #include "sdk/string.h"
++#include "port/draw_record.h"
+ 
+ Glow *Glow_Get(s32 i) {
+     return &glows[i];
+@@ -119,7 +120,7 @@ s32 Glow_UploadList(s32 count, s32 *ids) {
              dst = GsPkt_Alloc(1);
              tag.q = 0;
              tag.w[0] = 0x30000002;
@@ -35,6 +43,22 @@ index 209acb568c226d90e6fd0bc1e826c9d365fc41f0..8767a35da138a78e50dc393132bed831
              tag.w[3] = vu_addr | 0x6C020000;
              dst->q = tag.q;
              i++;
+@@ -130,6 +131,15 @@ s32 Glow_UploadList(s32 count, s32 *ids) {
+     }
+ 
+     GsPkt_Commit();
++    if (port_draw_records_on()) { /* PC: the draw records' point lights, as sent (by reference) */
++        const PortDrawPointLight *lights[PORT_DRAW_POINT_LIGHTS];
++        s32 n;
++
++        for (n = 0; n < count && n < PORT_DRAW_POINT_LIGHTS; n++) {
++            lights[n] = (const PortDrawPointLight *)&glows[ids[n]].regs[gs_dbuff_index];
++        }
++        port_draw_point_lights(lights, (u32)n);
++    }
+ 
+     return sent;
+ }
 diff --git a/src/game/gfx/glow_fx.c b/src/game/gfx/glow_fx.c
 index 73ba1518c50ddc546b5b3f5eb484e66f4d3c4657..5fb6b2b4580cf59d812d2294d17e3f5562cf5db3 100644
 --- a/src/game/gfx/glow_fx.c
@@ -52,19 +76,22 @@ index 73ba1518c50ddc546b5b3f5eb484e66f4d3c4657..5fb6b2b4580cf59d812d2294d17e3f55
          sceVu0CopyVector(&entry->color, &vec_zero);
          glow_fx_slots[slot].radius = 0.0f;
 diff --git a/src/game/gfx/gs_packet.c b/src/game/gfx/gs_packet.c
-index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d677264dcbf9ae 100644
+index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..873f96a23db83e9daf7efc740ce8711ae09f1544 100644
 --- a/src/game/gfx/gs_packet.c
 +++ b/src/game/gfx/gs_packet.c
-@@ -7,6 +7,8 @@
+@@ -7,6 +7,11 @@
  #include "sdk/eekernel.h"
  #include "sdk/libdma.h"
  #include "sdk/eeregs.h"
++#include "port/draw_census.h"
++#include "port/platform.h"
 +#include "port/draw_layers.h"
++#include "port/draw_record.h"
 +#include "port/mouse_look.h"
  
  void GsPkt_BeginFrame(void) {
      GsPkt_ResetFrame();
-@@ -69,7 +71,7 @@ static inline void GsPkt_EndADInline(void) {
+@@ -69,7 +74,7 @@ static inline void GsPkt_EndADInline(void) {
      Qword *hdr;
  
      hdr = gs_pkt.tag;
@@ -73,7 +100,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      dmatag.q = 0;
      dmatag.w[1] = 0;
      dmatag.w[0] = (nloop + 1) | 0x10000000;
-@@ -198,6 +200,13 @@ void GsPkt_DrawClearRect(void) {
+@@ -198,6 +203,13 @@ void GsPkt_DrawClearRect(void) {
      LightTex_ResetBound();
  }
  
@@ -87,7 +114,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
  s32 Gfx_SphereInFrustum(Vec *sphere) {
      Vec pos;
      f32 *pw;
-@@ -222,28 +231,13 @@ s32 Gfx_SphereInFrustum(Vec *sphere) {
+@@ -222,28 +234,13 @@ s32 Gfx_SphereInFrustum(Vec *sphere) {
      gx_neg = pos.x * -guard_x + *pw * guard_xw;
      gy_pos = pos.y * guard_y + *pw * guard_yw;
      gy_neg = pos.y * -guard_y + *pw * guard_yw;
@@ -104,14 +131,14 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
 -    }
 -
 -    if (y_neg + radius < 0.0f) {
--        return -1;
--    }
--
--    if (*pw + radius < 0.0f) {
 +    if (!(*pw - radius <= cull_far)) {
          return -1;
      }
  
+-    if (*pw + radius < 0.0f) {
+-        return -1;
+-    }
+-
 -    if (!(*pw - radius <= cull_far)) {
 -        return -1;
 +    if (x_pos + radius < 0.0f || x_neg + radius < 0.0f || y_pos + radius < 0.0f || y_neg + radius < 0.0f ||
@@ -120,7 +147,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      }
  
      if (!(x_pos - radius <= 0.0f || x_neg - radius <= 0.0f || y_pos - radius <= 0.0f ||
-@@ -281,7 +275,7 @@ void GsPkt_EndADDirect(void) {
+@@ -281,7 +278,7 @@ void GsPkt_EndADDirect(void) {
      Qword *hdr;
  
      hdr = gs_pkt.tag;
@@ -129,7 +156,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      dmatag.q = 0;
      dmatag.w[1] = 0;
      dmatag.w[0] = (nloop + 1) | 0x10000000;
-@@ -351,7 +345,7 @@ void GsPkt_EndAD(void) {
+@@ -351,7 +348,7 @@ void GsPkt_EndAD(void) {
      Qword *hdr;
  
      hdr = gs_pkt.tag;
@@ -138,7 +165,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      dmatag.q = 0;
      dmatag.w[1] = 0;
      dmatag.w[0] = (nloop + 1) | 0x10000000;
-@@ -369,7 +363,7 @@ void GsPkt_Flush(void) {
+@@ -369,7 +366,7 @@ void GsPkt_Flush(void) {
      DmaTag entry;
      GsLayer *layer;
  
@@ -147,7 +174,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      layer = gs_pkt.cur;
      entry.q = layer->chain.q;
      tag.q = 0;
-@@ -381,10 +375,10 @@ void GsPkt_Flush(void) {
+@@ -381,10 +378,10 @@ void GsPkt_Flush(void) {
      tag.d[0] = (u64)(u32)nloop | (0x8000 | ((u64)0x10000000 << 32));
      tag.d[1] = 0xE;
      *(DmaTag *)&gs_pkt.tag[1] = tag;
@@ -161,7 +188,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      layer->chain.q = entry.q;
      gs_pkt.tag = 0;
      gs_pkt.next = gs_pkt.wp;
-@@ -451,10 +445,10 @@ void GsPkt_CloseChain(void) {
+@@ -451,10 +448,10 @@ void GsPkt_CloseChain(void) {
          tag.s.id = 0x20000000;
          tag.s.addr = entry.s.first;
          *(DmaTag *)pkt->wp = tag;
@@ -175,7 +202,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
          layer->chain.q = entry.q;
          end = pkt->wp + 1;
          pkt->wp = end;
-@@ -482,7 +476,7 @@ void *GsPkt_Alloc(s32 qwc) {
+@@ -482,7 +479,7 @@ void *GsPkt_Alloc(s32 qwc) {
  }
  
  s32 GsPkt_GetUsedQw(void) {
@@ -184,7 +211,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
  }
  
  void GsPkt_ResetLayer(void) {
-@@ -490,7 +484,7 @@ void GsPkt_ResetLayer(void) {
+@@ -490,7 +487,7 @@ void GsPkt_ResetLayer(void) {
  }
  
  void GsPkt_UploadMatrices(void *src_in) {
@@ -193,16 +220,18 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      DmaTag tag;
      Qword *dst = gs_pkt.wp;
  
-@@ -502,7 +496,7 @@ void GsPkt_UploadMatrices(void *src_in) {
+@@ -502,8 +499,9 @@ void GsPkt_UploadMatrices(void *src_in) {
      tag.q = 0;
      gs_pkt.wp += 1;
      tag.s.id = 0x30000010;
 -    tag.s.addr = src;
 +    tag.s.addr = EE_WORD((void *)src);
      tag.w[3] = 0x6C100000;
++    tag.w[2] = port_draw_camera((const PortDrawMatrix *)src_in, NULL); /* PC: the draw records' camera (a MARK) */
      dst->q = tag.q;
      GsPkt_CloseChain();
-@@ -514,7 +508,7 @@ void Gfx_BeginFramePacket(void) {
+ }
+@@ -514,7 +512,7 @@ void Gfx_BeginFramePacket(void) {
  
      gs_pkt.start = (Qword *)(gs_pkt.base + 0xCC1);
      FlushCache(0);
@@ -211,13 +240,15 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      gs_pkt.wp = 0;
      gs_pkt.tag = 0;
      gs_pkt.depth = 0;
-@@ -529,12 +523,12 @@ void Gfx_BeginFramePacket(void) {
+@@ -529,12 +527,14 @@ void Gfx_BeginFramePacket(void) {
      gs_pkt.wp += 5;
      tag.q = 0;
      tag.w[0] = 0x30000010;
 -    tag.w[1] = (uptr)frame_mtx.world_screen;
 +    tag.w[1] = EE_WORD(frame_mtx.world_screen);
      tag.w[3] = 0x6C100000;
++    /* PC: the draw records' camera and view (a MARK; read when the frame is sent, as these tags send them) */
++    tag.w[2] = port_draw_camera((const PortDrawMatrix *)frame_mtx.world_screen, (const PortDrawMatrix *)&frame_view);
      dst[0].q = tag.q;
      tag.q = 0;
      tag.w[0] = 0x30000004;
@@ -226,7 +257,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      tag.w[3] = 0x6C040010;
      dst[1].q = tag.q;
      if (!Game_IsPaused()) {
-@@ -551,7 +545,7 @@ void Gfx_BeginFramePacket(void) {
+@@ -551,7 +551,7 @@ void Gfx_BeginFramePacket(void) {
      vu1_wave0_params[3] = *(s32 *)&vu1_wave0_amp;
      tag.q = 0;
      tag.w[0] = 0x30000001;
@@ -235,7 +266,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      tag.w[3] = 0x6C01005B;
      dst[2].q = tag.q;
      if (!Game_IsPaused()) {
-@@ -568,7 +562,7 @@ void Gfx_BeginFramePacket(void) {
+@@ -568,7 +568,7 @@ void Gfx_BeginFramePacket(void) {
      vu1_wave1_params[3] = *(s32 *)&vu1_wave1_amp;
      tag.q = 0;
      tag.w[0] = 0x30000001;
@@ -244,7 +275,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      tag.w[3] = 0x6C01005E;
      dst[3].q = tag.q;
      vu1_wave_giftag[0] = 0x8001 | ((u64)0x10000000 << 32);
-@@ -577,7 +571,7 @@ void Gfx_BeginFramePacket(void) {
+@@ -577,9 +577,16 @@ void Gfx_BeginFramePacket(void) {
      vu1_wave_giftag[3] = 0;
      tag.q = 0;
      tag.w[0] = 0x30000002;
@@ -252,8 +283,17 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
 +    tag.w[1] = EE_WORD(vu1_wave_giftag);
      tag.w[3] = 0x6C02005C;
      dst[4].q = tag.q;
++    if (port_draw_records_on()) { /* PC: the draw records' waves */
++        PortDrawWaves waves;
++
++        memcpy(waves.ripple, vu1_wave0_params, sizeof(waves.ripple));
++        memcpy(waves.position, vu1_wave1_params, sizeof(waves.position));
++        port_draw_waves(&waves);
++    }
      GsPkt_CloseChain();
-@@ -610,6 +604,7 @@ static void Gfx_BuildViewMatrices(void) {
+     Gfx_BuildViewMatrices();
+     GsPkt_PopLayerInline();
+@@ -610,6 +617,7 @@ static void Gfx_BuildViewMatrices(void) {
      Mtx shift;
  
      sceVu0CopyMatrix(&projection, &frame_mtx.view_screen);
@@ -261,7 +301,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      Gfx_FrustumPlane(320.0f, projection.m[0].x, &frustum_xw, &frustum_x);
      Gfx_FrustumPlane(224.0f, projection.m[1].y, &frustum_yw, &frustum_y);
      Gfx_FrustumPlane(2000.0f, projection.m[0].x, &guard_xw, &guard_x);
-@@ -634,16 +629,18 @@ static void Gfx_BuildViewMatrices(void) {
+@@ -634,16 +642,20 @@ static void Gfx_BuildViewMatrices(void) {
      sceVu0MulMatrix(&frustum_mtx_alt, &clip, &view_alt);
  }
  
@@ -279,10 +319,12 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
  
          FlushCache(0);
 +        port_draw_layers_sent(EE_PHYS(gs_pkt.base)); /* PC: which of the frame's layers are the view's */
++        port_census_frame(port_vblank_count()); /* PC: the draw census's frame closes (port/draw_census.h) */
++        port_draw_frame_sent(); /* PC: the draw records' (port/draw_record.h) */
          *D1_QWC = 0;
          *D1_MADR = 0;
          *D1_TADR = EE_PHYS(gs_pkt.base);
-@@ -666,6 +663,7 @@ void Gfx_FlipBuffers(void) {
+@@ -666,6 +678,7 @@ void Gfx_FlipBuffers(void) {
          gs_packet_sent = 0;
          sceGsSyncPath(0, 0);
          while (*D1_CHCR & 0x100) {
@@ -290,7 +332,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
          }
  
          sceGsSyncPath(0, 0);
-@@ -691,7 +689,7 @@ static inline void Gfx_InitLayerChain(u32 *p) {
+@@ -691,7 +704,7 @@ static inline void Gfx_InitLayerChain(u32 *p) {
          ((u128 *)p)[1] = 0;
          p[0] = 0x20000000;
          p[1] = EE_PHYS(p + 8);
@@ -299,7 +341,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
          p[7] = EE_PHYS(p + 8);
      }
  
-@@ -720,22 +718,23 @@ void Gfx_UploadVu1Program(sptr buf_in, sptr size_in) {
+@@ -720,22 +733,23 @@ void Gfx_UploadVu1Program(sptr buf_in, sptr size_in) {
      ch->chcr.TTE = 1;
      sceDmaSend(ch, vu1_program);
      while (*D1_CHCR & 0x100) {
@@ -333,7 +375,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
              0x1982);
  }
  
-@@ -750,7 +749,7 @@ void GsPkt_EndLayer(void) {
+@@ -750,7 +764,7 @@ void GsPkt_EndLayer(void) {
  
      gs_pkt.depth--;
      gs_pkt.cur = gs_pkt.stack[gs_pkt.depth];
@@ -342,7 +384,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      if ((u32)entry_idx < 1632) {
          gs_alt_view = 1;
      } else {
-@@ -770,7 +769,7 @@ void GsPkt_PushLayer(s32 slot) {
+@@ -770,7 +784,7 @@ void GsPkt_PushLayer(s32 slot) {
      gs_pkt.cur = gs_pkt.base + slot;
      gs_pkt.stack[gs_pkt.depth] = gs_pkt.cur;
      gs_pkt.depth++;
@@ -351,7 +393,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      if ((u32)entry_idx < 1632) {
          gs_alt_view = 1;
      } else {
-@@ -779,7 +778,7 @@ void GsPkt_PushLayer(s32 slot) {
+@@ -779,7 +793,7 @@ void GsPkt_PushLayer(s32 slot) {
  }
  
  s32 GsPkt_GetLayerCount(void) {
@@ -361,18 +403,37 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
  
  s32 gs_packet_sent = -1;
 diff --git a/src/game/gfx/light.c b/src/game/gfx/light.c
-index 437bca092c9349edabdb4e521e458476ca4738ce..a2e3a16274f646956c703e5fd1061be0613a2abf 100644
+index 437bca092c9349edabdb4e521e458476ca4738ce..4a0cf6ca531846459a1ad0faa2359a178c78dd90 100644
 --- a/src/game/gfx/light.c
 +++ b/src/game/gfx/light.c
-@@ -51,7 +51,7 @@ void Fog_ApplyDefault(void) {
+@@ -2,6 +2,7 @@
+ #include "game/gfx.h"
+ #include "sdk/string.h"
+ #include "sdk/math.h"
++#include "port/draw_record.h"
+ 
+ LightState light_state;
+ Mtx light_view;
+@@ -32,6 +33,7 @@ void Fog_SetReg(Vec *params, Vec *color) {
+     dst = GsPkt_Alloc(2);
+     tag.w[0] = 0x10000001;
+     tag.w[3] = 0x6C010059;
++    tag.w[2] = port_draw_fog((const PortDrawFog *)params); /* PC: the draw records' fog (a MARK) */
+     dst[0].q = tag.q;
+     dst[1].q = *(u128 *)params;
+     GsPkt_Commit();
+@@ -51,8 +53,10 @@ void Fog_ApplyDefault(void) {
      tag.q = 0;
      dst = GsPkt_Alloc(1);
      tag.w[0] = 0x30000001;
 -    tag.w[1] = (uptr)&light_state.fog[gs_dbuff_index];
 +    tag.w[1] = EE_WORD(&light_state.fog[gs_dbuff_index]);
      tag.w[3] = 0x6C010059;
++    /* PC: the draw records' fog (a MARK; read when the frame is sent, as this tag sends it) */
++    tag.w[2] = port_draw_fog_at((const PortDrawFog *)&light_state.fog[gs_dbuff_index]);
      dst->q = tag.q;
      GsPkt_Commit();
+     sceVu0CopyVector(&color, &light_state.fog[gs_dbuff_index].color);
 diff --git a/src/game/gfx/screen_fx.c b/src/game/gfx/screen_fx.c
 index c759223acea4cc01b751e615aef9d223a6bb2abe..152307d661a4627ceef1ca6f5bf14ac27368766d 100644
 --- a/src/game/gfx/screen_fx.c
@@ -441,10 +502,18 @@ index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..c227f4853bfdda7db74b4bb4430f3270
      }
  }
 diff --git a/src/game/gfx/texture.c b/src/game/gfx/texture.c
-index 189c8d4df634c8afdcac9b6fc846c15c57265c09..d551931848e95766fa79878274e64c50a2cdb9ba 100644
+index 189c8d4df634c8afdcac9b6fc846c15c57265c09..052448e9e0e95738cf472a6cfb37d218faa1a511 100644
 --- a/src/game/gfx/texture.c
 +++ b/src/game/gfx/texture.c
-@@ -57,7 +57,7 @@ void Tex_Upload(TexUpload *entry) {
+@@ -2,6 +2,7 @@
+ #include "game/texture.h"
+ #include "sdk/string.h"
+ #include "sdk/eekernel.h"
++#include "port/draw_census.h"
+ 
+ #ifdef __clang__
+ /* Vram_FreeBlock is old-style: its callers pass an int, the callee makes the s16. */
+@@ -57,7 +58,7 @@ void Tex_Upload(TexUpload *entry) {
      s32 level_qwc;
      s32 reloc;
      Texture *tex;
@@ -453,16 +522,19 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..d551931848e95766fa79878274e64c50
      TtixEntry *ent;
      s32 dbp;
      u32 dbw;
-@@ -129,7 +129,7 @@ void Tex_Upload(TexUpload *entry) {
+@@ -129,8 +130,10 @@ void Tex_Upload(TexUpload *entry) {
              table = (sptr)tex->file->addr + tex->offset;
              ent = (TtixEntry *)(tex->index * sizeof(TtixEntry) +
                                  ((sptr)tex->file->addr + tex->offset) + 0x10);
 -            reloc = tex->file->dest - tex->file->addr;
 +            reloc = (s32)(tex->file->dest - tex->file->addr);
              level_qwc = (tex->level0_size + 15) >> 4;
++            port_census_add(PORT_CENSUS_TEXTURE_UPLOADS, 1); /* PC: the draw census */
++            port_census_add(PORT_CENSUS_TEXTURE_BYTES, ((u32)tex->image_size + tex->palette_size) * 16); /* (in qwords) */
              dbp = vram + ((tex->palette_size + 15) >> 4);
              image_bitbltbuf = ent->image_bitbltbuf;
-@@ -140,7 +140,7 @@ void Tex_Upload(TexUpload *entry) {
+             GsPkt_BeginADDirect();
+@@ -140,7 +143,7 @@ void Tex_Upload(TexUpload *entry) {
              GsPkt_EndADDirect();
              dst = GsPkt_AllocDirect(1);
              tag.s.id = 0x50000000;
@@ -471,7 +543,7 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..d551931848e95766fa79878274e64c50
              tag.d[1] = 0;
              *dst = tag;
              GsPkt_Nop();
-@@ -164,7 +164,7 @@ void Tex_Upload(TexUpload *entry) {
+@@ -164,7 +167,7 @@ void Tex_Upload(TexUpload *entry) {
                  GsPkt_EndADDirect();
                  dst = GsPkt_AllocDirect(1);
                  tag.s.id = 0x50000000;
@@ -480,7 +552,7 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..d551931848e95766fa79878274e64c50
                  tag.d[1] = 0;
                  *dst = tag;
                  GsPkt_Nop();
-@@ -178,7 +178,7 @@ void Tex_Upload(TexUpload *entry) {
+@@ -178,7 +181,7 @@ void Tex_Upload(TexUpload *entry) {
                  GsPkt_EndADDirect();
                  dst = GsPkt_AllocDirect(1);
                  tag.s.id = 0x50000000;
@@ -489,7 +561,7 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..d551931848e95766fa79878274e64c50
                  tag.d[1] = 0;
                  *dst = tag;
                  GsPkt_Nop();
-@@ -273,7 +273,7 @@ void Tex_SetTex0(Texture *tex, TtixTable *tbl, TtixEntry *ent) {
+@@ -273,7 +276,7 @@ void Tex_SetTex0(Texture *tex, TtixTable *tbl, TtixEntry *ent) {
      tex->image_size = tex_calc_size.image_size;
      tex->level0_size = tex_calc_size.level0_size;
      tex->palette_size = tex_calc_size.palette_size;
@@ -498,7 +570,7 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..d551931848e95766fa79878274e64c50
      ent->image_bitbltbuf.DBW = tex_calc_size.width >> 6;
      if (ent->image_bitbltbuf.DBW <= 0) {
          ent->image_bitbltbuf.DBW = 1;
-@@ -593,7 +593,11 @@ s16 Vram_ReleaseBlock(s32 block_in) {
+@@ -593,7 +596,11 @@ s16 Vram_ReleaseBlock(s32 block_in) {
          Vram_BlockGrow(prev_blk, block);
          /* the successor is read through a byte offset: retail recomputes this
           * address here instead of reusing the one `prev_blk` was read from */

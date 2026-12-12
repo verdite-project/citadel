@@ -54,6 +54,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "port/draw_census.h"
+#include "port/draw_record.h"
 #include "port/gs_backend.h"
 #include "port/platform.h"
 #include "vu1_insn.h"
@@ -892,6 +894,9 @@ static void light_map_colours(Vu *v) {
     lq(v, 30, AT(5, 0));                  /* 263-264: the tag, before the strip */
     sq(v, M_ALL, 30, AT(5, 130));
     v->vi[1] = (v->last_zuo & 0xFu) ? 1 : 0; /* 266 fsand 0x1: 262's Z */
+    if (port_draw_check_on()) {
+        port_draw_check_strip(v->data, v->vi[7]); /* (the draw records' maths: port/include/port/draw_record.h) */
+    }
     if (v->native) {                      /* 267 */
         mesh_kick(v, v->vi[7]);
     } else {
@@ -1160,6 +1165,9 @@ static void colour_and_kick(Vu *v) {
     lq(v, 30, AT(5, 0));                  /* 228-229: the tag, before the strip */
     sq(v, M_ALL, 30, AT(5, 130));
     v->vi[1] = (v->last_zuo & 0xFu) ? 1 : 0; /* 22B fsand 0x1: 227's Z */
+    if (port_draw_check_on()) {
+        port_draw_check_strip(v->data, v->vi[7]); /* (the draw records' maths: port/include/port/draw_record.h) */
+    }
     if (v->native) {                      /* 22C */
         mesh_kick(v, v->vi[7]);
     } else {
@@ -1881,6 +1889,9 @@ int vu1_mesh_accepts(uint32_t pc, const uint8_t *data, uint32_t top) {
 
 uint32_t vu1_mesh_run(Vu *v, uint32_t pc, uint32_t top) {
     v->native = mode_drawn_native(pc, v->data, top);
+    if (pc != ENTRY_SETUP) {
+        port_census_add(v->native ? PORT_CENSUS_MESHES_NATIVE : PORT_CENSUS_MESHES_PACKETS, 1);
+    }
     v->left_out = 0;
     v->clip_test = pc != ENTRY_NOCLIP;
     switch (pc) {

@@ -1,0 +1,242 @@
+/* The draw records (port/include/port/draw_record.h): kept in rings (the records, their batches, the chain's state:
+   cameras and fogs, and the point lights sent), long enough for the check to meet them when the frame's chain runs
+   (the frame they were made in; a frame has a few hundred records and a few thousand batches at most: the draw
+   census, docs/plans/native-renderer.md). What the game sends by reference (cameras, the default fog, the point
+   lights) is read at port_draw_frame_sent. One thread: the game's. */
+#include <stdlib.h>
+#include <string.h>
+
+#include "draw_record_internal.h"
+#include "port/draw_record.h"
+
+#define RECORDS 4096u /* powers of two that divide 32768: a MARK's 15 bits name one slot */
+#define STATES 4096u
+#define BATCHES 65536u
+#define POINT_LIGHT_SETS 4096u
+#define VIF_MARK 0x07000000u
+#define MARK_BITS 0x7FFFu
+
+static DrawRecordKept records[RECORDS];
+static DrawBatchKept batches[BATCHES];
+static DrawStateKept states[STATES];
+static DrawPointLightsKept point_light_sets[POINT_LIGHT_SETS];
+static uint32_t record_serial; /* the next one's */
+static uint64_t batch_serial;
+static uint32_t state_serial;
+static uint64_t point_light_serial;
+static uint32_t states_read;           /* the serials below these are read */
+static uint64_t point_light_sets_read;
+
+/* the state set last */
+static struct {
+    PortDrawWaves waves;
+    int32_t effect_colour[4];
+} state;
+
+int port_draw_records_on(void) {
+    return port_draw_check_on();
+}
+
+/* the next state's slot, cleared; NULL when records are off */
+static DrawStateKept *new_state(DrawStateKind kind) {
+    DrawStateKept *kept;
+
+    if (!port_draw_records_on()) {
+        return NULL;
+    }
+    kept = &states[state_serial % STATES];
+    memset(kept, 0, sizeof(*kept));
+    kept->kind = kind;
+    kept->serial = state_serial++;
+    return kept;
+}
+
+static uint32_t state_mark(const DrawStateKept *kept) {
+    return kept == NULL ? 0 : VIF_MARK | DRAW_MARK_STATE | (kept->serial & MARK_BITS);
+}
+
+uint32_t port_draw_camera(const PortDrawMatrix matrices[4], const PortDrawMatrix *view) {
+    DrawStateKept *kept = new_state(DRAW_STATE_CAMERA);
+
+    if (kept != NULL) {
+        kept->matrices_at = matrices;
+        kept->view_at = view;
+        kept->has_view = view != NULL;
+    }
+    return state_mark(kept);
+}
+
+uint32_t port_draw_fog(const PortDrawFog *fog) {
+    DrawStateKept *kept = new_state(DRAW_STATE_FOG);
+
+    if (kept != NULL) {
+        kept->fog = *fog;
+    }
+    return state_mark(kept);
+}
+
+uint32_t port_draw_fog_at(const PortDrawFog *fog) {
+    DrawStateKept *kept = new_state(DRAW_STATE_FOG);
+
+    if (kept != NULL) {
+        kept->fog_at = fog;
+    }
+    return state_mark(kept);
+}
+
+void port_draw_waves(const PortDrawWaves *waves) {
+    state.waves = *waves;
+}
+
+void port_draw_point_lights(const PortDrawPointLight *const lights[], uint32_t count) {
+    DrawPointLightsKept *kept;
+
+    if (!port_draw_records_on()) {
+        return;
+    }
+    if (count > PORT_DRAW_POINT_LIGHTS) {
+        count = PORT_DRAW_POINT_LIGHTS;
+    }
+    kept = &point_light_sets[point_light_serial % POINT_LIGHT_SETS];
+    memset(kept, 0, sizeof(*kept));
+    memcpy(kept->at, lights, count * sizeof(*lights));
+    kept->count = count;
+    point_light_serial++;
+}
+
+void port_draw_effect_colour(const int32_t colour[4]) {
+    memcpy(state.effect_colour, colour, sizeof(state.effect_colour));
+}
+
+/* the cameras and point lights sent since the last frame: their values now */
+static void read_references(void) {
+    for (; states_read < state_serial; states_read++) {
+        DrawStateKept *kept = &states[states_read % STATES];
+
+        if (state_serial - states_read > STATES) {
+            continue; /* (overwritten: more in a frame than kept) */
+        }
+        if (kept->matrices_at != NULL) {
+            memcpy(kept->matrices, kept->matrices_at, sizeof(kept->matrices));
+        }
+        if (kept->view_at != NULL) {
+            memcpy(kept->view, kept->view_at, sizeof(kept->view));
+        }
+        if (kept->fog_at != NULL) {
+            kept->fog = *kept->fog_at;
+        }
+        kept->matrices_at = NULL;
+        kept->view_at = NULL;
+        kept->fog_at = NULL;
+        kept->read = 1;
+    }
+    for (; point_light_sets_read < point_light_serial; point_light_sets_read++) {
+        DrawPointLightsKept *kept = &point_light_sets[point_light_sets_read % POINT_LIGHT_SETS];
+
+        if (point_light_serial - point_light_sets_read > POINT_LIGHT_SETS) {
+            continue;
+        }
+        for (uint32_t n = 0; n < kept->count; n++) {
+            kept->lights[n] = *kept->at[n]; /* (at stays: the check looks again when the chain runs) */
+        }
+        kept->read = 1;
+    }
+}
+
+void port_draw_frame_sent(void) {
+    if (!port_draw_records_on()) {
+        return;
+    }
+    read_references();
+    if (port_draw_check_on()) {
+        draw_record_check_frame();
+    }
+}
+
+uint32_t port_draw_model(const PortDrawRecord *record) {
+    DrawRecordKept *kept;
+
+    if (!port_draw_records_on()) {
+        return 0;
+    }
+    kept = &records[record_serial % RECORDS];
+    kept->record = *record;
+    kept->waves = state.waves;
+    kept->point_lights = point_light_serial; /* (0: none sent yet; else the set before it, serial - 1) */
+    kept->serial = record_serial;
+    kept->batch_count = 0;
+    kept->first_batch = batch_serial;
+    record_serial++;
+    return VIF_MARK | (kept->serial & MARK_BITS);
+}
+
+void port_draw_batch(const PortDrawBatch *batch) {
+    DrawRecordKept *kept;
+    DrawBatchKept *slot;
+
+    if (!port_draw_records_on() || record_serial == 0) {
+        return;
+    }
+    kept = &records[(record_serial - 1) % RECORDS];
+    slot = &batches[batch_serial % BATCHES];
+    slot->batch = *batch;
+    memcpy(slot->effect_colour, state.effect_colour, sizeof(slot->effect_colour));
+    batch_serial++;
+    kept->batch_count++;
+}
+
+const DrawRecordKept *draw_record_find(uint32_t mark) {
+    const DrawRecordKept *kept = &records[(mark & MARK_BITS) % RECORDS];
+
+    if ((mark & DRAW_MARK_STATE) || record_serial == 0 || (kept->serial & MARK_BITS) != (mark & MARK_BITS) ||
+        kept->serial >= record_serial || record_serial - kept->serial > RECORDS) {
+        return NULL;
+    }
+    return kept;
+}
+
+const DrawStateKept *draw_record_state(uint32_t mark) {
+    const DrawStateKept *kept = &states[(mark & MARK_BITS) % STATES];
+
+    if (!(mark & DRAW_MARK_STATE) || state_serial == 0 || (kept->serial & MARK_BITS) != (mark & MARK_BITS) ||
+        kept->serial >= state_serial || state_serial - kept->serial > STATES) {
+        return NULL;
+    }
+    return kept;
+}
+
+const DrawBatchKept *draw_record_batch(const DrawRecordKept *kept, uint32_t n) {
+    uint64_t serial = kept->first_batch + n;
+
+    if (n >= kept->batch_count || batch_serial - serial > BATCHES) {
+        return NULL;
+    }
+    return &batches[serial % BATCHES];
+}
+
+const DrawPointLightsKept *draw_record_point_lights(const DrawRecordKept *kept) {
+    uint64_t serial;
+
+    if (kept->point_lights == 0 || point_light_serial - (kept->point_lights - 1) > POINT_LIGHT_SETS) {
+        return NULL;
+    }
+    serial = kept->point_lights - 1;
+    return &point_light_sets[serial % POINT_LIGHT_SETS];
+}
+
+uint64_t draw_record_count(void) {
+    return record_serial;
+}
+
+void draw_record_reset(void) {
+    memset(records, 0, sizeof(records));
+    memset(states, 0, sizeof(states));
+    memset(point_light_sets, 0, sizeof(point_light_sets));
+    record_serial = 0;
+    batch_serial = 0;
+    state_serial = 0;
+    point_light_serial = 0;
+    states_read = 0;
+    point_light_sets_read = 0;
+    memset(&state, 0, sizeof(state));
+}

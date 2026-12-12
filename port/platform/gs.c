@@ -25,6 +25,7 @@
 #include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/debug_at.h"
+#include "port/draw_census.h"
 #include "port/draw_layers.h"
 #include "port/flash_recorder.h"
 #include "port/gs_backend.h"
@@ -294,6 +295,27 @@ static const void *squeezed(int path, const void *data, size_t bytes) {
     return squeeze_copy;
 }
 
+/* Which census count a GIF packet on path adds to (port/include/port/draw_census.h) */
+static PortCensusCount census_of(int path) {
+    if (path == 2) {
+        return PORT_CENSUS_GIF_PATH2;
+    }
+    if (path != 1) {
+        return PORT_CENSUS_GIF_PATH3;
+    }
+    if (port_draw_layers_view_fixed()) {
+        return PORT_CENSUS_GIF_VIEW;
+    }
+    switch (kicks) {
+    case PORT_GS_KICKS_WORLD:
+        return PORT_CENSUS_GIF_WORLD;
+    case PORT_GS_KICKS_2D:
+        return PORT_CENSUS_GIF_2D;
+    default:
+        return PORT_CENSUS_GIF_OTHER;
+    }
+}
+
 void port_gs_gif(int path, const void *data, size_t bytes) {
     static ZoneId zone;
     int zoned;
@@ -302,6 +324,7 @@ void port_gs_gif(int path, const void *data, size_t bytes) {
         return;
     }
     data = squeezed(path, data, bytes);
+    port_census_add(census_of(path), bytes / 16);
     if (renderer != NULL && renderer->take_picture != NULL) {
         show_due(port_wall_seconds());
     }

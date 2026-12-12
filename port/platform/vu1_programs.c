@@ -20,6 +20,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "port/draw_census.h"
 #include "port/platform.h"
 #include "vu1_insn.h"
 
@@ -32,17 +33,18 @@ typedef struct {
     int (*accepts)(uint32_t pc, const uint8_t *data, uint32_t top);
     uint32_t (*run)(Vu *v, uint32_t pc, uint32_t top);
     PortGsKicks kicks;
+    PortCensusCount census; /* (port/include/port/draw_census.h) */
 } ProgramInC;
 
 static const ProgramInC programs[] = {
-    {0x000, vu1_mesh_accepts, vu1_mesh_run, PORT_GS_KICKS_OTHER}, /* (kicks nothing) */
-    {0x094, vu1_mesh_accepts, vu1_mesh_run, PORT_GS_KICKS_WORLD},
-    {0x096, vu1_mesh_accepts, vu1_mesh_run, PORT_GS_KICKS_WORLD},
-    {0x372, vu1_mesh_accepts, vu1_mesh_run, PORT_GS_KICKS_WORLD},
-    {0x4E2, NULL, vu1_billboard_run, PORT_GS_KICKS_WORLD},
-    {0x4EE, NULL, vu1_billboard_run, PORT_GS_KICKS_WORLD},
-    {0x678, NULL, vu1_screen_model_run, PORT_GS_KICKS_OTHER},
-    {0x786, NULL, vu1_prim_run, PORT_GS_KICKS_2D},
+    {0x000, vu1_mesh_accepts, vu1_mesh_run, PORT_GS_KICKS_OTHER, PORT_CENSUS_VU1_SETUP}, /* (kicks nothing) */
+    {0x094, vu1_mesh_accepts, vu1_mesh_run, PORT_GS_KICKS_WORLD, PORT_CENSUS_VU1_LIGHT_MAP},
+    {0x096, vu1_mesh_accepts, vu1_mesh_run, PORT_GS_KICKS_WORLD, PORT_CENSUS_VU1_CLIP},
+    {0x372, vu1_mesh_accepts, vu1_mesh_run, PORT_GS_KICKS_WORLD, PORT_CENSUS_VU1_NOCLIP},
+    {0x4E2, NULL, vu1_billboard_run, PORT_GS_KICKS_WORLD, PORT_CENSUS_VU1_BILLBOARD},
+    {0x4EE, NULL, vu1_billboard_run, PORT_GS_KICKS_WORLD, PORT_CENSUS_VU1_BILLBOARD},
+    {0x678, NULL, vu1_screen_model_run, PORT_GS_KICKS_OTHER, PORT_CENSUS_VU1_OVERLAY},
+    {0x786, NULL, vu1_prim_run, PORT_GS_KICKS_2D, PORT_CENSUS_VU1_PRIM},
 };
 
 static uint64_t micro_hash(const uint8_t *micro, unsigned pairs) {
@@ -109,6 +111,12 @@ static void registers_out(const Vu *v, Vu1State *vu) {
     }
     vu->cycle += 4096; /* past anything due; nothing is in flight */
     vu->next_due = UINT64_MAX;
+}
+
+PortCensusCount vu1_programs_census(uint32_t pc) {
+    const ProgramInC *program = program_at(pc);
+
+    return program != NULL ? program->census : PORT_CENSUS_VU1_OTHER;
 }
 
 PortGsKicks vu1_programs_kicks(uint32_t pc) {
