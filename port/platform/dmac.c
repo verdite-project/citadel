@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "port/draw_layers.h"
 #include "port/host.h"
 #include "port/savestate.h"
 #include "port/platform.h"
@@ -129,6 +130,9 @@ static uint32_t run_chain(int channel, int value) {
 
     asr[0] = *CHANNEL_REG(channel, D_ASR0);
     asr[1] = *CHANNEL_REG(channel, D_ASR1);
+    if (channel == 1) {
+        port_draw_layers_chain_begins();
+    }
 
     /* started with QWC set: those qwords at MADR go first, and the tag CHCR holds (the one they came
        from) says whether the chain goes on. The game starts some chains that way with TAG 0, a
@@ -154,6 +158,9 @@ static uint32_t run_chain(int channel, int value) {
         uint32_t address = tag[1] & 0xFFFFFFF0u;
         int end = 0;
 
+        if (channel == 1) {
+            port_draw_layers_tag(tadr);
+        }
         if (channel == 1 && (value & CHCR_TTE)) {
             port_vif1_feed(tag + 2, 2); /* the tag's upper half is VIF codes */
         }

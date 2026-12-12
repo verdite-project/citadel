@@ -2,6 +2,7 @@
 #include "scn_shadow.h"
 
 #include <algorithm>
+#include <cmath>
 
 extern "C" {
 #include "gs_swizzle.h"
@@ -33,6 +34,25 @@ float texel(uint32_t uv, int shift) {
 }
 
 } // namespace
+
+ShadowBox shadow_box(std::span<const Vertex> volumes, const int32_t scissor[4]) {
+    if (volumes.empty()) {
+        return ShadowBox{};
+    }
+    float lx = volumes[0].x, hx = lx, ly = volumes[0].y, hy = ly;
+    for (const Vertex &v : volumes) {
+        lx = std::min(lx, v.x);
+        hx = std::max(hx, v.x);
+        ly = std::min(ly, v.y);
+        hy = std::max(hy, v.y);
+    }
+    ShadowBox box;
+    box.x0 = std::max({static_cast<int32_t>(std::floor(lx)) - 2, scissor[0], 0});
+    box.y0 = std::max({static_cast<int32_t>(std::floor(ly)) - 2, scissor[1], 0});
+    box.x1 = std::min(static_cast<int32_t>(std::ceil(hx)) + 2, scissor[2]);
+    box.y1 = std::min(static_cast<int32_t>(std::ceil(hy)) + 2, scissor[3]);
+    return box;
+}
 
 ShadowWatch::Part ShadowWatch::see(const GsPrim &p) {
     if (depth_copy(p)) {
@@ -149,6 +169,8 @@ bool ShadowWatch::stretch(const GsPrim &p) {
     found_.depth_psm = copy_.depth_psm;
     found_.volumes = volumes_;
     found_.darken = std::min(static_cast<float>(as) / 128.0f, 1.0f);
+    found_.offset[0] = static_cast<float>(p.xyoffset[0]) / 16.0f;
+    found_.offset[1] = static_cast<float>(p.xyoffset[1]) / 16.0f;
     copy_ = DepthCopy();
     count_base_ = 0;
     volumes_.clear();

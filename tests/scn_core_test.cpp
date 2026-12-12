@@ -920,6 +920,8 @@ static void test_shadow_watch() {
     stretch.ctx.tex0 = 11200ull | 4ull << 14 | static_cast<uint64_t>(GS_PSMCT16S) << 20 | 1ull << 34;
     stretch.ctx.alpha = 0x44;
     stretch.texa = 0x80ull << 32;
+    stretch.xyoffset[0] = 1728 << 4;
+    stretch.xyoffset[1] = 1824 << 4;
 
     ShadowWatch w;
     CHECK(w.see(stretch) == ShadowWatch::Part::none); // (no volumes yet)
@@ -931,6 +933,7 @@ static void test_shadow_watch() {
     CHECK(f.volumes.size() == 6 && f.volumes[0].s == 1.0f && f.volumes[3].s == -1.0f);
     CHECK(f.volumes[1].x == 50.0f && f.volumes[2].y == 210.0f && f.volumes[0].z == 1800.0f); // 2.5 across, 1.75 down
     CHECK(f.depth_base == 8960 && f.depth_width_64 == 10 && f.depth_psm == GS_PSMZ16S);
+    CHECK(f.offset[0] == 1728.0f && f.offset[1] == 1824.0f); // (the stretch's XYOFFSET: the frame's)
     CHECK(std::fabs(f.darken - 0.625f) < 1e-6f); // 0x80 * 0x50 >> 7, of 128
     CHECK(f.tint[0] == 0.0f && f.tint[1] == 0.0f && f.tint[2] == 0.0f); // a black vertex: darkened only
     // a coloured vertex (0, 0, 16, 0x32: what the PC's stack once gave), the shadow moved toward it, still the PC's
@@ -977,7 +980,84 @@ static void test_turn_lead() {
     CHECK(std::fabs(still.lead_s() - TurnLead::start_s) < 1e-12);
 }
 
+// Instant mouse look's turn of points the game placed on the frame (its shadow volumes, scn_between.h's
+// turn_screen_points): each lands where a batch through the same projection, turned by turn_ahead, puts it
+static void test_turn_screen_points() {
+    MouseLeadFrame frame{};
+    frame.valid = 1;
+    frame.view = MouseLeadView{0.2f, 0.0f, 0.0f, 0.7f};
+    const float vs[4][4] = {{417.032f, 0, 0, 0}, {0, 417.032f, 0, 0}, {2048, 2048, -0.599635f, 1}, {0, 0, 1.04856e6f, 0}};
+    std::memcpy(frame.view_screen[0], vs, sizeof(vs));
+    const float vc[4][4] = {{0.38295f, 0, 0, 0}, {0, 0.419972f, 0, 0}, {0, 0, 1, 1}, {0, 0, -2, 0}};
+    std::memcpy(frame.view_clip[0], vc, sizeof(vc));
+    const MouseTurn turn{0.3, -0.1};
+    const float offset[2] = {1728, 1824};
+    // a batch drawn straight through the projection (its model the view's own space), not clipped by VU1
+    std::vector<MeshMatrices> batch(1);
+    std::memcpy(batch[0].screen, vs, sizeof(vs));
+    batch[0].clip_test = 0;
+    std::vector<MeshMatrices> turned = batch;
+    LeadCount count = turn_ahead(turned, frame, turn);
+    CHECK(count.turned == 1);
+    // three points in front of the eye: on the frame (x, y less XYOFFSET, z the GS's) and turned both ways
+    const float points[3][3] = {{-30, 20, 400}, {50, -10, 900}, {5, 60, 2500}};
+    std::vector<Vertex> placed(3);
+    for (int i = 0; i < 3; i++) {
+        float out[4], moved[4];
+        for (int col = 0; col < 4; col++) {
+            out[col] = points[i][0] * batch[0].screen[col] + points[i][1] * batch[0].screen[4 + col] +
+                       points[i][2] * batch[0].screen[8 + col] + batch[0].screen[12 + col];
+            moved[col] = points[i][0] * turned[0].screen[col] + points[i][1] * turned[0].screen[4 + col] +
+                         points[i][2] * turned[0].screen[8 + col] + turned[0].screen[12 + col];
+        }
+        placed[i] = Vertex{out[0] / out[3] - offset[0], out[1] / out[3] - offset[1], out[2] / out[3], 0, 1, 0, 0, 0};
+        Vertex want{moved[0] / moved[3] - offset[0], moved[1] / moved[3] - offset[1], moved[2] / moved[3], 0, 1, 0, 0, 0};
+        placed.push_back(want); // (kept after the three, to compare)
+    }
+    std::vector<Vertex> volume(placed.begin(), placed.begin() + 3);
+    CHECK(turn_screen_points(volume, frame, turn, offset));
+    for (int i = 0; i < 3; i++) {
+        const Vertex &want = placed[3 + i];
+        CHECK(std::fabs(volume[i].x - want.x) < 0.05f && std::fabs(volume[i].y - want.y) < 0.05f);
+        CHECK(std::fabs(volume[i].z - want.z) < 0.002f * std::fabs(want.z));
+        CHECK(volume[i].s == 1.0f);
+    }
+    // turned half way round, the triangle goes behind the eye: left out, its corners one finite point
+    std::vector<Vertex> behind(placed.begin(), placed.begin() + 3);
+    CHECK(turn_screen_points(behind, frame, MouseTurn{3.0, 0.0}, offset));
+    CHECK(behind[0].x == behind[1].x && behind[1].x == behind[2].x && std::isfinite(behind[0].x));
+    CHECK(behind[0].y == behind[2].y && std::isfinite(behind[0].z));
+    // a batch fixed to the view (the first-person arms) is not turned
+    std::vector<MeshMatrices> arms = batch;
+    arms[0].flags = mesh_view_fixed;
+    count = turn_ahead(arms, frame, turn);
+    CHECK(count.turned == 0 && count.view_fixed == 1);
+    CHECK(std::memcmp(arms[0].screen, batch[0].screen, sizeof(arms[0].screen)) == 0);
+}
+
+// Where a shadow darkens: its volumes' box, two GS pixels more each side, inside the scissor and at 0 or more
+static void test_shadow_box() {
+    const int32_t scissor[4] = {0, 0, 639, 447};
+    std::vector<Vertex> v(3);
+    v[0].x = 10.5f, v[0].y = 100;
+    v[1].x = 20, v[1].y = 100.2f;
+    v[2].x = 10.5f, v[2].y = 120;
+    ShadowBox box = shadow_box(v, scissor);
+    CHECK(box.x0 == 8 && box.y0 == 98 && box.x1 == 22 && box.y1 == 122 && !box.empty());
+    v[0].x = -40;
+    v[1].x = 700;
+    box = shadow_box(v, scissor);
+    CHECK(box.x0 == 0 && box.x1 == 639);
+    for (Vertex &c : v) {
+        c.x = 900; // (turned off the frame)
+    }
+    CHECK(shadow_box(v, scissor).empty());
+    CHECK(shadow_box({}, scissor).empty());
+}
+
 int main() {
+    test_turn_screen_points();
+    test_shadow_box();
     test_shadow_watch();
     test_upload();
     test_decode();

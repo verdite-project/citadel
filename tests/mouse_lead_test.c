@@ -281,6 +281,21 @@ static void projection_of(void) {
         CHECK(mouse_lead_projection_of(&f, &tmp[0][0], NULL) == -1);
     }
     {
+        /* a model stretched twice along its own axis, then turned (area 11's rocks): through its projection, either */
+        Mat rock, s_rock;
+
+        sceVu0UnitMatrix(rock);
+        rock[0][0] = 2.0f;
+        sceVu0RotMatrixY(rock, rock, 0.4f);
+        sceVu0RotMatrixX(rock, rock, 0.3f);
+        rock[3][0] = 50, rock[3][1] = 10, rock[3][2] = -70;
+        sceVu0MulMatrix(world, view, rock);
+        sceVu0MulMatrix(s_rock, vs0, world);
+        CHECK(mouse_lead_projection_of(&f, &s_rock[0][0], NULL) == 0);
+        sceVu0MulMatrix(s_rock, vs1, world);
+        CHECK(mouse_lead_projection_of(&f, &s_rock[0][0], NULL) == 1);
+    }
+    {
         /* a model stretched 1.2 times along its own up (the game's grass bobbing): still through its projection,
            the screen alone (the game's projections, 2.5 times apart across) */
         Mat stretched, vs_far, s_far;
@@ -295,9 +310,9 @@ static void projection_of(void) {
         sceVu0MulMatrix(s_far, vs_far, world);
         CHECK(mouse_lead_projection_of(&f, &tmp[0][0], NULL) == 0);
         CHECK(mouse_lead_projection_of(&f, &s_far[0][0], NULL) == 1);
-        /* through two projections alike (the test's own, 1.4 and 1.56 times apart): neither stands out, neither */
+        /* through two projections alike (the test's own, 1.4 and 1.56 times apart): still told by its axes */
         memcpy(f.view_screen[1], vs1, sizeof(Mat));
-        CHECK(mouse_lead_projection_of(&f, &tmp[0][0], NULL) == -1);
+        CHECK(mouse_lead_projection_of(&f, &tmp[0][0], NULL) == 0);
         /* the screen of a projection with another centre: no model through either */
         memcpy(f.view_screen[1], vs_far, sizeof(Mat));
         memcpy(s_far, tmp, sizeof(Mat));

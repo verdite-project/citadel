@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "gs_front.h"
@@ -36,7 +37,19 @@ struct ShadowFound {
     std::vector<Vertex> volumes; // triangles in the frame's GS pixels, Z as the GS's; s: +1 adds, -1 subtracts
     float darken = 0;            // of the colour, what a pixel in shadow loses: 0 to 1
     float tint[3] = {};          // ... and the colour it is moved toward by as much (Cs): 0 to 1, black in most areas
+    float offset[2] = {};        // the frame's XYOFFSET (the stretch's), pixels: a volume's x, y plus it are the GS's
+                                 // primitive coordinates, as the frame's projection places them
 };
+
+// Where a shadow's volumes darken the frame: their box, a GS pixel more each side for the softened edge and one for
+// rounding, inside the scissor (x0, y0, x1, y1 inclusive, GS pixels) and at 0 or more. Empty (x0 > x1 or y0 > y1)
+// when outside it. The builder's for what it claims, and the renderer's for each picture: in a picture between or one
+// turned by instant mouse look, the volumes are not where the game drew them.
+struct ShadowBox {
+    int32_t x0 = 0, y0 = 0, x1 = -1, y1 = -1;
+    bool empty() const { return x0 > x1 || y0 > y1; }
+};
+ShadowBox shadow_box(std::span<const Vertex> volumes, const int32_t scissor[4]);
 
 class ShadowWatch {
 public:

@@ -303,6 +303,10 @@ LeadCount turn_ahead(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &
         if (std::all_of(std::begin(m.screen), std::end(m.screen), [](float f) { return f == 0.0f; })) {
             continue; // (a slot no vertex uses)
         }
+        if (m.flags & mesh_view_fixed) {
+            count.view_fixed++;
+            continue;
+        }
         int which = mouse_lead_projection_of(&frame, m.screen, m.clip_test != 0 ? m.clip : nullptr);
         if (which < 0 || !can[which]) {
             count.other++;
@@ -314,6 +318,38 @@ LeadCount turn_ahead(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &
         count.turned++;
     }
     return count;
+}
+
+bool turn_screen_points(std::span<Vertex> points, const MouseLeadFrame &frame, MouseTurn ahead, const float offset[2]) {
+    float c[4][4];
+    if (mouse_lead_clip_turn(frame.view_screen[0], frame.view, ahead, c) == 0) {
+        return false;
+    }
+    // (x, y, z, 1) is the point's place through view_screen up to its w: times C, the turned place up to its own
+    for (size_t first = 0; first + 3 <= points.size(); first += 3) {
+        bool behind = false;
+        Vertex turned[3];
+        for (int k = 0; k < 3; k++) {
+            const Vertex &v = points[first + k];
+            const double p[4] = {static_cast<double>(v.x) + offset[0], static_cast<double>(v.y) + offset[1],
+                                 static_cast<double>(v.z), 1.0};
+            double out[4];
+            for (int col = 0; col < 4; col++) {
+                out[col] = p[0] * c[0][col] + p[1] * c[1][col] + p[2] * c[2][col] + p[3] * c[3][col];
+            }
+            behind = behind || !(out[3] > 0);
+            turned[k] = v;
+            turned[k].x = static_cast<float>(out[0] / out[3] - offset[0]);
+            turned[k].y = static_cast<float>(out[1] / out[3] - offset[1]);
+            turned[k].z = static_cast<float>(out[2] / out[3]);
+        }
+        const Vertex left_out = points[first]; // (a point where the triangle was: no area, and a finite place)
+        for (int k = 0; k < 3; k++) {
+            // a triangle with a corner turned behind the eye is out of the turned view's sight: left out
+            points[first + k] = behind ? left_out : turned[k];
+        }
+    }
+    return true;
 }
 
 MeshInstance mesh_instance(std::span<const PortGsMeshVertex> vertices, uint32_t matrices) {

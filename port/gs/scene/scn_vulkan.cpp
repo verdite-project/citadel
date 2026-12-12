@@ -67,6 +67,7 @@ extern "C" {
 #include "scn_turn_lead.h"
 #include "scn_repeat.h"
 #include "scn_build.h"
+#include "scn_shadow.h"
 
 #include "copy_spv.h"
 #include "scn_decode_comp_spv.h"
@@ -340,6 +341,9 @@ struct VkState {
     // its meshes are: a shadow drawn where the frame has it while the body under it moves on jiggled at each frame
     std::vector<std::vector<Vertex>> shadows_before;
     float between_t = 1.0f;      // the picture between being made's time (moved_matrices'): 1, the frame's own
+    // ... and the turn instant mouse look gave its batches (lead_matrices'), seen from the frame's view: its shadow
+    // volumes turned by it too (none: not turned)
+    std::optional<MouseTurn> between_turn;
     // instant mouse look (port/include/port/mouse_lead.h): the frames' marks, as their vblanks posted them (valid 0:
     // off, or not the player's view)
     MouseLeadFrame scene_lead{}, frame_lead{}, before_lead{};
@@ -1653,6 +1657,7 @@ struct Recorder {
     ClippedMeshes clipped = ClippedMeshes::pieces;
     bool turned = false; // a mesh's matrices turned by instant mouse look: every mesh draw clipped by the GPU
     VkDeviceSize vertices_at = 0, block_bytes_at = 0, matrices_at = 0, matrices_bytes = 0;
+    std::span<const Vertex> vertices; // what was put at vertices_at (the scene's, or moved: its shadows' places)
     size_t block_bytes_used = 0;
     bool in_pass = false;
     uint32_t pass_colour = no_surface, pass_depth = no_surface;
@@ -2072,11 +2077,15 @@ struct Recorder {
         if (count == nullptr || counting == VK_NULL_HANDLE || g->shadow_apply == VK_NULL_HANDLE) {
             return;
         }
-        // the box in image pixels, inside every image
+        // the box in image pixels, inside every image: where the volumes are in this picture (moved or turned)
+        const ShadowBox box = shadow_box(vertices.subspan(sp.first_vertex, sp.vertex_count), sp.scissor);
+        if (box.empty()) {
+            return;
+        }
         const uint32_t sx = g->scale_x, sy = g->scale_y;
-        const uint32_t x0 = static_cast<uint32_t>(sp.box[0]) * sx, y0 = static_cast<uint32_t>(sp.box[1]) * sy;
-        const uint32_t x1 = std::min({(static_cast<uint32_t>(sp.box[2]) + 1) * sx, frame.width, z.width});
-        const uint32_t y1 = std::min({(static_cast<uint32_t>(sp.box[3]) + 1) * sy, frame.height, z.height});
+        const uint32_t x0 = static_cast<uint32_t>(box.x0) * sx, y0 = static_cast<uint32_t>(box.y0) * sy;
+        const uint32_t x1 = std::min({(static_cast<uint32_t>(box.x1) + 1) * sx, frame.width, z.width});
+        const uint32_t y1 = std::min({(static_cast<uint32_t>(box.y1) + 1) * sy, frame.height, z.height});
         if (x1 <= x0 || y1 <= y0) {
             return;
         }
@@ -2825,6 +2834,7 @@ void put_scene(Recorder &r, const Scene &s, const std::vector<MeshMatrices> &mat
                const std::vector<Vertex> *vertices = nullptr) {
     const std::vector<Vertex> &v = vertices != nullptr ? *vertices : s.vertices;
     r.vertices_at = r.arena.put(v.data(), v.size() * sizeof(Vertex));
+    r.vertices = v;
     r.matrices_bytes = matrices.size() * sizeof(MeshMatrices);
     r.matrices_at = r.arena.put(matrices.data(), r.matrices_bytes);
     r.turned = std::any_of(matrices.begin(), matrices.end(),
@@ -3326,9 +3336,10 @@ void scene_close() {
         }
         if (g->lead_count.turned + g->lead_count.other != 0) {
             std::fprintf(stderr,
-                         "[port] scene renderer: instant mouse look: batches turned %llu, through neither of the "
-                         "frame's projections %llu\n",
+                         "[port] scene renderer: instant mouse look: batches turned %llu, fixed to the view %llu, "
+                         "through neither of the frame's projections %llu\n",
                          static_cast<unsigned long long>(g->lead_count.turned),
+                         static_cast<unsigned long long>(g->lead_count.view_fixed),
                          static_cast<unsigned long long>(g->lead_count.other));
         }
         if (g->pulled.offered != 0) {
@@ -3508,32 +3519,39 @@ std::vector<std::vector<Vertex>> shadow_volumes(const Scene &s) {
     return volumes;
 }
 
-// The kept frame's vertices with its shadow volumes t of the way from the frame before's (a pass taken where the frame
-// before had one as its index with as many vertices: the same body's, the game's volumes being the same mesh each
-// frame); false where none moved
+MouseTurn view_turn(const MouseLeadFrame &from, const MouseLeadFrame &to);
+bool turn_taken_out();
+
+// The kept frame's vertices with its shadow volumes where a picture between at t has them (false: where the frame has
+// them): t of the way from the frame before's (a pass taken where the frame before had one as its index with as many
+// vertices: the same body's, the game's volumes being the same mesh each frame), seen as the batches are (from the
+// frame's view, turn_taken_out; then turned by the picture's turn, between_turn)
 bool shadows_between(const Scene &frame, float t, std::vector<Vertex> &out) {
-    if (t <= 0.0f || t >= 1.0f || frame.shadows.empty() || g->shadows_before.empty()) {
+    const bool moving = t > 0.0f && t < 1.0f && !g->shadows_before.empty();
+    if (frame.shadows.empty() || (!moving && !g->between_turn)) {
         return false;
     }
-    bool moved = false;
-    for (size_t i = 0; i < frame.shadows.size() && i < g->shadows_before.size(); i++) {
+    out = frame.vertices;
+    for (size_t i = 0; i < frame.shadows.size(); i++) {
         const ShadowPass &sp = frame.shadows[i];
-        const std::vector<Vertex> &a = g->shadows_before[i];
-        if (a.size() != sp.vertex_count) {
-            continue;
+        std::span<Vertex> volumes(out.data() + sp.first_vertex, sp.vertex_count);
+        if (moving && i < g->shadows_before.size() && g->shadows_before[i].size() == sp.vertex_count) {
+            std::vector<Vertex> a = g->shadows_before[i];
+            if (turn_taken_out()) {
+                turn_screen_points(a, g->before_lead, view_turn(g->before_lead, g->frame_lead), sp.offset);
+            }
+            for (uint32_t k = 0; k < sp.vertex_count; k++) {
+                Vertex &v = volumes[k];
+                v.x = a[k].x + (v.x - a[k].x) * t;
+                v.y = a[k].y + (v.y - a[k].y) * t;
+                v.z = a[k].z + (v.z - a[k].z) * t;
+            }
         }
-        if (!moved) {
-            out = frame.vertices;
-            moved = true;
-        }
-        for (uint32_t k = 0; k < sp.vertex_count; k++) {
-            Vertex &v = out[sp.first_vertex + k];
-            v.x = a[k].x + (v.x - a[k].x) * t;
-            v.y = a[k].y + (v.y - a[k].y) * t;
-            v.z = a[k].z + (v.z - a[k].z) * t;
+        if (g->between_turn) {
+            turn_screen_points(volumes, g->frame_lead, *g->between_turn, sp.offset);
         }
     }
-    return moved;
+    return true;
 }
 
 // The scene just recorded (a game frame) kept, to be drawn again before the next; the kept one's batches become the
@@ -3608,6 +3626,7 @@ bool record_between(Slot &slot, const Scanout &scan, unsigned want, const std::v
     std::vector<Vertex> moved_vertices;
     const bool shadows_moved = shadows_between(g->frame, g->between_t, moved_vertices);
     g->between_t = 1.0f;
+    g->between_turn.reset();
     put_scene(r, g->frame, matrices, shadows_moved ? &moved_vertices : nullptr);
     record_steps(r, g->frame);
     Scanout shows = scan;
@@ -3701,8 +3720,10 @@ bool lead_matrices(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &sh
         return false; // (the hand where the frames have it)
     }
     LeadCount count = turn_ahead(matrices, drawn, turn);
+    g->between_turn = turn;
     g->lead_count.turned += count.turned;
     g->lead_count.other += count.other;
+    g->lead_count.view_fixed += count.view_fixed;
     return count.turned != 0;
 }
 
@@ -3710,6 +3731,7 @@ bool lead_matrices(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &sh
 // a cut: more batches jumped than moved)
 std::vector<MeshMatrices> moved_matrices(float t, uint32_t &target, double shown_s) {
     g->between_t = t;
+    g->between_turn.reset();
     target = frame_target();
     if (target == no_surface) {
         if (std::getenv("STA_SCENE_BETWEEN_LOG") != nullptr) {

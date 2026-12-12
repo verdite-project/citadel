@@ -395,58 +395,83 @@ static void widen(const float m[16], double out[4][4]) {
     }
 }
 
-/* A model stretched along one of its axes by at most this (the game's grass bobs to 1.2 times its height) is still
-   told by its screen matrix alone, when one projection clearly fits it better: the other must stretch it by this
-   much more again (the game's two projections differ by 2.5 times across) */
-#define MODEL_STRETCH_MOST 1.5
-#define PROJECTION_STRETCH_APART 1.25
-
-/* How stretched the model is that s (a screen matrix) puts through the projection vs (s = model * vs): the largest
-   ratio of s vs^-1's three axes' lengths (its columns, the view's x, y and z as the model sees them), 1 for a
-   uniformly scaled rigid move. Through the other projection its x and y come out stretched by the focal lengths'
-   ratio. HUGE_VAL where vs has no inverse or s vs^-1 is no model (not affine: another projection's centre). */
-static double stretch_through(const double s[4][4], const double vs[4][4]) {
-    double vs_inverse[4][4], x[4][4], length[3], shortest, longest;
-    int col;
+/* The model a screen matrix s puts through the projection vs (s = model * vs): s vs^-1's three rows, the model's own
+   axes as the world sees them (libvu0's row vectors), into axes; 0 where vs has no inverse or s vs^-1 is no model (not
+   affine: another projection's centre) */
+static int model_through(const double s[4][4], const double vs[4][4], double axes[3][3]) {
+    double vs_inverse[4][4], x[4][4];
+    int row, col;
 
     if (!invert(vs, vs_inverse)) {
-        return HUGE_VAL;
+        return 0;
     }
     multiply(s, vs_inverse, x);
-    for (col = 0; col < 3; col++) {
-        length[col] = sqrt(x[0][col] * x[0][col] + x[1][col] * x[1][col] + x[2][col] * x[2][col]);
+    if (fabs(x[0][3]) > 1e-4 || fabs(x[1][3]) > 1e-4 || fabs(x[2][3]) > 1e-4 || fabs(x[3][3] - 1) > 1e-4) {
+        return 0;
     }
-    shortest = fmin(length[0], fmin(length[1], length[2]));
-    longest = fmax(length[0], fmax(length[1], length[2]));
-    if (!(shortest > 0) || fabs(x[0][3]) > 1e-4 || fabs(x[1][3]) > 1e-4 || fabs(x[2][3]) > 1e-4 ||
-        fabs(x[3][3] - 1) > 1e-4) {
-        return HUGE_VAL;
-    }
-    return longest / shortest;
-}
-
-/* Which projection a screen matrix alone was built through (a draw VU1 does not clip: its clip matrix is not its
-   own): the first it is a uniformly scaled rigid move through (its axes the same length within 1e-3), else the one
-   that stretches its model least, within MODEL_STRETCH_MOST and PROJECTION_STRETCH_APART less than the other; -1
-   neither */
-static int projection_of_screen(const MouseLeadFrame *frame, const double s[4][4]) {
-    double stretch[2];
-    int which, best;
-
-    for (which = 0; which < 2; which++) {
-        double vs[4][4];
-
-        widen(&frame->view_screen[which][0][0], vs);
-        stretch[which] = stretch_through(s, vs);
-        if (stretch[which] <= 1 + 1e-3) {
-            return which;
+    for (row = 0; row < 3; row++) {
+        for (col = 0; col < 3; col++) {
+            axes[row][col] = x[row][col];
         }
     }
-    best = stretch[1] < stretch[0] ? 1 : 0;
-    if (stretch[best] <= MODEL_STRETCH_MOST && stretch[1 - best] >= stretch[best] * PROJECTION_STRETCH_APART) {
-        return best;
+    return 1;
+}
+
+static double axis_length(const double a[3]) { return sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); }
+
+/* How far a model's axes are from square to each other: the largest cosine between two of them (0 for a model turned
+   and stretched along its own axes, as the game builds every one: a rock, grass bobbing, a body's bones). Through
+   the other projection, the model comes out stretched along the view's x and y too, and its axes lean: square only
+   while one of them points straight along the view. HUGE_VAL for an axis of no length. */
+static double skew_of(const double axes[3][3]) {
+    double worst = 0;
+    int i, j;
+
+    for (i = 0; i < 3; i++) {
+        for (j = i + 1; j < 3; j++) {
+            double li = axis_length(axes[i]), lj = axis_length(axes[j]), cosine;
+
+            if (!(li > 0) || !(lj > 0)) {
+                return HUGE_VAL;
+            }
+            cosine = fabs(axes[i][0] * axes[j][0] + axes[i][1] * axes[j][1] + axes[i][2] * axes[j][2]) / (li * lj);
+            worst = cosine > worst ? cosine : worst;
+        }
     }
-    return -1;
+    return worst;
+}
+
+/* How stretched a model is: its longest axis over its shortest (1 for a uniformly scaled rigid move) */
+static double stretch_of(const double axes[3][3]) {
+    double a = axis_length(axes[0]), b = axis_length(axes[1]), c = axis_length(axes[2]);
+
+    return fmax(a, fmax(b, c)) / fmin(a, fmin(b, c));
+}
+
+/* A model's axes square to within this cosine (the game's matrices are floats: theirs are within 1e-5) */
+#define MODEL_SKEW_MOST 1e-3
+
+/* Which projection a screen matrix alone was built through (a draw VU1 does not clip: its clip matrix is not its
+   own): the one through which it is a model, turned and stretched along its own axes (its axes square). Through both
+   (one of its axes along the view, where the two cannot be told apart by its shape) the one that stretches it least.
+   -1 neither. Until 2026-12-12 the test was the stretch alone, at most 1.5: the rocks of area 11, stretched twice
+   along their own axes, were left unturned and dragged behind the rest of the picture. */
+static int projection_of_screen(const MouseLeadFrame *frame, const double s[4][4]) {
+    double stretch[2];
+    int square[2];
+    int which;
+
+    for (which = 0; which < 2; which++) {
+        double vs[4][4], axes[3][3];
+
+        widen(&frame->view_screen[which][0][0], vs);
+        square[which] = model_through(s, vs, axes) && skew_of(axes) <= MODEL_SKEW_MOST;
+        stretch[which] = square[which] ? stretch_of(axes) : HUGE_VAL;
+    }
+    if (square[0] && square[1]) {
+        return stretch[1] < stretch[0] ? 1 : 0;
+    }
+    return square[0] ? 0 : square[1] ? 1 : -1;
 }
 
 int mouse_lead_projection_of(const MouseLeadFrame *frame, const float screen[16], const float clip[16]) {

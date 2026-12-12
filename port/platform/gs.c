@@ -25,6 +25,7 @@
 #include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/debug_at.h"
+#include "port/draw_layers.h"
 #include "port/flash_recorder.h"
 #include "port/gs_backend.h"
 #include "port/gs_squeeze.h"
@@ -431,7 +432,12 @@ void port_gs_mesh(const PortGsMesh *mesh) {
     if (recording_now()) {
         gs_stream_gif(recording, 1, mesh->strip, mesh->strip_bytes);
     }
-    renderer->mesh(mesh);
+    {
+        PortGsMesh placed = *mesh;
+
+        placed.view_fixed = port_draw_layers_view_fixed();
+        renderer->mesh(&placed);
+    }
     if (reference != NULL) {
         reference->gif(1, mesh->strip, mesh->strip_bytes);
     }
@@ -455,7 +461,10 @@ void port_gs_mesh_piece(const void *data, size_t bytes) {
 /* (port/include/port/platform.h) */
 void port_gs_mesh_left_out(const PortGsMesh *mesh) {
     if (port_gs_takes_meshes()) {
-        renderer->mesh(mesh);
+        PortGsMesh placed = *mesh;
+
+        placed.view_fixed = port_draw_layers_view_fixed();
+        renderer->mesh(&placed);
     }
 }
 

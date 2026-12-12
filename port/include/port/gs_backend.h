@@ -94,6 +94,8 @@ typedef struct PortGsMesh {
     float fog[4];
     int clip_test; /* 1 (MSCAL 0x096): clipped against clip[], fog by its w; 0 (0x372): not clipped, fog by the
                       screen's w */
+    int view_fixed; /* 1: drawn in the game's view layers (port/include/port/draw_layers.h: the first-person arms and
+                       held item), fixed to the view, not to the world (port_gs_mesh sets it) */
 } PortGsMesh;
 
 /* When a vblank's picture comes out of vsync. */

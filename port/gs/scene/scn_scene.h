@@ -40,7 +40,8 @@ struct MeshMatrices {
     float fog[4];     // VU1's fog constants
     float offset[2];  // XYOFFSET, pixels
     uint32_t clip_test; // 1: clipped against clip, fog by its w; 0: neither, fog by the screen's w
-    uint32_t flags;     // mesh_turned: the matrices turned by instant mouse look (scn_between.h's turn_ahead)
+    uint32_t flags;     // mesh_turned: the matrices turned by instant mouse look (scn_between.h's turn_ahead);
+                        // mesh_view_fixed
     bool operator==(const MeshMatrices &) const = default;
 };
 static_assert(sizeof(MeshMatrices) == 160);
@@ -48,6 +49,9 @@ static_assert(sizeof(MeshMatrices) == 160);
 // no longer holds: scn_mesh.vert has the GPU clip every triangle (a vertex the turn took behind the eye placed as the
 // GS would read it threw the triangle across the screen)
 constexpr uint32_t mesh_turned = 1u;
+// ... the batch drawn in the game's view layers (PortGsMesh::view_fixed: the first-person arms and held item): fixed
+// to the view, so instant mouse look leaves it as the game placed it on the screen (turn_ahead)
+constexpr uint32_t mesh_view_fixed = 2u;
 
 // A mesh batch drawn: its shape, to find it again in the next game frame, and its matrices (the four in
 // Scene::mesh_matrices from `matrices`). For the pictures between (scn_between.h).
@@ -172,7 +176,8 @@ struct Step {
 struct ShadowPass {
     uint32_t colour = no_surface, depth = no_surface; // the frame darkened, and its depth tested
     uint32_t first_vertex = 0, vertex_count = 0;      // the volumes (Scene::vertices; s: +1 adds, -1 subtracts)
-    int32_t box[4] = {};  // x0, y0, x1, y1 inclusive, GS pixels: where it darkens (the volumes, inside the scissor)
+    int32_t scissor[4] = {}; // x0, y0, x1, y1 inclusive, GS pixels: the most it darkens (where: shadow_box)
+    float offset[2] = {};    // the frame's XYOFFSET, pixels (ShadowFound::offset)
     float darken = 0;     // of the colour, what a pixel in shadow loses: 0 to 1
     float tint[3] = {};   // ... and the colour it is moved toward by as much: 0 to 1 (black in most areas)
     float bias_z = 0;     // a volume counts only where it is this much (the GS's Z) in front of the frame's depth ...

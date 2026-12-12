@@ -105,6 +105,10 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     clipped by the GPU: a turn of instant mouse look shows the world past the frame's edge (Holyland's fast-spin
     drawing, 567fe3dd). Where instant mouse look turns a batch the GPU clips all of it, and a second instance of
     each clipped draw draws what the VU keeps behind the eye, mirrored (its clip place negated, scn_mesh.vert).
+    The batches the game draws in its view layers (5 and on: the first-person arms and held item, the HUD,
+    `port/include/port/draw_layers.h`) are fixed to the view: instant mouse look leaves them where the game put them
+    on the screen (`mesh_view_fixed`). Until 2026-12-12 they were turned with the world, and the sword swung away from
+    the hand at each turn and came back as the game caught up.
     VU1's 0x094 batches (a model drawn again light-mapped: the grass) are meshes too, both passes. Before them 15 of the 28 areas
     were 25 to 99% of pixels off paraLLEl-GS (whole areas drawn where the PS2 shows only the fog colour); after, every
     area's median at most 0.05%, every case's worst picture at most 0.69%.
@@ -263,7 +267,11 @@ decided by a level of the copied depth). The scene renderer draws them the PC's 
   white texel, 248: black) where more subtract than add, the edge softened by a 3x3 tent of about a GS pixel.
 - In a picture between (`--frame-rate` 60 and up) the volumes move with the meshes: each vertex t of the way from the
   frame before's (the same pass, as many vertices). Left where the frame had them, the shadows jumped at each game
-  frame while the bodies and the view moved smoothly under them.
+  frame while the bodies and the view moved smoothly under them. With instant mouse look the volumes are turned as
+  the batches are (`turn_screen_points`: each corner, a point on the frame through its main projection, turned by
+  the picture's turn about the eye; the frame before's first seen from the frame's view), and where the frame is
+  darkened is found from where the volumes are in that picture (`shadow_box`). Until 2026-12-12 they stayed where the
+  game's frame had them while the world under them turned to the hand: shadows dragged behind a turn and caught up.
 - The shadow's colour was the PC's stack (Enemies_DrawAll's `Vec v` had only its alpha set): a dark blue on Windows,
   black on the PS2, where those stack words hold a return address and GsPkt_Flush's saved 0xE, denormals that come out
   0. Taken only when black, the blue one was left to the game's own stretch, drawn by the scene renderer as a long

@@ -62,12 +62,20 @@ std::vector<MeshMatrices> matrices_between(const FrameMeshes &before, const Scen
 struct LeadCount {
     uint32_t turned = 0; // drawn through one of the frame's projections: turned
     uint32_t other = 0;  // through neither (not the player's view): drawn as they are
+    uint32_t view_fixed = 0; // fixed to the view (mesh_view_fixed: the first-person arms): drawn as they are
 };
 
 // Instant mouse look (port/include/port/mouse_lead.h): each of `matrices` drawn as if the frame's view were turned on
 // by `ahead` about the eye, its screen and clip matrices each multiplied by that projection's C
-// (mouse_lead_clip_turn), the projection found by mouse_lead_projection_of
+// (mouse_lead_clip_turn), the projection found by mouse_lead_projection_of; those fixed to the view (mesh_view_fixed)
+// left where they are on the screen, as a turn of the view leaves them
 LeadCount turn_ahead(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &frame, MouseTurn ahead);
+
+// Triangles the game placed on the frame itself (its shadow volumes, three points each: x, y the frame's GS pixels,
+// less `offset`, its XYOFFSET; z the GS's), as turn_ahead turns the batches: seen through the frame's main
+// projection, the view turned on by `ahead` about the eye; a triangle with a corner turned behind the eye left out
+// (its corners made one). False (the points as they were) when that projection cannot be turned.
+bool turn_screen_points(std::span<Vertex> points, const MouseLeadFrame &frame, MouseTurn ahead, const float offset[2]);
 
 // A batch as the scene keeps it (its matrices the four from `matrices`): the shape of its vertices (object space, and
 // the matrix that places each), and which matrices they use

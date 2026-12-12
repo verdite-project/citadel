@@ -125,9 +125,8 @@ int mouse_lead_clip_turn(const float projection[4][4], MouseLeadView view, Mouse
    through: 0 the main, 1 VU1's, -1 neither. With clip: screen is clip * view_clip^-1 * view_screen, within 1e-5 of
    its largest element (its Z column not compared: found again through the clip's z less its w, it has lost its
    precision). clip NULL (a draw VU1 does not clip: the clip matrix in its memory is another draw's): screen *
-   view_screen^-1 is a uniformly scaled rigid move, its three axes the same length within 1e-3; or, for a model
-   stretched along its own axes (the game's grass bobbing), the projection that stretches it least, by at most 1.5
-   and clearly less than the other. */
+   view_screen^-1 is a model turned and stretched along its own axes (its three axes square to each other, as the
+   game builds every model: rocks stretched twice, grass bobbing); through both, the one that stretches it least. */
 int mouse_lead_projection_of(const MouseLeadFrame *frame, const float screen[16], const float clip[16]);
 
 #ifdef __cplusplus

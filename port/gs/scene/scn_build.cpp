@@ -725,24 +725,15 @@ struct Builder::State {
         if (f.volumes.empty()) {
             return true; // nothing in shadow
         }
-        // where it darkens: the volumes, a pixel more each side for the softened edge, inside the scissor
-        float lx = f.volumes[0].x, hx = lx, ly = f.volumes[0].y, hy = ly;
-        for (const Vertex &v : f.volumes) {
-            lx = std::min(lx, v.x);
-            hx = std::max(hx, v.x);
-            ly = std::min(ly, v.y);
-            hy = std::max(hy, v.y);
-        }
+        // where it darkens (shadow_box)
         const uint64_t sc = f.scissor;
-        Rect box{std::max(static_cast<int32_t>(std::floor(lx)) - 2, static_cast<int32_t>(field(sc, 0, 11))),
-                 std::max(static_cast<int32_t>(std::floor(ly)) - 2, static_cast<int32_t>(field(sc, 32, 11))),
-                 std::min(static_cast<int32_t>(std::ceil(hx)) + 2, static_cast<int32_t>(field(sc, 16, 11))),
-                 std::min(static_cast<int32_t>(std::ceil(hy)) + 2, static_cast<int32_t>(field(sc, 48, 11)))};
-        box.x0 = std::max(box.x0, 0);
-        box.y0 = std::max(box.y0, 0);
-        if (box.x0 > box.x1 || box.y0 > box.y1) {
+        const int32_t scissor[4] = {static_cast<int32_t>(field(sc, 0, 11)), static_cast<int32_t>(field(sc, 32, 11)),
+                                    static_cast<int32_t>(field(sc, 16, 11)), static_cast<int32_t>(field(sc, 48, 11))};
+        const ShadowBox darkened = shadow_box(f.volumes, scissor);
+        if (darkened.empty()) {
             return true;
         }
+        Rect box{darkened.x0, darkened.y0, darkened.x1, darkened.y1};
         const uint32_t fbp = field(f.frame, 0, 9) * 32, fbw = field(f.frame, 16, 6), fpsm = field(f.frame, 24, 6);
         const uint32_t colour = surface(fbp, fbw, surface_psm(fpsm), false, static_cast<uint32_t>(box.y1) + 1);
         const uint32_t depth = find_surface(f.depth_base, f.depth_width_64, depth_psm, true); // (again: surface() may
@@ -766,10 +757,8 @@ struct Builder::State {
         pass.depth = surfaces[depth].id;
         pass.first_vertex = static_cast<uint32_t>(scene.vertices.size());
         pass.vertex_count = static_cast<uint32_t>(f.volumes.size());
-        pass.box[0] = box.x0;
-        pass.box[1] = box.y0;
-        pass.box[2] = box.x1;
-        pass.box[3] = box.y1;
+        std::copy(std::begin(scissor), std::end(scissor), std::begin(pass.scissor));
+        std::copy(std::begin(f.offset), std::end(f.offset), std::begin(pass.offset));
         pass.darken = f.darken;
         std::copy(std::begin(f.tint), std::end(f.tint), std::begin(pass.tint));
         pass.bias_z = shadow_bias_z;
@@ -1013,7 +1002,7 @@ uint32_t place_matrices(Scene &scene, const PortGsMesh &mesh, const GsPrim &p) {
         m[k].offset[0] = static_cast<float>(p.xyoffset[0]) / 16.0f;
         m[k].offset[1] = static_cast<float>(p.xyoffset[1]) / 16.0f;
         m[k].clip_test = mesh.clip_test ? 1u : 0u;
-        m[k].flags = 0;
+        m[k].flags = mesh.view_fixed ? mesh_view_fixed : 0u;
     }
     size_t n = scene.mesh_matrices.size();
     if (n >= 4 && std::equal(m, m + 4, scene.mesh_matrices.end() - 4)) {
