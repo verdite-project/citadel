@@ -13,6 +13,10 @@ layout(location = 2) in vec4 in_stqf;
 layout(location = 0) noperspective out vec4 v_rgba;
 layout(location = 1) noperspective out vec3 v_stq;
 layout(location = 2) noperspective out float v_fog;
+layout(location = 3) smooth out vec4 v_whole_rgba; // (scn_mesh.vert's; none here)
+layout(location = 4) smooth out vec3 v_whole_stq;
+layout(location = 5) smooth out float v_whole_fog;
+layout(location = 6) flat out uint v_whole;
 
 void main() {
     vec2 scale = vec2(pc.scale_x, pc.scale_y);
@@ -21,4 +25,8 @@ void main() {
     v_rgba = vec4(in_rgba);
     v_stq = in_stqf.xyz;
     v_fog = in_stqf.w;
+    v_whole_rgba = vec4(0.0);
+    v_whole_stq = vec3(0.0);
+    v_whole_fog = 0.0;
+    v_whole = 0u;
 }

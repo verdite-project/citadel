@@ -29,6 +29,14 @@ layout(location = 2) in vec4 in_stqm;
 layout(location = 0) noperspective out vec4 v_rgba;
 layout(location = 1) noperspective out vec3 v_stq;
 layout(location = 2) noperspective out float v_fog;
+// A triangle the GPU clips: its attributes interpolated in its own space (S T Q before the divide), not on the
+// screen as the GS does. A corner behind the eye has no place on the screen to interpolate from, and the part in
+// front came out dark, tinted or black (between_check: area 70's lit passes, area 63); so interpolated, the part
+// drawn is right, and S/Q T/Q are the GS's anyway (S/w Q/w on the screen, their ratio)
+layout(location = 3) smooth out vec4 v_whole_rgba;
+layout(location = 4) smooth out vec3 v_whole_stq;
+layout(location = 5) smooth out float v_whole_fog;
+layout(location = 6) flat out uint v_whole;
 
 out gl_PerVertex {
     vec4 gl_Position;
@@ -38,14 +46,14 @@ out gl_PerVertex {
 void main() {
     uint index_bits = floatBitsToUint(in_stqm.w);
     MeshMatrices m = matrices[index_bits & 0x7FFFFFFFu];
-    // (scn_scene.h's mesh_clipped_bit: VU1 left this triangle to its clipper, the GPU clips it. The rest are inside the
-    // clip volume as the VU tests it, by |w|: a triangle wholly behind the camera passes and the GS draws it mirrored,
-    // so they are placed as the GS reads XYZF2 and not clipped.)
+    // (scn_scene.h's mesh_clipped_bit: VU1 left this triangle to its clipper, or it lies wholly off the picture; the
+    // GPU clips it. The rest are inside the clip volume as the VU tests it, by |w|: a triangle wholly behind the camera
+    // passes and the GS draws it mirrored, so they are placed as the GS reads XYZF2 and not clipped.)
     // A batch turned by instant mouse look (mesh_turned) is clipped whole by the GPU: VU1 tested its triangles in the
     // view before the turn, and a vertex the turn took behind the eye, placed as the GS reads it, would throw the
     // triangle across the screen. Without VU1's clip matrix (0x372) only the eye's plane, by the screen's w.
     bool turned = (m.flags & 1u) != 0u;
-    bool gpu_clips = turned || (m.clip_test != 0u && (index_bits & 0x80000000u) != 0u);
+    bool gpu_clips = turned || (index_bits & 0x80000000u) != 0u;
     float side = gl_InstanceIndex == 0 ? 1.0 : -1.0; // (the mirror's: the clip coordinates negated)
     vec4 object = vec4(in_pos, 1.0);
     vec4 screen = m.screen * object;
@@ -102,4 +110,8 @@ void main() {
 
     v_rgba = vec4(in_rgba);
     v_stq = in_stqm.xyz * q;
+    v_whole = gpu_clips ? 1u : 0u;
+    v_whole_rgba = v_rgba;
+    v_whole_stq = in_stqm.xyz;
+    v_whole_fog = v_fog;
 }

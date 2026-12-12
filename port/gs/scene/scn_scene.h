@@ -21,8 +21,9 @@ inline constexpr uint32_t no_texture = 0xFFFFFFFFu;
 // A primitive's corners as the shaders read them (scn_draw.vert): GS window coordinates (XYOFFSET taken off) in
 // pixels, Z as the GS's integer, the colour (R in the low byte), S T Q (or U V 1 in texels), fog (0 to 255).
 // A mesh's (PipelineKey::mesh, scn_mesh.vert): x y z in object space, S T Q before the divide by w, and in fog's
-// bits the index of its MeshMatrices in Scene::mesh_matrices, bit 31 set where VU1 left its triangle to the
-// clipper (mesh_clipped_bit).
+// bits the index of its MeshMatrices in Scene::mesh_matrices, bit 31 set where its triangle is placed by its
+// matrices and clipped by the GPU (mesh_clipped_bit): VU1 left it to its clipper, or it lies wholly off the picture
+// (drawn in pictures between only).
 inline constexpr uint32_t mesh_clipped_bit = 1u << 31;
 struct Vertex {
     float x, y, z;
@@ -132,7 +133,7 @@ struct Draw {
     Filter filter = Filter::nearest;
     bool clamp_u = false, clamp_v = false;
     bool grazing = false; // a triangle's texture read bilinear (the 3D's): read anisotropic when that is on
-    bool clipped = false; // (a mesh's) a triangle VU1 left to its clipper among them: drawn again mirrored
+    bool clipped = false; // (a mesh's) a triangle the GPU clips among them (mesh_clipped_bit): drawn again mirrored
                           // (scn_mesh.vert's second instance)
     int32_t scissor[4] = {}; // x0, y0, x1, y1 inclusive, GS pixels
     uint32_t first_vertex = 0, vertex_count = 0;

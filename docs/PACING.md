@@ -18,20 +18,22 @@ the scene renderer can draw pictures between those, with the 3D moved part of th
 
 The developer menu's frame rate list also has 144 and "the screen's".
 
-## How the pictures between are timed
+## How the pictures are timed
 
-`port/include/port/pacing.h`. At rates that are whole multiples of 60 the moments are the vblank's halves, thirds
-or quarters, as before. At other rates they are the rate's own clock ticks (144 gives one or two a vblank, 1.4 on
-average). A tick within half a tick of a vblank's own picture is left out: that picture stands for it.
+As Holyland's: every picture on one clock (`port_pacing_clock_moments`, `port/include/port/pacing.h`), and every
+picture of the 3D a picture between, the game's frames moved to the picture's own moment. A vblank's own picture is
+shown at the clock's first tick at or after the vblank, showing that tick's moment (`PortGsFrame::phase`); each later
+tick before the next vblank's is a picture between. At rates that are whole multiples of 60 the ticks are the
+vblank's own, halves, thirds or quarters; at other rates the rate's own (144 gives one or two between a vblank). With
+the screen's rate and a refresh clock (`port/include/port/refresh_clock.h`, Holyland's, from the times the window's
+presents return: with `--vsync` or `--adaptive-sync`) the ticks are the screen's refreshes, each picture due half a
+refresh before its refresh, so it is ready for it. Menus, cuts and scenes that are no game frame show the vblank's
+own drawing at its tick.
 
-With `--vsync` and the screen's rate, the window learns when the screen really refreshes
-(`port/include/port/refresh_clock.h`, Holyland's, from the times its presents return), and each picture between is
-due half a refresh before a refresh, so it is ready for the refresh it is shown at
-(`port_pacing_refresh_moments`). Its moment is the vblank's own picture's plus the refreshes after the one that
-picture is shown at: at 120 Hz always the vblank's half. So every picture on the screen is the same time behind what
-it shows. (Until 2026-12-09 a picture between showed the moment it was presented at while the vblank's own picture is
-on the screen up to a refresh after its moment: at 120 Hz the halves came out at a quarter or a half, switching every
-few vblanks as the refresh clock's guess moved, and motion stepped unevenly: a stutter in every turn.)
+(Until 2026-12-11 the vblanks' own pictures stayed on the PS2's 59.94 a second and only the pictures between were on
+the clock: at a rate that is no multiple of 60, adaptive sync's 116 on a 120 Hz screen, the pictures came 5 and 12
+ms apart in turn, and every turn of the camera juddered. Until 2026-12-09 a picture between showed the moment it was
+presented at, not the one it was shown at: at 120 Hz the halves came out at a quarter or a half.)
 
 Adaptive sync's cap (`port/include/port/adaptive_sync.h`, Holyland's): the screen's rate less rate²/3600, so 138 at
 144 Hz, 224 at 240 Hz. Turning VRR on is the system's job (on Linux, the compositor's setting); without it,
@@ -48,6 +50,13 @@ Adaptive sync's cap (`port/include/port/adaptive_sync.h`, Holyland's): the scree
 - "Drawn when ready" (Holyland's renderer starts each picture once the GPU has room and never drops one for being
   late) is its renderer's own; Citadel's scene renderer already makes pictures between on pull, and timing them
   half a refresh ahead is the part that ports.
+
+## Measured (2026-12-11, a 120 Hz screen, RX 9070 XT)
+
+- `--frame-rate screen --adaptive-sync` (116 a second), a state loaded in the first area, the mouse swept round a
+  circle (`STA_MOUSE_SWEEP=3000,1.5`) with instant mouse look: every picture 8.62 ms after the one before (1st and
+  99th percentile alike), the yaw's speed changing picture to picture by 55 degrees a second at most; a picture
+  between 2.93 ms on the GPU. Before, the same: 5.15 and 11.82 ms (10th and 90th percentile).
 
 ## Measured (2026-12-09, a 120 Hz screen, RX 9070 XT)
 
@@ -68,8 +77,8 @@ in quarters. As Holyland's (fccda882, 62010f05; `port/include/port/game_speed.h`
   after the play leaves off.
 - The music and the sounds keep their normal speed: each vblank mixes the host's share of samples
   (`port_game_speed_audio_frames`; at 1x exactly the samples it mixed before).
-- The pictures stay at the host's rate. Over it, a vblank's own picture is drawn but not shown, so VSync never
-  holds the game back. In-between pictures are timed on the host's clock.
+- The pictures stay at the host's rate, on its clock: a vblank with no tick in it (shorter than a tick) has its own
+  picture drawn but not shown, so VSync never holds the game back.
 - `--fast` holds the game to no clock, and the speed does nothing there.
 
 Differences from Holyland: Citadel's settings.json has no sections (`"game_speed"`, not `mods.game_speed`). The

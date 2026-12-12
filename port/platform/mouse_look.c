@@ -151,15 +151,20 @@ void port_mouse_look_motion(float dx, float dy, double at_s) {
 
 void port_mouse_look_sweep(double now_s) {
     static int read;
-    static double pixels_per_s, swept_s;
+    static double pixels_per_s, circle_s, swept_s;
 
     if (!read) {
         const char *text = getenv("STA_MOUSE_SWEEP");
+        char *end = NULL;
 
         read = 1;
-        pixels_per_s = text != NULL ? strtod(text, NULL) : 0.0;
+        pixels_per_s = text != NULL ? strtod(text, &end) : 0.0;
+        circle_s = end != NULL && *end == ',' ? strtod(end + 1, NULL) : 0.0;
         if (!isfinite(pixels_per_s) || fabs(pixels_per_s) > 100000.0) {
             pixels_per_s = 0.0;
+        }
+        if (!isfinite(circle_s) || circle_s < 0.1) {
+            circle_s = 0.0;
         }
     }
     if (pixels_per_s == 0.0) {
@@ -170,8 +175,11 @@ void port_mouse_look_sweep(double now_s) {
         return;
     }
     while (swept_s + SWEEP_STEP_S <= now_s) {
+        double angle = circle_s > 0.0 ? 2.0 * PI * fmod(swept_s, circle_s) / circle_s : 0.0;
+
         swept_s += SWEEP_STEP_S;
-        port_mouse_look_motion((float)(pixels_per_s * SWEEP_STEP_S), 0.0f, swept_s);
+        port_mouse_look_motion((float)(pixels_per_s * SWEEP_STEP_S * cos(angle)),
+                               (float)(pixels_per_s * SWEEP_STEP_S * sin(angle)), swept_s);
     }
 }
 

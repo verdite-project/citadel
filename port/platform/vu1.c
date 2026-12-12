@@ -664,11 +664,11 @@ void vu1_mesh_kick(const struct PortGsMesh *mesh) {
 #endif
 }
 
-void vu1_piece_mesh_kick(const struct PortGsMesh *mesh) {
+void vu1_left_out_mesh_kick(const struct PortGsMesh *mesh) {
 #if VU_DAZ
     _mm_setcsr(run_csr);
 #endif
-    port_gs_mesh_moving_piece(mesh);
+    port_gs_mesh_left_out(mesh);
 #if VU_DAZ
     _mm_setcsr(run_csr | MXCSR_DAZ);
 #endif

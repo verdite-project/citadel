@@ -18,11 +18,12 @@
    Both are kept wrapped to [-pi, pi); their differences are wrapped too. Each picture is given the hand
    MOUSE_LEAD_DELAY_S before its time.
 
-   The game's own frames are turned too, by the hand at their time less what they spent (t = 1): Citadel shows them
-   between its pictures between (Holyland's every picture is one), and a lead in those alone would fall back on each.
-   A frame's own drawing is made two vblanks before it is shown, when the hand at its time is not read yet; so at
-   that vblank the picture is the frame drawn again whole, as a picture between at t = 1 (scn_vulkan.cpp's
-   frame_turned_whole), and the frame's own drawing is shown only where that cannot be made.
+   Every picture of the 3D is a picture between, on one clock (docs/PACING.md), as Holyland's: a game frame's vblank
+   too, at its tick, so none falls back from the one before (a frame's own drawing, made two vblanks before it is
+   shown, could have only the hand from then). The pictures between take the view's turn out of their moving (the
+   frame before seen from the frame's view) and turn the picture as one, so a fast turn neither shrinks the picture
+   nor cuts its batches; they draw what the game's frame left out past its edge (docs/SCENE_RENDERER.md), so the turn
+   ahead can reach MOUSE_LEAD_MARGIN_RAD.
 
    Where Citadel differs: Holyland turns a camera of its own; Citadel's scene renderer has none (it moves each
    batch's clip matrix, docs/SCENE_RENDERER.md). So the turn is given to the renderer as one matrix, C, that each
@@ -45,9 +46,10 @@ extern "C" {
                                    vblanks) */
 #define MOUSE_LEAD_READINGS 512 /* readings kept: two a motion event */
 #define MOUSE_LEAD_MARGIN_RAD                                                                                          \
-    0.3 /* the game's culling frustum widened by this on each side while on:                                           \
-           what a turn ahead brings into view is drawn (Holyland's lead is about                                       \
-           0.4 rad at 6 rad/s, a flick) */
+    0.84 /* the game's culling frustum widened by this on each side while on, so what a turn ahead brings into view is \
+            drawn, and the turn held to it: with the frame's half width (0.65 rad) it reaches 1.49, short of the       \
+            widening's cap (1.5); 1,450 degrees a second over the delay (Holyland's lead is about 0.4 rad at 6 rad/s,  \
+            a flick) */
 
 typedef struct {
     double yaw_rad;   /* added to the player's yaw (ActorBody.rot.y's way: port_mouse_look's) */

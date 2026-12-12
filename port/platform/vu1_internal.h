@@ -356,7 +356,7 @@ struct PortGsMesh;
 void vu1_mesh_kick(const struct PortGsMesh *mesh);
 /* ... one drawn in the game's frame only (port_gs_mesh_frame_piece) */
 void vu1_frame_piece_kick(uint32_t address);
-/* ... and that piece as a mesh in its batch's space, for the pictures between (port_gs_mesh_moving_piece) */
-void vu1_piece_mesh_kick(const struct PortGsMesh *mesh);
+/* ... and a batch VU1 drew nothing of, for the pictures between (port_gs_mesh_left_out) */
+void vu1_left_out_mesh_kick(const struct PortGsMesh *mesh);
 
 #endif

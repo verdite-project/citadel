@@ -56,7 +56,7 @@ static GsStreamWriter *recording; /* --record-gs */
 /* Pictures at their times: the vblank's own picture waiting for its time (the pacing's wait), and the count */
 static struct {
     int own_waiting;            /* the vblank's own is shown at the wait's end, with the window's events */
-    int own_left_out;           /* and it is over the host's rate at a game speed: taken, not shown */
+    int own_left_out;           /* and no tick of the pictures' clock in its vblank (a game speed): taken, not shown */
     double next_s;              /* when the next picture handed out is shown (0: none, or not known) */
     unsigned long long between_shown, own_shown, passed;
 } timed;
@@ -199,7 +199,7 @@ static int show_due(double now) {
 /* The vblank's own picture at its time: the newest handed out by now, shown with the window's events and the menu */
 static void show_own(void) {
     static ZoneId zone;
-    PortGsFrame frame = {0, 0, NULL, PORT_GS_IMAGE, {0, 0, 0, 0, 0}, 0};
+    PortGsFrame frame = {0, 0, NULL, PORT_GS_IMAGE, {0, 0, 0, 0, 0}, 0, 0.0f};
     int zoned = port_zone_begin(port_zone_named(&zone, "window: the picture shown", ZONE_WORK));
 
     timed.own_waiting = 0;
@@ -449,7 +449,7 @@ void port_gs_mesh_piece(const void *data, size_t bytes) {
 }
 
 /* (port/include/port/platform.h) */
-void port_gs_mesh_moving_piece(const PortGsMesh *mesh) {
+void port_gs_mesh_left_out(const PortGsMesh *mesh) {
     if (port_gs_takes_meshes()) {
         renderer->mesh(mesh);
     }
@@ -563,63 +563,61 @@ static unsigned wanted(int dumping, int showing, int keeping) {
     return want;
 }
 
-/* Above 60 a second: the moments between this vblank's picture (shown at own_s) and the next's offered to the renderer
-   (Holyland's gs.c offers its phases the same way), at the rate's ticks; at the screen's rate with VSync, half a
-   refresh before each refresh (port/include/port/pacing.h) */
 /* The pictures' period on the host's clock at rate: a whole number a vblank at the PS2's 59.94, else the rate's own */
 static double picture_period_s(int rate) {
     rate = rate < PORT_PACING_LEAST ? PORT_PACING_LEAST : rate;
     return rate % PORT_PACING_LEAST == 0 ? VBLANK_SECONDS * PORT_PACING_LEAST / (double)rate : 1.0 / (double)rate;
 }
 
-/* The vblank's own picture at own_s shown: always at 1x; above it, while within the host's rate (Holyland's
-   port_interp_vblank_due) */
-static int own_shown(double own_s) {
-    if (port_game_speed_now_q() == PORT_GAME_SPEED_LEAST_Q || own_s <= 0) {
-        return 1;
-    }
-    return port_pacing_own_shown(own_s, port_vblank_wall_seconds(), 0.0, picture_period_s(port_gs_frame_rate()));
-}
-
-static void offer_betweens(double own_s) {
-    const int rate = port_gs_frame_rate();
-    const int sped = port_game_speed_now_q() != PORT_GAME_SPEED_LEAST_Q;
-    const double vblank_s = sped ? port_vblank_wall_seconds() : VBLANK_SECONDS;
+/* A vblank's pictures, every one on one clock (port_pacing_clock_moments): its own, shown at own_shown_s (when
+   own_shown) showing own_phase, and the pictures between, at between_s, phases from the vblank's moment */
+typedef struct {
+    int own_shown;
+    double own_shown_s;
+    float own_phase;
+    int count;
     float phases[PORT_PACING_MOMENTS_MOST];
-    double origin_s = 0.0, period_s = 1.0 / (double)rate;
+    double between_s[PORT_PACING_MOMENTS_MOST];
+} VblankPictures;
+
+/* The vblank's pictures, its moment own_s. Without pictures between (30 a second, or a renderer that makes none) its
+   own alone, at own_s. With them, on the clock: with VSync at the screen's rate the screen's refreshes, each picture
+   given half a refresh before its refresh to be ready for it; else the host's clock at the rate (Holyland's every
+   picture on its clock). */
+static VblankPictures vblank_pictures(double own_s) {
+    const int rate = port_gs_frame_rate();
+    const double vblank_s =
+        port_game_speed_now_q() != PORT_GAME_SPEED_LEAST_Q ? port_vblank_wall_seconds() : VBLANK_SECONDS;
+    VblankPictures p = {1, own_s, 0.0f, 0, {0}, {0}};
+    double origin_s = 0.0, period_s = picture_period_s(rate), early_s = 0.0, own_at_s;
     double refresh_s, refresh_period_s;
-    int screen_hz = port_window_refresh_hz();
-    int n;
+    const int screen_hz = port_window_refresh_hz();
 
     if (renderer->between == NULL || !port_gs_makes_pictures_between() || own_s <= 0 || rate < PORT_PACING_LEAST) {
-        return;
+        return p;
     }
     if (screen_hz > 0 && rate >= screen_hz - 1 && port_window_refresh(&refresh_s, &refresh_period_s)) {
-        double due_s[PORT_PACING_MOMENTS_MOST];
-
-        n = port_pacing_refresh_moments(own_s, vblank_s, refresh_s, refresh_period_s, phases, due_s,
+        origin_s = refresh_s;
+        period_s = refresh_period_s;
+        early_s = 0.5 * refresh_period_s;
+    }
+    p.count = port_pacing_clock_moments(own_s, vblank_s, origin_s, period_s, &own_at_s, p.phases, p.between_s,
                                         PORT_PACING_MOMENTS_MOST);
-        for (int i = 0; i < n; i++) {
-            renderer->between(phases[i], due_s[i]);
-        }
-        return;
+    p.own_shown = own_at_s > 0.0;
+    p.own_shown_s = p.own_shown ? own_at_s - early_s : own_s;
+    p.own_phase = p.own_shown ? (float)((own_at_s - own_s) / vblank_s) : 0.0f;
+    for (int i = 0; i < p.count; i++) {
+        p.between_s[i] -= early_s;
     }
-    if (rate % PORT_PACING_LEAST == 0) {
-        /* (a whole number of pictures a vblank: at its fractions, as before; at a game speed, on the host's clock) */
-        origin_s = sped ? 0.0 : own_s;
-        period_s = picture_period_s(rate);
-    }
-    n = port_pacing_moments(own_s, vblank_s, origin_s, period_s, phases, PORT_PACING_MOMENTS_MOST);
-    for (int i = 0; i < n; i++) {
-        renderer->between(phases[i], own_s + (double)phases[i] * vblank_s);
-    }
+    return p;
 }
 
 void port_gs_vblank(void) {
     const uint64_t *privileged = EE_HW(const uint64_t *, GS_PRIVILEGED);
     int field = (*EE_HW(volatile uint64_t *, GS_CSR) & CSR_FIELD) != 0;
-    PortGsFrame frame = {0, 0, frame_pixels, 0, {0, 0, 0, 0, 0}, 0};
+    PortGsFrame frame = {0, 0, frame_pixels, 0, {0, 0, 0, 0, 0}, 0, 0.0f};
     int dumping, showing, keeping, got, at_its_time;
+    VblankPictures pictures = {1, 0.0, 0.0f, 0, {0}, {0}};
 
     if (recording_now()) {
         gs_stream_vsync(recording, privileged, field);
@@ -641,14 +639,16 @@ void port_gs_vblank(void) {
     /* (a picture shown by its time: the pacing's; with --fast, now) */
     at_its_time = showing && renderer->take_picture != NULL && (frame.want & PORT_GS_IMAGE);
     if (at_its_time && !port_options.fast) {
-        frame.shown_s = port_vblank_due_s();
+        pictures = vblank_pictures(port_vblank_due_s());
+        frame.shown_s = pictures.own_shown_s;
+        frame.phase = pictures.own_phase;
     }
     got = renderer_vsync(privileged, field, frame.want != 0 ? &frame : NULL);
     if ((got & (PORT_GS_PIXELS | PORT_GS_SMALL)) && keeping) {
         port_flash_keep(&frame, port_vblank_count());
     }
     if (reference != NULL) {
-        PortGsFrame other = {0, 0, reference_pixels, dumping ? PORT_GS_PIXELS : 0u, {0, 0, 0, 0, 0}, 0};
+        PortGsFrame other = {0, 0, reference_pixels, dumping ? PORT_GS_PIXELS : 0u, {0, 0, 0, 0, 0}, 0, 0.0f};
 
         if (reference->vsync(privileged, field, dumping ? &other : NULL) && (got & PORT_GS_PIXELS) && dumping) {
             dump(&frame, port_options.renderer == PORT_RENDERER_SCENE ? "_scene" : "_native");
@@ -659,9 +659,11 @@ void port_gs_vblank(void) {
         dump(&frame, "");
     }
     if (at_its_time) {
-        offer_betweens(frame.shown_s);
+        for (int i = 0; i < pictures.count; i++) {
+            renderer->between(pictures.phases[i], pictures.between_s[i]);
+        }
         timed.own_waiting = 1;
-        timed.own_left_out = !own_shown(frame.shown_s);
+        timed.own_left_out = !pictures.own_shown;
         timed.next_s = 0;
         if (port_options.fast) {
             show_own();

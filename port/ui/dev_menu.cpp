@@ -49,7 +49,7 @@ SDL_Renderer *renderer;
 bool ready;
 bool is_open;
 bool drew;                 // the last dev_menu_draw drew the menu (ImGui's draw data is its)
-Session session = {false, true, 0, false, {0, 0, nullptr, 0, {}, 0}, {}, 0, 0};
+Session session = {false, true, 0, false, {0, 0, nullptr, 0, {}, 0, 0.0f}, {}, 0, 0};
 int tab_now;               // the tab shown
 int tab_request = -1;      // a tab to select at the next frame (L1 / R1, Ctrl+Tab)
 bool focus_request;        // the window takes the keyboard and controller focus at the next frame

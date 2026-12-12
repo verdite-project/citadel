@@ -265,9 +265,10 @@ void port_gs_mesh_piece(const void *data, size_t bytes);
    renderer that takes meshes, drawn in the game's own frame only (PortGsRenderer::frame_piece: its pictures between
    draw the mesh's triangle whole instead, PORT_GS_MESH_BETWEEN_ONLY) ... */
 void port_gs_mesh_frame_piece(const void *data, size_t bytes);
-/* ... and, where the batch's clipped triangles reach behind the camera, the same piece as a mesh in the batch's space
-   (PORT_GS_MESH_PIECE), for the pictures between of the renderer that takes meshes alone */
-void port_gs_mesh_moving_piece(const struct PortGsMesh *mesh);
+/* A batch VU1 drew nothing of (every corner off one side of its clip volume), lit as if drawn and every vertex
+   PORT_GS_MESH_BETWEEN_ONLY: to the renderer that takes meshes alone, for its pictures between, which turn past the
+   game's frame (instant mouse look, a fast turn) and would show none of it (Holyland's fast-spin drawing) */
+void port_gs_mesh_left_out(const struct PortGsMesh *mesh);
 /* Pictures between the game's frames (PortGsRenderer::set_frame_rate): 1 when the renderer makes them (the scene
    renderer, not compared with paraLLEl-GS); they need its meshes too (--native-draw on). port_gs_set_frame_rate
    (30, 60, 120, 180 or 240) changes --frame-rate at any vblank. */

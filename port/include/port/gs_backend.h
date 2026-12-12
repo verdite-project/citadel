@@ -41,6 +41,10 @@ typedef struct {
     PortGsImage image;      /* with PORT_GS_IMAGE given */
     double shown_s;         /* asked: when the window shows this vblank's picture (port_wall_seconds); 0: now. A
                                renderer with take_picture hands its image out there, at that time, not here. */
+    float phase;            /* asked: the moment that picture shows, as a phase of the vblank from its own (0 to 1;
+                               on the pictures' clock it is shown at a tick up to one after the vblank's moment,
+                               port/include/port/pacing.h): a renderer making pictures between shows it at that
+                               phase, as it does its pictures between */
 } PortGsFrame;
 
 /* A renderer's Vulkan device, for a window that draws on it (port/include/port/window.h). The instance has the
@@ -64,10 +68,8 @@ enum {
     PORT_GS_MESH_CLIPPED = 2, /* ... and it crosses the clip volume: VU1 leaves it to its clipper, and the strip's
                                  XYZF2 for it is no place to go by */
     PORT_GS_MESH_BETWEEN_ONLY = 4, /* ... drawn in pictures between only: a game frame draws the clipper's pieces of
-                                      it (PortGsRenderer::frame_piece), which do not move */
-    PORT_GS_MESH_PIECE = 8, /* (every vertex of the mesh) a piece of the clipper's of the batch given before it, its
-                               corners put back in that batch's space: drawn with that batch's matrices, moved and
-                               turned with it, in pictures between only (with PORT_GS_MESH_BETWEEN_ONLY) */
+                                      it (PortGsRenderer::frame_piece), which do not move, or nothing of it (a batch
+                                      VU1 drew nothing of, port_gs_mesh_left_out) */
 };
 
 typedef struct {

@@ -669,8 +669,9 @@ static void test_between() {
     }
 }
 
-// Mesh triangles wholly off the picture: left out at 30 (the GS draws nothing of them); with pictures between kept,
-// drawn in them only, when a picture between can bring them in (within between_max_move_pixels of the scissor)
+// Mesh triangles wholly off the picture: left out at 30 (the GS draws nothing of them); with pictures between every one
+// kept, drawn in them only (a turn of instant mouse look can bring in any), placed by its matrices and clipped by the
+// GPU (mesh_clipped_bit: its strip's place wraps that far off)
 static void test_off_picture() {
     // three triangles, as the strip's vertices put them: in the picture, 100 pixels off its right, 500 off it
     const int32_t at[3] = {100, 640 + 100, 640 + 500};
@@ -719,9 +720,18 @@ static void test_off_picture() {
         for (const Draw &d : scene.draws) {
             (d.shown == Shown::between_only ? between_only : always) += d.vertex_count;
         }
+        uint32_t gpu_clipped = 0;
+        for (const Draw &d : scene.draws) {
+            for (uint32_t i = 0; i < d.vertex_count; i++) {
+                uint32_t index;
+                std::memcpy(&index, &scene.vertices[d.first_vertex + i].fog, 4);
+                gpu_clipped += (index & mesh_clipped_bit) != 0 && d.shown == Shown::between_only && d.clipped;
+            }
+        }
         CHECK(always == 3);
-        CHECK(between_only == (between != 0 ? 3u : 0u));
-        CHECK(builder.stats().mesh_prims_off_picture == (between != 0 ? 1u : 0u));
+        CHECK(between_only == (between != 0 ? 6u : 0u));
+        CHECK(gpu_clipped == between_only);
+        CHECK(builder.stats().mesh_prims_off_picture == (between != 0 ? 2u : 0u));
     }
 }
 

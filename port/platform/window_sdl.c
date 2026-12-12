@@ -790,7 +790,7 @@ void port_window_forget_pictures(void) {
 }
 
 void port_window_present_later(const PortGsImage *image) {
-    PortGsFrame frame = {0, 0, NULL, PORT_GS_IMAGE, *image, 0};
+    PortGsFrame frame = {0, 0, NULL, PORT_GS_IMAGE, *image, 0, 0.0f};
 
     if (window == NULL || !take(&frame)) {
         return;
