@@ -14,9 +14,10 @@
    spending (Actors_UpdateAll copies rot into prev_rot before Player_Update adds the pass's turn; with this pass's
    turn counted too, every picture fell back by one pass's motion, a lag that changed with the mouse's speed);
    "the hand" is all the motion the window was given, the same amounts the game spends (Holyland's is the spent and
-   what waits: Citadel's motion comes as the window's events, each a step of the hand). Both are kept wrapped to
-   [-pi, pi); their differences are wrapped too. The window reads the mouse every half millisecond while the game's
-   thread waits and works (port_window_read_motion, as Holyland's), not only at each vblank, and each picture is turned as the
+   what waits: Citadel's motion comes as the window's events, each a step of the hand). Their yaws are kept wrapped
+   to [-pi, pi), and their differences too; their pitches are plain sums (a tilt is no circle: wrapped, a flick up
+   of more than pi not yet spent turned the view down). The window reads the mouse every half millisecond while the
+   game's thread waits and works (port_window_read_motion, as Holyland's), not only at each vblank, and each picture is turned as the
    renderer begins it, to the hand a steady time before it is shown (scn::TurnLead, port/gs/scene/scn_turn_lead.h, as
    Holyland's): the turn is on the screen a few milliseconds after the hand's (until 2026-12-12 the hand 33 ms before
    each picture's time, read once a vblank).
@@ -101,10 +102,11 @@ void port_mouse_lead_read(double at_s);
 
 /* The turn to add to a picture t of the way (0 to 1) from the frame shown to the frame drawn, given what each had
    spent: the hand at hand_s on the wall clock (the picture's time less scn::TurnLead's lead) less the turn spent
-   between theirs, mixed t of the way. None before the first reading. */
+   between theirs, mixed t of the way: the yaw wrapped, the pitch as it is (any size: mouse_lead_turned holds the
+   view's). None before the first reading. */
 MouseTurn port_mouse_lead_ahead(MouseTurn spent_shown, MouseTurn spent_drawn, double t, double hand_s);
 /* The hand at at_s (mixed between the readings about it; the oldest before them, the newest after): all the motion
-   moved and not dropped, wrapped */
+   moved and not dropped, the yaw wrapped */
 MouseTurn port_mouse_lead_hand(double at_s);
 /* When the newest reading was read (-1: none yet) */
 double port_mouse_lead_newest_s(void);

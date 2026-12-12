@@ -41,13 +41,19 @@ static int reading_first, reading_count;
 /* An angle in [-pi, pi) */
 static double wrap(double a) { return a - TWO_PI * floor((a + PI) / TWO_PI); }
 
+/* The yaw is a circle, kept wrapped; the pitch is not (the view's is held within MOUSE_LEAD_PITCH_LIMIT_RAD): its
+   totals are plain sums. Until 2026-12-12 the pitch was wrapped too, so a flick up of more than pi not yet spent
+   (past 1,600 degrees a second, the game's picture 110 ms behind the hand) came out as a turn down, and the view
+   looking up showed the floor. */
 static MouseTurn turn_sum(MouseTurn a, MouseTurn b) {
-    MouseTurn sum = {wrap(a.yaw_rad + b.yaw_rad), wrap(a.pitch_rad + b.pitch_rad)};
+    MouseTurn sum = {wrap(a.yaw_rad + b.yaw_rad), a.pitch_rad + b.pitch_rad};
 
     return sum;
 }
 
-static double mixed(double a, double b, double f) { return wrap(a + f * wrap(b - a)); }
+/* a mixed f of the way to b: yaws round the circle, pitches along the line */
+static double yaw_mixed(double a, double b, double f) { return wrap(a + f * wrap(b - a)); }
+static double pitch_mixed(double a, double b, double f) { return a + f * (b - a); }
 
 /* ---- The game's thread ---------------------------------------------------------------------------- */
 
@@ -169,8 +175,8 @@ static MouseTurn hand_at(double at) {
         const Reading *a = reading(lo), *b = reading(hi);
         double f = (at - a->at_s) / (b->at_s - a->at_s);
 
-        hand.yaw_rad = mixed(a->hand.yaw_rad, b->hand.yaw_rad, f);
-        hand.pitch_rad = mixed(a->hand.pitch_rad, b->hand.pitch_rad, f);
+        hand.yaw_rad = yaw_mixed(a->hand.yaw_rad, b->hand.yaw_rad, f);
+        hand.pitch_rad = pitch_mixed(a->hand.pitch_rad, b->hand.pitch_rad, f);
     }
     return hand;
 }
@@ -206,10 +212,6 @@ void port_mouse_lead_reset(void) {
     UNLOCK();
 }
 
-static double ahead_of(double hand, double shown, double drawn, double t) {
-    return wrap(hand - mixed(shown, drawn, t));
-}
-
 MouseTurn port_mouse_lead_ahead(MouseTurn spent_shown, MouseTurn spent_drawn, double t, double hand_s) {
     MouseTurn hand = {0, 0}, ahead = {0, 0};
     int read;
@@ -223,8 +225,8 @@ MouseTurn port_mouse_lead_ahead(MouseTurn spent_shown, MouseTurn spent_drawn, do
     if (!read) {
         return ahead; /* (before the first reading: nothing ahead) */
     }
-    ahead.yaw_rad = ahead_of(hand.yaw_rad, spent_shown.yaw_rad, spent_drawn.yaw_rad, t);
-    ahead.pitch_rad = ahead_of(hand.pitch_rad, spent_shown.pitch_rad, spent_drawn.pitch_rad, t);
+    ahead.yaw_rad = wrap(hand.yaw_rad - yaw_mixed(spent_shown.yaw_rad, spent_drawn.yaw_rad, t));
+    ahead.pitch_rad = hand.pitch_rad - pitch_mixed(spent_shown.pitch_rad, spent_drawn.pitch_rad, t);
     return ahead;
 }
 
