@@ -146,7 +146,14 @@ Y) by setting a changed copy of the table. `settings.json` keeps the table as th
 As Holyland's instant mouse look (port/include/port/mouse_lead.h): Settings > Controls > Low-Latency Mouse Look,
 `"controls": {"mouse_lead": false}`, off by default. With pictures between the game's frames (a frame rate of 60 or
 more), every picture of the player's view is drawn turned by what the mouse has moved that the game has not spent yet,
-the game's own frames too: the turn is on the screen about two vblanks after the hand, not the game's four or five.
+the game's own frames too: each picture shows the hand about 4 ms before it is handed to the screen (as Holyland's,
+whose turn is on the screen a few milliseconds after the hand's), not the game's 110 ms. While the window holds the
+mouse with this on, it reads the mouse's motion every half millisecond as the game's thread waits and works (between
+its kernel calls and the frame's DMA chain), the other events left for the vblank (`port_window_read_motion`); each
+picture, a vblank's own too, is turned as the renderer begins it, just before its time, to the hand a steady time
+before it is shown (`scn::TurnLead`, Holyland's: toward the 99th percentile of how old the newest reading was, moving
+at most 0.02 ms a picture, so a busy moment raises it for a second or two rather than shaking the view). Until
+2026-12-12 every picture had the hand 33 ms before its time, read once a vblank.
 Every picture is a picture between on one even clock (docs/PACING.md), a game frame's vblank too, so none steps back
 from the one before (until 2026-12-11 each game frame's own drawing, made two vblanks earlier with the hand from
 then, stepped back 30 times a second; then the frames were drawn again whole on the PS2's 59.94 a second, between
@@ -162,8 +169,8 @@ to 17 degrees, then to 48 with the culling widened that much: past about 450 deg
 60 degrees behind the hand and caught up once the mouse slowed, a drag then a lurch.) A turned
 batch's triangles are all clipped by the GPU against the turned view: placed as the GS reads them, a grass blade
 beside the eye that the turn took behind it was thrown across the whole screen. The hand moves when the mouse did
-(SDL's event time), not when the window read its events (once a vblank: the turn stepped 60 times a second under 120
-pictures). `STA_MOUSE_LEAD_PROBE=DEGREES[,TILT]` (developers) turns every picture
+(SDL's event time), not when the window read its events (until 2026-12-11 the turn stepped 60 times a second under
+120 pictures). `STA_MOUSE_LEAD_PROBE=DEGREES[,TILT]` (developers) turns every picture
 by a fixed amount (and tilts it TILT degrees down), scripted and headless too (`--dump-frames`), to check the turn and
 what it brings into view. `STA_MOUSE_SWEEP=PIXELS_PER_S[,CIRCLE_S]` (developers) sweeps the mouse steadily to the
 right in play (or round a circle once every CIRCLE_S seconds), and `STA_MOUSE_LEAD_LOG=FILE` writes each turned
@@ -172,4 +179,8 @@ time. Measured 2026-12-11 at 120 a second, 600 pixels a second
 (90 degrees a second), loading a state in the first area: each picture's step off the even one 0.03 degrees
 (median) and 0.06 at most, none backwards (before: 1.39 and 1.54, every fourth picture backwards); with the sweep
 stopping and starting, the view within 0.1 degrees of the hand two vblanks before, where it had lagged a pass more
-while the mouse moved.
+while the mouse moved. Measured 2026-12-12 in a window at 116 a second (adaptive sync, a 120 Hz screen) under a sweep
+round a circle to 1,200 degrees a second, fitting the yaw each picture shows to the sweep's: the hand 4.4 ms before
+the picture is handed out, each picture within 0.57 degrees of that (99th percentile; before: 33 ms, set; 17.5 with the
+reads every half millisecond but the vblanks' own pictures turned as the vblank came, 10 to 17 ms before their time).
+`STA_MOUSE_LEAD_LOG`'s last column is the lead.

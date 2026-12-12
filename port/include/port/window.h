@@ -31,6 +31,14 @@ void port_window_forget_pictures(void);
 /* The window's events handled (closing it ends the program) and, while the developer menu holds the game, the
    picture kept shown with the menu: port_window_present's without a picture to show (its picture comes at its time). */
 void port_window_poll(void);
+/* (the game's thread, as it waits for a time, port_gs_wait_until, and as it works, the kernel's advance_to)
+   Instant mouse look's readings of the mouse
+   (port/include/port/mouse_lead.h), as Holyland's port_controls_sample_mouse: while the window holds the mouse with
+   instant mouse look on, at most every PORT_WINDOW_MOTION_EVERY_S the system's events are taken in, the mouse's motion
+   among them handled and the hand read as it is then; the other events wait for the vblank's (port_window_present).
+   1 while it reads (the caller then waits no longer than PORT_WINDOW_MOTION_EVERY_S at a time), 0 when it does not. */
+#define PORT_WINDOW_MOTION_EVERY_S 0.0005
+int port_window_read_motion(void);
 /* The last picture shown, at its own size (read back from the GPU when it was shown from there): the developer
    menu's screenshot. NULL when there is none. Valid until the next present. */
 const PortGsFrame *port_window_picture(void);

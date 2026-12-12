@@ -20,6 +20,7 @@
 #include "port/host.h"
 #include "port/savestate.h"
 #include "port/platform.h"
+#include "port/window.h"
 #include "port/zones.h"
 
 #define CHCR_DIR 0x1 /* from memory */
@@ -86,6 +87,12 @@ static void channel_send(int channel, uint32_t address, uint32_t qwords) {
 
     if (qwords == 0) {
         return;
+    }
+    { /* instant mouse look's readings while a frame's chain runs (VU1 with it: milliseconds without a kernel call) */
+        uint32_t mode = port_host_float_begin();
+
+        port_window_read_motion();
+        port_host_float_end(mode);
     }
     data = dma_ptr(address);
     if (channel == 1) {

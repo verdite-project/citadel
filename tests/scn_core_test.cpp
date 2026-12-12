@@ -15,6 +15,7 @@
 #include "scn_budget.h"
 #include "scn_pull.h"
 #include "scn_repeat.h"
+#include "scn_turn_lead.h"
 #include "scn_build.h"
 #include "scn_memory.h"
 #include "scn_shadow.h"
@@ -949,6 +950,33 @@ static void test_shadow_watch() {
     CHECK(w.see(grey) == ShadowWatch::Part::none);
 }
 
+// Instant mouse look's hand taken a steady time before each picture (scn_turn_lead.h)
+static void test_turn_lead() {
+    TurnLead lead;
+    CHECK(std::fabs(lead.lead_s() - TurnLead::start_s) < 1e-12);
+    // readings 3 ms before the pictures: the lead comes down to them, a step a picture
+    double before = lead.lead_s();
+    for (int i = 0; i < 31; i++) {
+        lead.turned(0.003);
+    }
+    CHECK(lead.lead_s() <= before && before - lead.lead_s() <= 31 * TurnLead::step_s + 1e-12);
+    for (int i = 0; i < 2000; i++) {
+        lead.turned(0.003);
+    }
+    CHECK(std::fabs(lead.lead_s() - 0.003) < 1e-9);
+    // one in fifty later (a busy game's thread): past the 99th percentile, so the lead goes to it
+    for (int i = 0; i < 4000; i++) {
+        lead.turned(i % 50 == 0 ? 0.006 : 0.003);
+    }
+    CHECK(lead.lead_s() > 0.003 && lead.lead_s() <= 0.006 + 1e-9);
+    // a stale reading (the mouse not read: let go) not counted
+    TurnLead still;
+    for (int i = 0; i < 1000; i++) {
+        still.turned(1.0);
+    }
+    CHECK(std::fabs(still.lead_s() - TurnLead::start_s) < 1e-12);
+}
+
 int main() {
     test_shadow_watch();
     test_upload();
@@ -964,6 +992,7 @@ int main() {
     test_off_picture();
     test_budget();
     test_pull();
+    test_turn_lead();
     test_repeat();
     test_vu_float();
     if (failures != 0) {

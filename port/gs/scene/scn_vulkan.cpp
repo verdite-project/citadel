@@ -64,6 +64,7 @@ extern "C" {
 #include "scn_between.h"
 #include "scn_budget.h"
 #include "scn_pull.h"
+#include "scn_turn_lead.h"
 #include "scn_repeat.h"
 #include "scn_build.h"
 
@@ -343,6 +344,7 @@ struct VkState {
     // off, or not the player's view)
     MouseLeadFrame scene_lead{}, frame_lead{}, before_lead{};
     LeadCount lead_count;
+    TurnLead turn_lead; // when instant mouse look takes the hand for a picture (lead_matrices)
     Drops frame_drops;           // what the frame (and the vblanks after it) let go of: dropped with it
     uint32_t shown = no_surface, shown_before = no_surface; // the buffer the PCRTC reads out, and the one before it
     StandIns stand_ins;
@@ -3626,14 +3628,15 @@ bool record_between(Slot &slot, const Scanout &scan, unsigned want, const std::v
 }
 
 // STA_MOUSE_LEAD_LOG=FILE (developers): each picture between instant mouse look turns, a line of the wall clock now,
-// when it is shown, the newest reading of the hand, t, the view's yaw t of the way and the turn ahead: the yaw it shows
-// is the last two summed (with STA_MOUSE_SWEEP, steady)
-void log_lead(const MouseLeadFrame &shown, const MouseLeadFrame &drawn, float t, double shown_s, MouseTurn ahead) {
+// when it is shown, the newest reading of the hand, t, the view's yaw t of the way, the turn ahead (the yaw it shows is
+// these two summed: with STA_MOUSE_SWEEP, steady) and how long before it is shown the hand was taken (TurnLead)
+void log_lead(const MouseLeadFrame &shown, const MouseLeadFrame &drawn, float t, double shown_s, MouseTurn ahead,
+              double lead_s) {
     static FILE *file = [] {
         const char *path = std::getenv("STA_MOUSE_LEAD_LOG");
         FILE *f = path != nullptr ? std::fopen(path, "w") : nullptr;
         if (f != nullptr) {
-            std::fprintf(f, "now_s shown_s newest_s t view_yaw ahead_yaw\n");
+            std::fprintf(f, "now_s shown_s newest_s t view_yaw ahead_yaw lead_s\n");
         }
         return f;
     }();
@@ -3642,8 +3645,8 @@ void log_lead(const MouseLeadFrame &shown, const MouseLeadFrame &drawn, float t,
     }
     double a = shown.view.yaw_rad, b = drawn.view.yaw_rad;
     double d = std::remainder(b - a, 2.0 * 3.14159265358979323846);
-    std::fprintf(file, "%.6f %.6f %.6f %.4f %.6f %.6f\n", port_wall_seconds(), shown_s, port_mouse_lead_newest_s(),
-                 static_cast<double>(t), a + static_cast<double>(t) * d, ahead.yaw_rad);
+    std::fprintf(file, "%.6f %.6f %.6f %.4f %.6f %.6f %.6f\n", port_wall_seconds(), shown_s, port_mouse_lead_newest_s(),
+                 static_cast<double>(t), a + static_cast<double>(t) * d, ahead.yaw_rad, lead_s);
     std::fflush(file);
 }
 
@@ -3676,7 +3679,8 @@ FrameMeshes frame_before_seen_from_frame() {
 // Instant mouse look's turn of matrices drawn t of the way from the frame shown to the kept frame (their marks:
 // shown, drawn), shown at shown_s (0: now, as PortGsFrame::shown_s); none when either mark is not the player's view.
 // The matrices are seen from the frame's view, the view's turn taken out (turn_taken_out): turned back t of the way to
-// the shown frame's view, then by the mouse's turn ahead. Whether they were turned.
+// the shown frame's view, then by the mouse's turn ahead, to the hand TurnLead's lead before shown_s. Whether they were
+// turned.
 bool lead_matrices(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &shown, const MouseLeadFrame &drawn,
                    float t, double shown_s) {
     if (!shown.valid || !drawn.valid) {
@@ -3685,10 +3689,14 @@ bool lead_matrices(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &sh
     if (shown_s <= 0) {
         shown_s = port_wall_seconds();
     }
-    MouseTurn ahead = port_mouse_lead_ahead(shown.spent, drawn.spent, t, shown_s);
+    double lead_s = g->turn_lead.lead_s();
+    MouseTurn ahead = port_mouse_lead_ahead(shown.spent, drawn.spent, t, shown_s - lead_s);
+    if (double newest_s = port_mouse_lead_newest_s(); newest_s >= 0) {
+        g->turn_lead.turned(shown_s - newest_s);
+    }
     MouseTurn back = view_turn(drawn, shown);
     MouseTurn turn{ahead.yaw_rad + (1.0 - t) * back.yaw_rad, ahead.pitch_rad + (1.0 - t) * back.pitch_rad};
-    log_lead(shown, drawn, t, shown_s, ahead);
+    log_lead(shown, drawn, t, shown_s, ahead, lead_s);
     if (turn.yaw_rad == 0 && turn.pitch_rad == 0) {
         return false; // (the hand where the frames have it)
     }
@@ -4209,6 +4217,25 @@ void note_textures_held() {
     }
 }
 
+// (the renderer's thread) A vblank's own picture turned by instant mouse look (both marks the player's view, its time
+// known, no sender waiting for it): begun no sooner than its cost before its time, as a picture between is
+// (between_now), so it is turned to the hand as late as they are. Made as the vblank came, it was turned 10 to 17 ms
+// before it was shown and the pictures between 2: TurnLead takes one lead for every picture (a lag that changed from
+// picture to picture would shake the view), the latest's, so all of them were 17 ms behind the hand. It waits
+// without taking the next vblank's packets in, which would go into the scene it draws.
+void wait_to_turn(const VblankPicture &v) {
+    static ZoneId zone;
+    if (v.shown_s <= 0 || v.reply != nullptr || !g->before_lead.valid || !g->frame_lead.valid) {
+        return;
+    }
+    double wait_s = g->budget.begin_at_s(PictureKind::frame, v.shown_s) - port_wall_seconds();
+    if (wait_s <= 0) {
+        return;
+    }
+    ThreadZone wait(&zone, "scene: a vblank's own picture waits to be turned late", ZONE_WAIT);
+    std::this_thread::sleep_for(std::chrono::duration<double>(wait_s));
+}
+
 // (the renderer's thread) A vblank: its scene built and recorded (or its picture the last one's again), its picture
 // handed out, the sender answered
 void vsync_now(VblankPicture &v) {
@@ -4242,6 +4269,9 @@ void vsync_now(VblankPicture &v) {
                      g->before.instances.size());
     }
     uint32_t target = no_surface;
+    if (t >= 0.0f) {
+        wait_to_turn(v);
+    }
     std::vector<MeshMatrices> moved = t >= 0.0f ? moved_matrices(t, target, v.shown_s) : std::vector<MeshMatrices>();
     bool again = !game_frame && moved.empty() && repeats_vblank(v);
     if (again && !repeat_check()) {

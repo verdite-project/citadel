@@ -30,7 +30,7 @@ static int near(double a, double b, double within) { return fabs(a - b) <= withi
 
 static void readings(void) {
     MouseTurn none = {0, 0}, a = {0.1, -0.05}, ahead, hand;
-    const double d = MOUSE_LEAD_DELAY_S;
+    const double d = 0.004; /* (the hand's time: the picture's less TurnLead's lead) */
 
     port_mouse_lead_reset();
     CHECK(port_mouse_lead_newest_s() == -1);
@@ -50,7 +50,7 @@ static void readings(void) {
     /* frames that spent nothing: the whole hand ahead, by the picture's time less the delay */
     ahead = port_mouse_lead_ahead(none, none, 0.5, 10.0 + d);
     CHECK(near(ahead.yaw_rad, 0.1, 1e-9) && near(ahead.pitch_rad, -0.05, 1e-9));
-    ahead = port_mouse_lead_ahead(none, none, 0.5, 10.0 + d - 0.001); /* (shown before the move reaches it) */
+    ahead = port_mouse_lead_ahead(none, none, 0.5, 10.0 - 0.001); /* (the hand taken before the move) */
     CHECK(near(ahead.yaw_rad, 0, 1e-9));
     /* a frame drawn with it spent: half way to it, half ahead; both with it: none */
     ahead = port_mouse_lead_ahead(none, a, 0.5, 11);
@@ -100,6 +100,38 @@ static void readings(void) {
     }
     hand = port_mouse_lead_hand(-5); /* (before the oldest kept: the oldest, the hand half way along) */
     CHECK(near(hand.yaw_rad, 0.001 * (MOUSE_LEAD_READINGS / 2.0), 1e-9));
+    /* and round the ring again: still in order */
+    for (int i = 0; i < MOUSE_LEAD_READINGS / 3; i++) {
+        MouseTurn w = {0.001, 0};
+
+        port_mouse_lead_moved(w, MOUSE_LEAD_READINGS + i);
+    }
+    hand = port_mouse_lead_hand(MOUSE_LEAD_READINGS - 0.5);
+    CHECK(near(hand.yaw_rad, remainder(0.001 * MOUSE_LEAD_READINGS, 2 * 3.14159265358979323846), 1e-9));
+    CHECK(port_mouse_lead_newest_s() == MOUSE_LEAD_READINGS + MOUSE_LEAD_READINGS / 3 - 1);
+
+    /* the mouse read still, every half millisecond: the hand known unmoved to the newest read, the readings before
+       kept (the newest moved on, not one added a read) */
+    port_mouse_lead_reset();
+    port_mouse_lead_moved(a, 1.0);
+    for (int i = 1; i <= 4 * MOUSE_LEAD_READINGS; i++) {
+        port_mouse_lead_read(1.0 + 0.0005 * i);
+    }
+    CHECK(port_mouse_lead_newest_s() == 1.0 + 0.0005 * 4 * MOUSE_LEAD_READINGS);
+    hand = port_mouse_lead_hand(0.5); /* (the step at 1 s still kept: before it, nothing) */
+    CHECK(near(hand.yaw_rad, 0, 1e-9));
+    hand = port_mouse_lead_hand(2.0);
+    CHECK(near(hand.yaw_rad, 0.1, 1e-9));
+    /* moving on after it: mixed from the newest read, not from the step at 1 s */
+    {
+        double read_s = port_mouse_lead_newest_s();
+
+        port_mouse_lead_moved(a, read_s + 0.002);
+        hand = port_mouse_lead_hand(read_s + 0.001);
+        CHECK(near(hand.yaw_rad, 0.1, 1e-6)); /* (the step's: the hand before it kept to just before it) */
+        hand = port_mouse_lead_hand(read_s + 0.002);
+        CHECK(near(hand.yaw_rad, 0.2, 1e-9));
+    }
 }
 
 static void frames(void) {

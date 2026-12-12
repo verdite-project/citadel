@@ -226,8 +226,12 @@ void port_gs_wait_until(double due) {
         if (show_due(now)) {
             continue;
         }
-        /* (the next picture's time, or a moment on when the next is not made yet) */
+        /* (the next picture's time, or a moment on when the next is not made yet; the mouse's next reading, while
+           the window reads it for instant mouse look) */
         next = timed.next_s > now ? timed.next_s : now + 0.0005;
+        if (port_window_read_motion() && next > now + PORT_WINDOW_MOTION_EVERY_S) {
+            next = now + PORT_WINDOW_MOTION_EVERY_S;
+        }
         port_sleep((next < due ? next : due) - now);
         if (timed.next_s <= now) {
             timed.next_s = 0; /* (asked again) */

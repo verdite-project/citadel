@@ -35,8 +35,8 @@ static MouseTurn spent_total; /* the game's */
 static MouseTurn spent_at_mark; /* spent_total as the last frame's mark was kept: what the next frame's view has */
 static MouseTurn hand_total;  /* the window's */
 static MouseLeadFrame newest_frame;
-static Reading readings[MOUSE_LEAD_READINGS]; /* oldest first */
-static int reading_count;
+static Reading readings[MOUSE_LEAD_READINGS]; /* a ring: the oldest at reading_first */
+static int reading_first, reading_count;
 
 /* An angle in [-pi, pi) */
 static double wrap(double a) { return a - TWO_PI * floor((a + PI) / TWO_PI); }
@@ -84,23 +84,40 @@ MouseLeadFrame port_mouse_lead_newest_frame(void) {
 
 /* ---- The window's thread -------------------------------------------------------------------------- */
 
-/* A reading of the hand now; under lead_lock. One no later than the one before replaces it; one more than a second
-   before it starts the readings again (the clock is the wall's: only a fault would) */
-static void read_hand(double at_s) {
-    Reading reading = {at_s, hand_total};
+/* The reading k from the oldest; under lead_lock */
+static Reading *reading(int k) { return &readings[(reading_first + k) % MOUSE_LEAD_READINGS]; }
 
-    if (reading_count > 0 && readings[reading_count - 1].at_s > at_s + 1.0) {
+/* A reading of the hand now; under lead_lock. One no later than the newest replaces it; one more than a second
+   before it starts the readings again (the clock is the wall's: only a fault would); one of a hand where the two
+   newest are moves the newest on to it (a still mouse read every half millisecond keeps two readings, not
+   thousands). The oldest goes when the ring is full. */
+static void read_hand(double at_s) {
+    Reading *newest = reading_count > 0 ? reading(reading_count - 1) : NULL;
+
+    if (newest != NULL && newest->at_s > at_s + 1.0) {
         reading_count = 0;
+        newest = NULL;
     }
-    if (reading_count > 0 && readings[reading_count - 1].at_s >= at_s) {
-        readings[reading_count - 1].hand = reading.hand;
+    if (newest != NULL && newest->at_s >= at_s) {
+        newest->hand = hand_total;
         return;
     }
+    if (reading_count >= 2) {
+        const Reading *before = reading(reading_count - 2);
+
+        if (before->hand.yaw_rad == hand_total.yaw_rad && before->hand.pitch_rad == hand_total.pitch_rad &&
+            newest->hand.yaw_rad == hand_total.yaw_rad && newest->hand.pitch_rad == hand_total.pitch_rad) {
+            newest->at_s = at_s;
+            return;
+        }
+    }
     if (reading_count == MOUSE_LEAD_READINGS) {
-        memmove(readings, readings + 1, sizeof(readings[0]) * (MOUSE_LEAD_READINGS - 1));
+        reading_first = (reading_first + 1) % MOUSE_LEAD_READINGS;
         reading_count--;
     }
-    readings[reading_count++] = reading;
+    reading(reading_count)->at_s = at_s;
+    reading(reading_count)->hand = hand_total;
+    reading_count++;
 }
 
 static void move_hand(MouseTurn by, double at_s) {
@@ -119,6 +136,12 @@ void port_mouse_lead_dropped(MouseTurn dropped, double at_s) {
     move_hand(back, at_s);
 }
 
+void port_mouse_lead_read(double at_s) {
+    LOCK();
+    read_hand(at_s);
+    UNLOCK();
+}
+
 /* ---- The renderer's thread ------------------------------------------------------------------------ */
 
 /* The hand at `at`, mixed between the readings about it; the oldest before them, the newest after. Under
@@ -127,23 +150,23 @@ static MouseTurn hand_at(double at) {
     MouseTurn hand;
     int lo = 0, hi = reading_count - 1;
 
-    if (at <= readings[0].at_s) {
-        return readings[0].hand;
+    if (at <= reading(0)->at_s) {
+        return reading(0)->hand;
     }
-    if (at >= readings[hi].at_s) {
-        return readings[hi].hand;
+    if (at >= reading(hi)->at_s) {
+        return reading(hi)->hand;
     }
-    while (hi - lo > 1) { /* readings[lo].at_s < at <= readings[hi].at_s */
+    while (hi - lo > 1) { /* reading(lo)->at_s < at <= reading(hi)->at_s */
         int mid = (lo + hi) / 2;
 
-        if (readings[mid].at_s < at) {
+        if (reading(mid)->at_s < at) {
             lo = mid;
         } else {
             hi = mid;
         }
     }
     {
-        const Reading *a = &readings[lo], *b = &readings[hi];
+        const Reading *a = reading(lo), *b = reading(hi);
         double f = (at - a->at_s) / (b->at_s - a->at_s);
 
         hand.yaw_rad = mixed(a->hand.yaw_rad, b->hand.yaw_rad, f);
@@ -167,7 +190,7 @@ double port_mouse_lead_newest_s(void) {
     double at;
 
     LOCK();
-    at = reading_count > 0 ? readings[reading_count - 1].at_s : -1;
+    at = reading_count > 0 ? reading(reading_count - 1)->at_s : -1;
     UNLOCK();
     return at;
 }
@@ -178,6 +201,7 @@ void port_mouse_lead_reset(void) {
     memset(&spent_at_mark, 0, sizeof(spent_at_mark));
     memset(&hand_total, 0, sizeof(hand_total));
     memset(&newest_frame, 0, sizeof(newest_frame));
+    reading_first = 0;
     reading_count = 0;
     UNLOCK();
 }
@@ -186,14 +210,14 @@ static double ahead_of(double hand, double shown, double drawn, double t) {
     return wrap(hand - mixed(shown, drawn, t));
 }
 
-MouseTurn port_mouse_lead_ahead(MouseTurn spent_shown, MouseTurn spent_drawn, double t, double picture_s) {
+MouseTurn port_mouse_lead_ahead(MouseTurn spent_shown, MouseTurn spent_drawn, double t, double hand_s) {
     MouseTurn hand = {0, 0}, ahead = {0, 0};
     int read;
 
     LOCK();
     read = reading_count > 0;
     if (read) {
-        hand = hand_at(picture_s - MOUSE_LEAD_DELAY_S);
+        hand = hand_at(hand_s);
     }
     UNLOCK();
     if (!read) {
