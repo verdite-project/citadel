@@ -55,6 +55,7 @@
 #include <string.h>
 
 #include "port/draw_census.h"
+#include "port/draw_record.h"
 #include "port/gs_backend.h"
 #include "port/platform.h"
 #include "vu1_insn.h"
@@ -893,6 +894,9 @@ static void light_map_colours(Vu *v) {
     lq(v, 30, AT(5, 0));                  /* 263-264: the tag, before the strip */
     sq(v, M_ALL, 30, AT(5, 130));
     v->vi[1] = (v->last_zuo & 0xFu) ? 1 : 0; /* 266 fsand 0x1: 262's Z */
+    if (port_draw_check_on()) {
+        port_draw_check_strip(v->data, v->vi[7]); /* (the draw records' maths: port/include/port/draw_record.h) */
+    }
     if (v->native) {                      /* 267 */
         mesh_kick(v, v->vi[7]);
     } else {
@@ -1161,6 +1165,9 @@ static void colour_and_kick(Vu *v) {
     lq(v, 30, AT(5, 0));                  /* 228-229: the tag, before the strip */
     sq(v, M_ALL, 30, AT(5, 130));
     v->vi[1] = (v->last_zuo & 0xFu) ? 1 : 0; /* 22B fsand 0x1: 227's Z */
+    if (port_draw_check_on()) {
+        port_draw_check_strip(v->data, v->vi[7]); /* (the draw records' maths: port/include/port/draw_record.h) */
+    }
     if (v->native) {                      /* 22C */
         mesh_kick(v, v->vi[7]);
     } else {

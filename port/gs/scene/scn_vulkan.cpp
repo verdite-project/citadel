@@ -53,6 +53,9 @@ extern "C" {
 #include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/gs_backend.h"
+#include "port/model_maths.h"
+#include "port/model_samples.h"
+#include "port/model_vertices.h"
 #include "port/platform.h"
 #include "port/play_priority.h"
 #include "port/profile.h"
@@ -80,6 +83,7 @@ extern "C" {
 #include "scn_shadow_count_vert_spv.h"
 #include "scn_fill_vert_spv.h"
 #include "scn_filter_check_comp_spv.h"
+#include "scn_model_check_comp_spv.h"
 #include "scn_fxaa_comp_spv.h"
 #include "scn_levels_comp_spv.h"
 #include "scn_screen_crt_comp_spv.h"
@@ -2977,6 +2981,7 @@ void back_load_clut(void *, uint64_t tex0, uint64_t texclut) {
 
 void scene_close();
 bool check_filter();
+void check_model_maths();
 
 // A slot's command buffer, fence, descriptor sets, arena and timestamps (none when the queue has no timestamps)
 bool create_slot(Slot &slot) {
@@ -3247,6 +3252,7 @@ int scene_open(PortGsPacing pacing, uint32_t scale_x, uint32_t scale_y) {
     barrier();
     submit();
     g->filter_unit = check_filter();
+    check_model_maths();
     if (g->swapchain) {
         g->shared.instance = g->instance;
         g->shared.physical_device = g->physical;
@@ -3316,6 +3322,217 @@ bool check_filter() {
         vt().vkDestroyPipeline(g->device, pipeline, nullptr);
     }
     return exact;
+}
+
+// ---- STA_SCENE_MODEL_CHECK=1 (developers): the draw records' maths on the GPU (scn_model.glsl, the shader's) against
+// the C's (port/platform/model_maths.c, checked against VU1), on made-up draws in every mode (model_samples.h): every
+// vertex of each sample's passes placed both ways, compared, and the count of those unlike printed. Once at the start;
+// one thread: the caller's.
+
+static_assert(sizeof(PortModelSetup) == 1840, "scn_model.glsl's ModelSetup");
+static_assert(sizeof(PortModelVertex) == 64, "scn_model.glsl's ModelVertex");
+
+// scn_model_check.comp's ModelCase
+struct ModelCase {
+    uint32_t setup, pass, vertex, index, targets_first, targets_count, unused[2];
+    float material[3][4];
+};
+static_assert(sizeof(ModelCase) == 80, "scn_model_check.comp's ModelCase");
+
+// The cases and what the C made of them
+struct ModelCheckInput {
+    std::vector<PortModelSetup> setups;
+    std::vector<PortModelVertex> vertices;
+    std::vector<std::array<float, 4>> targets;
+    std::vector<ModelCase> cases;
+    std::vector<PortModelPlaced> placed;
+    std::vector<uint32_t> effects; // each case's setup's effects (the waves' steps: below)
+};
+
+// One sample's vertices, its passes' cases, and the C's placing of them
+void add_model_sample(ModelCheckInput &in, uint32_t seed) {
+    auto sample = std::make_unique<PortModelSample>(port_model_sample(seed));
+    PortModelState state = port_model_sample_state(sample.get());
+    PortModelMaterial material = port_model_material(&sample->batch, sample->effect_colour);
+    PortModelMorphLayout morph{sample->record.morph_count, sample->record.morph_mode};
+    PortModelVertex vertices[31];
+    float targets[PORT_MODEL_SAMPLE_BLOCK_QWORDS][4];
+    uint32_t count = sample->batch.vertex_count;
+    int32_t target_count = port_model_vertices_read(sample->block, sample->batch.vertex_qwords, count,
+                                                    sample->record.vertex_format, morph, vertices, targets,
+                                                    PORT_MODEL_SAMPLE_BLOCK_QWORDS);
+    if (target_count < 0 || count > 31) {
+        return;
+    }
+    auto setup_index = static_cast<uint32_t>(in.setups.size());
+    auto first_vertex = static_cast<uint32_t>(in.vertices.size());
+    auto first_target = static_cast<uint32_t>(in.targets.size());
+    in.setups.push_back(port_model_setup(&state));
+    in.vertices.insert(in.vertices.end(), vertices, vertices + count);
+    for (int32_t t = 0; t < target_count; t++) {
+        in.targets.push_back({targets[t][0], targets[t][1], targets[t][2], targets[t][3]});
+    }
+    PortModelBatchVertices batch{vertices, count, targets, static_cast<uint32_t>(target_count), 0};
+    PortModelPass passes[2] = {port_model_sample_first_pass(sample.get()), PORT_MODEL_LIGHT_MAPPED};
+    int pass_count = sample->batch.pass == PORT_PASS_LIGHT_MAP ? 2 : 1;
+    for (int k = 0; k < pass_count; k++) {
+        PortModelPlaced placed[31];
+        port_model_place(&in.setups[setup_index], &material, passes[k], &batch, placed);
+        for (uint32_t i = 0; i < count; i++) {
+            ModelCase c{};
+            c.setup = setup_index;
+            c.pass = static_cast<uint32_t>(passes[k]);
+            c.vertex = first_vertex + i;
+            c.index = i;
+            c.targets_first = first_target;
+            c.targets_count = static_cast<uint32_t>(target_count);
+            std::memcpy(c.material, material.rows, sizeof(c.material));
+            in.cases.push_back(c);
+            in.placed.push_back(placed[i]);
+            in.effects.push_back(in.setups[setup_index].effects);
+        }
+    }
+}
+
+bool near_enough(double gpu, double c, double units, double part) {
+    return std::fabs(gpu - c) <= units + part * std::fabs(c);
+}
+
+// What the GPU made of a case, as scn_model_check.comp writes it
+struct ModelOut {
+    float screen[4], clip[4], stq_fog[4], colour[4], flags[4];
+};
+static_assert(sizeof(ModelOut) == 80, "scn_model_check.comp's five vec4");
+
+struct ModelCheckCount {
+    uint64_t unlike = 0, fog_edges = 0;
+};
+
+// One case compared. The GPU's sin, sqrt and division are not the host's to the last bit: the place to a part in
+// 100,000 of its largest lane (a part in 10,000 with a wave, where a phase on a step's edge moves it by the step),
+// colours to a hundredth, F exact. F, which triangles the fog leaves out and a light map's alpha may differ where
+// the fixed-point fog sits on a unit's edge: counted apart (they must be few).
+void compare_model_case(const ModelOut &gpu, const PortModelPlaced &c, uint32_t effects, ModelCheckCount &count,
+                        uint32_t case_index) {
+    uint32_t gpu_flags = 0;
+    std::memcpy(&gpu_flags, &gpu.flags[0], 4);
+    double part = (effects & (PORT_MODEL_EFFECT_RIPPLE | PORT_MODEL_EFFECT_SCREEN_ST_WAVED |
+                              PORT_MODEL_EFFECT_POSITION_WAVE)) != 0
+                      ? 1e-4
+                      : 1e-5;
+    const char *what = nullptr;
+    double largest = 0;
+    for (int lane = 0; lane < 4; lane++) {
+        largest = std::max({largest, std::fabs(double{c.screen[lane]}), std::fabs(double{c.clip[lane]})});
+    }
+    for (int lane = 0; lane < 4 && what == nullptr; lane++) {
+        if (!near_enough(gpu.screen[lane], c.screen[lane], part * largest + 1e-4, 0) ||
+            !near_enough(gpu.clip[lane], c.clip[lane], part * largest + 1e-4, 0)) {
+            what = "place";
+        }
+    }
+    for (int lane = 0; lane < 3 && what == nullptr; lane++) {
+        if (!near_enough(gpu.stq_fog[lane], c.stq[lane], 1e-3, part * 10)) {
+            what = "S T Q";
+        }
+    }
+    bool fog_alike =
+        gpu.stq_fog[3] == c.fog && (gpu_flags & PORT_PLACED_FOGGED_OUT) == (c.flags & PORT_PLACED_FOGGED_OUT);
+    for (int lane = 0; lane < 4 && what == nullptr; lane++) {
+        if (!near_enough(gpu.colour[lane], c.colour[lane], 1e-2, 1e-4) && (fog_alike || lane != 3)) {
+            what = "colour";
+        }
+    }
+    if (what == nullptr && (gpu_flags & PORT_PLACED_NO_KICK) != (c.flags & PORT_PLACED_NO_KICK)) {
+        what = "kick";
+    }
+    if (what == nullptr && !fog_alike) {
+        if (std::fabs(gpu.stq_fog[3] - c.fog) <= 1 || std::fabs(gpu.stq_fog[3] - c.fog) == 255) {
+            count.fog_edges++;
+            return;
+        }
+        what = "fog";
+    }
+    if (what == nullptr) {
+        return;
+    }
+    if (count.unlike++ < 8) {
+        std::fprintf(stderr,
+                     "[port] scene renderer: model maths case %u: %s unlike the C's (GPU screen %g %g %g %g, C %g %g "
+                     "%g %g; GPU colour %g %g %g %g, C %g %g %g %g; F %g, %g)\n",
+                     case_index, what, gpu.screen[0], gpu.screen[1], gpu.screen[2], gpu.screen[3], c.screen[0],
+                     c.screen[1], c.screen[2], c.screen[3], gpu.colour[0], gpu.colour[1], gpu.colour[2],
+                     gpu.colour[3], c.colour[0], c.colour[1], c.colour[2], c.colour[3], gpu.stq_fog[3], c.fog);
+    }
+}
+
+bool fill_buffer(Buffer &b, const void *bytes, size_t size) {
+    if (!create_buffer(b, std::max<VkDeviceSize>(size, 16), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Host::writes)) {
+        return false;
+    }
+    if (size != 0) {
+        std::memcpy(b.mapped, bytes, size);
+    }
+    return true;
+}
+
+void check_model_maths() {
+    if (const char *e = std::getenv("STA_SCENE_MODEL_CHECK"); e == nullptr || std::strcmp(e, "1") != 0) {
+        return;
+    }
+    constexpr uint32_t samples = 20000;
+    ModelCheckInput in;
+    for (uint32_t seed = 1; seed <= samples; seed++) {
+        add_model_sample(in, seed);
+    }
+    auto cases = static_cast<uint32_t>(in.cases.size());
+    Buffer setups, vertices, targets, case_buffer, out;
+    VkPipeline pipeline = compute_pipeline(scn_model_check_comp_spv, sizeof(scn_model_check_comp_spv));
+    int index = g->current;
+    bool ran = false;
+    if (pipeline != VK_NULL_HANDLE && cases != 0 &&
+        fill_buffer(setups, in.setups.data(), in.setups.size() * sizeof(PortModelSetup)) &&
+        fill_buffer(vertices, in.vertices.data(), in.vertices.size() * sizeof(PortModelVertex)) &&
+        fill_buffer(targets, in.targets.data(), in.targets.size() * sizeof(in.targets[0])) &&
+        fill_buffer(case_buffer, in.cases.data(), in.cases.size() * sizeof(ModelCase)) &&
+        create_buffer(out, VkDeviceSize{cases} * sizeof(ModelOut), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Host::reads) &&
+        begin()) {
+        SetWrites w;
+        w.buffer(0, setups.buffer, 0, setups.size);
+        w.buffer(1, vertices.buffer, 0, vertices.size);
+        w.buffer(2, targets.buffer, 0, targets.size);
+        w.buffer(3, case_buffer.buffer, 0, case_buffer.size);
+        w.buffer(4, out.buffer, 0, out.size);
+        vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(w));
+        vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(cases), &cases);
+        vt().vkCmdDispatch(cmd(), (cases + 63) / 64, 1, 1);
+        barrier();
+        submit();
+        Slot &slot = g->slots[index];
+        ran = check(vt().vkWaitForFences(g->device, 1, &slot.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    }
+    if (ran) {
+        const auto *gpu = static_cast<const ModelOut *>(out.mapped);
+        ModelCheckCount count;
+        for (uint32_t i = 0; i < cases; i++) {
+            compare_model_case(gpu[i], in.placed[i], in.effects[i], count, i);
+        }
+        std::fprintf(stderr,
+                     "[port] scene renderer: model maths on the GPU (STA_SCENE_MODEL_CHECK): %u vertices of %zu "
+                     "made-up batches, %llu unlike the C's, %llu with the fog on a unit's edge\n",
+                     cases, in.setups.size(), static_cast<unsigned long long>(count.unlike),
+                     static_cast<unsigned long long>(count.fog_edges));
+    } else {
+        std::fprintf(stderr, "[port] scene renderer: model maths on the GPU (STA_SCENE_MODEL_CHECK): not run\n");
+    }
+    vt().vkDeviceWaitIdle(g->device);
+    for (Buffer *b : {&setups, &vertices, &targets, &case_buffer, &out}) {
+        destroy_buffer(*b);
+    }
+    if (pipeline != VK_NULL_HANDLE) {
+        vt().vkDestroyPipeline(g->device, pipeline, nullptr);
+    }
 }
 
 void scene_close() {

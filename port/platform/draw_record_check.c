@@ -25,8 +25,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <math.h>
+
 #include "draw_record_internal.h"
 #include "port/draw_record.h"
+#include "port/model_maths.h"
+#include "port/model_vertices.h"
 
 #define VU1_QWORDS 1024
 #define ENTRY_SETUP 0x000
@@ -59,6 +63,12 @@ typedef enum {
     FIELD_VERTEX_COUNT,
     FIELD_PRIM,
     FIELD_VERTICES,
+    FIELD_PLACE,
+    FIELD_DEPTH,
+    FIELD_STQ,
+    FIELD_COLOUR,
+    FIELD_FOG_F,
+    FIELD_KICK,
     FIELD_COUNT
 } Field;
 
@@ -85,6 +95,12 @@ static const char *const field_names[FIELD_COUNT] = {
     [FIELD_VERTEX_COUNT] = "vertex count (the GIF tag's NLOOP)",
     [FIELD_PRIM] = "PRIM (the GIF tag's)",
     [FIELD_VERTICES] = "vertices (the block sent)",
+    [FIELD_PLACE] = "2b: place (XYZF2's x y, 1/16 pixel)",
+    [FIELD_DEPTH] = "2b: depth (XYZF2's z)",
+    [FIELD_STQ] = "2b: S T Q",
+    [FIELD_COLOUR] = "2b: colour (RGBA)",
+    [FIELD_FOG_F] = "2b: fog (XYZF2's F)",
+    [FIELD_KICK] = "2b: drawn or not (XYZF2's ADC)",
 };
 
 static int on = -1; /* -1: not read yet */
@@ -107,6 +123,15 @@ static uint32_t current_serial;
 static uint32_t batches_run;
 static int setup_run; /* its set-up (0x000) has run */
 
+/* the batch VU1 is running, for its strips (port_draw_check_strip) */
+static struct {
+    const DrawRecordKept *record;
+    const DrawBatchKept *batch;
+    uint32_t pc, index;
+    int input_alike;         /* every field of its input as VU1's */
+    int point_lights_late;   /* VU1's point lights are the game's written after the send: the maths take VU1's */
+} running;
+
 /* what channel 1 sent since the last run */
 static struct {
     const void *data;
@@ -125,6 +150,18 @@ static void write_exit_report(void) {
             (unsigned long long)tally.records, (unsigned long long)tally.batches, (unsigned long long)frames,
             (unsigned long long)tally.mismatches, (unsigned long long)tally.unrecorded,
             (unsigned long long)tally.unrun);
+    if (tally.strips != 0 || tally.not_compared != 0) {
+        PortModelVerticesTally v = port_model_vertices_tally();
+
+        fprintf(stderr,
+                "draw record check: 2b: %llu strips, %llu vertices compared with the record's maths; %llu vertices "
+                "unlike VU1's, %llu at w 0 not compared, %llu strips not compared; %llu blocks converted (%llu found "
+                "again, %llu not convertible)\n",
+                (unsigned long long)tally.strips, (unsigned long long)tally.vertices,
+                (unsigned long long)tally.vertex_mismatches, (unsigned long long)tally.degenerate,
+                (unsigned long long)tally.not_compared,
+                (unsigned long long)v.converted, (unsigned long long)v.found, (unsigned long long)v.not_converted);
+    }
     if (point_lights_written_after != 0) {
         fprintf(stderr,
                 "draw record check: %llu batches had point lights the game wrote after the frame was sent (the record "
@@ -334,6 +371,7 @@ static void check_model(unsigned *found, const DrawRecordKept *k, uint32_t n, ui
         if (points != NULL && points->read && r->point_light_count <= points->count &&
             point_lights_now_like_vu1(points, r->point_light_count, data)) {
             point_lights_written_after++;
+            running.point_lights_late = 1;
         } else {
             mismatch(found, FIELD_POINT_LIGHTS, k, n, pc);
         }
@@ -436,6 +474,7 @@ void port_draw_check_sent(const void *data, uint32_t qwords) {
 void port_draw_check_run(uint32_t pc, const uint8_t *data, uint32_t top) {
     unsigned found = 0;
 
+    memset(&running, 0, sizeof(running));
     if (pc != ENTRY_SETUP && pc != ENTRY_LIGHT_MAP && pc != ENTRY_CLIP && pc != ENTRY_NOCLIP) {
         send_count = 0;
         return;
@@ -458,16 +497,184 @@ void port_draw_check_run(uint32_t pc, const uint8_t *data, uint32_t top) {
         send_count = 0;
         return;
     }
+    running.point_lights_late = 0;
     check_model(&found, current, batches_run, pc, data);
     check_batch(&found, current, batches_run, pc, data, top);
+    running.record = current;
+    running.batch = draw_record_batch(current, batches_run);
+    running.pc = pc;
+    running.index = batches_run;
+    running.input_alike = found == 0;
     batches_run++;
     tally.batches++;
     tally.mismatches += found;
     send_count = 0;
 }
 
+
+/* ---- Step 2b: the strip against the record's maths ------------------------------------------------------------ */
+/* How near the maths must come to VU1's: XYZF2's x, y and z to a sixteenth (12.4) and a little for the VU's own float
+   rounding where they are large; S/Q and T/Q (the texture's place) and Q to 1 part in 10^4; each colour within 1
+   (VU1 truncates), the light map's alpha within 2 (it truncates twice); the fog's F within 1. */
+#define PLACE_SIXTEENTHS 1.0
+#define PLACE_PART 1e-5
+#define STQ_PART 1e-4
+#define COLOUR_UNITS 1.0
+#define LIGHT_MAP_ALPHA_UNITS 2.0
+#define FOG_UNITS 1.0
+
+static void vertex_mismatch(unsigned *found, Field field, const PortModelPlaced *p, uint32_t vertex, uint32_t lane,
+                            double vu, double maths) {
+    const DrawRecordKept *k = running.record;
+
+    *found |= 1u;
+    field_mismatches[field]++;
+    if (field_mismatches[field] <= SHOWN_EACH) {
+        fprintf(stderr,
+                "draw record check: frame %llu, record %u (mesh %u of %p) batch %u, program 0x%03X, vertex %u: %s "
+                "unlike VU1's: lane %u VU1 %.6g, maths %.6g (its fog %.6g, w %.6g)\n",
+                (unsigned long long)frames, k->serial, k->record.mesh, k->record.identity, running.index, running.pc,
+                vertex, field_names[field], lane, vu, maths, (double)p->fog / 512.0, (double)p->screen[3]);
+        shown_mismatches++;
+    }
+}
+
+static int near_enough(double vu, double maths, double units, double part) {
+    return fabs(vu - maths) <= units + part * fabs(maths);
+}
+
+static float word_float(const uint8_t *data, uint32_t q, int field) {
+    return as_float(word_at(data, q, field));
+}
+
+/* XYZF2's x, y, z: FTOI4 of the screen point divided by w (saturating) */
+static double sixteenths(float coordinate, float w) {
+    double v = (double)coordinate / (double)w * 16.0;
+
+    return v > 2147483647.0 ? 2147483647.0 : v < -2147483648.0 ? -2147483648.0 : v;
+}
+
+static void check_vertex(unsigned *found, PortModelPass pass, uint32_t i, const PortModelPlaced *p,
+                         const uint8_t *data, uint32_t at) {
+    uint32_t w = word_at(data, at + 2, 3), vu_fog = (w >> 4) & 0xFF;
+    int drawn_not = (p->flags & (PORT_PLACED_NO_KICK | PORT_PLACED_FOGGED_OUT)) != 0;
+    float q = 1.0f / p->screen[3];
+    double maths_fog = p->fog;
+    double fog_apart = fabs((double)vu_fog - maths_fog);
+
+    if (p->screen[3] == 0.0f || !isfinite(p->screen[3])) {
+        tally.degenerate++; /* (w 0: no place; the first frames of an area, before its camera is set) */
+        return;
+    }
+    for (uint32_t lane = 0; lane < 3; lane++) {
+        double vu = (double)(int32_t)word_at(data, at + 2, (int)lane);
+        double maths = sixteenths(p->screen[lane], p->screen[3]);
+
+        if (!near_enough(vu, maths, PLACE_SIXTEENTHS, PLACE_PART)) {
+            vertex_mismatch(found, lane < 2 ? FIELD_PLACE : FIELD_DEPTH, p, i, lane, vu, maths);
+            break;
+        }
+    }
+    {
+        double vu_q = word_float(data, at, 2), maths_q = p->stq[2] * q;
+
+        if (!near_enough(vu_q, maths_q, 0.0, STQ_PART)) {
+            vertex_mismatch(found, FIELD_STQ, p, i, 2, vu_q, maths_q);
+        } else {
+            for (uint32_t lane = 0; lane < 2; lane++) {
+                double vu = word_float(data, at, (int)lane) / vu_q, maths = p->stq[lane] / p->stq[2];
+
+                if (!near_enough(vu, maths, STQ_PART, STQ_PART)) {
+                    vertex_mismatch(found, FIELD_STQ, p, i, lane, vu, maths);
+                    break;
+                }
+            }
+        }
+    }
+    for (uint32_t lane = 0; lane < 4; lane++) {
+        double vu = (double)(int32_t)word_at(data, at + 1, (int)lane), maths = p->colour[lane];
+        double units = pass == PORT_MODEL_LIGHT_MAPPED && lane == 3 ? LIGHT_MAP_ALPHA_UNITS : COLOUR_UNITS;
+
+        if (!(vu >= floor(maths) - units && vu <= floor(maths) + units)) {
+            vertex_mismatch(found, FIELD_COLOUR, p, i, lane, vu, maths);
+            break;
+        }
+    }
+    if (fog_apart > FOG_UNITS && fog_apart < 256.0 - FOG_UNITS && !(p->flags & PORT_PLACED_FOGGED_OUT)) {
+        vertex_mismatch(found, FIELD_FOG_F, p, i, 3, vu_fog, maths_fog);
+    }
+    /* not drawn in the maths: VU1's ADC set; VU1's set and not the maths': a triangle left to its clipper (0x4000) */
+    if (drawn_not ? !(w & 0x8000u) : (w & 0x8000u) && !(w & 0x4000u)) {
+        vertex_mismatch(found, FIELD_KICK, p, i, 3, (double)(w & 0xC000u), (double)p->flags);
+    }
+}
+
+/* the point lights the batch's maths take: the record's, or VU1's where the game wrote them after the send */
+static const PortDrawPointLight *point_lights_for(const DrawRecordKept *k, const uint8_t *data) {
+    static PortDrawPointLight from_vu[PORT_DRAW_POINT_LIGHTS];
+    const DrawPointLightsKept *points = draw_record_point_lights(k);
+
+    if (running.point_lights_late) {
+        for (uint32_t i = 0; i < PORT_DRAW_POINT_LIGHTS; i++) {
+            memcpy(&from_vu[i], qword_at(data, 0x3C + 2 * i), sizeof(from_vu[i]));
+        }
+        return from_vu;
+    }
+    return points != NULL ? points->lights : from_vu;
+}
+
+void port_draw_check_strip(const uint8_t *data, uint32_t strip_at) {
+    static PortModelPlaced placed[256];
+    const DrawRecordKept *k = running.record;
+    const PortDrawRecord *r;
+    const PortDrawBatch *b;
+    PortModelPass pass;
+    PortModelState state;
+    PortModelSetup setup;
+    PortModelMaterial material;
+    PortModelBatchVertices vertices;
+    PortModelMorphLayout morph;
+
+    if (k == NULL || running.batch == NULL) {
+        return;
+    }
+    r = &k->record;
+    b = &running.batch->batch;
+    if (!running.input_alike || b->vertex_count > 256 || nloop_of_tag(data, strip_at) != b->vertex_count) {
+        tally.not_compared++;
+        return;
+    }
+    morph.count = r->morph_count;
+    morph.qwords = r->morph_mode;
+    vertices = port_model_vertices(b->vertices_sent, b->vertex_qwords, b->vertex_count, r->vertex_format, morph);
+    if (vertices.vertices == NULL) {
+        tally.not_compared++;
+        return;
+    }
+    pass = word_at(data, 42, 2) == 2 ? PORT_MODEL_LIGHT_MAPPED : running.pc == ENTRY_NOCLIP ? PORT_MODEL_INSIDE
+                                                                                           : PORT_MODEL_LIT;
+    state.record = r;
+    state.camera = (const PortDrawMatrix *)camera_matrices;
+    state.view = (const PortDrawMatrix *)&camera_view;
+    state.fog = &chain_fog;
+    state.waves = &k->waves;
+    state.point_lights = point_lights_for(k, data);
+    setup = port_model_setup(&state);
+    material = port_model_material(b, running.batch->effect_colour);
+    port_model_place(&setup, &material, pass, &vertices, placed);
+    for (uint32_t i = 0; i < vertices.count; i++) {
+        unsigned found = 0;
+
+        check_vertex(&found, pass, i, &placed[i], data, strip_at + 1 + 3 * i);
+        tally.vertex_mismatches += found;
+    }
+    tally.strips++;
+    tally.vertices += vertices.count;
+}
+
 void draw_record_check_frame(void) {
     close_current();
+    port_model_vertices_frame();
     frames++;
     if (shown_mismatches != reported_mismatches) {
         fprintf(stderr, "draw record check: %llu batches unlike VU1's so far (of %llu)\n",
@@ -484,6 +691,7 @@ void draw_record_check_start(void) {
     shown_mismatches = reported_mismatches = 0;
     frames = 0;
     current = NULL;
+    memset(&running, 0, sizeof(running));
     send_count = 0;
     camera_known = view_known = fog_known = 0;
 }

@@ -22,6 +22,10 @@
    records are kept by port/platform/draw_record.c). Off,
    port_draw_records_on is 0 and the game makes none.
 
+   Step 2b: the record's maths (port/include/port/model_maths.h) over its batches' vertices converted once
+   (port/include/port/model_vertices.h). With the check on, VU1's mesh programs hand each strip they are about to
+   kick to port_draw_check_strip, which places the same vertices by the maths and compares them one by one.
+
    How a record meets VU1's run: port_draw_model returns a VIF code the game puts in its set-up packet's first DMA
    tag (where a NOP was): a MARK naming the record (bit 15 clear; a camera's or a fog's has it set). The chain is walked in its
    layers' order, not the order the game built it in, so the batches that run after a record's MARK are that
@@ -186,6 +190,9 @@ void port_draw_check_mark(uint32_t mark);
 void port_draw_check_sent(const void *data, uint32_t qwords);
 /* VU1 starts the program at pc, TOP top, on its data memory (1024 qwords) */
 void port_draw_check_run(uint32_t pc, const uint8_t *data, uint32_t top);
+/* (step 2b) A mesh program is about to kick the batch's strip at strip_at (its GIF tag; port/platform/vu1_mesh.c,
+   the C programs alone): its vertices are checked against the record's maths (port/include/port/model_maths.h) */
+void port_draw_check_strip(const uint8_t *data, uint32_t strip_at);
 
 /* What the check found so far, for the tests and the exit log */
 typedef struct PortDrawCheckTally {
@@ -193,6 +200,11 @@ typedef struct PortDrawCheckTally {
     uint64_t mismatches;        /* batches with a field unlike VU1's */
     uint64_t unrecorded;        /* mesh runs with no record batch for them */
     uint64_t unrun;             /* record batches VU1 never ran */
+    uint64_t strips;            /* (2b) strips compared vertex by vertex with the record's maths */
+    uint64_t vertices;          /* their vertices */
+    uint64_t vertex_mismatches; /* vertices placed, coloured or fogged unlike VU1's */
+    uint64_t degenerate;        /* vertices at w 0 (no place to compare: an area's first frames, no camera yet) */
+    uint64_t not_compared;      /* strips not compared: the record unlike VU1's input, or its block not converted */
 } PortDrawCheckTally;
 PortDrawCheckTally port_draw_check_tally(void);
 

@@ -386,7 +386,7 @@ set(scene_shader_headers)
 foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_shadow_count.vert scn_shadow_count.frag scn_shadow_apply.frag scn_spill.comp scn_decode.comp scn_scan.comp scn_fxaa.comp
                scn_smaa_edges.comp scn_smaa_weights.comp scn_smaa_blend.comp scn_levels.comp scn_filter_check.comp
                scn_screen_scanlines.comp scn_screen_crt.comp scn_screen_crt_curved.comp scn_screen_hyllian_lines.comp
-               scn_screen_hyllian.comp scn_screen_retro.comp)
+               scn_screen_hyllian.comp scn_screen_retro.comp scn_model.vert scn_model_check.comp)
     string(REPLACE "." "_" name ${shader})
     set(header ${CMAKE_BINARY_DIR}/scene_shaders/${name}_spv.h)
     add_custom_command(OUTPUT ${header}
@@ -396,12 +396,21 @@ foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.
                 ${scene_shader_dir}/scn_smaa.glsl ${CMAKE_SOURCE_DIR}/third_party/smaa/SMAA.hlsl
                 ${scene_shader_dir}/screen.glsl ${scene_shader_dir}/screen_main.glsl
                 ${scene_shader_dir}/screen_crt_lottes.glsl ${scene_shader_dir}/screen_hyllian.glsl
+                ${scene_shader_dir}/scn_model.glsl
                 ${native_shader_dir}/common.glsl
         COMMENT "scene renderer: ${shader}")
     list(APPEND scene_shader_headers ${header})
 endforeach()
 # instant mouse look (port/include/port/mouse_lead.h): fed by the port's mouse look and the game, read by the scene
 # renderer's pictures
+# the draw records' maths (native renderer step 2b): model vertices converted once, placed as VU1 would, made-up draws
+# to check them by. Read by the game's record check and the scene renderer's GPU check (STA_SCENE_MODEL_CHECK).
+add_library(sta_model_maths STATIC port/platform/model_maths.c port/platform/model_vertices.c
+    port/platform/model_samples.c)
+target_include_directories(sta_model_maths PUBLIC port/include)
+target_compile_options(sta_model_maths PRIVATE -Wall -Wextra -Wshadow)
+target_link_libraries(sta_model_maths PUBLIC m)
+target_link_libraries(sta_port PUBLIC sta_model_maths)
 add_library(sta_mouse_lead STATIC port/platform/mouse_lead.c)
 target_include_directories(sta_mouse_lead PUBLIC port/include)
 target_link_libraries(sta_mouse_lead PUBLIC m Threads::Threads)
@@ -419,7 +428,7 @@ target_include_directories(sta_scene SYSTEM PRIVATE third_party/smaa) # (SMAA's 
 set_target_properties(sta_scene PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(sta_scene PRIVATE -Wall -Wextra -Wshadow -Wno-missing-field-initializers) # ({sType} structs)
 add_dependencies(sta_scene sta_native)
-target_link_libraries(sta_scene PRIVATE sta_scene_core granite-volk granite-volk-headers sta_profile)
+target_link_libraries(sta_scene PRIVATE sta_scene_core sta_model_maths granite-volk granite-volk-headers sta_profile)
 
 # the GS stream's recordings (port/include/port/gs_stream.h): --record-gs, and the tools that read them
 add_library(sta_gs_stream STATIC port/platform/gs_stream.c)
@@ -601,6 +610,7 @@ target_compile_options(draw_layers_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME draw_layers COMMAND draw_layers_test)
 add_executable(draw_record_test tests/draw_record_test.c port/platform/draw_record.c port/platform/draw_record_check.c)
 target_include_directories(draw_record_test PRIVATE port/include port/platform)
+target_link_libraries(draw_record_test PRIVATE sta_model_maths m)
 target_compile_options(draw_record_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME draw_record COMMAND draw_record_test)
 add_executable(mouse_lead_test tests/mouse_lead_test.c port/platform/mouse_lead.c port/math/libvu0.c)
@@ -790,8 +800,14 @@ endif()
 add_executable(vu1_programs_test tests/vu1_programs_test.c ${vu1_sources} port/platform/vif1.c port/platform/draw_census.c
     port/platform/draw_record.c port/platform/draw_record_check.c)
 target_include_directories(vu1_programs_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)
-target_link_libraries(vu1_programs_test PRIVATE m)
+target_link_libraries(vu1_programs_test PRIVATE sta_model_maths m)
 add_test(NAME vu1_programs COMMAND vu1_programs_test)
+# the draw records' maths against VU1's mesh programs, on made-up draws in every mode (port/include/port/model_maths.h)
+add_executable(model_maths_test tests/model_maths_test.c ${vu1_sources} port/platform/vif1.c port/platform/draw_census.c)
+target_include_directories(model_maths_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)
+target_compile_options(model_maths_test PRIVATE -Wall -Wextra -Wshadow)
+target_link_libraries(model_maths_test PRIVATE sta_model_maths m)
+add_test(NAME model_maths COMMAND model_maths_test)
 add_executable(scn_core_test tests/scn_core_test.cpp)
 target_link_libraries(scn_core_test PRIVATE sta_scene_core)
 set_target_properties(scn_core_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)

@@ -144,7 +144,8 @@ void port_draw_model(const PortDrawRecord *record);
     everything. **Done 2026-12-12** (below).
   - 2b. The load converter (the file's packed batches to plain vertices) and the record's maths over them in C
     (float, plain: the reference for the shader), checked against VU1's output vertex by vertex; then the shader
-    (`scn_model.vert`) from it, the converted vertices in GPU buffers.
+    (`scn_model.vert`) from it, the converted vertices in GPU buffers. **Done 2026-12-12** (below), but for the GPU
+    buffers, which go with 2c's draws.
   - 2c. The draws from the records; the game no longer sends those batches to VU1 (`--draw native`).
   - 2d. Pictures between and instant mouse look from the records (identity, bones, camera).
 
@@ -233,6 +234,55 @@ What the check taught, and how the record changed from the sketch above:
   VU1's morph routines: 2b names it), `PORT_DRAW_CLIP_TEST`; up to 12 point lights (the game's most, not 8).
 - `PortDrawRecord.layer` is not filled yet (2c). The file key (`mdl_record_file`) is set by the four `Mdl_Draw*`
   functions; 2b checks it holds for every caller before keying GPU buffers by it.
+
+### 2b's results (2026-12-12)
+
+The interfaces are `port/include/port/model_vertices.h` (the converter: a batch's block to plain vertices, kept),
+`port/include/port/model_maths.h` (a record's set-up, made once a record, and each vertex placed, lit and fogged as
+VU1's pass would) and `port/include/port/model_samples.h` (made-up draws in every mode, for the checks), in the
+library `sta_model_maths`. The shader's maths are `port/gs/scene/shaders/scn_model.glsl`, line for line with
+`model_maths.c`; `scn_model.vert` draws a batch's strip from them as a triangle list (not used yet: 2c).
+
+Checked three ways:
+
+- **Against the game**: `STA_SCENE_RECORD_CHECK=1` now also hands each strip VU1 is about to kick to the check, which
+  places the batch's converted vertices by the maths and compares them vertex by vertex: the place to a sixteenth of a
+  pixel, S/Q, T/Q and Q, the colours within VU1's truncation, F, which triangles are drawn. Over the walk and the 28
+  areas' starts: **3,881,292 strips, 103,366,243 vertices, none unlike VU1's**; 126,790 vertices at w 0 (an area's
+  first frames, before it has a camera) not compared; every block converted. Under ASan and UBSan, the walk's 20.4
+  million vertices alike too.
+- **Against VU1's programs, in the modes the game was not seen to use** (`tests/model_maths_test.c`, `ctest -R
+  model_maths`): 20,000 made-up batches sent through VIF1 to VU1's C programs, 383,338 vertices: morphs (1 to 7
+  targets, 1 to 3 qwords), S T from the screen (flat and waved), the ripple, the positions' wave, files in floats,
+  one to four bones, with and without the clip test. None unlike.
+- **The shader against the C** (`STA_SCENE_MODEL_CHECK=1`, at the scene renderer's start): the same 383,338 vertices on
+  the GPU. On the RX 9070 XT (RADV) none unlike, 2 with the fog on a unit's edge (the GPU's float and the host's on
+  either side of a unit of the fixed-point fog). A change of 0.1% in one term of the shader makes 35,178 unlike.
+
+What it taught, and where it differs from the plan:
+
+- **The fog is kept as the PS2's bits, not as a float.** The game's fog constants run far past F's 8 bits: an area's
+  "most" is 300,000 to 500,000, the whole batch at it. The GS takes F from bits 3-10 of VU1's fixed-point fog
+  (FTOI12) and the carry into bit 14 sets the vertex's ADC, so those bits, not the fog's size, decide whether a
+  triangle is drawn and how a light-mapped one fades. "f at 4 or more is fogged out" was wrong in a quarter of the
+  areas. The maths keep the bits (the fog in 1/4096ths, truncated, its low 16), so the picture stays the PS2's and
+  decision 4 holds. Slice 3's float fog will need the game's constants turned to a range first.
+- **Vertices are kept by a hash of their block's bytes, not by file and offset.** The pools free blocks and use them
+  again in several places (`Mdl_Free`, `Pool_Compact`, an area's pools reset) and models share files: kept by
+  content, a block can never be drawn with another file's vertices, and the `mdl_record_file` key needs no proof.
+  The cost is hashing a batch's block (about 1 KB) at each draw. A conversion unused for 600 frames is dropped.
+- **VU1's ways the maths keep**: the waves' phase in VU1's steps of 1/32768 (FTOI15 before the sine); without the
+  clip test (0x17C) the kick bit is masked with what its matrix loads left (0x64), so every triangle is drawn.
+- **A VU1 way the maths do not keep**: with morphs, 0x0B3 reads the mode word from vf31, where the morphs left their
+  last blended qword, so a morphing batch gets a ripple, screen S T or a wave by accident of its last vertex's bits.
+  The maths take the record's effects. The game was not seen to draw a morph; the record check would show one unlike.
+- A batch's block ends before TOP + 0x82, where VU1 writes the strip while it still reads the targets (the samples
+  keep to it as the game's files must).
+- Point lights the game writes after the send (2a's 9,180 batches): the vertex check places those with the lights
+  VU1 had, so the rest of the maths is still compared; the record keeps the frame's.
+
+Left for 2c: the converted vertices and the records' set-ups in GPU buffers (kept by the hash, uploaded once), and
+`scn_model.vert` in a pipeline.
 
 ## What each slice saves (to measure, not promised)
 
