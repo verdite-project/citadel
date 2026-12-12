@@ -51,6 +51,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/draw_census.h"
 #include "port/host.h"
 #include "port/savestate.h"
 #include "port/platform.h"
@@ -1294,12 +1295,15 @@ static void run(uint32_t pc, uint32_t top, uint32_t itop) {
     _mm_setcsr(run_csr | MXCSR_DAZ);
 #endif
     port_gs_kicks_from(program_in_c ? vu1_programs_kicks(started_at) : PORT_GS_KICKS_OTHER);
+    port_census_add(program_in_c ? vu1_programs_census(started_at) : PORT_CENSUS_VU1_OTHER, 1);
     if (program_in_c && port_options.vu1 == PORT_VU1_CHECK) {
         check_run(pc, top, itop);
     } else if (!program_in_c || port_options.vu1 == PORT_VU1_INTERP) {
+        port_census_add(PORT_CENSUS_VU1_INTERPRETED, 1);
         interpret(pc, top, itop);
     } else if (!vu1_programs_run(&vu, data, pc, top)) {
         port_vu1_interpreted++; /* a run the programs in C leave to the interpreter */
+        port_census_add(PORT_CENSUS_VU1_INTERPRETED, 1);
         interpret(pc, top, itop);
     }
     port_gs_kicks_from(PORT_GS_KICKS_OTHER);

@@ -67,6 +67,23 @@ the exit log and `STA_SCENE_CENSUS=FILE`, run over the 28 areas' starts and the 
 slices and gives each slice its number to bring to zero ("GIF draws left in the world pass", "bytes read from GS
 memory").
 
+**Done 2026-12-12** (`port/include/port/draw_census.h`, `tools/draw_census.py`). The walk (from vblank 5500) and the
+28 areas' starts (600 vblanks of play each), a game frame's mean:
+
+| Count | Walk (most) | Areas (range) | What it says |
+|---|---|---|---|
+| Model meshes drawn (slice 2's records) | 126 (220) | 26-303 | a few hundred records a frame at most |
+| VU1 mesh batches (0x094, 0x096, 0x372) | 383 (697) | 47-805 | all handed over as meshes: none as packets, no VU1 run interpreted |
+| Billboard draws / 0x4EE runs | 7 / 2 | 4-76 / 0-134 | slice 4 |
+| Shadow volume runs (0x678) | 2 (37) | 0-62 | slice 4; their sides are the "PATH1 other" qwords (up to 4,812) |
+| 2D (0x786) runs / qwords | 31 / 113 | 13-191 / 14-1,714 | small; large where a message box or menu is up (22, 71, 90-92) |
+| Texture uploads | 20 (30) | 3-39 | the same textures sent again every frame |
+| Texture bytes | 750 KB (1.4 MB) | 0.2-1.4 MB | all of PATH2: slice 3 makes it zero after the first frame |
+| PATH3 qwords | 30 | 30 | the swap's clears and set-up: fixed |
+
+Areas 52 and 64 drew no models (the player dies there before vblank 5600: `sta_runs.py`). The order of the slices
+stands: the models are nearly all of the frame.
+
 ### 2. Model draw records (the big one)
 
 The game side (`patches/game/model.patch`): where `model.c` builds the bones', lights' and batches' packets, with the
@@ -107,6 +124,20 @@ void port_draw_model(const PortDrawRecord *record);
   pixel), colour (±1) and S T Q, as `STA_SCENE_MESH_CHECK` does today; then `tools/motion_compare.py` against the PS2
   path, every area under 0.7% (today's bound), the rest looked at.
 - **Switch**: `--draw native|ps2` (settings `draw`), native the default once the check passes.
+- **Where VU1's inputs come from** (the record must carry each; found 2026-12-12 by the VIF unpack addresses the
+  game writes): 0x00-0x13 the camera's matrices (`gs_packet.c`, the frame's set-up); 0x18 on the bones and 0x38 the
+  morph weights (`Mdl_UploadMeshBones`, `Mdl_UploadBone`); 0x28 the mode word and 0x29 the default light (the same);
+  0x2A-0x34 the lights (`Mdl_UploadLights`, from the `MdlFrame` or an `MdlLights`); 0x3C on the point lights
+  (`Glow_UploadList`); 0x56 (`sfx_draw.c`), 0x59 (`light.c`: the fog), 0x5B-0x5E (`gs_packet.c`). The batches' vertices
+  are the model file's (`Mdl_EmitBatches*`: `verts + vertex_offset * 16`, `vertex_qwc` qwords).
+- **In steps**, each checked before the next:
+  - 2a. The records made beside the packets (nothing drawn from them): `STA_SCENE_RECORD_CHECK=1` compares each
+    record's bones, lights, fog, mode and vertices with VU1's memory at the batch's run. Proves the record holds
+    everything.
+  - 2b. The record's maths in C (float, plain: the reference for the shader) checked against VU1's output vertex by
+    vertex; then the shader (`scn_model.vert`) from it, the model files' vertices in GPU buffers.
+  - 2c. The draws from the records; the game no longer sends those batches to VU1 (`--draw native`).
+  - 2d. Pictures between and instant mouse look from the records (identity, bones, camera).
 
 ### 3. Textures and materials
 

@@ -54,6 +54,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "port/draw_census.h"
 #include "port/gs_backend.h"
 #include "port/platform.h"
 #include "vu1_insn.h"
@@ -1881,6 +1882,9 @@ int vu1_mesh_accepts(uint32_t pc, const uint8_t *data, uint32_t top) {
 
 uint32_t vu1_mesh_run(Vu *v, uint32_t pc, uint32_t top) {
     v->native = mode_drawn_native(pc, v->data, top);
+    if (pc != ENTRY_SETUP) {
+        port_census_add(v->native ? PORT_CENSUS_MESHES_NATIVE : PORT_CENSUS_MESHES_PACKETS, 1);
+    }
     v->left_out = 0;
     v->clip_test = pc != ENTRY_NOCLIP;
     switch (pc) {

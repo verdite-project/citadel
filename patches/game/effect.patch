@@ -56,10 +56,27 @@ index a881449fe65d3e6383e0e3ac61d6b16dc0a12cf9..e8bf7a281c1ac768812c38d5f5cbd716
  
      sceVu0CopyMatrix((Mtx *)inst, &mtx_identity);
 diff --git a/src/game/effect/sfx_draw.c b/src/game/effect/sfx_draw.c
-index 8ee0f7e8655012c795c6887a26a9ade56acc338c..86b8d0ae41cc8d15918ed037546bf1ae533a4d22 100644
+index 8ee0f7e8655012c795c6887a26a9ade56acc338c..1f3a76531e60e49b36accaf11a068d4ded7c4cc8 100644
 --- a/src/game/effect/sfx_draw.c
 +++ b/src/game/effect/sfx_draw.c
-@@ -345,7 +345,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -4,6 +4,7 @@
+ #include "game/model.h"
+ #include "game/entity.h"
+ #include "game/player.h"
++#include "port/draw_census.h"
+ 
+ static inline void Fx_LinkSwapped(u16 left, u16 right) {
+     fx_links[left].next = fx_links[right].next;
+@@ -242,6 +243,8 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+     s32 raised;
+     s32 ofs;
+ 
++    port_census_add(PORT_CENSUS_BILLBOARDS, 1); /* PC: the draw census */
++
+     if (draw->type == 1 && node->tex) {
+         Tex_Bind(node->tex);
+         GsPkt_CloseChain();
+@@ -345,7 +348,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
              q[3] = tag;
              tag.q = 0;
              tag.w[0] = 0x30000003;
