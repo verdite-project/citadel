@@ -1,0 +1,287 @@
+/* The draw records (port/platform/draw_record.c) and their check against VU1 (draw_record_check.c): a VU1 memory
+   image filled as the game's packets fill it passes; each field changed is found; the camera and point lights are
+   read when the frame is sent, not when they were handed over; runs without a record and record batches not run are
+   counted; a MARK finds its record after the serial wraps past 15 bits. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "draw_record_internal.h"
+#include "port/draw_record.h"
+
+static int failures;
+
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #cond);                                                 \
+            failures++;                                                                                                \
+        }                                                                                                              \
+    } while (0)
+
+#define TOP 0x100u
+
+static uint8_t vu[1024 * 16];
+static uint8_t vertex_block[48 * 16]; /* stands in for a batch's bytes in the model file */
+
+static void put(uint32_t q, const void *bytes, size_t size) {
+    memcpy(vu + q * 16, bytes, size);
+}
+
+static void put_word(uint32_t q, int field, uint32_t w) {
+    memcpy(vu + q * 16 + field * 4, &w, 4);
+}
+
+static PortDrawRecord make_record(void) {
+    PortDrawRecord r;
+
+    memset(&r, 0, sizeof(r));
+    r.identity = &r;
+    r.mesh = 2;
+    r.flags = PORT_DRAW_CLIP_TEST;
+    r.vertex_format = PORT_VERTICES_INT_SIXTEENTHS;
+    r.bone_count = 2;
+    for (int b = 0; b < 2; b++) {
+        for (int i = 0; i < 16; i++) {
+            r.bones[b][i / 4][i % 4] = (float)(b * 16 + i) + 0.5f;
+        }
+    }
+    r.morph_count = 1;
+    r.morph_weights[0] = 0.25f;
+    r.morph_weights[1] = 0.75f;
+    r.ripple = 2;
+    r.position_wave = 1;
+    r.default_light[0] = 1.0f;
+    r.lights.ambient[1] = 0.5f;
+    r.lights.direction[3][2] = -1.0f;
+    r.lights.extra_colour[0] = 2.0f;
+    r.point_light_count = 1;
+    return r;
+}
+
+static PortDrawBatch make_batch(void) {
+    PortDrawBatch b;
+
+    memset(&b, 0, sizeof(b));
+    b.file = vertex_block;
+    b.vertices_sent = vertex_block;
+    b.vertex_qwords = 48;
+    b.vertex_count = 12;
+    b.pass = PORT_PASS_CLIPPED;
+    b.prim = PORT_PRIM_GOURAUD | PORT_PRIM_TEXTURED | PORT_PRIM_FOG;
+    b.material[0][0] = 0x800;
+    b.material[3][3] = -4;
+    b.material_rows = 4;
+    return b;
+}
+
+/* VU1's memory as the game's packets leave it for r and b */
+static void fill_vu(const PortDrawRecord *r, const PortDrawBatch *b, const PortDrawMatrix camera[4],
+                    const PortDrawPointLight *point, const PortDrawFog *fog, const PortDrawWaves *waves) {
+    uint64_t tag;
+    uint32_t prim = 0x3;
+
+    memset(vu, 0xEE, sizeof(vu));
+    put(0x00, camera, 4 * sizeof(PortDrawMatrix));
+    put(0x10, camera[1], sizeof(PortDrawMatrix)); /* (the view: the same numbers as the second, for the test) */
+    put(0x18, r->bones, r->bone_count * 64);
+    put_word(0x28, 0, r->ripple | r->position_wave << 4);
+    put_word(0x28, 1, r->morph_count);
+    put_word(0x28, 2, r->morph_mode);
+    put_word(0x28, 3, (r->bone_count - 1) | 4);
+    put(0x29, r->default_light, 16);
+    put_word(0x2A, 0, (uint32_t)r->vertex_format);
+    put_word(0x2A, 1, r->point_light_count);
+    put_word(0x2A, 2, 0);
+    put(0x2B, &r->lights, sizeof(r->lights));
+    put(0x38, r->morph_weights, 16);
+    put(0x3C, point, sizeof(*point));
+    put(0x54, b->material, sizeof(b->material));
+    put(0x59, fog, sizeof(*fog));
+    put(0x5B, waves->ripple, 16);
+    put(0x5E, waves->position, 16);
+    prim |= 1u << 3 | 1u << 4 | 1u << 5;
+    tag = b->vertex_count | (1ull << 46) | ((uint64_t)prim << 47);
+    put(TOP, &tag, 8);
+}
+
+static PortDrawMatrix camera[4];
+static PortDrawPointLight point = {{1, 2, 3, 4}, {5, 6, 7, 8}};
+static PortDrawFog fog = {{0, 0, 100.0f, -2.0f}};
+static PortDrawWaves waves = {{0.1f, 3.14f, 2, 0.01f}, {0.2f, 3.14f, 4, 0.02f}};
+static uint32_t fog_mark; /* the last build_frame's */
+
+/* One frame as the game builds it (a camera, point lights, a record of batch_count batches), sent; returns the
+   record's MARK, *camera_mark the camera's */
+static uint32_t build_frame(const PortDrawRecord *r, const PortDrawBatch *b, uint32_t batch_count,
+                            uint32_t *camera_mark) {
+    const PortDrawPointLight *points[1] = {&point};
+    uint32_t mark;
+
+    *camera_mark = port_draw_camera(camera, (const PortDrawMatrix *)&camera[1]);
+    fog_mark = port_draw_fog(&fog);
+    port_draw_waves(&waves);
+    port_draw_point_lights(points, 1);
+    mark = port_draw_model(r);
+    for (uint32_t n = 0; n < batch_count; n++) {
+        port_draw_batch(b);
+    }
+    port_draw_frame_sent();
+    return mark;
+}
+
+/* The chain run: the MARKs, the set-up, the vertices sent (qwords of them), the batch at pc */
+static void run_chain(uint32_t camera_mark, uint32_t mark, uint32_t qwords, uint32_t pc) {
+    port_draw_check_mark(camera_mark & 0xFFFF);
+    port_draw_check_mark(fog_mark & 0xFFFF);
+    port_draw_check_mark(mark & 0xFFFF);
+    port_draw_check_run(0x000, vu, 0);
+    port_draw_check_sent(vertex_block, qwords);
+    port_draw_check_run(pc, vu, TOP);
+}
+
+int main(void) {
+    PortDrawRecord r = make_record();
+    PortDrawBatch b = make_batch();
+    PortDrawCheckTally t;
+    uint32_t mark, camera_mark;
+
+    /* off: no records */
+    unsetenv("STA_SCENE_RECORD_CHECK");
+    CHECK(!port_draw_records_on());
+    CHECK(port_draw_model(&r) == 0);
+    CHECK(draw_record_count() == 0);
+
+    draw_record_check_start();
+    CHECK(port_draw_records_on());
+    for (int i = 0; i < 64; i++) {
+        camera[i / 16][(i / 4) % 4][i % 4] = (float)i * 0.25f;
+    }
+
+    /* a record and its batch as the game makes them, then as the chain runs: all alike */
+    mark = build_frame(&r, &b, 1, &camera_mark);
+    CHECK((mark & 0xFF008000u) == 0x07000000u);
+    CHECK((camera_mark & 0xFF008000u) == 0x07008000u);
+    fill_vu(&r, &b, camera, &point, &fog, &waves);
+    run_chain(camera_mark, mark, 48, 0x096);
+    port_draw_frame_sent();
+    t = port_draw_check_tally();
+    CHECK(t.records == 1);
+    CHECK(t.batches == 1);
+    CHECK(t.mismatches == 0);
+    CHECK(t.unrecorded == 0);
+    CHECK(t.unrun == 0);
+
+    /* each field changed in VU1's memory is found, once */
+    {
+        static const struct {
+            uint32_t q;
+            int field;
+        } changes[] = {
+            {0x03, 0}, {0x11, 2}, {0x1F, 1}, {0x28, 0}, {0x28, 1}, {0x28, 2}, {0x28, 3}, {0x29, 0}, {0x2A, 0},
+            {0x2A, 1}, {0x2A, 2}, {0x30, 3}, {0x38, 1}, {0x3D, 2}, {0x57, 3}, {0x59, 2}, {0x5E, 0}, {TOP, 0},
+        };
+        uint64_t before = port_draw_check_tally().mismatches;
+
+        for (size_t c = 0; c < sizeof(changes) / sizeof(changes[0]); c++) {
+            mark = build_frame(&r, &b, 1, &camera_mark);
+            fill_vu(&r, &b, camera, &point, &fog, &waves);
+            put_word(changes[c].q, changes[c].field, 0x12345 + (uint32_t)c);
+            run_chain(camera_mark, mark, 48, 0x096);
+            t = port_draw_check_tally();
+            if (t.mismatches != before + c + 1) {
+                fprintf(stderr, "change %zu (qword 0x%X.%d) not found\n", c, changes[c].q, changes[c].field);
+                failures++;
+                before = t.mismatches - c - 1;
+            }
+        }
+    }
+
+    /* the wrong program, and vertices not sent */
+    {
+        uint64_t before = port_draw_check_tally().mismatches;
+
+        mark = build_frame(&r, &b, 1, &camera_mark);
+        fill_vu(&r, &b, camera, &point, &fog, &waves);
+        run_chain(camera_mark, mark, 48, 0x372);
+        CHECK(port_draw_check_tally().mismatches == before + 1);
+
+        mark = build_frame(&r, &b, 1, &camera_mark);
+        run_chain(camera_mark, mark, 47, 0x096);
+        CHECK(port_draw_check_tally().mismatches == before + 2);
+    }
+
+    /* the camera and point lights as they are when the frame is sent, not when they were handed over */
+    {
+        const PortDrawPointLight *points[1] = {&point};
+        uint64_t before = port_draw_check_tally().mismatches;
+
+        camera_mark = port_draw_camera(camera, (const PortDrawMatrix *)&camera[1]);
+        fog_mark = port_draw_fog_at(&fog);
+        port_draw_point_lights(points, 1);
+        mark = port_draw_model(&r);
+        port_draw_batch(&b);
+        camera[0][3][1] += 1.0f; /* (Camera_UpdateView, after the build) */
+        point.colour[0] = 174.72f; /* (the glows, likewise) */
+        fog.params[2] = 50.0f;     /* (and the default fog) */
+        port_draw_frame_sent();
+        fill_vu(&r, &b, camera, &point, &fog, &waves);
+        run_chain(camera_mark, mark, 48, 0x096);
+        CHECK(port_draw_check_tally().mismatches == before);
+
+        /* and the chain's camera, not the last one handed over: a record after camera A in the chain but made after
+           camera B (another layer's) */
+        {
+            PortDrawMatrix other[4];
+            uint32_t other_mark;
+
+            memcpy(other, camera, sizeof(other));
+            other[0][0][0] = -7.0f;
+            camera_mark = port_draw_camera(camera, NULL);
+            other_mark = port_draw_camera(other, NULL);
+            mark = port_draw_model(&r);
+            port_draw_batch(&b);
+            port_draw_frame_sent();
+            fill_vu(&r, &b, camera, &point, &fog, &waves);
+            run_chain(camera_mark, mark, 48, 0x096); /* (the view stays the one met before) */
+            CHECK(port_draw_check_tally().mismatches == before);
+            port_draw_check_mark(other_mark & 0xFFFF); /* (now other's: VU1 still has camera) */
+            mark = port_draw_model(&r);
+            port_draw_batch(&b);
+            port_draw_frame_sent();
+            port_draw_check_mark(mark & 0xFFFF);
+            port_draw_check_run(0x000, vu, 0);
+            port_draw_check_sent(vertex_block, 48);
+            port_draw_check_run(0x096, vu, TOP);
+            CHECK(port_draw_check_tally().mismatches == before + 1);
+        }
+    }
+
+    /* a batch run with no record batch left, and a record's batch never run */
+    {
+        PortDrawCheckTally before = port_draw_check_tally();
+
+        port_draw_check_run(0x096, vu, TOP); /* (the last record's one batch already ran) */
+        CHECK(port_draw_check_tally().unrecorded == before.unrecorded + 1);
+        mark = build_frame(&r, &b, 2, &camera_mark);
+        fill_vu(&r, &b, camera, &point, &fog, &waves);
+        run_chain(camera_mark, mark, 48, 0x096);
+        port_draw_frame_sent();
+        CHECK(port_draw_check_tally().unrun == before.unrun + 1);
+    }
+
+    /* past 32768 records, a MARK still finds its own (and not one 4096 before, whose slot it took) */
+    draw_record_reset();
+    for (uint32_t n = 0; n < 70000; n++) {
+        mark = port_draw_model(&r);
+    }
+    CHECK(draw_record_find(mark & 0xFFFF) != NULL);
+    CHECK(draw_record_find(mark & 0xFFFF)->serial == 69999);
+    CHECK(draw_record_find((mark - 4096) & 0x7FFF) == NULL);
+    CHECK(draw_record_find((mark & 0x7FFF) | 0x8000) == NULL); /* (a camera's or fog's MARK) */
+
+    if (failures == 0) {
+        printf("draw_record_test: ok\n");
+    }
+    return failures != 0;
+}

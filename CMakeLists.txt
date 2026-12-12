@@ -229,6 +229,8 @@ add_library(sta_port STATIC
     port/platform/dmac.c
     port/platform/draw_census.c
     port/platform/draw_layers.c
+    port/platform/draw_record.c
+    port/platform/draw_record_check.c
     port/platform/disc.c
     port/platform/disc_image.c
     port/platform/iso9660.c
@@ -597,6 +599,10 @@ add_executable(draw_layers_test tests/draw_layers_test.c port/platform/draw_laye
 target_include_directories(draw_layers_test PRIVATE port/include)
 target_compile_options(draw_layers_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME draw_layers COMMAND draw_layers_test)
+add_executable(draw_record_test tests/draw_record_test.c port/platform/draw_record.c port/platform/draw_record_check.c)
+target_include_directories(draw_record_test PRIVATE port/include port/platform)
+target_compile_options(draw_record_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME draw_record COMMAND draw_record_test)
 add_executable(mouse_lead_test tests/mouse_lead_test.c port/platform/mouse_lead.c port/math/libvu0.c)
 target_include_directories(mouse_lead_test PRIVATE port/include)
 target_compile_options(mouse_lead_test PRIVATE -Wall -Wextra -Wshadow)
@@ -781,7 +787,8 @@ if(SDL3_FOUND) # the play actions' presets (port/include/port/play_controls.h): 
     target_compile_options(play_controls_test PRIVATE -Wall -Wextra -Wshadow)
     add_test(NAME play_controls COMMAND play_controls_test)
 endif()
-add_executable(vu1_programs_test tests/vu1_programs_test.c ${vu1_sources} port/platform/vif1.c port/platform/draw_census.c)
+add_executable(vu1_programs_test tests/vu1_programs_test.c ${vu1_sources} port/platform/vif1.c port/platform/draw_census.c
+    port/platform/draw_record.c port/platform/draw_record_check.c)
 target_include_directories(vu1_programs_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(vu1_programs_test PRIVATE m)
 add_test(NAME vu1_programs COMMAND vu1_programs_test)

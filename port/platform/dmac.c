@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "port/draw_layers.h"
+#include "port/draw_record.h"
 #include "port/host.h"
 #include "port/savestate.h"
 #include "port/platform.h"
@@ -97,6 +98,9 @@ static void channel_send(int channel, uint32_t address, uint32_t qwords) {
     }
     data = dma_ptr(address);
     if (channel == 1) {
+        if (port_draw_check_on()) {
+            port_draw_check_sent(data, qwords); /* (a batch's vertices: port/include/port/draw_record.h) */
+        }
         port_vif1_feed((const uint32_t *)data, (size_t)qwords * 4);
     } else {
         port_gs_gif(3, data, (size_t)qwords * 16);

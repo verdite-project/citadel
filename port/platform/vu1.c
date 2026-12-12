@@ -52,6 +52,7 @@
 #include <string.h>
 
 #include "port/draw_census.h"
+#include "port/draw_record.h"
 #include "port/host.h"
 #include "port/savestate.h"
 #include "port/platform.h"
@@ -1341,6 +1342,9 @@ static void run_zoned(uint32_t address, uint32_t top, uint32_t itop) {
 
 void port_vu1_start(uint32_t address, uint32_t top, uint32_t itop) {
     started_at = address;
+    if (port_draw_check_on()) {
+        port_draw_check_run(address, data, top); /* (the draw records' check: port/include/port/draw_record.h) */
+    }
     run_zoned(address, top, itop);
 }
 

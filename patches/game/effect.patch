@@ -56,18 +56,27 @@ index a881449fe65d3e6383e0e3ac61d6b16dc0a12cf9..e8bf7a281c1ac768812c38d5f5cbd716
  
      sceVu0CopyMatrix((Mtx *)inst, &mtx_identity);
 diff --git a/src/game/effect/sfx_draw.c b/src/game/effect/sfx_draw.c
-index 8ee0f7e8655012c795c6887a26a9ade56acc338c..1f3a76531e60e49b36accaf11a068d4ded7c4cc8 100644
+index 8ee0f7e8655012c795c6887a26a9ade56acc338c..552dfd19237cf26ce2a2e36517c110fbe3543e90 100644
 --- a/src/game/effect/sfx_draw.c
 +++ b/src/game/effect/sfx_draw.c
-@@ -4,6 +4,7 @@
+@@ -4,6 +4,8 @@
  #include "game/model.h"
  #include "game/entity.h"
  #include "game/player.h"
 +#include "port/draw_census.h"
++#include "port/draw_record.h"
  
  static inline void Fx_LinkSwapped(u16 left, u16 right) {
      fx_links[left].next = fx_links[right].next;
-@@ -242,6 +243,8 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -185,6 +187,7 @@ body: {
+         tag.w[3] = 4096.0f * u2f(prim->a);
+         pkt[1].q = tag.q;
+         GsPkt_Commit();
++        port_draw_effect_colour((const int32_t *)tag.w); /* PC: the draw records' (VU1 0x56) */
+         if (prims->inst && (*(*prims->inst)->res)->motion_count) {
+             Mdl_AnimateAll(*prims->inst, 0, 0.033333335f * part->frame);
+         }
+@@ -242,6 +245,8 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
      s32 raised;
      s32 ofs;
  
@@ -76,7 +85,7 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..1f3a76531e60e49b36accaf11a068d4d
      if (draw->type == 1 && node->tex) {
          Tex_Bind(node->tex);
          GsPkt_CloseChain();
-@@ -345,7 +348,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -345,7 +350,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
              q[3] = tag;
              tag.q = 0;
              tag.w[0] = 0x30000003;

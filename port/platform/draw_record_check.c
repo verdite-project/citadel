@@ -1,0 +1,493 @@
+/* STA_SCENE_RECORD_CHECK=1: each draw record against what VU1 was given (port/include/port/draw_record.h).
+
+   VIF1 meets a record's MARK in its set-up packet; the mesh batches VU1 runs after it are the record's batches, in
+   order. A camera's or a fog's MARK, in the tag that sends it, makes it VU1's for what follows. At each batch's run, before the program touches anything, VU1's data memory is read back into the record's
+   terms (the camera, the bones, the mode word's effects, morphs and clip test, the lights, the fog ...) and each
+   field compared with the record's: bit for bit, since both are the same bytes, sent once by the DMA controller and
+   once copied by the game. The batch's vertices are not unpacked here: the check finds the record's vertex block
+   among what channel 1 sent since the last run (the file's bytes do not change while it is loaded).
+
+   Where VU1's memory holds the game's input:
+     0x00-0x0F the camera's four matrices      0x10-0x13 the view          0x18 on: the bones, four qwords each
+     0x28 the mode word (x effects, y morphs, z morph mode, w the blended bones and the clip test)
+     0x29 the default light    0x2A the frame's first qword (x the vertex format, y the point lights, z 0)
+     0x2B-0x34 the lights      0x38 the morph weights      0x3C on: the point lights, two qwords each
+     0x54-0x57 the material's colours (an effect's: 0x54-0x55, 0x56 its colour)
+     0x59 the fog              0x5B, 0x5E the waves
+     TOP, TOP+1 the batch's GIF tag (its vertex count and PRIM); 0xA6 the light map pass's (0x094)
+
+   Each field's mismatches are counted; the first few of each written to stderr with the record's mesh and
+   identity, and the counts at exit. A point light unlike VU1's but like the game's memory at the chain's run is
+   counted apart, as written after the frame was sent: Glow_SetParams writes both of a glow's registers in the next
+   frame's update, and the port's DMA controller runs a sent chain at the next kernel call, later than the PS2's would
+   start it; the record keeps the frame's (port/platform/dmac.c). One thread: the game's. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "draw_record_internal.h"
+#include "port/draw_record.h"
+
+#define VU1_QWORDS 1024
+#define ENTRY_SETUP 0x000
+#define ENTRY_LIGHT_MAP 0x094
+#define ENTRY_CLIP 0x096
+#define ENTRY_NOCLIP 0x372
+#define SHOWN_EACH 4 /* mismatches written out per field */
+#define SENDS_KEPT 16
+
+typedef enum {
+    FIELD_CAMERA,
+    FIELD_VIEW,
+    FIELD_BONES,
+    FIELD_EFFECTS,
+    FIELD_MORPH_COUNT,
+    FIELD_MORPH_MODE,
+    FIELD_BONE_COUNT,
+    FIELD_CLIP_TEST,
+    FIELD_DEFAULT_LIGHT,
+    FIELD_VERTEX_FORMAT,
+    FIELD_POINT_LIGHT_COUNT,
+    FIELD_LIGHT_MAP_STATE,
+    FIELD_LIGHTS,
+    FIELD_MORPH_WEIGHTS,
+    FIELD_POINT_LIGHTS,
+    FIELD_MATERIAL,
+    FIELD_FOG,
+    FIELD_WAVES,
+    FIELD_PASS,
+    FIELD_VERTEX_COUNT,
+    FIELD_PRIM,
+    FIELD_VERTICES,
+    FIELD_COUNT
+} Field;
+
+static const char *const field_names[FIELD_COUNT] = {
+    [FIELD_CAMERA] = "camera (0x00-0x0F)",
+    [FIELD_VIEW] = "view (0x10-0x13)",
+    [FIELD_BONES] = "bones (0x18 on)",
+    [FIELD_EFFECTS] = "effects (40.x)",
+    [FIELD_MORPH_COUNT] = "morph count (40.y)",
+    [FIELD_MORPH_MODE] = "morph mode (40.z)",
+    [FIELD_BONE_COUNT] = "bones blended (40.w & 3)",
+    [FIELD_CLIP_TEST] = "clip test (40.w & 0xC)",
+    [FIELD_DEFAULT_LIGHT] = "default light (0x29)",
+    [FIELD_VERTEX_FORMAT] = "vertex format (42.x)",
+    [FIELD_POINT_LIGHT_COUNT] = "point light count (42.y)",
+    [FIELD_LIGHT_MAP_STATE] = "light map state (42.z)",
+    [FIELD_LIGHTS] = "lights (0x2B-0x34)",
+    [FIELD_MORPH_WEIGHTS] = "morph weights (0x38)",
+    [FIELD_POINT_LIGHTS] = "point lights (0x3C on)",
+    [FIELD_MATERIAL] = "material (0x54-0x57)",
+    [FIELD_FOG] = "fog (0x59)",
+    [FIELD_WAVES] = "waves (0x5B, 0x5E)",
+    [FIELD_PASS] = "pass (the program run)",
+    [FIELD_VERTEX_COUNT] = "vertex count (the GIF tag's NLOOP)",
+    [FIELD_PRIM] = "PRIM (the GIF tag's)",
+    [FIELD_VERTICES] = "vertices (the block sent)",
+};
+
+static int on = -1; /* -1: not read yet */
+static PortDrawCheckTally tally;
+static uint64_t field_mismatches[FIELD_COUNT];
+static uint64_t point_lights_written_after; /* batches whose point lights the game wrote after the send */
+static uint64_t shown_mismatches; /* written to stderr so far (port_draw_check_frame says when there are new) */
+static uint64_t reported_mismatches;
+static uint64_t frames;
+
+/* the camera and fog met last in the chain, as VU1 has them */
+static PortDrawMatrix camera_matrices[4];
+static PortDrawMatrix camera_view;
+static PortDrawFog chain_fog;
+static int camera_known, view_known, fog_known;
+
+/* the record met last and how many of its batches VU1 has run */
+static const DrawRecordKept *current;
+static uint32_t current_serial;
+static uint32_t batches_run;
+static int setup_run; /* its set-up (0x000) has run */
+
+/* what channel 1 sent since the last run */
+static struct {
+    const void *data;
+    uint32_t qwords;
+} sends[SENDS_KEPT];
+static unsigned send_count;
+
+static void write_exit_report(void) {
+    if (tally.records == 0 && tally.unrecorded == 0) {
+        fprintf(stderr, "draw record check: no records met\n");
+        return;
+    }
+    fprintf(stderr,
+            "draw record check: %llu records, %llu batches checked over %llu frames; %llu batches unlike VU1's, "
+            "%llu mesh runs with no record, %llu record batches not run\n",
+            (unsigned long long)tally.records, (unsigned long long)tally.batches, (unsigned long long)frames,
+            (unsigned long long)tally.mismatches, (unsigned long long)tally.unrecorded,
+            (unsigned long long)tally.unrun);
+    if (point_lights_written_after != 0) {
+        fprintf(stderr,
+                "draw record check: %llu batches had point lights the game wrote after the frame was sent (the record "
+                "keeps the frame's; VU1 has the next frame's)\n",
+                (unsigned long long)point_lights_written_after);
+    }
+    for (int f = 0; f < FIELD_COUNT; f++) {
+        if (field_mismatches[f] != 0) {
+            fprintf(stderr, "draw record check:   %s: %llu\n", field_names[f], (unsigned long long)field_mismatches[f]);
+        }
+    }
+}
+
+int port_draw_check_on(void) {
+    if (on < 0) {
+        const char *value = getenv("STA_SCENE_RECORD_CHECK");
+
+        on = value != NULL && value[0] != '\0' && strcmp(value, "0") != 0;
+        if (on) {
+            atexit(write_exit_report);
+        }
+    }
+    return on;
+}
+
+/* ---- Reading VU1's memory ------------------------------------------------------------------------------------ */
+static const uint8_t *qword_at(const uint8_t *data, uint32_t q) {
+    return data + (size_t)(q & (VU1_QWORDS - 1)) * 16;
+}
+
+static uint32_t word_at(const uint8_t *data, uint32_t q, int field) {
+    uint32_t w;
+
+    memcpy(&w, qword_at(data, q) + field * 4, 4);
+    return w;
+}
+
+/* the last difference found, for the message: VU1's word at qword q, field f, and the record's */
+static struct {
+    uint32_t q, vu, record;
+    int field;
+} difference;
+
+/* 1 if VU1's word (at q, field) is not the record's, which is noted */
+static int differs(uint32_t q, int field, uint32_t vu, uint32_t record) {
+    if (vu == record) {
+        return 0;
+    }
+    difference.q = q;
+    difference.field = field;
+    difference.vu = vu;
+    difference.record = record;
+    return 1;
+}
+
+/* qwords from q on, bit for bit, against bytes (whole words); the first word unlike is noted */
+static int same_bytes(const uint8_t *data, uint32_t q, const void *bytes, size_t size) {
+    const uint8_t *b = bytes;
+
+    for (size_t at = 0; at + 4 <= size; at += 4) {
+        uint32_t record;
+        uint32_t wq = q + (uint32_t)(at / 16);
+        int field = (int)(at % 16) / 4;
+
+        memcpy(&record, b + at, 4);
+        if (differs(wq, field, word_at(data, wq, field), record)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* ---- The mode word (VU1 0x28) as model.c packs it ------------------------------------------------------------- */
+typedef struct {
+    uint32_t ripple, position_wave;
+    PortScreenSt screen_st;
+} Effects;
+
+static Effects effects_of_word(uint32_t x) {
+    Effects e;
+
+    e.ripple = x & 3;
+    e.position_wave = (x >> 4) & 3;
+    e.screen_st = (x & 0x200) ? PORT_SCREEN_ST_FLAT : (x & 0x100) ? PORT_SCREEN_ST_WAVED : PORT_SCREEN_ST_NONE;
+    return e;
+}
+
+/* PRIM's IIP, TME, FGE, ABE and AA1 as PORT_PRIM_* */
+static uint32_t prim_of_tag(const uint8_t *data, uint32_t q) {
+    uint64_t tag;
+    uint32_t prim;
+
+    memcpy(&tag, qword_at(data, q), 8);
+    prim = (uint32_t)(tag >> 47) & 0x7FF;
+    return ((prim >> 3) & 1 ? PORT_PRIM_GOURAUD : 0) | ((prim >> 4) & 1 ? PORT_PRIM_TEXTURED : 0) |
+           ((prim >> 5) & 1 ? PORT_PRIM_FOG : 0) | ((prim >> 6) & 1 ? PORT_PRIM_BLEND : 0) |
+           ((prim >> 7) & 1 ? PORT_PRIM_ANTIALIAS : 0);
+}
+
+static uint32_t nloop_of_tag(const uint8_t *data, uint32_t q) {
+    return word_at(data, q, 0) & 0x7FFF;
+}
+
+static PortDrawPass pass_of(uint32_t pc) {
+    return pc == ENTRY_NOCLIP ? PORT_PASS_INSIDE : pc == ENTRY_LIGHT_MAP ? PORT_PASS_LIGHT_MAP : PORT_PASS_CLIPPED;
+}
+
+/* ---- Comparing ------------------------------------------------------------------------------------------------ */
+static float as_float(uint32_t w) {
+    float f;
+
+    memcpy(&f, &w, 4);
+    return f;
+}
+
+/* (after differs or same_bytes noted the difference) */
+static void mismatch(unsigned *found, Field field, const DrawRecordKept *kept, uint32_t batch, uint32_t pc) {
+    *found |= 1u;
+    field_mismatches[field]++;
+    if (field_mismatches[field] <= SHOWN_EACH) {
+        fprintf(stderr,
+                "draw record check: frame %llu, record %u (mesh %u of %p) batch %u, program 0x%03X: %s unlike VU1's: "
+                "0x%02X.%c VU1 0x%08X (%g), record 0x%08X (%g)\n",
+                (unsigned long long)frames, kept->serial, kept->record.mesh, kept->record.identity, batch, pc,
+                field_names[field], difference.q, "xyzw"[difference.field & 3], difference.vu,
+                (double)as_float(difference.vu), difference.record, (double)as_float(difference.record));
+        shown_mismatches++;
+    }
+}
+
+static int vertices_sent(const PortDrawBatch *b) {
+    for (unsigned n = 0; n < send_count; n++) {
+        if (sends[n].data == b->vertices_sent && sends[n].qwords == b->vertex_qwords) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* 1 if VU1's point lights are the game's now (written after the frame was sent) */
+static int point_lights_now_like_vu1(const DrawPointLightsKept *points, uint32_t count, const uint8_t *data) {
+    for (uint32_t i = 0; i < count; i++) {
+        if (memcmp(qword_at(data, 0x3C + 2 * i), points->at[i], sizeof(*points->at[i])) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* the model's fields (the same for each of its batches: checked at each, since anything run between may change
+   them) */
+static void check_model(unsigned *found, const DrawRecordKept *k, uint32_t n, uint32_t pc, const uint8_t *data) {
+    const PortDrawRecord *r = &k->record;
+    Effects e = effects_of_word(word_at(data, 0x28, 0));
+    uint32_t bones_w = word_at(data, 0x28, 3);
+
+    const DrawPointLightsKept *points = draw_record_point_lights(k);
+
+    if (differs(0x00, 0, !camera_known, 0) || !same_bytes(data, 0x00, camera_matrices, sizeof(camera_matrices))) {
+        mismatch(found, FIELD_CAMERA, k, n, pc);
+    }
+    if (differs(0x10, 0, !view_known, 0) || !same_bytes(data, 0x10, camera_view, sizeof(camera_view))) {
+        mismatch(found, FIELD_VIEW, k, n, pc);
+    }
+    if (differs(0x18, 0, r->bone_count == 0 || r->bone_count > PORT_DRAW_BONES, 0) ||
+        !same_bytes(data, 0x18, r->bones, r->bone_count * sizeof(r->bones[0]))) {
+        mismatch(found, FIELD_BONES, k, n, pc);
+    }
+    if (differs(0x28, 0, e.ripple | e.position_wave << 4 | (uint32_t)e.screen_st << 8,
+                r->ripple | r->position_wave << 4 | (uint32_t)r->screen_st << 8)) {
+        mismatch(found, FIELD_EFFECTS, k, n, pc);
+    }
+    if (differs(0x28, 1, word_at(data, 0x28, 1), r->morph_count)) {
+        mismatch(found, FIELD_MORPH_COUNT, k, n, pc);
+    }
+    if (differs(0x28, 2, word_at(data, 0x28, 2), r->morph_mode)) {
+        mismatch(found, FIELD_MORPH_MODE, k, n, pc);
+    }
+    if (differs(0x28, 3, (bones_w & 3) + 1, r->bone_count)) {
+        mismatch(found, FIELD_BONE_COUNT, k, n, pc);
+    }
+    if (differs(0x28, 3, (bones_w & 0xC) != 0, (r->flags & PORT_DRAW_CLIP_TEST) != 0)) {
+        mismatch(found, FIELD_CLIP_TEST, k, n, pc);
+    }
+    if (!same_bytes(data, 0x29, r->default_light, sizeof(r->default_light))) {
+        mismatch(found, FIELD_DEFAULT_LIGHT, k, n, pc);
+    }
+    if (differs(0x2A, 0, word_at(data, 0x2A, 0), (uint32_t)r->vertex_format)) {
+        mismatch(found, FIELD_VERTEX_FORMAT, k, n, pc);
+    }
+    if (differs(0x2A, 1, word_at(data, 0x2A, 1), r->point_light_count)) {
+        mismatch(found, FIELD_POINT_LIGHT_COUNT, k, n, pc);
+    }
+    if (differs(0x2A, 2, word_at(data, 0x2A, 2), 0)) {
+        mismatch(found, FIELD_LIGHT_MAP_STATE, k, n, pc);
+    }
+    if (!same_bytes(data, 0x2B, &r->lights, sizeof(r->lights))) {
+        mismatch(found, FIELD_LIGHTS, k, n, pc);
+    }
+    if (r->morph_count != 0 && (differs(0x38, 0, r->morph_count + 1 > PORT_DRAW_MORPH_WEIGHTS, 0) ||
+                                !same_bytes(data, 0x38, r->morph_weights, (r->morph_count + 1) * sizeof(float)))) {
+        mismatch(found, FIELD_MORPH_WEIGHTS, k, n, pc);
+    }
+    if (r->point_light_count != 0 &&
+        (differs(0x3C, 0, points == NULL || !points->read || r->point_light_count > points->count, 0) ||
+         !same_bytes(data, 0x3C, points->lights, r->point_light_count * sizeof(points->lights[0])))) {
+        if (points != NULL && points->read && r->point_light_count <= points->count &&
+            point_lights_now_like_vu1(points, r->point_light_count, data)) {
+            point_lights_written_after++;
+        } else {
+            mismatch(found, FIELD_POINT_LIGHTS, k, n, pc);
+        }
+    }
+    if (differs(0x59, 0, !fog_known, 0) || !same_bytes(data, 0x59, &chain_fog, sizeof(chain_fog))) {
+        mismatch(found, FIELD_FOG, k, n, pc);
+    }
+    if (!same_bytes(data, 0x5B, k->waves.ripple, sizeof(k->waves.ripple)) ||
+        !same_bytes(data, 0x5E, k->waves.position, sizeof(k->waves.position))) {
+        mismatch(found, FIELD_WAVES, k, n, pc);
+    }
+}
+
+static void check_batch(unsigned *found, const DrawRecordKept *k, uint32_t n, uint32_t pc, const uint8_t *data,
+                        uint32_t top) {
+    const DrawBatchKept *kept = draw_record_batch(k, n);
+    const PortDrawBatch *b;
+
+    if (kept == NULL) {
+        differs(0, 0, 1, 0);
+        mismatch(found, FIELD_VERTICES, k, n, pc);
+        return;
+    }
+    b = &kept->batch;
+    if (b->material_rows >= 4 ? !same_bytes(data, 0x54, b->material, sizeof(b->material))
+                              : !same_bytes(data, 0x54, b->material, 2 * sizeof(b->material[0])) ||
+                                    !same_bytes(data, 0x56, kept->effect_colour, sizeof(kept->effect_colour))) {
+        mismatch(found, FIELD_MATERIAL, k, n, pc);
+    }
+    if (differs(0, 0, (uint32_t)pass_of(pc), (uint32_t)b->pass)) {
+        mismatch(found, FIELD_PASS, k, n, pc);
+    }
+    if (differs(top, 0, nloop_of_tag(data, top), b->vertex_count) ||
+        (b->pass == PORT_PASS_LIGHT_MAP && differs(0xA6, 0, nloop_of_tag(data, 0xA6), b->vertex_count))) {
+        mismatch(found, FIELD_VERTEX_COUNT, k, n, pc);
+    }
+    if (differs(top, 1, prim_of_tag(data, top), b->prim)) {
+        mismatch(found, FIELD_PRIM, k, n, pc);
+    }
+    if (differs(0, 0, !vertices_sent(b), 0)) {
+        mismatch(found, FIELD_VERTICES, k, n, pc);
+    }
+}
+
+/* the record met last is done with: its batches not run are counted */
+static void close_current(void) {
+    if (current != NULL && draw_record_find(current_serial) == current && batches_run < current->batch_count) {
+        tally.unrun += current->batch_count - batches_run;
+    }
+    current = NULL;
+}
+
+/* ---- The taps -------------------------------------------------------------------------------------------------- */
+/* a camera's or a fog's MARK: VU1's from here on */
+static void state_met(uint32_t mark) {
+    const DrawStateKept *met = draw_record_state(mark);
+    int known = met != NULL && met->read;
+
+    if (met == NULL || met->kind == DRAW_STATE_CAMERA) {
+        camera_known = known;
+        if (known) {
+            memcpy(camera_matrices, met->matrices, sizeof(camera_matrices));
+        }
+        if (known && met->has_view) {
+            memcpy(camera_view, met->view, sizeof(camera_view));
+            view_known = 1;
+        }
+    }
+    if (met == NULL || met->kind == DRAW_STATE_FOG) {
+        fog_known = known;
+        if (known) {
+            chain_fog = met->fog;
+        }
+    }
+}
+
+void port_draw_check_mark(uint32_t mark) {
+    if (mark & DRAW_MARK_STATE) {
+        state_met(mark);
+        return;
+    }
+    if (current != NULL && (mark & 0xFFFFu) == (current_serial & 0xFFFFu) && !setup_run && batches_run == 0) {
+        return; /* (the same record's MARK again, before its set-up) */
+    }
+    close_current();
+    current = draw_record_find(mark);
+    current_serial = mark;
+    batches_run = 0;
+    setup_run = 0;
+}
+
+void port_draw_check_sent(const void *data, uint32_t qwords) {
+    if (send_count < SENDS_KEPT) {
+        sends[send_count].data = data;
+        sends[send_count].qwords = qwords;
+        send_count++;
+    }
+}
+
+void port_draw_check_run(uint32_t pc, const uint8_t *data, uint32_t top) {
+    unsigned found = 0;
+
+    if (pc != ENTRY_SETUP && pc != ENTRY_LIGHT_MAP && pc != ENTRY_CLIP && pc != ENTRY_NOCLIP) {
+        send_count = 0;
+        return;
+    }
+    if (current != NULL && draw_record_find(current_serial) != current) {
+        current = NULL; /* (no longer kept) */
+    }
+    if (pc == ENTRY_SETUP) {
+        if (current == NULL || setup_run) {
+            tally.unrecorded++;
+        } else {
+            setup_run = 1;
+            tally.records++;
+        }
+        send_count = 0;
+        return;
+    }
+    if (current == NULL || batches_run >= current->batch_count) {
+        tally.unrecorded++;
+        send_count = 0;
+        return;
+    }
+    check_model(&found, current, batches_run, pc, data);
+    check_batch(&found, current, batches_run, pc, data, top);
+    batches_run++;
+    tally.batches++;
+    tally.mismatches += found;
+    send_count = 0;
+}
+
+void draw_record_check_frame(void) {
+    close_current();
+    frames++;
+    if (shown_mismatches != reported_mismatches) {
+        fprintf(stderr, "draw record check: %llu batches unlike VU1's so far (of %llu)\n",
+                (unsigned long long)tally.mismatches, (unsigned long long)tally.batches);
+        reported_mismatches = shown_mismatches;
+    }
+}
+
+void draw_record_check_start(void) {
+    on = 1;
+    memset(&tally, 0, sizeof(tally));
+    memset(field_mismatches, 0, sizeof(field_mismatches));
+    point_lights_written_after = 0;
+    shown_mismatches = reported_mismatches = 0;
+    frames = 0;
+    current = NULL;
+    send_count = 0;
+    camera_known = view_known = fog_known = 0;
+}
+
+PortDrawCheckTally port_draw_check_tally(void) {
+    return tally;
+}

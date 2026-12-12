@@ -89,6 +89,8 @@ stands: the models are nearly all of the frame.
 The game side (`patches/game/model.patch`): where `model.c` builds the bones', lights' and batches' packets, with the
 native path on, it calls the port instead:
 
+The sketch as first planned (what 2a wrote, and why it differs, is under 2a below):
+
 ```c
 /* port/include/port/draw_record.h (to write first, as the design step) */
 typedef struct PortModelKey { const void *file; uint32_t mesh; } PortModelKey; /* the loaded file and mesh: a GPU
@@ -102,18 +104,24 @@ typedef struct PortDrawRecord {
     PortLights lights;                   /* what Mdl_UploadLights sends, in the model's space */
     PortFog fog;                         /* the game's constants */
     PortMaterial material;               /* slice 2: the GS state at the call; slice 3: the game's own */
-    uint32_t mode;                       /* VU1's mode word: ripple, light-map pass, no clip test */
+    uint32_t flags;                      /* PORT_DRAW_RIPPLE, PORT_DRAW_LIGHT_MAP, PORT_DRAW_NO_CLIP_TEST: VU1's mode
+                                            word read once into named flags, not passed on as bits */
     uint32_t layer;                      /* draw_layers.h: world or the view's (arms, held item) */
     const void *identity;                /* the MdlInst: what pictures between pair by */
 } PortDrawRecord;
 void port_draw_model(const PortDrawRecord *record);
 ```
 
-- **Vertices**: each model file's batches uploaded once to a GPU buffer (the packed integers or floats VU1 unpacks),
-  kept by the file, freed with it. Today they are copied every frame.
-- **Vertex shader** (`scn_model.vert`): VU1 0x000's set-up and 0x096 / 0x372 / 0x094's transform, unpack, morph,
-  lighting, ripple and light map, in float, from `vu1_mesh.c` (already checked bit for bit against the interpreter, so
-  it is the reference). Clipping by the GPU. The fog-carry rule as a cull of the batch's fully fogged triangles.
+- **Vertices**: each model file's batches **converted once, when the file is loaded**, from the packed integers or
+  floats VU1 unpacks into one plain vertex format (float position, normal, colour, texture coordinates, bone indices
+  and weights, morph targets as a second stream), uploaded to a GPU buffer, kept by the file, freed with it. Today
+  they are copied every frame; with the conversion the GPU never sees the PS2's packing either. (Owner, 2026-12-12:
+  convert at load, not unpack in the shader. Costs a little more memory than the packed form; a few hundred meshes a
+  frame make it small.)
+- **Vertex shader** (`scn_model.vert`): an ordinary skinning and lighting shader over the plain vertices: VU1 0x000's
+  set-up and 0x096 / 0x372 / 0x094's transform, morph, lighting, ripple and light map, in float, from `vu1_mesh.c`
+  (already checked bit for bit against the interpreter, so it is the reference). The unpacking lives only in the load
+  converter, in C. Clipping by the GPU. The fog-carry rule as a cull of the batch's fully fogged triangles.
 - **Material in this slice**: still the GS state the GIF front end tracks at the call (`Mdl_BindMaterial` and
   `Mdl_SetTestMode` still emit their register writes), so slice 2 changes geometry only.
 - **What goes**: for these draws, VU1's C programs, the strip diversion, `frame_piece` and `between_only`,
@@ -133,9 +141,10 @@ void port_draw_model(const PortDrawRecord *record);
 - **In steps**, each checked before the next:
   - 2a. The records made beside the packets (nothing drawn from them): `STA_SCENE_RECORD_CHECK=1` compares each
     record's bones, lights, fog, mode and vertices with VU1's memory at the batch's run. Proves the record holds
-    everything.
-  - 2b. The record's maths in C (float, plain: the reference for the shader) checked against VU1's output vertex by
-    vertex; then the shader (`scn_model.vert`) from it, the model files' vertices in GPU buffers.
+    everything. **Done 2026-12-12** (below).
+  - 2b. The load converter (the file's packed batches to plain vertices) and the record's maths over them in C
+    (float, plain: the reference for the shader), checked against VU1's output vertex by vertex; then the shader
+    (`scn_model.vert`) from it, the converted vertices in GPU buffers.
   - 2c. The draws from the records; the game no longer sends those batches to VU1 (`--draw native`).
   - 2d. Pictures between and instant mouse look from the records (identity, bones, camera).
 
@@ -185,6 +194,45 @@ owner has played it: remove from the scene renderer `scn_memory`, `scn_blocks`, 
 `texture_decode`, the GS-exact shader paths, `gs_squeeze`, and VU1 from the default path. The GIF front end stays as a
 counted fallback for anything the census missed, and VU1 plus paraLLEl-GS stay for `--renderer gs` and save-state
 compatibility. Save states then hold no GS memory: the renderer rebuilds from the game's state.
+
+### 2a's results (2026-12-12)
+
+The interface is `port/include/port/draw_record.h`; the records are kept by `port/platform/draw_record.c` and checked
+by `draw_record_check.c` (test: `tests/draw_record_test.c`). Each model's set-up packet carries a VIF MARK naming its
+record (where the first tag had a NOP), so the VU1 runs after it are tied to it whatever order the layers send the
+chain in. At each batch's run VU1's memory is read back in the record's terms and compared bit for bit.
+
+Over the walk and the 28 areas' starts: **2,081,057 records and 6,486,855 batches, every one alike**; no mesh run
+without a record, no record batch left unrun. One difference is explained, not counted: a glow's colour the game
+writes after the frame is sent (below).
+
+What the check taught, and how the record changed from the sketch above:
+
+- **The camera and the fog are the chain's state, not the record's.** Frame_RenderGame sends
+  `FrameMatrices.vu1_world_screen` at the head of layer 0 and `.world_screen` at the head of layer 3, and each
+  creature's fog (`Fog_SetReg`) goes in its own layer, so what a model has is what comes before it in the chain's
+  order, not what the game set last while building. Like VU1, they are taken from the chain: the tags that send them
+  carry a MARK of their own (bit 15 set). 2c names records, cameras and fogs to the renderer in the chain the same way
+  (Holyland's GS register write), and the renderer keeps the camera and fog as state, as it keeps the GS's.
+- **What the game sends by reference is read when the frame is sent** (`port_draw_frame_sent`, from Gfx_SendPacket):
+  the game builds the packets, then computes the frame's camera (`Camera_UpdateView`) and only then sends. The camera
+  at the build is the frame before's. The same for the default fog and the point lights (Glow regs).
+- **Point lights: the port's DMA timing, found on the way.** `Glow_SetParams` writes both of a glow's
+  double-buffered registers in the next frame's update; the port's DMA controller runs a sent chain at the next
+  kernel call, which comes after that update, so VU1 lights a flickering torch's frame with the next frame's colour
+  (9,180 batches on the walk, up to 8,358 in an area). The record keeps the frame's, as a DMA started at the send
+  (the PS2's) reads it, but for the race with the next frame's update. The check counts these apart after confirming VU1 has the game's memory as it is
+  at the chain's run.
+- **Lights are read where they are as the packets are built**: `mdl_cur_lights` is where the frame's lights will be
+  after the pool compacts (`dma_offset`), not where they are yet.
+- **A batch's vertices are keyed by file and offset**, not pointer: `Pool_Compact` moves files between the build and
+  the send. The check finds each batch's block among what the DMA controller sent; 2b converts it.
+- **PRIM is the GIF tag table's rule** (`TexAnim_InitTables`): blending wins over antialiasing, and antialiasing
+  blends.
+- **Mode word as named fields**: `ripple`, `position_wave`, `screen_st`, `morph_count`, `morph_mode` (40.z, which of
+  VU1's morph routines: 2b names it), `PORT_DRAW_CLIP_TEST`; up to 12 point lights (the game's most, not 8).
+- `PortDrawRecord.layer` is not filled yet (2c). The file key (`mdl_record_file`) is set by the four `Mdl_Draw*`
+  functions; 2b checks it holds for every caller before keying GPU buffers by it.
 
 ## What each slice saves (to measure, not promised)
 

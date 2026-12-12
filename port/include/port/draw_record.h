@@ -1,0 +1,203 @@
+/* Draw records: a model's mesh as the game draws it, handed to the port by value instead of read back from VU1
+   (docs/plans/native-renderer.md, slice 2; Holyland's port/include/port/render.h).
+
+   Where model.c builds a mesh's packets for VU1 (Mdl_UploadMeshBones, Mdl_UploadBone, then Mdl_EmitBatches*), it
+   also hands its draw here: port_draw_model with what the mesh is drawn with (its bones, morph weights, lights and
+   mode), then port_draw_batch for each batch it sends. The state VU1 keeps between models (the camera, the fog,
+   the point lights, the waves) is handed where the game sets it, and each record takes the state set last; but the
+   camera and the fog are the chain's (below).
+
+   What the game sends by reference is read when the frame is sent (port_draw_frame_sent), as the DMA reads it:
+   between building a frame's packets and sending them the game computes the frame's camera (Camera_UpdateView) and
+   the point lights move, so the matrices and the lights' places at the build are the frame before's. The camera
+   also differs by layer: Frame_RenderGame sends FrameMatrices.vu1_world_screen at the head of layer 0 and
+   .world_screen at the head of layer 3, so a model's camera is the one before it in the chain's order (its layers'),
+   not the one set last as the game built it; the fog likewise (each creature's, Fog_SetReg, in its layer). So the
+   camera and the fog are not in the record: like VU1, the check (and in 2c the renderer) takes them from the chain,
+   where port_draw_camera's and port_draw_fog's MARKs put them.
+
+   Step 2a (now): the records are made beside the packets and nothing is drawn from them. STA_SCENE_RECORD_CHECK=1
+   (developers) turns them on and checks each against VU1: at each batch's run, what VU1's memory holds against what
+   the record says it was given, field by field in the record's terms (port/platform/draw_record_check.c; the
+   records are kept by port/platform/draw_record.c). Off,
+   port_draw_records_on is 0 and the game makes none.
+
+   How a record meets VU1's run: port_draw_model returns a VIF code the game puts in its set-up packet's first DMA
+   tag (where a NOP was): a MARK naming the record (bit 15 clear; a camera's or a fog's has it set). The chain is walked in its
+   layers' order, not the order the game built it in, so the batches that run after a record's MARK are that
+   record's. (Step 2c names the record to the
+   renderer in the chain the same way, as Holyland does, with a GS register write.)
+
+   Matrices are VU layout: m[i] is the i-th qword (a column: v' = m[0] v.x + m[1] v.y + m[2] v.z + m[3] v.w).
+
+   One thread: the game's (the DMA controller and VU1 run on it too). */
+#ifndef PORT_DRAW_RECORD_H
+#define PORT_DRAW_RECORD_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- The state VU1 keeps between models (set where the game sets it) ------------------------------------- */
+
+/* The camera: GsPkt_UploadMatrices' four matrices (VU1 0x00-0x0F), sent from FrameMatrices.vu1_world_screen or
+   from .world_screen (gfx.h): what VU1 has at 0x00 is the one the record's maths start from, at 0x04 its clip
+   test's. And the frame's view matrix (0x10-0x13), sent once a frame (Gfx_BeginFramePacket). */
+typedef float PortDrawMatrix[4][4];
+
+/* The fog: Fog_SetReg's or Fog_ApplyDefault's parameters (VU1 0x59) */
+typedef struct PortDrawFog {
+    float params[4];
+} PortDrawFog;
+
+/* The two waves gs_packet.c steps each frame (VU1 0x5B: the texture's ripple; 0x5E: the positions' wave): phase,
+   pi, frequency, amount */
+typedef struct PortDrawWaves {
+    float ripple[4];
+    float position[4];
+} PortDrawWaves;
+
+/* The point lights Glow_UploadList sends (VU1 0x3C on, two qwords each): a glow's place and colour */
+#define PORT_DRAW_POINT_LIGHTS 12 /* Mdl_UploadLights' most (VU1 0x3C-0x53) */
+typedef struct PortDrawPointLight {
+    float position[4];
+    float colour[4];
+} PortDrawPointLight;
+
+/* A camera sent, by reference: matrices, and view or NULL (VU1's view stays). They are read when the frame is sent.
+   Returns the VIF code for the tag that sends them: a MARK naming the camera, or 0 (a NOP) when records are off. */
+uint32_t port_draw_camera(const PortDrawMatrix matrices[4], const PortDrawMatrix *view);
+/* A fog sent: a copy (Fog_SetReg), or by reference (Fog_ApplyDefault: port_draw_fog_at, read when the frame is
+   sent). Each returns the VIF code for the tag that sends it: a MARK naming it, or 0 when records are off. */
+uint32_t port_draw_fog(const PortDrawFog *fog);
+uint32_t port_draw_fog_at(const PortDrawFog *fog);
+/* (a copy) */
+void port_draw_waves(const PortDrawWaves *waves);
+/* The point lights sent for the models after, by reference: count of them (at most PORT_DRAW_POINT_LIGHTS; more are
+   not kept), read when the frame is sent */
+void port_draw_point_lights(const PortDrawPointLight *const lights[], uint32_t count);
+
+/* ---- A model's mesh ------------------------------------------------------------------------------------------ */
+
+/* How the batches' vertices are stored in the model file (MdlFrame.kind; VU1 42.x) */
+typedef enum PortVertexFormat {
+    PORT_VERTICES_FLOAT = 0,           /* already floats */
+    PORT_VERTICES_INT = 1,             /* integers: positions as they are */
+    PORT_VERTICES_INT_SIXTEENTHS = 2,  /* integers: positions in 1/16ths */
+} PortVertexFormat;
+
+/* S and T from where each vertex lands on the screen (VU1 40.x 0x200, 0x100) */
+typedef enum PortScreenSt {
+    PORT_SCREEN_ST_NONE = 0,
+    PORT_SCREEN_ST_FLAT = 1,  /* 0x5DA */
+    PORT_SCREEN_ST_WAVED = 2, /* 0x5FB: each vertex moved by the ripple's wave first */
+} PortScreenSt;
+
+/* PortDrawRecord.flags */
+#define PORT_DRAW_CLIP_TEST 0x1u /* the batches drawn by the clip test's transform (VU1 40.w bit 2 or 3) */
+
+/* The lights Mdl_UploadLights sends (MdlLights; VU1 0x2B-0x34) */
+typedef struct PortDrawLights {
+    float ambient[4];
+    float direction[4][4];
+    float colour[4][4];
+    float extra_colour[4]; /* a fifth colour with no direction */
+} PortDrawLights;
+
+#define PORT_DRAW_BONES 4         /* the mesh's own matrix and up to three more it blends (skinned) */
+#define PORT_DRAW_MORPH_WEIGHTS 8 /* the base shape's, then one a target */
+
+typedef struct PortDrawRecord {
+    const void *identity;                   /* the MdlInst: what pictures between pair by (2d; its place, which moves
+                                               when its pool compacts) */
+    uint32_t mesh;                          /* the mesh's index in its model */
+    uint32_t layer;                         /* draw_layers.h's (2c) */
+    uint32_t flags;                         /* PORT_DRAW_* */
+    PortVertexFormat vertex_format;
+    float bones[PORT_DRAW_BONES][4][4];     /* the mesh's bone, then the ones it blends: the game's matrices, to the
+                                               world (VU1 0x18 on, four qwords each) */
+    uint32_t bone_count;                    /* 1 + those it blends */
+    float morph_weights[PORT_DRAW_MORPH_WEIGHTS]; /* (VU1 0x38) */
+    uint32_t morph_count;                   /* targets (VU1 40.y); weights used: morph_count + 1 */
+    uint32_t morph_mode;                    /* MdlMeshHeader.unk_E_3 (VU1 40.z): which of VU1's morph routines; 2b
+                                               names it */
+    uint32_t ripple;                        /* 0 none, 1-3: the texture's ripple (VU1 40.x bits 0-1: the water) */
+    uint32_t position_wave;                 /* 0 none, 1-3: the positions' wave (VU1 40.x bits 4-5) */
+    PortScreenSt screen_st;
+    float default_light[4];                 /* default_light_bone (VU1 0x29) */
+    PortDrawLights lights;
+    uint32_t point_light_count;             /* MdlFrame.glow_count (VU1 42.y): of port_draw_point_lights' */
+} PortDrawRecord;
+
+/* Which of VU1's programs a batch is drawn by */
+typedef enum PortDrawPass {
+    PORT_PASS_INSIDE = 0,    /* 0x372: inside the view, no clip test */
+    PORT_PASS_CLIPPED = 1,   /* 0x096: near or past an edge of the view */
+    PORT_PASS_LIGHT_MAP = 2, /* 0x094: 0x096, then drawn again light-mapped */
+} PortDrawPass;
+
+/* PortDrawBatch.prim: how its triangles are drawn, as the batch's GIF tag's PRIM says (from MdlDrawFlags by the
+   table TexAnim_InitTables makes: blending wins over antialiasing, and antialiasing blends) */
+#define PORT_PRIM_GOURAUD 0x1u
+#define PORT_PRIM_TEXTURED 0x2u
+#define PORT_PRIM_FOG 0x4u
+#define PORT_PRIM_BLEND 0x8u
+#define PORT_PRIM_ANTIALIAS 0x10u
+
+typedef struct PortDrawBatch {
+    const void *file;          /* the model file (its MemPoolBlock: the same while the file is loaded, though the pool
+                                  may move the file's bytes) */
+    uint32_t vertex_offset;    /* the batch's vertices, in bytes from the file's start: the VIF codes and data that
+                                  unpack them (2b converts them once, keyed by file and offset) */
+    uint32_t vertex_qwords;
+    const void *vertices_sent; /* (the check's) where the DMA controller reads them this frame: the file's place
+                                  after the pool's compaction, Pool_Compact, which runs before the frame is sent */
+    uint32_t vertex_count;
+    PortDrawPass pass;
+    uint32_t prim;             /* PORT_PRIM_* */
+    int32_t material[4][4];    /* the material's colours as VU1 has them (0x54-0x57: MdlMaterial's first 32 bytes,
+                                  4.12) */
+    uint32_t material_rows;    /* of them the batch's material sent: 4, or an effect's 2 (Mdl_BindMaterial with
+                                  drawing_effects), whose third is port_draw_effect_colour's and fourth unused */
+} PortDrawBatch;
+
+/* 1 when the game makes records (STA_SCENE_RECORD_CHECK; read once) */
+int port_draw_records_on(void);
+/* A mesh drawn: the record is copied (and takes the waves and point lights set last). Returns the VIF
+   code for its set-up packet's first tag: the record's MARK, or 0 (a NOP) when records are off. */
+uint32_t port_draw_model(const PortDrawRecord *record);
+/* A batch of the last port_draw_model's mesh, in the order the game sends them */
+void port_draw_batch(const PortDrawBatch *batch);
+/* (sfx_draw.c) An effect's colour, VU1 0x56 for its batches (material_rows 2) */
+void port_draw_effect_colour(const int32_t colour[4]);
+/* (Gfx_SendPacket) The frame's packets are sent: what was sent by reference is read now */
+void port_draw_frame_sent(void);
+
+/* ---- The check's taps (port/platform: VIF1, the DMA controller and VU1 call these while the check is on) ---- */
+
+/* 1 when STA_SCENE_RECORD_CHECK is set */
+int port_draw_check_on(void);
+/* VIF1 met a MARK */
+void port_draw_check_mark(uint32_t mark);
+/* Channel 1 sent qwords from data (host memory): a batch's vertices are checked against these */
+void port_draw_check_sent(const void *data, uint32_t qwords);
+/* VU1 starts the program at pc, TOP top, on its data memory (1024 qwords) */
+void port_draw_check_run(uint32_t pc, const uint8_t *data, uint32_t top);
+
+/* What the check found so far, for the tests and the exit log */
+typedef struct PortDrawCheckTally {
+    uint64_t records, batches;  /* checked */
+    uint64_t mismatches;        /* batches with a field unlike VU1's */
+    uint64_t unrecorded;        /* mesh runs with no record batch for them */
+    uint64_t unrun;             /* record batches VU1 never ran */
+} PortDrawCheckTally;
+PortDrawCheckTally port_draw_check_tally(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
