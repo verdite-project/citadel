@@ -175,7 +175,7 @@ void port_draw_model(const PortDrawRecord *record);
   - 3c. The materials from the game's flags (`MdlDrawFlags`, `MdlMaterial`): blend, alpha test, depth test and
     write, fog; the GS's arithmetic goes for the model batches (truncation, dither, 16-bit). **Done 2026-12-13**
     (below).
-  - 3d. Depth: D32F.
+  - 3d. Depth: D32F. **Tried 2026-12-13, kept D16** (below): the game's surfaces rely on equal depths.
   - Left for later: the textures the game draws into VRAM (`TexAnim`'s, `TEX_KIND_RESIDENT`: the scrolling ones) and
     the light map's (`LightTex_Bind`, made on the CPU), drawn from GS memory until their own step; the effects'
     textures with slice 4.
@@ -505,6 +505,23 @@ Checked:
   function the game's where the registers say others; the GS's when it has no pixels of the game's; the texture
   dropped).
 - The walk headless (8,000 vblanks): 10.7 s, as before 3a. Vulkan's validation over the walk at 16x: no errors.
+
+### 3d's result (2026-12-13): D16 kept
+
+The game's Z buffer is 16-bit (ZBUF 0x3A000118: PSMZ16S), drawn today into D16. Two tries against 3c's pictures
+(the walk and areas 12, 61, 70, 91):
+
+- **D32F, the models' depth in float** (no `floor` in `scn_model.vert`): single pixels scattered over floors and
+  walls (the walk: 1,144 pixels in a picture, 115 of them by more than 8 levels; 62 of its 70 pictures, 40 of area
+  91's 42). `invariant gl_Position` changed nothing: not a batch's two passes.
+- **D32F, the depth still the GS's whole Z**: the same pixels. So it is the format, not the fractions: the vertex
+  gives the GPU Z times w and the GPU divides by w again, a last bit off; D16's rounding takes that away, D32F
+  keeps it, and two triangles at the same whole depth (the game's surfaces lying on each other, the later one meant
+  to win by GEQUAL) then win by that last bit, pixel by pixel.
+
+So the 16-bit Z buffers stay D16, as the plan's fallback said; 24- and 32-bit ones were D32F already. Float depth
+would need the depth in the shader (`gl_FragDepth`, losing the early test) or each draw's ties made explicit; not
+worth it for nothing seen to fight at 16 bits.
 
 ## What each slice saves (to measure, not promised)
 
