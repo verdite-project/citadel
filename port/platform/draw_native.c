@@ -1,0 +1,167 @@
+/* --draw native (docs/plans/native-renderer.md, step 2c): the model batches drawn by the renderer from their draw
+   records, not by VU1 (port/include/port/draw_record.h).
+
+   With it on, the game sends no batch to VU1: where a batch's packets were, a tag carries the batch's MARK. VIF1
+   hands each MARK here as it meets it in the chain, in the chain's order among the GS packets around it: a camera's
+   or a fog's is taken as the chain's state (as VU1 would have it in its memory), a record's begins the model, and a
+   batch's is drawn there. The record's set-up (port/include/port/model_maths.h) is made at its first batch, from the
+   record and the chain's camera and fog, and handed to the renderer with each of its batches after it: the batch's
+   vertices (converted once, port/include/port/model_vertices.h, and handed over the first time), its pass, material
+   and PRIM. The light map's batches (VU1 0x094) are two: the lit pass, then the light-mapped one, with the PRIM of
+   the game's light map GIF tags (texture_anim.c's mdl_light_tex_giftags).
+
+   One thread: the game's (the DMA controller and VIF1 run on it). */
+#include <string.h>
+
+#include "draw_record_internal.h"
+#include "port/draw_layers.h"
+#include "port/draw_record.h"
+#include "port/gs_backend.h"
+#include "port/model_maths.h"
+#include "port/model_vertices.h"
+#include "port/platform.h"
+
+#define BATCH_NUMBER_BITS 0x3FFFu
+#define GS_TRIANGLE_STRIP 4u
+#define PRIM_ATTRIBUTES_SHIFT 3        /* PORT_PRIM_* are PRIM's IIP, TME, FGE, ABE and AA1, from its bit 3 */
+#define LIGHT_MAP_PRIM 0x25Cu          /* the light map's strip: IIP, TME, ABE, context 2 (mdl_light_tex_giftags) */
+
+/* the chain's camera and fog, as VU1 would have them where the chain is */
+static PortDrawMatrix camera[4];
+static PortDrawMatrix view;
+static PortDrawFog fog;
+/* the record met last, and whether its set-up has gone to the renderer */
+static const DrawRecordKept *current;
+static uint32_t current_mark;
+static int setup_sent;
+static PortDrawNativeTally tally;
+
+static void state_met(uint32_t mark) {
+    const DrawStateKept *met = draw_record_state(mark);
+
+    if (met == NULL || !met->read) {
+        return; /* (no longer kept, or its references never read: the state stays as it was, as VU1's memory) */
+    }
+    if (met->kind == DRAW_STATE_CAMERA) {
+        memcpy(camera, met->matrices, sizeof(camera));
+        if (met->has_view) {
+            memcpy(view, met->view, sizeof(view));
+        }
+        return;
+    }
+    fog = met->fog;
+}
+
+static void send_setup(const DrawRecordKept *kept) {
+    static const PortDrawPointLight none[PORT_DRAW_POINT_LIGHTS];
+    const DrawPointLightsKept *points = draw_record_point_lights(kept);
+    PortModelState state;
+    PortModelSetup setup;
+
+    state.record = &kept->record;
+    state.camera = (const PortDrawMatrix *)camera;
+    state.view = (const PortDrawMatrix *)&view;
+    state.fog = &fog;
+    state.waves = &kept->waves;
+    state.point_lights = points != NULL && points->read ? points->lights : none;
+    setup = port_model_setup(&state);
+    port_gs_model(&setup);
+    tally.records++;
+}
+
+/* the batch's vertices, handed to the renderer the first time; 0 when they cannot be converted */
+static int batch_vertices(const DrawRecordKept *kept, const PortDrawBatch *b, PortModelBatchVertices *out) {
+    PortModelMorphLayout morph;
+
+    morph.count = kept->record.morph_count;
+    morph.qwords = kept->record.morph_mode;
+    *out = port_model_vertices(b->vertices_sent, b->vertex_qwords, b->vertex_count, kept->record.vertex_format, morph);
+    if (out->vertices == NULL) {
+        return 0;
+    }
+    if (out->converted_now) {
+        port_gs_model_vertices(out->serial, out->vertices, out->count, out->morph_targets, out->target_count);
+        tally.conversions++;
+    }
+    return 1;
+}
+
+static void send_pass(uint64_t serial, uint64_t prim, PortModelPass pass, const PortModelMaterial *material) {
+    PortGsModelBatch batch;
+
+    memset(&batch, 0, sizeof(batch));
+    batch.vertices = serial;
+    batch.prim = prim;
+    batch.pass = (uint32_t)pass;
+    memcpy(batch.material, material->rows, sizeof(batch.material));
+    port_gs_model_batch(&batch);
+}
+
+static void batch_met(uint32_t mark) {
+    const DrawBatchKept *kept;
+    PortModelBatchVertices vertices;
+    PortModelMaterial material;
+    uint64_t prim;
+
+    if (current != NULL && draw_record_find(current_mark) != current) {
+        current = NULL; /* (no longer kept) */
+    }
+    kept = current != NULL ? draw_record_batch(current, mark & BATCH_NUMBER_BITS) : NULL;
+    if (kept == NULL) {
+        tally.lost++;
+        return;
+    }
+    if (!batch_vertices(current, &kept->batch, &vertices)) {
+        tally.not_converted++;
+        return;
+    }
+    if (!setup_sent) {
+        send_setup(current);
+        setup_sent = 1;
+    }
+    material = port_model_material(&kept->batch, kept->effect_colour);
+    prim = GS_TRIANGLE_STRIP | (uint64_t)kept->batch.prim << PRIM_ATTRIBUTES_SHIFT;
+    switch (kept->batch.pass) {
+    case PORT_PASS_INSIDE:
+        send_pass(vertices.serial, prim, PORT_MODEL_INSIDE, &material);
+        break;
+    case PORT_PASS_CLIPPED:
+        send_pass(vertices.serial, prim, PORT_MODEL_LIT, &material);
+        break;
+    case PORT_PASS_LIGHT_MAP:
+        send_pass(vertices.serial, prim, PORT_MODEL_LIT, &material);
+        send_pass(vertices.serial, LIGHT_MAP_PRIM, PORT_MODEL_LIGHT_MAPPED, &material);
+        break;
+    }
+    tally.batches++;
+}
+
+void port_draw_native_mark(uint32_t mark) {
+    if (DRAW_MARK_IS(mark, DRAW_MARK_STATE)) {
+        state_met(mark);
+        return;
+    }
+    if (DRAW_MARK_IS(mark, DRAW_MARK_BATCH)) {
+        batch_met(mark);
+        return;
+    }
+    if (current != NULL && (mark & 0xFFFFu) == (current_mark & 0xFFFFu)) {
+        return; /* (the same record's MARK again) */
+    }
+    current = draw_record_find(mark);
+    current_mark = mark;
+    setup_sent = 0;
+}
+
+static void dropped(uint64_t serial, void *ctx) {
+    (void)ctx;
+    port_gs_model_vertices_dropped(serial);
+}
+
+void draw_native_frame(void) {
+    port_model_vertices_frame(dropped, NULL);
+}
+
+PortDrawNativeTally port_draw_native_tally(void) {
+    return tally;
+}

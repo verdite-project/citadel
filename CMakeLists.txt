@@ -231,6 +231,7 @@ add_library(sta_port STATIC
     port/platform/draw_layers.c
     port/platform/draw_record.c
     port/platform/draw_record_check.c
+    port/platform/draw_native.c
     port/platform/disc.c
     port/platform/disc_image.c
     port/platform/iso9660.c
@@ -415,7 +416,7 @@ add_library(sta_mouse_lead STATIC port/platform/mouse_lead.c)
 target_include_directories(sta_mouse_lead PUBLIC port/include)
 target_link_libraries(sta_mouse_lead PUBLIC m Threads::Threads)
 add_library(sta_scene_core STATIC port/gs/scene/scn_memory.cpp port/gs/scene/scn_blocks.cpp
-    port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/scene/scn_shadow.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c
+    port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/scene/scn_shadow.cpp port/gs/scene/scn_model_store.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c
     port/platform/screen_shader.c)
 target_include_directories(sta_scene_core PUBLIC port/gs/scene port/gs/native port/include)
 target_link_libraries(sta_scene_core PUBLIC sta_mouse_lead)
@@ -613,6 +614,13 @@ target_include_directories(draw_record_test PRIVATE port/include port/platform)
 target_link_libraries(draw_record_test PRIVATE sta_model_maths m)
 target_compile_options(draw_record_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME draw_record COMMAND draw_record_test)
+# --draw native's handling of the chain's MARKs (port/platform/draw_native.c)
+add_executable(draw_native_test tests/draw_native_test.c port/platform/draw_record.c port/platform/draw_record_check.c
+    port/platform/draw_native.c port/platform/draw_layers.c)
+target_include_directories(draw_native_test PRIVATE port/include port/platform)
+target_link_libraries(draw_native_test PRIVATE sta_model_maths m)
+target_compile_options(draw_native_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME draw_native COMMAND draw_native_test)
 add_executable(mouse_lead_test tests/mouse_lead_test.c port/platform/mouse_lead.c port/math/libvu0.c)
 target_include_directories(mouse_lead_test PRIVATE port/include)
 target_compile_options(mouse_lead_test PRIVATE -Wall -Wextra -Wshadow)
@@ -812,6 +820,12 @@ add_executable(scn_core_test tests/scn_core_test.cpp)
 target_link_libraries(scn_core_test PRIVATE sta_scene_core)
 set_target_properties(scn_core_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 add_test(NAME scn_core COMMAND scn_core_test)
+# the model store's books (--draw native: port/gs/scene/scn_model_store.h)
+add_executable(scn_model_store_test tests/scn_model_store_test.cpp)
+target_link_libraries(scn_model_store_test PRIVATE sta_scene_core)
+set_target_properties(scn_model_store_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_compile_options(scn_model_store_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME scn_model_store COMMAND scn_model_store_test)
 add_executable(vu0_macro_test tests/vu0_macro_test.c)
 target_link_libraries(vu0_macro_test PRIVATE sta_port m)
 add_test(NAME vu0_macro COMMAND vu0_macro_test)

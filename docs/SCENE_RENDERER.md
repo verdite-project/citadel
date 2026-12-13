@@ -28,6 +28,7 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
 | blending | scn_blend.cpp | the GS's (A-B)*C+D as the GPU's blend: the source's part in the shader, the destination's by dual-source blending |
 | drawer | scn_vulkan.cpp, shaders/ | Vulkan 1.3 dynamic rendering: records the scene at the vblank, three slots in flight as the native renderer |
 | meshes | port/platform/vu1_mesh.c, scn_build.cpp, shaders/scn_mesh.vert | --native-draw: VU1's mesh batches as meshes, placed by the GPU |
+| models (`--draw native`) | port/platform/draw_native.c, scn_model_store.cpp, scn_build.cpp (`Builder::model_batch`), shaders/scn_model.vert | the model batches from the game's draw records, not VU1's: the converted vertices kept in a GPU buffer, placed, lit and fogged by the record's maths (docs/plans/native-renderer.md, 2c) |
 | pictures between | scn_between.cpp (pairing, moving), scn_vulkan.cpp (the frame kept, stand-ins) | --frame-rate 60: the frame drawn again with its meshes moved half way |
 | window | port/platform/window_sdl.c | SDL's Vulkan renderer on the drawer's device: the picture's image drawn as a texture, the overlays and the menu over it |
 | its thread | scn_vulkan.cpp (`Inbox`, `ScanoutRing`), port/platform/gs.c | the renderer on `sta-scene`; the pictures shown at their times by the game's thread |
@@ -386,6 +387,8 @@ Developers' tools:
   Times swing with the GPU's clock: compare runs made alike. The profiler's GPU lane splits the scene renderer's work into draws, spills, fills, feedback copies, texture decodes
   and uploads.
   `STA_SCENE_STEPS=N`: each scene's first N steps only.
+- `--draw native` logs at exit the records and batches drawn from the records, those without a record or not
+  convertible, and the model store's use (conversions kept, its most, any refused for room).
 - `STA_SCENE_MODEL_CHECK=1` (the native renderer's step 2b): at the start, the draw records' maths in the shader
   (`scn_model.glsl`) against the C's (`port/platform/model_maths.c`) on 20,000 made-up batches in every mode, on the
   GPU; the count of vertices unlike on stderr (RX 9070 XT: 383,338 vertices, none unlike).

@@ -27,10 +27,15 @@
    kick to port_draw_check_strip, which places the same vertices by the maths and compares them one by one.
 
    How a record meets VU1's run: port_draw_model returns a VIF code the game puts in its set-up packet's first DMA
-   tag (where a NOP was): a MARK naming the record (bit 15 clear; a camera's or a fog's has it set). The chain is walked in its
-   layers' order, not the order the game built it in, so the batches that run after a record's MARK are that
-   record's. (Step 2c names the record to the
-   renderer in the chain the same way, as Holyland does, with a GS register write.)
+   tag (where a NOP was): a MARK naming the record (bit 15 clear; a camera's or a fog's has bits 15 and 14 as 10). The
+   chain is walked in its layers' order, not the order the game built it in, so the batches that run after a
+   record's MARK are that record's.
+
+   Step 2c (--draw native, port_draw_native_on): the game sends VU1 no batch. port_draw_batch returns a MARK for the
+   batch (bits 15 and 14 set, its number in the record below them) which the game sends where the batch's packets
+   were, in a tag of its own; where VIF1 meets it (port_draw_native_mark, port/platform/draw_native.c) the batch is
+   handed to the renderer (PortGsRenderer::model_batch), its record's set-up before its first (::model), in the
+   chain's order among the GS packets around it, as VU1's strip would have been.
 
    Matrices are VU layout: m[i] is the i-th qword (a column: v' = m[0] v.x + m[1] v.y + m[2] v.z + m[3] v.w).
 
@@ -168,17 +173,38 @@ typedef struct PortDrawBatch {
                                   drawing_effects), whose third is port_draw_effect_colour's and fourth unused */
 } PortDrawBatch;
 
-/* 1 when the game makes records (STA_SCENE_RECORD_CHECK; read once) */
+/* 1 when the game makes records (STA_SCENE_RECORD_CHECK, or --draw native) */
 int port_draw_records_on(void);
+/* --draw native: from now on the batches go to the renderer (port_gs_model_batch), not to VU1; 0: to VU1. Set
+   before the game draws (gs.c, at the start, when the renderer takes model batches). */
+void port_draw_set_native(int on);
+/* 1 with --draw native */
+int port_draw_native_on(void);
 /* A mesh drawn: the record is copied (and takes the waves and point lights set last). Returns the VIF
    code for its set-up packet's first tag: the record's MARK, or 0 (a NOP) when records are off. */
 uint32_t port_draw_model(const PortDrawRecord *record);
-/* A batch of the last port_draw_model's mesh, in the order the game sends them */
-void port_draw_batch(const PortDrawBatch *batch);
+/* A batch of the last port_draw_model's mesh, in the order the game sends them. Returns the VIF code the game sends
+   in place of the batch's packets with --draw native: the batch's MARK; else 0 (VU1 draws it: its packets as
+   before). */
+uint32_t port_draw_batch(const PortDrawBatch *batch);
 /* (sfx_draw.c) An effect's colour, VU1 0x56 for its batches (material_rows 2) */
 void port_draw_effect_colour(const int32_t colour[4]);
 /* (Gfx_SendPacket) The frame's packets are sent: what was sent by reference is read now */
 void port_draw_frame_sent(void);
+
+/* ---- --draw native's tap (port/platform/draw_native.c; VIF1 calls it while port_draw_native_on) ---------------- */
+
+/* VIF1 met a MARK: a camera's or a fog's taken as the chain's state, a record's begun, a batch's drawn */
+void port_draw_native_mark(uint32_t mark);
+
+/* What --draw native drew, for the exit log */
+typedef struct PortDrawNativeTally {
+    uint64_t records, batches;  /* handed to the renderer */
+    uint64_t lost;              /* batch MARKs with no record kept for them (none expected) */
+    uint64_t not_converted;     /* batches whose vertices could not be converted (not drawn) */
+    uint64_t conversions;       /* vertex conversions handed to the renderer */
+} PortDrawNativeTally;
+PortDrawNativeTally port_draw_native_tally(void);
 
 /* ---- The check's taps (port/platform: VIF1, the DMA controller and VU1 call these while the check is on) ---- */
 

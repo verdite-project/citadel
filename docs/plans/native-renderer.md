@@ -146,7 +146,8 @@ void port_draw_model(const PortDrawRecord *record);
     (float, plain: the reference for the shader), checked against VU1's output vertex by vertex; then the shader
     (`scn_model.vert`) from it, the converted vertices in GPU buffers. **Done 2026-12-12** (below), but for the GPU
     buffers, which go with 2c's draws.
-  - 2c. The draws from the records; the game no longer sends those batches to VU1 (`--draw native`).
+  - 2c. The draws from the records; the game no longer sends those batches to VU1 (`--draw native`). **Done
+    2026-12-12** (below); `--draw ps2` stays the default until the owner has looked at the differences.
   - 2d. Pictures between and instant mouse look from the records (identity, bones, camera).
 
 ### 3. Textures and materials
@@ -283,6 +284,61 @@ What it taught, and where it differs from the plan:
 
 Left for 2c: the converted vertices and the records' set-ups in GPU buffers (kept by the hash, uploaded once), and
 `scn_model.vert` in a pipeline.
+
+### 2c's results (2026-12-12)
+
+`--draw native` (settings `"draw": "native"`): the game's `Mdl_EmitBatches*` send, in place of each batch's packets,
+one tag whose VIF MARK names the batch (`0xC000 | its number in its record`; a record's MARK has bit 15 clear, the
+chain state's are `0x8000 | serial`). VIF1 hands each MARK to `port/platform/draw_native.c` as it meets it in the
+chain, so a batch is drawn exactly where VU1 would have kicked it among the GS packets around it. There the batch's
+vertices are converted (once: kept by content, `model_vertices.h`) and handed to the renderer the first time, the
+record's set-up made at its first batch from the chain's camera and fog, and the batch handed over with its pass,
+material and PRIM; a light map's batch (0x094) as two, the lit pass and the light-mapped one (PRIM 0x25C). The set-up
+packet and VU1 0x000 still run (other programs read what it leaves); no batch's program does.
+
+The renderer keeps the converted vertices in one 32 MB GPU buffer (`scn_model_store.h`: first fit in 64-byte units, a
+place freed 16 vblanks after its conversion is dropped, so no picture in flight reads it again). A batch becomes a
+`ModelDraw` (its set-up, place, pass, material) drawn by `scn_model.vert` from the record's maths, with its record's
+four bones as a mesh's matrices: pictures between move them and instant mouse look turns them as they do a mesh's.
+The GS state (blend, tests, texture) is still what the GIF front end holds at the MARK (slice 3 replaces it).
+
+What it taught:
+
+- **A colour below 0 wraps, it is not 0.** VU1 hands RGBAQ to the GS as FTOI0's whole number, and the GS takes its
+  low 8 bits. A beam in the passage before area 2 has its alpha fall to -61 along its far edge: the GS draws it at
+  195 and the alpha test (greater than 0) passes; held at 0 it was cut off along a ragged line. The shader takes the
+  low 8 bits too (`gs_colour`).
+- **The triangle a vertex does not kick is clipped away, not culled**: every corner's clip distance below 0. The cull
+  distance needs a device feature the renderer did not ask for (the validation layer's one error).
+- **Clipping is the GPU's** (as planned): VU1's clipper cuts by |w|, and where a triangle reaches far behind the eye
+  that puts the cut almost at the vertex behind it. In area 70's start the player stands in a wall's corner; the wall
+  fades to alpha 0 along its top, and its triangles reach to w -406. The GPU cuts them at the near plane, so the
+  fade shows the green rock behind; the PS2 drew a huge brown triangle across the screen instead. That is the one
+  large difference: area 70 is 12% off (40% at worst) from the PS2 path in its game frames. The owner judges it.
+- Elsewhere the differences are a few levels on near surfaces that cross the edge of the view, where the PS2's
+  pieces interpolate colour from their own corners.
+
+Checked:
+
+- The PS2 path's game frames (`--frame-rate 30`, where its clipped triangles are VU1's own pieces, so its pictures
+  are paraLLEl-GS's: 0.00% apart in area 70 under `--compare-renderers`) against `--draw native` at the same
+  vblanks, pixels off by more than 8: the walk 0.023% on average (0.199% at worst), every area's start under 0.33%
+  but area 91 (0.405% average, one picture 5.5%) and area 70 (above); the two pause menus 0.007% and 0%. (Many area
+  starts are near black on both paths; at a threshold of 2 the brighter ones stay under 1.6% on average but area 91,
+  5.9%: the near-edge colours.)
+- At 60 a second against the PS2 path's pictures between: the same but for those pictures' own way of drawing a
+  clipped triangle (the PS2 path's are brighter than its frames there; native's stay as its frames). 2d is where
+  pictures between are taken from the records.
+- Counts over the walk (8,000 vblanks): 184,017 records and 884,016 batches drawn from them, 890 conversions handed
+  over (1.5 MB in the store at most), none without a record, none unconvertible, none lost for room. The headless
+  walk took 11.7 s against the PS2 path's 14.5 s.
+- `STA_SCENE_RECORD_CHECK` with the new MARKs: the walk's 312,180 records, 1,160,068 batches and 31,377,890 vertices
+  alike VU1's. `STA_SCENE_MODEL_CHECK`: the GPU's maths alike the C's (bindings moved: set-ups 1, vertices 2,
+  targets 3).
+- Tests: `draw_native` (the MARKs' handling: the set-up once from the chain's camera and fog, each pass, the light
+  map as two, a lost batch, conversions dropped) and `scn_model_store` (places, holding, joining, refusing).
+- ASan and UBSan over the walk with `--draw native` (one fault found and fixed: a copy of no morph targets from a null
+  pointer). The validation layer: no errors.
 
 ## What each slice saves (to measure, not promised)
 

@@ -82,6 +82,14 @@ void port_zone_end(ZoneId id) {
     (void)id;
 }
 
+int port_draw_native_on(void) {
+    return 0;
+}
+
+void port_draw_native_mark(uint32_t mark) {
+    (void)mark;
+}
+
 void port_fatal(const char *file, int line, const char *fmt, ...) {
     va_list args;
 
@@ -457,7 +465,7 @@ static void check_converter(void) {
     tally = port_model_vertices_tally();
     CHECK(tally.converted == 2 && tally.found == 1 && tally.not_converted == 2 && tally.kept == 2);
     for (int frame = 0; frame <= PORT_MODEL_VERTICES_KEPT_FRAMES + 60; frame++) {
-        port_model_vertices_frame();
+        port_model_vertices_frame(NULL, NULL);
     }
     CHECK(port_model_vertices_tally().kept == 0 && port_model_vertices_tally().kept_bytes == 0);
     port_model_vertices_clear();
@@ -474,7 +482,7 @@ int main(void) {
     for (uint32_t seed = 1; seed <= SAMPLES; seed++) {
         check_sample(seed);
         if (seed % 1000 == 0) {
-            port_model_vertices_frame();
+            port_model_vertices_frame(NULL, NULL);
         }
     }
     printf("model_maths: %llu strips (%llu missing), %llu vertices compared with VU1's, %llu unlike; %llu fogs on a "

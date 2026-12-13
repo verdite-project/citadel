@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "port/model_maths.h"
 #include "scn_blend.h"
 #include "scn_memory.h"
 
@@ -61,6 +62,25 @@ struct MeshInstance {
     uint32_t used = 0;     // which of the four its vertices use (bit k: matrices + k)
 };
 
+// A model batch drawn from its draw record (--draw native; docs/plans/native-renderer.md, step 2c), as scn_model.vert
+// reads it (std430: change both together). Its vertices are in the model store (scn_model_store.h), its record's
+// set-up in Scene::model_setups; its bones' screen and clip matrices are its record's four in Scene::mesh_matrices,
+// which pictures between move and instant mouse look turns as they do a mesh's.
+struct ModelDraw {
+    uint32_t setup = 0;        // its record's, in Scene::model_setups
+    uint32_t pass = 0;         // PortModelPass
+    uint32_t first_vertex = 0; // in the model store, ModelVertex by ModelVertex
+    uint32_t vertex_count = 0;
+    uint32_t first_target = 0; // its morph targets in the store, vec4 by vec4
+    uint32_t target_count = 0;
+    uint32_t matrices = 0;     // its record's four in Scene::mesh_matrices (bone by bone)
+    uint32_t flags = 0;        // model_flat
+    float material[3][4] = {}; // PortModelMaterial
+};
+static_assert(sizeof(ModelDraw) == 80);
+// ModelDraw::flags: not Gouraud shaded (PRIM's IIP clear): each triangle the colour of its last corner
+constexpr uint32_t model_flat = 1u;
+
 // What the fragment shader does (scn_draw.frag's push constants, after the vertex shader's)
 enum : uint32_t {
     DRAW_TEXTURE = 1u << 0,   // TME
@@ -110,6 +130,7 @@ struct PipelineKey {
     uint8_t depth_compare = 0; // ZTST: 0 never, 1 always, 2 greater or equal, 3 greater
     uint8_t colour_mask = 0xF; // R G B A
     bool mesh = false;         // the vertices are a mesh's, placed by the GPU (scn_mesh.vert)
+    bool model = false;        // a model batch's from its record (scn_model.vert): Draw::first_vertex its ModelDraw
     bool operator==(const PipelineKey &) const = default;
 };
 
@@ -140,7 +161,8 @@ struct Draw {
     bool clipped = false; // (a mesh's) a triangle the GPU clips among them (mesh_clipped_bit): drawn again mirrored
                           // (scn_mesh.vert's second instance)
     int32_t scissor[4] = {}; // x0, y0, x1, y1 inclusive, GS pixels
-    uint32_t first_vertex = 0, vertex_count = 0;
+    uint32_t first_vertex = 0, vertex_count = 0; // (a model batch's: first_vertex its ModelDraw in Scene::model_draws,
+                                                 // vertex_count three a triangle of its strip)
 };
 
 // A texture's texels from the CPU (RGBA8, width * height), or decoded on the GPU from its copy of the GS's memory
@@ -215,6 +237,8 @@ struct Scene {
     std::vector<Vertex> vertices;
     std::vector<MeshMatrices> mesh_matrices;
     std::vector<MeshInstance> mesh_instances; // (the batches that drew, in the stream's order)
+    std::vector<PortModelSetup> model_setups; // (--draw native: the records' set-ups, in the stream's order)
+    std::vector<ModelDraw> model_draws;
     std::vector<std::vector<uint32_t>> block_lists;
     std::vector<uint8_t> block_bytes; // (blocks_to_gpu's, 256 a block, in the steps' order)
     std::vector<GpuUpload> uploads;
@@ -234,6 +258,8 @@ struct Scene {
         vertices.clear();
         mesh_matrices.clear();
         mesh_instances.clear();
+        model_setups.clear();
+        model_draws.clear();
         block_lists.clear();
         block_bytes.clear();
         uploads.clear();

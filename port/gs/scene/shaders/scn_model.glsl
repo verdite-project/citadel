@@ -4,8 +4,8 @@
 // it, from its record's set-up (PortModelSetup, made on the CPU once a record). STA_SCENE_MODEL_CHECK=1 runs this on
 // the GPU at the start against the C (scn_model_check.comp).
 //
-// The buffers (set 0): binding 0 the records' set-ups, binding 1 the converted vertices, binding 2 the morph targets.
-// The includer declares its own from binding 3.
+// The buffers (set 0): binding 1 the records' set-ups, binding 2 the converted vertices, binding 3 the morph targets.
+// The includer declares its own at binding 0 and from binding 4.
 
 // port/include/port/model_maths.h's PortModelSetup, as std430 lays it out (1840 bytes)
 struct ModelSetup {
@@ -42,9 +42,9 @@ struct ModelVertex {
     vec4 colour;
 };
 
-layout(std430, set = 0, binding = 0) readonly buffer ModelSetups { ModelSetup model_setups[]; };
-layout(std430, set = 0, binding = 1) readonly buffer ModelVertices { ModelVertex model_vertices[]; };
-layout(std430, set = 0, binding = 2) readonly buffer ModelTargets { vec4 model_targets[]; };
+layout(std430, set = 0, binding = 1) readonly buffer ModelSetups { ModelSetup model_setups[]; };
+layout(std430, set = 0, binding = 2) readonly buffer ModelVertices { ModelVertex model_vertices[]; };
+layout(std430, set = 0, binding = 3) readonly buffer ModelTargets { vec4 model_targets[]; };
 
 const uint MODEL_VERTEX_NO_KICK = 1u;
 const uint MODEL_EFFECT_RIPPLE = 1u, MODEL_EFFECT_SCREEN_ST = 2u, MODEL_EFFECT_SCREEN_ST_WAVED = 4u,
@@ -60,6 +60,8 @@ struct ModelPlaced {
     float fog;     // the GS's F, 0-255
     vec4 colour;   // 0-255
     uint flags;    // MODEL_PLACED_*
+    vec3 object;   // (the drawer's) the place in the model's space after the morphs and the wave: what screen and clip
+    uint bone;     // are its bone's matrices times
 };
 
 // A batch's morph targets: the first of them in model_targets, how many (port_model_vertices' morph_targets)
@@ -209,5 +211,7 @@ ModelPlaced model_place(uint s, vec4 material[3], uint pass, ModelVertex vertex,
     bool kicks = pass == MODEL_INSIDE || model_setups[s].counts.z != 0u;
     placed.flags = ((vertex.flags & MODEL_VERTEX_NO_KICK) != 0u && kicks ? MODEL_PLACED_NO_KICK : 0u) |
                    ((fixed_fog & 0x4000u) != 0u ? MODEL_PLACED_FOGGED_OUT : 0u);
+    placed.object = position.xyz;
+    placed.bone = bone;
     return placed;
 }

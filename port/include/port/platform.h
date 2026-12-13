@@ -31,6 +31,8 @@ typedef struct {
     int flicker_filter;      /* --flicker-filter: the game's flicker filter, as on the PS2 (port_flicker_filter()) */
     int vu1;                 /* --vu1: PORT_VU1_* */
     int native_draw;         /* --native-draw on|off: VU1's mesh batches to a renderer that takes them as meshes */
+    int draw_native;         /* --draw native|ps2: the models drawn from their draw records by a renderer that takes
+                                them (port/include/port/draw_record.h), not by VU1; 0 once gs.c finds it cannot */
     int frame_rate;          /* --frame-rate 30|60-360|screen: pictures a second in play (port/include/port/pacing.h;
                                 PORT_PACING_SCREEN the screen's) */
     int vsync;               /* --vsync: the window waits for the screen's refresh */
@@ -278,6 +280,18 @@ void port_gs_mesh_frame_piece(const void *data, size_t bytes);
    PORT_GS_MESH_BETWEEN_ONLY: to the renderer that takes meshes alone, for its pictures between, which turn past the
    game's frame (instant mouse look, a fast turn) and would show none of it (Holyland's fast-spin drawing) */
 void port_gs_mesh_left_out(const struct PortGsMesh *mesh);
+/* Model batches from their draw records (--draw native, port/include/port/draw_record.h; PortGsRenderer::model and
+   the rest, port/include/port/gs_backend.h), from port/platform/draw_native.c as VIF1 meets their MARKs: a
+   conversion's vertices for the renderer to keep, one dropped, a record's set-up (fixed to the view where the chain
+   is in the view's layers, as port_gs_mesh's), and its batches. */
+struct PortModelSetup;
+struct PortModelVertex;
+struct PortGsModelBatch;
+void port_gs_model_vertices(uint64_t serial, const struct PortModelVertex *vertices, uint32_t count,
+                            const float (*targets)[4], uint32_t target_count);
+void port_gs_model_vertices_dropped(uint64_t serial);
+void port_gs_model(const struct PortModelSetup *setup);
+void port_gs_model_batch(const struct PortGsModelBatch *batch);
 /* Pictures between the game's frames (PortGsRenderer::set_frame_rate): 1 when the renderer makes them (the scene
    renderer, not compared with paraLLEl-GS); they need its meshes too (--native-draw on). port_gs_set_frame_rate
    (30, 60, 120, 180 or 240) changes --frame-rate at any vblank. */

@@ -7,7 +7,13 @@
 
 #include "port/draw_record.h"
 
-#define DRAW_MARK_STATE 0x8000u /* a MARK's bit 15: a piece of the chain's state, else a record */
+/* A MARK's kind, its bits 15 and 14: */
+#define DRAW_MARK_KIND 0xC000u
+#define DRAW_MARK_STATE 0x8000u /* a piece of the chain's state (its serial's low 14 bits below) */
+#define DRAW_MARK_BATCH 0xC000u /* (--draw native) a batch of the record met last (its number in it below) */
+/* else (bit 15 clear) a record (its serial's low 15 bits) */
+#define DRAW_MARK_IS(mark, kind) (((mark) & DRAW_MARK_KIND) == (kind))
+#define DRAW_MARK_IS_RECORD(mark) (((mark) & 0x8000u) == 0)
 
 /* A piece of VU1's state the chain sets, where its MARK is: what follows in the chain has it */
 typedef enum DrawStateKind {
@@ -55,7 +61,7 @@ typedef struct DrawBatchKept {
 
 /* The record a MARK names, NULL when it is no longer kept (or never was) */
 const DrawRecordKept *draw_record_find(uint32_t mark);
-/* The state a MARK (DRAW_MARK_STATE set) names, NULL when no longer kept */
+/* The state a MARK (DRAW_MARK_STATE) names, NULL when no longer kept */
 const DrawStateKept *draw_record_state(uint32_t mark);
 /* Its batch n (below batch_count), NULL when no longer kept */
 const DrawBatchKept *draw_record_batch(const DrawRecordKept *kept, uint32_t n);
@@ -65,6 +71,8 @@ const DrawPointLightsKept *draw_record_point_lights(const DrawRecordKept *kept);
 uint64_t draw_record_count(void);
 /* Forgets every record and the state set (the tests) */
 void draw_record_reset(void);
+/* (draw_native.c) The frame was sent */
+void draw_native_frame(void);
 /* (draw_record_check.c) Turns the check on without the variable and clears what it found (the tests) */
 void draw_record_check_start(void);
 /* (draw_record_check.c) The frame was sent: the checks so far are written to stderr when they found something new */

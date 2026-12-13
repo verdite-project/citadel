@@ -70,6 +70,7 @@ extern "C" {
 #include "scn_turn_lead.h"
 #include "scn_repeat.h"
 #include "scn_build.h"
+#include "scn_model_store.h"
 #include "scn_shadow.h"
 
 #include "copy_spv.h"
@@ -77,6 +78,7 @@ extern "C" {
 #include "scn_draw_frag_spv.h"
 #include "scn_draw_vert_spv.h"
 #include "scn_mesh_vert_spv.h"
+#include "scn_model_vert_spv.h"
 #include "scn_fill_frag_spv.h"
 #include "scn_shadow_apply_frag_spv.h"
 #include "scn_shadow_count_frag_spv.h"
@@ -234,7 +236,7 @@ struct PipelineKeyHash {
         h = h * 31 + static_cast<size_t>(p.blend.op);
         h = h * 31 + (p.depth_test ? 1 : 0) + (p.depth_write ? 2 : 0) + p.depth_compare * 4u;
         h = h * 31 + p.colour_mask;
-        h = h * 31 + (p.mesh ? 1 : 0);
+        h = h * 31 + (p.mesh ? 1 : 0) + (p.model ? 2 : 0);
         return h;
     }
 };
@@ -244,7 +246,8 @@ struct PipelineKeyEq {
         const PipelineKey &x = a.first, &y = b.first;
         return a.second == b.second && x.blend.enable == y.blend.enable && x.blend.dest == y.blend.dest &&
                x.blend.op == y.blend.op && x.depth_test == y.depth_test && x.depth_write == y.depth_write &&
-               x.depth_compare == y.depth_compare && x.colour_mask == y.colour_mask && x.mesh == y.mesh;
+               x.depth_compare == y.depth_compare && x.colour_mask == y.colour_mask && x.mesh == y.mesh &&
+               x.model == y.model;
     }
 };
 
@@ -312,6 +315,13 @@ struct VkState {
     uint64_t screen_pictures = 0;
     uint32_t push_bytes = 128; // (the pipelines' push constants: the GPU's most, up to 256)
     VkShaderModule draw_vert = VK_NULL_HANDLE, mesh_vert = VK_NULL_HANDLE, draw_frag = VK_NULL_HANDLE;
+    VkShaderModule model_vert = VK_NULL_HANDLE;
+    // --draw native's model store (scn_model_store.h): the conversions' vertices in one buffer the CPU writes, made
+    // at the first conversion handed over; its books
+    Buffer model_buffer;
+    std::unique_ptr<ModelStore> model_store;
+    bool model_store_failed = false;
+    uint64_t model_batches_lost = 0; // (batches whose vertices the store does not hold: not drawn)
     std::unordered_map<std::pair<PipelineKey, VkFormat>, VkPipeline, PipelineKeyHash, PipelineKeyEq> draw_pipelines;
     Image dummy; // a 1x1 texture for draws that sample none
 
@@ -954,7 +964,8 @@ VkPipeline draw_pipeline(const PipelineKey &key, VkFormat depth_format) {
         return it->second;
     }
     double begun = port_wall_seconds();
-    VkPipeline p = graphics_pipeline(key.mesh ? g->mesh_vert : g->draw_vert, g->draw_frag, key, depth_format, true, true);
+    VkShaderModule vert = key.model ? g->model_vert : key.mesh ? g->mesh_vert : g->draw_vert;
+    VkPipeline p = graphics_pipeline(vert, g->draw_frag, key, depth_format, true, true);
     double ms = (port_wall_seconds() - begun) * 1e3;
     g->pipelines_made.count++;
     g->pipelines_made.total_ms += ms;
@@ -1072,6 +1083,7 @@ bool create_pipelines() {
 
     g->draw_vert = module(scn_draw_vert_spv, sizeof(scn_draw_vert_spv));
     g->mesh_vert = module(scn_mesh_vert_spv, sizeof(scn_mesh_vert_spv));
+    g->model_vert = module(scn_model_vert_spv, sizeof(scn_model_vert_spv));
     g->draw_frag = module(scn_draw_frag_spv, sizeof(scn_draw_frag_spv));
     colour_fill.colour_mask = 0xF;
     depth_fill.depth_test = true;
@@ -1115,7 +1127,7 @@ bool create_pipelines() {
     }
     return g->fill_colour && g->fill_d16 && g->fill_d32 && g->spill && g->decode && g->scan && g->upload && g->copy &&
            g->fxaa && g->levels && g->smaa_edges && g->smaa_weights && g->smaa_blend &&
-           g->draw_vert && g->mesh_vert && g->draw_frag;
+           g->draw_vert && g->mesh_vert && g->model_vert && g->draw_frag;
 }
 
 bool create_samplers() {
@@ -1446,7 +1458,9 @@ VkDeviceSize align_up(VkDeviceSize v) {
 // What the scene puts in the arena, at most
 VkDeviceSize arena_bytes(const Scene &s) {
     VkDeviceSize n = align_up(s.vertices.size() * sizeof(Vertex)) + align_up(s.block_bytes.size()) +
-                     align_up(s.mesh_matrices.size() * sizeof(MeshMatrices));
+                     align_up(s.mesh_matrices.size() * sizeof(MeshMatrices)) +
+                     align_up(s.model_setups.size() * sizeof(PortModelSetup)) +
+                     align_up(s.model_draws.size() * sizeof(ModelDraw));
     for (const TextureMake &t : s.textures) {
         n += align_up(t.rgba.size() * 4) + align_up(512 * 4);
     }
@@ -1662,7 +1676,9 @@ struct Recorder {
     ClippedMeshes clipped = ClippedMeshes::pieces;
     bool turned = false; // a mesh's matrices turned by instant mouse look: every mesh draw clipped by the GPU
     VkDeviceSize vertices_at = 0, block_bytes_at = 0, matrices_at = 0, matrices_bytes = 0;
+    VkDeviceSize model_setups_at = 0, model_setups_bytes = 0, model_draws_at = 0, model_draws_bytes = 0;
     std::span<const Vertex> vertices; // what was put at vertices_at (the scene's, or moved: its shadows' places)
+    std::span<const ModelDraw> model_draws; // what was put at model_draws_at
     size_t block_bytes_used = 0;
     bool in_pass = false;
     uint32_t pass_colour = no_surface, pass_depth = no_surface;
@@ -1776,6 +1792,12 @@ struct Recorder {
         if (matrices_bytes != 0) {
             w.buffer(0, arena.buffer->buffer, matrices_at, matrices_bytes); // (the meshes': scn_mesh.vert)
         }
+        if (model_draws_bytes != 0 && g->model_buffer.buffer != VK_NULL_HANDLE) { // (the models': scn_model.vert)
+            w.buffer(1, arena.buffer->buffer, model_setups_at, model_setups_bytes);
+            w.buffer(2, g->model_buffer.buffer, 0, VK_WHOLE_SIZE);
+            w.buffer(3, g->model_buffer.buffer, 0, VK_WHOLE_SIZE);
+            w.buffer(4, arena.buffer->buffer, model_draws_at, model_draws_bytes);
+        }
         VkDescriptorSet set = make_set(w);
         draw_sets.emplace(key, set);
         return set;
@@ -1785,7 +1807,8 @@ struct Recorder {
         const Draw &d = s.draws[s.steps[step_index].index];
         const SurfaceImages *colour = surface(d.colour);
 
-        if (colour == nullptr || d.vertex_count == 0 || (d.depth != no_surface && surface(d.depth) == nullptr)) {
+        if (colour == nullptr || d.vertex_count == 0 || (d.depth != no_surface && surface(d.depth) == nullptr) ||
+            (d.pipeline.model && (model_draws_bytes == 0 || g->model_buffer.buffer == VK_NULL_HANDLE))) {
             return;
         }
         if (!in_pass || pass_colour != d.colour || (d.depth != no_surface && d.depth != pass_depth)) {
@@ -1837,6 +1860,13 @@ struct Recorder {
         // (a mesh's triangles the GPU clips: a second instance draws what VU1 keeps behind the eye, mirrored;
         // scn_mesh.vert)
         uint32_t instances = d.pipeline.mesh && (d.clipped || turned) ? 2 : 1;
+        if (d.pipeline.model) {
+            // (its ModelDraw by the instance, twice its index; the second instance what the VU keeps behind the eye,
+            // mirrored, but for 0x372's batches, which VU1 does not clip: scn_model.vert)
+            const ModelDraw &md = model_draws[d.first_vertex];
+            vt().vkCmdDraw(cmd(), d.vertex_count, md.pass == PORT_MODEL_INSIDE ? 1u : 2u, 0, 2 * d.first_vertex);
+            return;
+        }
         vt().vkCmdDraw(cmd(), d.vertex_count, instances, d.first_vertex, 0);
     }
 
@@ -2817,7 +2847,8 @@ void print_step_times(const Scene &s, Slot &slot, bool between) {
             std::fprintf(stderr, " c%d z%d verts %u flags %03x src %d blend %d sc %d,%d-%d,%d", static_cast<int>(d.colour),
                          static_cast<int>(d.depth), d.vertex_count, d.constants.flags, static_cast<int>(d.source),
                          d.pipeline.blend.enable, d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3]);
-            if (!d.pipeline.mesh) { // (the triangles' area at 1x: the pixels shaded, overlaps counted again)
+            if (!d.pipeline.mesh && !d.pipeline.model) { // (the triangles' area at 1x: the pixels shaded, overlaps
+                                                          // counted again)
                 double area = 0;
                 for (uint32_t v = d.first_vertex; v + 2 < d.first_vertex + d.vertex_count; v += 3) {
                     const Vertex &a = s.vertices[v], &b = s.vertices[v + 1], &c = s.vertices[v + 2];
@@ -2845,6 +2876,11 @@ void put_scene(Recorder &r, const Scene &s, const std::vector<MeshMatrices> &mat
     r.turned = std::any_of(matrices.begin(), matrices.end(),
                            [](const MeshMatrices &m) { return (m.flags & mesh_turned) != 0; });
     r.block_bytes_at = r.arena.put(s.block_bytes.data(), s.block_bytes.size());
+    r.model_setups_bytes = s.model_setups.size() * sizeof(PortModelSetup);
+    r.model_setups_at = r.arena.put(s.model_setups.data(), r.model_setups_bytes);
+    r.model_draws_bytes = s.model_draws.size() * sizeof(ModelDraw);
+    r.model_draws_at = r.arena.put(s.model_draws.data(), r.model_draws_bytes);
+    r.model_draws = s.model_draws;
 }
 
 // The scene's steps, its meshes placed by `matrices` (its surfaces made first)
@@ -3498,11 +3534,11 @@ void check_model_maths() {
         create_buffer(out, VkDeviceSize{cases} * sizeof(ModelOut), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Host::reads) &&
         begin()) {
         SetWrites w;
-        w.buffer(0, setups.buffer, 0, setups.size);
-        w.buffer(1, vertices.buffer, 0, vertices.size);
-        w.buffer(2, targets.buffer, 0, targets.size);
-        w.buffer(3, case_buffer.buffer, 0, case_buffer.size);
-        w.buffer(4, out.buffer, 0, out.size);
+        w.buffer(1, setups.buffer, 0, setups.size);
+        w.buffer(2, vertices.buffer, 0, vertices.size);
+        w.buffer(3, targets.buffer, 0, targets.size);
+        w.buffer(4, case_buffer.buffer, 0, case_buffer.size);
+        w.buffer(5, out.buffer, 0, out.size);
         vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(w));
         vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(cases), &cases);
@@ -3578,6 +3614,17 @@ void scene_close() {
         if (g->textures_most.count != 0) {
             std::fprintf(stderr, "[port] scene renderer: at most %zu textures held, %.1f MB\n", g->textures_most.count,
                          static_cast<double>(g->textures_most.bytes) / (1 << 20));
+        }
+        if (g->model_store != nullptr) {
+            std::fprintf(stderr,
+                         "[port] scene renderer: model store: %llu conversions kept, %.1f MB (the most %.1f MB of "
+                         "%.0f); %llu refused for room, %llu batches not drawn for it\n",
+                         static_cast<unsigned long long>(g->model_store->kept()),
+                         static_cast<double>(g->model_store->used_bytes()) / (1 << 20),
+                         static_cast<double>(g->model_store->most_used_bytes()) / (1 << 20),
+                         static_cast<double>(g->model_store->bytes()) / (1 << 20),
+                         static_cast<unsigned long long>(g->model_store->refused()),
+                         static_cast<unsigned long long>(g->model_batches_lost));
         }
         if (g->pipelines_made.count != 0) {
             std::fprintf(stderr,
@@ -3660,7 +3707,7 @@ void scene_close() {
                 vt().vkDestroyPipeline(g->device, p, nullptr);
             }
         }
-        for (VkShaderModule m : {g->draw_vert, g->mesh_vert, g->draw_frag}) {
+        for (VkShaderModule m : {g->draw_vert, g->mesh_vert, g->model_vert, g->draw_frag}) {
             if (m != VK_NULL_HANDLE) {
                 vt().vkDestroyShaderModule(g->device, m, nullptr);
             }
@@ -3678,6 +3725,7 @@ void scene_close() {
         }
         destroy_buffer(g->vram);
         destroy_buffer(g->tables);
+        destroy_buffer(g->model_buffer);
         vt().vkDestroyDevice(g->device, nullptr);
     }
     if (g->instance != VK_NULL_HANDLE) {
@@ -3695,7 +3743,8 @@ void scene_close() {
 // PS2. Holyland's frame_interp.c works out the same, for KF4.
 
 bool has_mesh_draw(const Scene &s) {
-    return std::any_of(s.draws.begin(), s.draws.end(), [](const Draw &d) { return d.pipeline.mesh; });
+    return std::any_of(s.draws.begin(), s.draws.end(),
+                       [](const Draw &d) { return d.pipeline.mesh || d.pipeline.model; });
 }
 
 // A scene with nothing drawn or moved (what it lets go of aside: the builder lets go of textures at a vblank too)
@@ -3838,7 +3887,7 @@ uint32_t frame_target() {
         return no_surface;
     }
     bool drawn = std::any_of(g->frame.draws.begin(), g->frame.draws.end(),
-                             [&](const Draw &d) { return d.pipeline.mesh && d.colour == target; });
+                             [&](const Draw &d) { return (d.pipeline.mesh || d.pipeline.model) && d.colour == target; });
     return drawn ? target : no_surface;
 }
 
@@ -4025,6 +4074,22 @@ struct MeshPacket {
     std::vector<uint8_t> strip;
     std::vector<PortGsMeshVertex> vertices;
 };
+// --draw native's (PortGsRenderer::model_vertices and the rest)
+struct ModelVerticesPacket {
+    uint64_t serial = 0;
+    std::vector<PortModelVertex> vertices;
+    std::vector<std::array<float, 4>> targets;
+};
+struct ModelDroppedPacket {
+    uint64_t serial = 0;
+};
+struct ModelPacket {
+    PortModelSetup setup{};
+    bool view_fixed = false;
+};
+struct ModelBatchPacket {
+    PortGsModelBatch batch{};
+};
 // A sender's wait for its vblank (pixels that must be that vblank's): answered on the renderer's thread
 struct Reply {
     int result = 0;
@@ -4055,7 +4120,8 @@ struct ScaleChange {
     uint32_t scale_x = 1, scale_y = 1;
     Reply *reply = nullptr;
 };
-using Message = std::variant<GifPacket, MeshPacket, VblankPicture, BetweenPicture, StatePart, ScaleChange>;
+using Message = std::variant<GifPacket, MeshPacket, VblankPicture, BetweenPicture, StatePart, ScaleChange,
+                             ModelVerticesPacket, ModelDroppedPacket, ModelPacket, ModelBatchPacket>;
 
 size_t message_bytes(const Message &m) {
     if (const GifPacket *p = std::get_if<GifPacket>(&m)) {
@@ -4063,6 +4129,9 @@ size_t message_bytes(const Message &m) {
     }
     if (const MeshPacket *p = std::get_if<MeshPacket>(&m)) {
         return p->strip.size() + p->vertices.size() * sizeof(PortGsMeshVertex);
+    }
+    if (const ModelVerticesPacket *p = std::get_if<ModelVerticesPacket>(&m)) {
+        return p->vertices.size() * sizeof(PortModelVertex) + p->targets.size() * 16;
     }
     return 0;
 }
@@ -4514,6 +4583,9 @@ void vsync_now(VblankPicture &v) {
         arm_step_times();
     }
     uint64_t vblank = ++g->vblanks;
+    if (g->model_store != nullptr) {
+        g->model_store->vblank(vblank);
+    }
     g->scene_lead = v.lead;
     note_shown(g->scanout);
     bool game_frame = g->frame_rate >= 60 && has_mesh_draw(g->scene);
@@ -4724,6 +4796,55 @@ void mesh_now(const PortGsMesh *mesh) {
     g->builder->begin_mesh(*mesh, gs_front_vertex_serial(g->front));
     gs_front_gif(g->front, 1, strip.data(), strip.size());
     g->builder->end_mesh();
+}
+
+// ---- --draw native (docs/plans/native-renderer.md, step 2c; the renderer's thread) -------------------------------
+// The model store's buffer: big enough for an area's conversions many times over (the walk's 890 are about 1.5 MB)
+constexpr VkDeviceSize model_store_bytes = 32u << 20;
+
+// A conversion's vertices into the store, made at the first one
+void model_vertices_now(const ModelVerticesPacket &p) {
+    if (g->model_store == nullptr && !g->model_store_failed) {
+        if (!create_buffer(g->model_buffer, model_store_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Host::writes)) {
+            g->model_store_failed = true;
+            std::fprintf(stderr, "[port] scene renderer: no memory for the model store: the models are not drawn\n");
+            return;
+        }
+        g->model_store = std::make_unique<ModelStore>(model_store_bytes);
+    }
+    if (g->model_store == nullptr) {
+        return;
+    }
+    std::optional<ModelPlace> place =
+        g->model_store->put(p.serial, static_cast<uint32_t>(p.vertices.size()), static_cast<uint32_t>(p.targets.size()));
+    if (!place) {
+        return; // (full: its batches are counted lost)
+    }
+    auto *bytes = static_cast<uint8_t *>(g->model_buffer.mapped);
+    std::memcpy(bytes + static_cast<size_t>(place->first_vertex) * sizeof(PortModelVertex), p.vertices.data(),
+                p.vertices.size() * sizeof(PortModelVertex));
+    if (!p.targets.empty()) {
+        std::memcpy(bytes + static_cast<size_t>(place->first_target) * 16, p.targets.data(), p.targets.size() * 16);
+    }
+}
+
+// A batch: its PRIM written as its GIF tag would, and drawn with the registers as they are
+void model_batch_now(const PortGsModelBatch &b) {
+    const ModelPlace *place = g->model_store != nullptr ? g->model_store->find(b.vertices) : nullptr;
+    gs_front_write(g->front, 0x00, b.prim); // PRIM
+    if (place == nullptr) {
+        g->model_batches_lost++;
+        return;
+    }
+    ModelDraw d;
+    d.pass = b.pass;
+    d.first_vertex = place->first_vertex;
+    d.vertex_count = place->vertex_count;
+    d.first_target = place->first_target;
+    d.target_count = place->target_count;
+    std::memcpy(d.material, b.material, sizeof(d.material));
+    uint64_t shape = b.vertices * 0x9E3779B97F4A7C15ull ^ (static_cast<uint64_t>(b.pass) + 1) * 0xC2B2AE3D27D4EB4Full;
+    g->builder->model_batch(gs_front_registers(g->front, GS_TRIANGLE), d, shape);
 }
 
 // ---- Save states (port/include/port/savestate.h; the renderer's thread) -----------------------------------------
@@ -4976,6 +5097,17 @@ void process(Message &m) {
         mesh->mesh.vertices = mesh->vertices.data();
         mesh_now(&mesh->mesh);
         port_host_float_end(mode);
+    } else if (const ModelVerticesPacket *vertices = std::get_if<ModelVerticesPacket>(&m)) {
+        model_vertices_now(*vertices);
+    } else if (const ModelDroppedPacket *dropped = std::get_if<ModelDroppedPacket>(&m)) {
+        if (g->model_store != nullptr) {
+            g->model_store->drop(dropped->serial, g->vblanks);
+        }
+    } else if (const ModelPacket *model = std::get_if<ModelPacket>(&m)) {
+        g->builder->model(model->setup, model->view_fixed);
+    } else if (const ModelBatchPacket *batch = std::get_if<ModelBatchPacket>(&m)) {
+        ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
+        model_batch_now(batch->batch);
     } else if (VblankPicture *vblank = std::get_if<VblankPicture>(&m)) {
         ThreadZone work(&vblank_zone, "scene: a vblank built and recorded", ZONE_WORK);
         vsync_now(*vblank);
@@ -5079,6 +5211,37 @@ void scene_mesh(const PortGsMesh *mesh) {
     p.strip.assign(static_cast<const uint8_t *>(mesh->strip),
                    static_cast<const uint8_t *>(mesh->strip) + mesh->strip_bytes);
     p.vertices.assign(mesh->vertices, mesh->vertices + mesh->count);
+    post(std::move(p), false);
+}
+
+void scene_model_vertices(uint64_t serial, const PortModelVertex *vertices, uint32_t count,
+                          const float (*targets)[4], uint32_t target_count) {
+    ModelVerticesPacket p;
+    p.serial = serial;
+    p.vertices.assign(vertices, vertices + count);
+    p.targets.resize(target_count);
+    if (target_count != 0) {
+        std::memcpy(p.targets.data(), targets, static_cast<size_t>(target_count) * 16);
+    }
+    post(std::move(p), false);
+}
+
+void scene_model_vertices_dropped(uint64_t serial) {
+    ModelDroppedPacket p;
+    p.serial = serial;
+    post(std::move(p), false);
+}
+
+void scene_model(const PortModelSetup *setup, int view_fixed) {
+    ModelPacket p;
+    p.setup = *setup;
+    p.view_fixed = view_fixed != 0;
+    post(std::move(p), false);
+}
+
+void scene_model_batch(const PortGsModelBatch *batch) {
+    ModelBatchPacket p;
+    p.batch = *batch;
     post(std::move(p), false);
 }
 
@@ -5252,4 +5415,8 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_set_screen,
                                                  scn::scene_set_scale,
                                                  scn::scene_describe,
-                                                 scn::scene_world_gif};
+                                                 scn::scene_world_gif,
+                                                 scn::scene_model_vertices,
+                                                 scn::scene_model_vertices_dropped,
+                                                 scn::scene_model,
+                                                 scn::scene_model_batch};

@@ -146,6 +146,7 @@ static PortModelVertex vertex_of(const int32_t q[VERTEX_QWORDS][4], PortVertexFo
 /* ---- What is kept ------------------------------------------------------------------------------------------ */
 typedef struct Conversion {
     uint64_t key;
+    uint64_t serial;
     uint32_t qwords, count;
     PortVertexFormat format;
     PortModelMorphLayout morph;
@@ -160,6 +161,7 @@ static size_t kept_count, kept_capacity;
 static uint32_t *slots;     /* owned: open addressing by key, each kept's index + 1 (0: empty) */
 static size_t slot_count;   /* a power of two, at least twice kept_count */
 static uint64_t frame;
+static uint64_t next_serial = 1;
 static PortModelVerticesTally tally;
 
 static uint64_t hash_block(const uint8_t *bytes, size_t size) {
@@ -341,6 +343,7 @@ PortModelBatchVertices port_model_vertices(const void *vertices, uint32_t vertex
     PortModelBatchVertices out;
     uint64_t key = hash_block(vertices, (size_t)vertex_qwords * 16);
     Conversion *c = find(key, vertex_qwords, vertex_count, format, morph);
+    int converted_now = 0;
 
     memset(&out, 0, sizeof(out));
     out.key = key;
@@ -358,8 +361,12 @@ PortModelBatchVertices port_model_vertices(const void *vertices, uint32_t vertex
             return out;
         }
         tally.converted++;
+        c->serial = next_serial++;
+        converted_now = 1;
     }
     c->last_used = frame;
+    out.serial = c->serial;
+    out.converted_now = converted_now;
     out.vertices = c->vertices;
     out.count = c->count;
     out.morph_targets = (const float(*)[4])c->targets;
@@ -367,7 +374,7 @@ PortModelBatchVertices port_model_vertices(const void *vertices, uint32_t vertex
     return out;
 }
 
-void port_model_vertices_frame(void) {
+void port_model_vertices_frame(PortModelVerticesDropped dropped, void *ctx) {
     size_t to = 0;
 
     frame++;
@@ -376,6 +383,9 @@ void port_model_vertices_frame(void) {
     }
     for (size_t i = 0; i < kept_count; i++) {
         if (frame - kept[i]->last_used > PORT_MODEL_VERTICES_KEPT_FRAMES) {
+            if (dropped != NULL) {
+                dropped(kept[i]->serial, ctx);
+            }
             forget(kept[i]);
         } else {
             kept[to++] = kept[i];

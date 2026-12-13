@@ -11,7 +11,9 @@
    Kept by their bytes, not by file and offset: a 64-bit hash of the block's bytes names the conversion, so a file
    freed and its pool block used again (Mdl_Free, Pool_Compact, an area's pools reset) can never be drawn with
    another file's vertices, and models that share a file share it. Hashing a batch's block (about 1 KB) at each
-   draw is the cost of that. A conversion not used for PORT_MODEL_VERTICES_KEPT_FRAMES frames is dropped.
+   draw is the cost of that. A conversion not used for PORT_MODEL_VERTICES_KEPT_FRAMES frames is dropped. With
+   --draw native (2c) the scene renderer keeps a copy of each in its GPU store, by the conversion's serial, taken
+   when it is first handed out and let go of when it is dropped.
 
    One thread: the game's. */
 #ifndef PORT_MODEL_VERTICES_H
@@ -56,7 +58,10 @@ typedef struct PortModelBatchVertices {
     uint32_t count;
     const float (*morph_targets)[4];
     uint32_t target_count;
-    uint64_t key; /* the block's hash (what a GPU buffer is kept by) */
+    uint64_t key; /* the block's hash */
+    uint64_t serial; /* this conversion's number, never given to another (what the renderer keeps its copy by: a
+                        block's bytes converted with another format or morph layout is another conversion) */
+    int converted_now; /* 1 the first time it is handed out: a renderer keeping copies takes one now (2c) */
 } PortModelBatchVertices;
 
 /* The batch's vertices: converted now, or as they were the first time its bytes were met. The block is
@@ -73,9 +78,11 @@ int32_t port_model_vertices_read(const void *block, uint32_t vertex_qwords, uint
                                  PortVertexFormat format, PortModelMorphLayout morph, PortModelVertex *vertices,
                                  float (*targets)[4], uint32_t max_targets);
 
-/* A frame is done: conversions unused for PORT_MODEL_VERTICES_KEPT_FRAMES frames are dropped */
+/* A frame is done: conversions unused for PORT_MODEL_VERTICES_KEPT_FRAMES frames are dropped, dropped(serial, ctx)
+   called for each (NULL: none told) */
 #define PORT_MODEL_VERTICES_KEPT_FRAMES 600
-void port_model_vertices_frame(void);
+typedef void (*PortModelVerticesDropped)(uint64_t serial, void *ctx);
+void port_model_vertices_frame(PortModelVerticesDropped dropped, void *ctx);
 
 typedef struct PortModelVerticesTally {
     uint64_t converted;   /* blocks converted */

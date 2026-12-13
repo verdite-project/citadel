@@ -9,12 +9,14 @@
 #include "draw_record_internal.h"
 #include "port/draw_record.h"
 
-#define RECORDS 4096u /* powers of two that divide 32768: a MARK's 15 bits name one slot */
+#define RECORDS 4096u /* powers of two that divide 32768 (a record's MARK has 15 bits) and 16384 (a state's, 14) */
 #define STATES 4096u
 #define BATCHES 65536u
 #define POINT_LIGHT_SETS 4096u
 #define VIF_MARK 0x07000000u
 #define MARK_BITS 0x7FFFu
+#define STATE_MARK_BITS 0x3FFFu
+#define BATCH_MARK_BITS 0x3FFFu
 
 static DrawRecordKept records[RECORDS];
 static DrawBatchKept batches[BATCHES];
@@ -26,6 +28,7 @@ static uint32_t state_serial;
 static uint64_t point_light_serial;
 static uint32_t states_read;           /* the serials below these are read */
 static uint64_t point_light_sets_read;
+static int native; /* --draw native: the renderer draws the batches, not VU1 */
 
 /* the state set last */
 static struct {
@@ -34,7 +37,15 @@ static struct {
 } state;
 
 int port_draw_records_on(void) {
-    return port_draw_check_on();
+    return native || port_draw_check_on();
+}
+
+void port_draw_set_native(int on) {
+    native = on != 0;
+}
+
+int port_draw_native_on(void) {
+    return native;
 }
 
 /* the next state's slot, cleared; NULL when records are off */
@@ -52,7 +63,7 @@ static DrawStateKept *new_state(DrawStateKind kind) {
 }
 
 static uint32_t state_mark(const DrawStateKept *kept) {
-    return kept == NULL ? 0 : VIF_MARK | DRAW_MARK_STATE | (kept->serial & MARK_BITS);
+    return kept == NULL ? 0 : VIF_MARK | DRAW_MARK_STATE | (kept->serial & STATE_MARK_BITS);
 }
 
 uint32_t port_draw_camera(const PortDrawMatrix matrices[4], const PortDrawMatrix *view) {
@@ -151,6 +162,9 @@ void port_draw_frame_sent(void) {
     if (port_draw_check_on()) {
         draw_record_check_frame();
     }
+    if (native) {
+        draw_native_frame();
+    }
 }
 
 uint32_t port_draw_model(const PortDrawRecord *record) {
@@ -170,25 +184,27 @@ uint32_t port_draw_model(const PortDrawRecord *record) {
     return VIF_MARK | (kept->serial & MARK_BITS);
 }
 
-void port_draw_batch(const PortDrawBatch *batch) {
+uint32_t port_draw_batch(const PortDrawBatch *batch) {
     DrawRecordKept *kept;
     DrawBatchKept *slot;
+    uint32_t n;
 
     if (!port_draw_records_on() || record_serial == 0) {
-        return;
+        return 0;
     }
     kept = &records[(record_serial - 1) % RECORDS];
     slot = &batches[batch_serial % BATCHES];
     slot->batch = *batch;
     memcpy(slot->effect_colour, state.effect_colour, sizeof(slot->effect_colour));
     batch_serial++;
-    kept->batch_count++;
+    n = kept->batch_count++;
+    return native ? VIF_MARK | DRAW_MARK_BATCH | (n & BATCH_MARK_BITS) : 0;
 }
 
 const DrawRecordKept *draw_record_find(uint32_t mark) {
     const DrawRecordKept *kept = &records[(mark & MARK_BITS) % RECORDS];
 
-    if ((mark & DRAW_MARK_STATE) || record_serial == 0 || (kept->serial & MARK_BITS) != (mark & MARK_BITS) ||
+    if (!DRAW_MARK_IS_RECORD(mark) || record_serial == 0 || (kept->serial & MARK_BITS) != (mark & MARK_BITS) ||
         kept->serial >= record_serial || record_serial - kept->serial > RECORDS) {
         return NULL;
     }
@@ -196,9 +212,10 @@ const DrawRecordKept *draw_record_find(uint32_t mark) {
 }
 
 const DrawStateKept *draw_record_state(uint32_t mark) {
-    const DrawStateKept *kept = &states[(mark & MARK_BITS) % STATES];
+    const DrawStateKept *kept = &states[(mark & STATE_MARK_BITS) % STATES];
 
-    if (!(mark & DRAW_MARK_STATE) || state_serial == 0 || (kept->serial & MARK_BITS) != (mark & MARK_BITS) ||
+    if (!DRAW_MARK_IS(mark, DRAW_MARK_STATE) || state_serial == 0 ||
+        (kept->serial & STATE_MARK_BITS) != (mark & STATE_MARK_BITS) ||
         kept->serial >= state_serial || state_serial - kept->serial > STATES) {
         return NULL;
     }

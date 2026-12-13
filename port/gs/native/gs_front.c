@@ -97,15 +97,12 @@ static uint64_t attributes(const GsFront *front) {
     return (front->prmodecont & 1) ? front->prim : front->prmode;
 }
 
-static void emit(GsFront *front, uint32_t type, int count) {
+GsPrim gs_front_registers(const GsFront *front, uint32_t type) {
     uint64_t attr = attributes(front);
     const Context *context = &front->contexts[(attr >> 9) & 1];
     GsPrim prim;
 
     memset(&prim, 0, sizeof(prim));
-    for (int i = 0; i < count; i++) {
-        prim.v[i] = front->queue[i];
-    }
     prim.type = type;
     prim.flags = ((uint32_t)attr & 0x7F8) | ((uint32_t)front->scanmsk & 3u) << GS_PRIM_SCANMSK_SHIFT;
     prim.ctx = context->regs;
@@ -117,6 +114,15 @@ static void emit(GsFront *front, uint32_t type, int count) {
     prim.dthe = front->dthe;
     prim.colclamp = front->colclamp;
     prim.pabe = front->pabe;
+    return prim;
+}
+
+static void emit(GsFront *front, uint32_t type, int count) {
+    GsPrim prim = gs_front_registers(front, type);
+
+    for (int i = 0; i < count; i++) {
+        prim.v[i] = front->queue[i];
+    }
     front->back.draw(front->back.ctx, &prim);
 }
 

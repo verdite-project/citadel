@@ -278,6 +278,9 @@ static int begin(uint32_t code) {
         if (port_draw_check_on()) {
             port_draw_check_mark(imm); /* (a draw record's: port/include/port/draw_record.h) */
         }
+        if (port_draw_native_on()) {
+            port_draw_native_mark(imm); /* (--draw native: a batch drawn by the renderer, not VU1) */
+        }
         return 0;
     case 0x10: /* FLUSHE */
     case 0x11: /* FLUSH */

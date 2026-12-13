@@ -105,6 +105,13 @@ void port_zone_end(ZoneId id) {
     (void)id;
 }
 
+void port_draw_native_mark(uint32_t mark) {
+    (void)mark;
+}
+
+void draw_native_frame(void) {
+}
+
 void port_fatal(const char *file, int line, const char *fmt, ...) {
     va_list args;
 

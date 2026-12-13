@@ -29,6 +29,7 @@ namespace scn {
 namespace {
 
 constexpr uint32_t no_matrices = 0xFFFFFFFFu;
+constexpr uint32_t no_model = 0xFFFFFFFFu;
 
 uint32_t field(uint64_t v, int lo, int bits) {
     return static_cast<uint32_t>((v >> lo) & ((1ull << bits) - 1));
@@ -175,6 +176,13 @@ struct Builder::State {
     bool world_points = false; // (begin_world_points to end_world_points)
     bool pictures_between = false; // (set_pictures_between)
     uint32_t mesh_matrices = no_matrices; // its four in scene.mesh_matrices; none until its first triangle
+    // (--draw native) the record whose batches come (model), its set-up in scene.model_setups, its four matrices in
+    // scene.mesh_matrices (none until its first batch), and the batch being drawn (model_batch: its ModelDraw)
+    uint32_t model_setup = no_model;
+    bool model_view_fixed = false;
+    uint32_t model_matrices = no_matrices;
+    uint32_t model_draw = no_model;
+    uint32_t model_vertex_count = 0;
     // the last texture looked up, and the books as they were then (it stands while nothing has changed)
     struct LastSample {
         bool valid = false;
@@ -1042,13 +1050,71 @@ uint32_t place_matrices(Scene &scene, const PortGsMesh &mesh, const GsPrim &p) {
     return static_cast<uint32_t>(n);
 }
 
+// A record's four matrices for its batches (bone by bone: its set-up's screen and clip; XYOFFSET from its first
+// batch's context), as a mesh's are kept: moved in pictures between, turned by instant mouse look
+uint32_t model_matrices(Scene &scene, const PortModelSetup &setup, bool view_fixed, const GsPrim &p) {
+    MeshMatrices m[4];
+    for (int k = 0; k < 4; k++) {
+        std::memcpy(m[k].screen, setup.screen[k], sizeof(m[k].screen));
+        std::memcpy(m[k].clip, setup.clip[k], sizeof(m[k].clip));
+        for (int f = 0; f < 4; f++) {
+            m[k].fog[f] = vu_float(setup.fog[f]);
+        }
+        m[k].offset[0] = static_cast<float>(p.xyoffset[0]) / 16.0f;
+        m[k].offset[1] = static_cast<float>(p.xyoffset[1]) / 16.0f;
+        m[k].clip_test = setup.clip_test;
+        m[k].flags = view_fixed ? mesh_view_fixed : 0u;
+    }
+    uint32_t n = static_cast<uint32_t>(scene.mesh_matrices.size());
+    scene.mesh_matrices.insert(scene.mesh_matrices.end(), m, m + 4);
+    return n;
+}
+
+void Builder::model(const PortModelSetup &setup, bool view_fixed) {
+    State &s = *s_;
+    s.model_setup = static_cast<uint32_t>(s.scene.model_setups.size());
+    s.scene.model_setups.push_back(setup);
+    s.model_view_fixed = view_fixed;
+    s.model_matrices = no_matrices;
+}
+
+void Builder::model_batch(const GsPrim &registers, const ModelDraw &batch, uint64_t shape) {
+    State &s = *s_;
+    if (s.model_setup == no_model || batch.vertex_count < 3) {
+        return;
+    }
+    GsPrim p = registers;
+    p.type = GS_TRIANGLE;
+    p = whole_scissor(p); // (placed on the GPU: what it may cover and sample taken whole, as a clipped mesh's)
+    const PortModelSetup &setup = s.scene.model_setups[s.model_setup];
+    if (s.model_matrices == no_matrices) {
+        s.model_matrices = model_matrices(s.scene, setup, s.model_view_fixed, p);
+    }
+    ModelDraw d = batch;
+    d.setup = s.model_setup;
+    d.matrices = s.model_matrices;
+    d.flags = (p.flags & GS_PRIM_IIP) ? 0u : model_flat;
+    MeshInstance instance;
+    instance.shape = shape;
+    instance.matrices = s.model_matrices;
+    instance.used = batch.pass == PORT_MODEL_INSIDE ? 1u : (1u << std::min(setup.bone_count, 4u)) - 1u;
+    s.model_draw = static_cast<uint32_t>(s.scene.model_draws.size());
+    s.model_vertex_count = 3 * (batch.vertex_count - 2);
+    s.scene.model_draws.push_back(d);
+    s.scene.mesh_instances.push_back(instance);
+    s.stats.model_batches++;
+    draw(p);
+    s.model_draw = no_model;
+}
+
 void Builder::draw(const GsPrim &prim) {
     State &s = *s_;
     if (s.native_shadows && s.shadows.see(prim) == ShadowWatch::Part::stretch && s.draw_shadow(s.shadows.found())) {
         return;
     }
     const PortGsMeshVertex *mesh_v[3] = {};
-    bool from_mesh = mesh_triangle(s.mesh, s.mesh_first_serial, prim, mesh_v);
+    bool from_model = s.model_draw != no_model;
+    bool from_mesh = !from_model && mesh_triangle(s.mesh, s.mesh_first_serial, prim, mesh_v);
     GsPrim clipped;
     bool whole = from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_CLIPPED);
     Rect box;
@@ -1170,6 +1236,7 @@ void Builder::draw(const GsPrim &prim) {
     }
     d.pipeline.colour_mask = writes_colour ? mask : 0;
     d.pipeline.mesh = from_mesh;
+    d.pipeline.model = from_model;
     d.shown = s.frame_piece ? Shown::frame_only
               : off_picture || (from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_BETWEEN_ONLY)) ? Shown::between_only
                                                                                              : Shown::always;
@@ -1280,7 +1347,9 @@ void Builder::draw(const GsPrim &prim) {
 
     // added to the batch when every pass matches its draw there
     size_t first_vertex = s.scene.vertices.size();
-    if (from_mesh) {
+    if (from_model) {
+        // (no vertices of the scene's: its ModelDraw, three a triangle of its strip)
+    } else if (from_mesh) {
         if (s.mesh_matrices == no_matrices) {
             s.mesh_matrices = place_matrices(s.scene, *s.mesh, p);
             s.scene.mesh_instances.push_back(mesh_instance({s.mesh->vertices, s.mesh->count}, s.mesh_matrices));
@@ -1290,11 +1359,15 @@ void Builder::draw(const GsPrim &prim) {
         corners(p, s.scene.vertices);
     }
     uint32_t added = static_cast<uint32_t>(s.scene.vertices.size() - first_vertex);
+    if (from_model) {
+        first_vertex = s.model_draw;
+        added = s.model_vertex_count;
+    }
     if (s.world_points && !from_mesh && (p.type == GS_TRIANGLE || p.type == GS_SPRITE)) {
         note_world_points(s.scene.world_points, p, static_cast<uint32_t>(first_vertex), added);
     }
     bool gpu_clipped = whole || off_picture;
-    if (s.batch_open && s.batch_count == static_cast<size_t>(pass_count)) {
+    if (s.batch_open && !from_model && s.batch_count == static_cast<size_t>(pass_count)) {
         bool same = true;
         for (int i = 0; i < pass_count && same; i++) {
             const Draw &b = s.scene.draws[s.batch_first + static_cast<size_t>(i)];

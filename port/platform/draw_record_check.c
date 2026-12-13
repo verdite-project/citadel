@@ -449,7 +449,10 @@ static void state_met(uint32_t mark) {
 }
 
 void port_draw_check_mark(uint32_t mark) {
-    if (mark & DRAW_MARK_STATE) {
+    if (DRAW_MARK_IS(mark, DRAW_MARK_BATCH)) {
+        return; /* (--draw native's: VU1 runs no batch) */
+    }
+    if (DRAW_MARK_IS(mark, DRAW_MARK_STATE)) {
         state_met(mark);
         return;
     }
@@ -674,7 +677,7 @@ void port_draw_check_strip(const uint8_t *data, uint32_t strip_at) {
 
 void draw_record_check_frame(void) {
     close_current();
-    port_model_vertices_frame();
+    port_model_vertices_frame(NULL, NULL);
     frames++;
     if (shown_mismatches != reported_mismatches) {
         fprintf(stderr, "draw record check: %llu batches unlike VU1's so far (of %llu)\n",

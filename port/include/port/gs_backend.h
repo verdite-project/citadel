@@ -10,6 +10,8 @@
 
 struct PortStateIo;
 struct PortScreenLook; /* port/include/port/screen_shader.h */
+struct PortModelSetup; /* port/include/port/model_maths.h */
+struct PortModelVertex; /* port/include/port/model_vertices.h */
 
 #define PORT_GS_FRAME_PIXELS (2048u * 2048u)
 #define PORT_GS_SCALE_MOST 6 /* the most a renderer draws a GS pixel across or down (a 640-wide picture: 3840) */
@@ -98,6 +100,20 @@ typedef struct PortGsMesh {
                        held item), fixed to the view, not to the world (port_gs_mesh sets it) */
 } PortGsMesh;
 
+/* A model batch drawn from its draw record (--draw native; docs/plans/native-renderer.md, step 2c), where VU1 would
+   have kicked its strip: the game sends VU1 no batch, the port hands the renderer the record's set-up
+   (PortGsRenderer::model) and then each of its batches (model_batch). The renderer places, lights and fogs the
+   batch's vertices on the GPU (port/gs/scene/shaders/scn_model.vert, the maths of port/include/port/model_maths.h),
+   from its copy of them (model_vertices), and draws them with the GS's registers as they are there, its PRIM
+   `prim`. */
+typedef struct PortGsModelBatch {
+    uint64_t vertices;     /* its vertices: the conversion's serial (PortModelBatchVertices.serial), given before */
+    uint64_t prim;         /* the PRIM VU1's kick would have set (the batch's GIF tag) */
+    uint32_t pass;         /* PortModelPass: of the light map's two, one batch each */
+    uint32_t unused;
+    float material[3][4];  /* PortModelMaterial */
+} PortGsModelBatch;
+
 /* When a vblank's picture comes out of vsync. */
 typedef enum {
     PORT_GS_PICTURE_SAME_VBLANK, /* vsync waits for the vblank's work: the picture is that vblank's */
@@ -175,6 +191,18 @@ typedef struct {
        drawn as gif draws it, its triangles turned by instant mouse look as the meshes are
        (port/include/port/mouse_lead.h). NULL: given to gif. */
     void (*world_gif)(const void *data, size_t bytes);
+
+    /* Model batches from their draw records (PortGsModelBatch; --draw native). NULL (all four): the renderer takes
+       none, and the game sends VU1 its batches. */
+    /* A conversion's vertices (port/include/port/model_vertices.h), kept by its serial until model_vertices_dropped;
+       copied */
+    void (*model_vertices)(uint64_t serial, const struct PortModelVertex *vertices, uint32_t count,
+                           const float (*targets)[4], uint32_t target_count);
+    void (*model_vertices_dropped)(uint64_t serial);
+    /* A record's set-up (port/include/port/model_maths.h), copied: its batches follow. view_fixed as PortGsMesh's. */
+    void (*model)(const struct PortModelSetup *setup, int view_fixed);
+    /* One of the last set-up's batches */
+    void (*model_batch)(const PortGsModelBatch *batch);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

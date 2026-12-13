@@ -9,6 +9,10 @@
 #include "draw_record_internal.h"
 #include "port/draw_record.h"
 
+/* (draw_native.c's, not tested here) */
+void draw_native_frame(void) {
+}
+
 static int failures;
 
 #define CHECK(cond)                                                                                                    \

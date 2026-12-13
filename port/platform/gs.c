@@ -27,12 +27,15 @@
 #include "port/debug_at.h"
 #include "port/draw_census.h"
 #include "port/draw_layers.h"
+#include "port/draw_record.h"
 #include "port/flash_recorder.h"
 #include "port/gs_backend.h"
 #include "port/gs_squeeze.h"
 #include "port/savestate.h"
 #include "port/gs_stream.h"
 #include "port/game_speed.h"
+#include "port/model_maths.h"
+#include "port/model_vertices.h"
 #include "port/host.h"
 #include "port/pacing.h"
 #include "port/platform.h"
@@ -97,6 +100,14 @@ static void close_renderers(void) {
                  timed.own_shown, timed.between_shown);
         timed.own_shown = timed.between_shown = 0;
     }
+    if (port_draw_native_on()) {
+        PortDrawNativeTally t = port_draw_native_tally();
+
+        port_log("--draw native: %llu records, %llu batches drawn from their records; %llu vertex conversions handed "
+                 "to the renderer; %llu batches without a record, %llu not convertible (not drawn)",
+                 (unsigned long long)t.records, (unsigned long long)t.batches, (unsigned long long)t.conversions,
+                 (unsigned long long)t.lost, (unsigned long long)t.not_converted);
+    }
     port_window_close(); /* (it may draw on the renderer's device) */
     if (renderer != NULL) {
         renderer->close();
@@ -135,6 +146,33 @@ static uint32_t scale_across(void) {
     return (uint32_t)(x > PORT_GS_SCALE_MOST ? PORT_GS_SCALE_MOST : x);
 }
 
+/* --draw native (docs/plans/native-renderer.md, step 2c): the model batches drawn by the renderer from their draw
+   records, VU1 given none. Only where the renderer takes them, and nothing needs VU1's packets: no reference to
+   compare with, no recording, not the record check (which compares the records with VU1's runs). */
+static void choose_draw(void) {
+    const char *why = NULL;
+
+    if (!port_options.draw_native) {
+        return;
+    }
+    if (renderer->model_batch == NULL) {
+        why = "the renderer draws no records";
+    } else if (reference != NULL) {
+        why = "paraLLEl-GS, compared, takes VU1's packets";
+    } else if (port_options.record_gs != NULL) {
+        why = "--record-gs records VU1's packets";
+    } else if (port_draw_check_on()) {
+        why = "STA_SCENE_RECORD_CHECK compares the records with VU1's runs";
+    }
+    if (why != NULL) {
+        port_log("--draw ps2: %s", why);
+        port_options.draw_native = 0;
+        return;
+    }
+    port_draw_set_native(1);
+    port_log("--draw native: the models drawn from their draw records, not by VU1");
+}
+
 const PortGsDevice *port_gs_init(void) {
     if (port_options.compare_renderers) {
         renderer = port_options.renderer == PORT_RENDERER_SCENE ? &port_gs_scene : &port_gs_native;
@@ -163,6 +201,7 @@ const PortGsDevice *port_gs_init(void) {
     if (atexit(close_renderers) != 0) {
         PORT_FATAL("atexit");
     }
+    choose_draw();
     if (port_gs_makes_pictures_between()) {
         renderer->set_frame_rate(port_gs_frame_rate());
     }
@@ -481,6 +520,36 @@ void port_gs_mesh_piece(const void *data, size_t bytes) {
     }
     if (reference != NULL) {
         reference->gif(1, data, bytes);
+    }
+}
+
+/* (port/include/port/platform.h; the game's thread, as port_gs_mesh) */
+void port_gs_model_vertices(uint64_t serial, const PortModelVertex *vertices, uint32_t count,
+                            const float (*targets)[4], uint32_t target_count) {
+    renderer->model_vertices(serial, vertices, count, targets, target_count);
+}
+
+void port_gs_model_vertices_dropped(uint64_t serial) {
+    if (renderer != NULL) {
+        renderer->model_vertices_dropped(serial);
+    }
+}
+
+void port_gs_model(const PortModelSetup *setup) {
+    renderer->model(setup, port_draw_layers_view_fixed());
+}
+
+void port_gs_model_batch(const PortGsModelBatch *batch) {
+    static ZoneId zone;
+    int zoned;
+
+    if (renderer->take_picture != NULL) {
+        show_due(port_wall_seconds());
+    }
+    zoned = port_zone_begin(port_zone_named(&zone, "gs: model batches", ZONE_WORK));
+    renderer->model_batch(batch);
+    if (zoned) {
+        port_zone_end(zone);
     }
 }
 

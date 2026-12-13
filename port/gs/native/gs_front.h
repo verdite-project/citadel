@@ -85,6 +85,9 @@ void gs_front_gif(GsFront *front, int path, const void *data, size_t bytes);
 uint32_t gs_front_vertex_serial(const GsFront *front);
 /* A register write as A+D gives it (also what the GIF's other modes become). */
 void gs_front_write(GsFront *front, uint32_t reg, uint64_t value);
+/* The registers a primitive of `type` would be drawn with now, its vertices left zero: what a back end that places
+   its own vertices draws by (the scene renderer's model batches, after a write of their PRIM). */
+GsPrim gs_front_registers(const GsFront *front, uint32_t type);
 
 /* Save states (port/include/port/savestate.h): everything the front end keeps (the registers, the paths' tags, the
    vertex queue, a transfer under way) but its back end, written into a state or read back through io. */

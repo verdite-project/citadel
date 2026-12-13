@@ -17,9 +17,9 @@ struct ModelCase {
     uint unused[2];
     vec4 material[3];
 };
-layout(std430, set = 0, binding = 3) readonly buffer ModelCases { ModelCase model_cases[]; };
+layout(std430, set = 0, binding = 4) readonly buffer ModelCases { ModelCase model_cases[]; };
 // Per case: screen, clip, (S T Q, F), colour, (flags, 0, 0, 0)
-layout(std430, set = 0, binding = 4) writeonly buffer ModelOut { vec4 model_out[]; };
+layout(std430, set = 0, binding = 5) writeonly buffer ModelOut { vec4 model_out[]; };
 layout(push_constant) uniform Check { uint count; } check;
 
 void main() {

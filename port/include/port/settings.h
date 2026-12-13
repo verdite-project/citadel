@@ -47,6 +47,8 @@ typedef struct {
                               (port/ui/setup_model.hpp's SETUP_VERSION; 0: never, and it shows) */
     PortVolumes volumes;   /* "audio": {"volume", "mute", "music", "effects", "area_music", "menu_sounds"}
                               (port/include/port/volume.h; Holyland's "volume" and "mute"): live */
+    int draw_native;       /* "draw": "native" (the models from their draw records) or "ps2" (VU1's strips): from the
+                              start (docs/plans/native-renderer.md) */
 } PortSettings;
 
 /* settings.json's text as settings: each value that is there and of its kind and range taken, the rest from

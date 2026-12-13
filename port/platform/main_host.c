@@ -124,6 +124,8 @@ static void usage(void) {
         "                     compared run by run\n"
         "  --native-draw on|off  with --renderer scene: VU1's mesh batches drawn from their vertices and matrices\n"
         "                     by the GPU, not from the strips VU1 makes of them (on)\n"
+        "  --draw native|ps2  with --renderer scene: the models drawn by the GPU from the game's draw records,\n"
+        "                     VU1 given none (native), or by VU1's programs as on the PS2 (ps2, the default)\n"
         "  --frame-rate 30|60-360|screen with --renderer scene and --native-draw on: 60 draws a picture between\n"
         "                     each two of the game's frames, its 3D moved half way (60); above 60 more pictures\n"
         "                     between, as many as fit; screen, as many as the screen shows; 30 shows each frame\n"
@@ -335,6 +337,15 @@ static void parse_options(int argc, char **argv) {
         } else if (strncmp(arg, "--widescreen=", 13) == 0) {
             port_options.widescreen = port_shape_from_name(arg + 13);
             if (port_options.widescreen < 0) {
+                usage();
+                exit(2);
+            }
+        } else if (strcmp(arg, "--draw") == 0 && i + 1 < argc) {
+            const char *value = argv[++i];
+
+            if (strcmp(value, "native") == 0 || strcmp(value, "ps2") == 0) {
+                port_options.draw_native = strcmp(value, "native") == 0;
+            } else {
                 usage();
                 exit(2);
             }
