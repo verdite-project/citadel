@@ -908,6 +908,85 @@ static void test_off_picture() {
     }
 }
 
+// A model batch (--draw native): its texture the one decoded from its file (native renderer step 3a), read by the
+// GPU's filter (3b); its tests, blend and texture function as the game chose them, not as the registers say, its
+// colour's maths in float (3c); without the game's pixels (the light map's pass), as the registers say
+static void test_model_batch() {
+    Builder builder(1, 1);
+    std::vector<uint32_t> texels(4 * 4 + 2 * 2 + 1, 0x80402010u);
+    builder.model_texture(7, texels, 4, 4, 3);
+    PortModelSetup setup{};
+    PortGsModelPlace place{};
+    place.bone_count = 1;
+    builder.model(setup, place);
+
+    GsPrim r;
+    std::memset(&r, 0, sizeof(r));
+    r.flags = GS_PRIM_IIP | GS_PRIM_TME | GS_PRIM_ABE;
+    r.ctx.frame = 10ull << 16;
+    r.ctx.zbuf = 0x100ull | 0x1ull << 24; // (ZBP 0x100, Z24)
+    r.ctx.scissor = 639ull << 16 | 447ull << 48;
+    r.ctx.tex0 = 1ull << 35 | 2ull << 26 | 2ull << 30; // decal, 4 x 4
+    r.ctx.tex1 = 1ull << 5;                            // bilinear
+    r.ctx.alpha = 0x2ull | 2ull << 2 | 2ull << 4 | 1ull << 6 | 0x80ull << 32; // (additive)
+    r.ctx.test = 0x30000; // depth always, no alpha test
+    ModelDraw batch;
+    batch.vertex_count = 4;
+    PortDrawPixels pixels{};
+    pixels.depth_test = 1;
+    pixels.depth_write = 1;
+    pixels.alpha_test = 1;
+    pixels.alpha_ref = 0x40;
+    pixels.blend[0] = PORT_BLEND_SOURCE; // (alpha blending)
+    pixels.blend[1] = PORT_BLEND_DESTINATION;
+    pixels.blend[2] = PORT_BLEND_SOURCE;
+    pixels.blend[3] = PORT_BLEND_DESTINATION;
+    pixels.texture_function = 0;
+    pixels.texture_alpha = 1;
+    builder.model_batch(r, batch, 7, &pixels);
+    builder.model_batch(r, batch, 0, nullptr);
+
+    uint64_t privileged[30] = {};
+    privileged[0] = 2;
+    privileged[9 * 2] = 10ull << 9;
+    privileged[10 * 2] = 2559ull << 32 | 447ull << 44 | 3ull << 23;
+    Scene scene;
+    Scanout scan;
+    builder.vblank(privileged, scene, scan);
+    // (the model's texture, and the one the second batch decodes from GS memory)
+    CHECK(scene.textures.size() == 2 && scene.textures[0].mipmapped && scene.textures[0].rgba.size() == 16);
+    CHECK(!scene.textures[1].mipmapped);
+    CHECK(scene.model_draws.size() == 2 && scene.model_draws[0].vertex_count == 4);
+    std::vector<const Draw *> models;
+    for (const Draw &d : scene.draws) {
+        if (d.pipeline.model) {
+            models.push_back(&d);
+        }
+    }
+    CHECK(models.size() == 2);
+    if (models.size() != 2) {
+        return;
+    }
+    const Draw &game = *models[0];
+    CHECK(game.source == TextureSource::texture && game.texture == scene.textures[0].texture && game.gpu_filter);
+    CHECK(game.vertex_count == 6); // (three a triangle of its strip's two)
+    CHECK(game.pipeline.depth_test && game.pipeline.depth_compare == 2 && game.pipeline.depth_write);
+    CHECK((game.constants.flags & (DRAW_FLOAT | DRAW_ALPHA_PASS | DRAW_TCC)) == (DRAW_FLOAT | DRAW_ALPHA_PASS | DRAW_TCC));
+    CHECK((game.constants.flags & (DRAW_BLEND_DOWN | DRAW_BLEND_UP | DRAW_ALPHA_FAIL)) == 0);
+    CHECK((game.constants.tex & 3u) == 0 && ((game.constants.tex >> 2) & 7u) == 6 && ((game.constants.tex >> 8) & 0xFFu) == 0x40);
+    CHECK(game.pipeline.blend.enable && game.pipeline.blend.source == SourceScale::c);
+    const Draw &gs = *models[1];
+    CHECK(gs.source == TextureSource::texture && gs.texture != scene.textures[0].texture && !gs.gpu_filter);
+    CHECK(gs.pipeline.depth_compare == 1 && (gs.constants.flags & (DRAW_FLOAT | DRAW_ALPHA_PASS)) == 0);
+    CHECK((gs.constants.tex & 3u) == 1 && (gs.constants.flags & DRAW_BLEND_DOWN) != 0);
+    CHECK(builder.stats().model_textured == 1);
+
+    // dropped: let go of at the vblank's end
+    builder.model_texture_dropped(7);
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.textures_dropped.size() == 1);
+}
+
 // The pictures' costs (scn_budget.h): a high percentile of the last few, when a picture is ready, the GPU's queue
 static void test_budget() {
     {
@@ -1248,6 +1327,7 @@ static void test_shadow_box() {
 }
 
 int main() {
+    test_model_batch();
     test_turn_screen_points();
     test_shadow_box();
     test_shadow_watch();

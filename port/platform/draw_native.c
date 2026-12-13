@@ -118,14 +118,19 @@ static uint64_t batch_texture(const PortDrawBatch *b) {
     return t.serial;
 }
 
+/* one of a batch's passes; pixels NULL: drawn as the GS's registers say (the light map's) */
 static void send_pass(uint64_t serial, uint64_t prim, uint64_t texture, PortModelPass pass,
-                      const PortModelMaterial *material) {
+                      const PortModelMaterial *material, const PortDrawPixels *pixels) {
     PortGsModelBatch batch;
 
     memset(&batch, 0, sizeof(batch));
     batch.vertices = serial;
     batch.prim = prim;
     batch.texture = texture;
+    if (pixels != NULL) {
+        batch.has_pixels = 1;
+        batch.pixels = *pixels;
+    }
     batch.pass = (uint32_t)pass;
     memcpy(batch.material, material->rows, sizeof(batch.material));
     port_gs_model_batch(&batch);
@@ -158,14 +163,14 @@ static void batch_met(uint32_t mark) {
     prim = GS_TRIANGLE_STRIP | (uint64_t)kept->batch.prim << PRIM_ATTRIBUTES_SHIFT;
     switch (kept->batch.pass) {
     case PORT_PASS_INSIDE:
-        send_pass(vertices.serial, prim, texture, PORT_MODEL_INSIDE, &material);
+        send_pass(vertices.serial, prim, texture, PORT_MODEL_INSIDE, &material, &kept->batch.pixels);
         break;
     case PORT_PASS_CLIPPED:
-        send_pass(vertices.serial, prim, texture, PORT_MODEL_LIT, &material);
+        send_pass(vertices.serial, prim, texture, PORT_MODEL_LIT, &material, &kept->batch.pixels);
         break;
     case PORT_PASS_LIGHT_MAP:
-        send_pass(vertices.serial, prim, texture, PORT_MODEL_LIT, &material);
-        send_pass(vertices.serial, LIGHT_MAP_PRIM, 0, PORT_MODEL_LIGHT_MAPPED, &material); /* (the light map's) */
+        send_pass(vertices.serial, prim, texture, PORT_MODEL_LIT, &material, &kept->batch.pixels);
+        send_pass(vertices.serial, LIGHT_MAP_PRIM, 0, PORT_MODEL_LIGHT_MAPPED, &material, NULL); /* (the light map's) */
         break;
     }
     tally.batches++;

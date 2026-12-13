@@ -173,7 +173,8 @@ void port_draw_model(const PortDrawRecord *record);
   - 3b. Filtering: the GPU's own filter for the model batches' textures, the GS's 4-bit bilinear gone; mip levels
     with anisotropic filtering as the setting has it. **Done 2026-12-13** (below).
   - 3c. The materials from the game's flags (`MdlDrawFlags`, `MdlMaterial`): blend, alpha test, depth test and
-    write, fog; the GS's arithmetic goes for the model batches (truncation, dither, 16-bit).
+    write, fog; the GS's arithmetic goes for the model batches (truncation, dither, 16-bit). **Done 2026-12-13**
+    (below).
   - 3d. Depth: D32F.
   - Left for later: the textures the game draws into VRAM (`TexAnim`'s, `TEX_KIND_RESIDENT`: the scrolling ones) and
     the light map's (`LightTex_Bind`, made on the CPU), drawn from GS memory until their own step; the effects'
@@ -470,6 +471,40 @@ GS's arithmetic (`gs_bilinear_fetch4`, 4 fetches with a 4-bit fraction):
 - **The levels** are made on the GPU from the first (`scn_levels.comp`) for every model texture, kept with it (a
   texture is kept long now, so turning anisotropy on finds them ready). The four textures whose files hold a second
   level (TEX1 MXL 1) are not read at it: the GS path never did either (its decode is TBP's level).
+
+### 3c's results (2026-12-13)
+
+Each batch's record says how its pixels are drawn (`PortDrawPixels`, `draw_record.h`), as the game chose it, and
+the renderer draws the model batches by that, not by TEST, ALPHA, PABE and TEX0:
+
+- **Where the game chooses** (`patches/game/model.patch`): `Mdl_SetTestMode` from the model's `MdlDrawMode` (depth
+  test or not; depth write or not; the alpha test's reference from `alpha_test_refs`, where the depth is written:
+  the GS's "no depth write" is an alpha test that never passes and writes the frame alone, so every colour is
+  drawn); `Mdl_BindMaterial`'s blend (a translucent or antialiased batch blends by its alpha, any other by its
+  `MdlMaterial`'s A B C D and FIX) and PABE (as model.c last wrote it); the bound texture's TFX and TCC.
+- **What occurs** (the walk and the 28 areas): the depth always tested (greater or equal); written, with the alpha
+  test at 0 or 0x40, or not, with no alpha test and an additive blend (the glows); alpha blending or none; PABE
+  never; the texture always modulated, its alpha used or not; the frame always 32-bit.
+- **Checked first** (`STA_SCENE_MATERIAL_CHECK=1`, the record against the registers where each batch draws): over the
+  walk and the 28 areas' starts, 5,824,025 model batches alike, none unlike.
+- **Drawn by it**: the builder takes the depth test, write (with ZBUF's ZMSK, the frame's), alpha test, blend and
+  texture function from the record for a model batch; the frame and depth buffers, the scissor, FBA and the fog's
+  colour from the registers still (the frame's state, not the material's). The light map's pass (context 2) keeps
+  the registers.
+- **The GS's arithmetic gone** for them (`DRAW_FLOAT`, `scn_draw.frag`'s `main_float`): the texture's function,
+  the fog and the source's part of the blend in float (no `>> 7`, no fog rounding, no truncation toward the blend
+  unit), the alpha test on the alpha as it comes, no 16-bit precision or dither. The fog stays the vertex's F
+  (decision on fog constants, 2b), only its blend is float.
+
+Checked:
+
+- Pictures against 3b: brighter by a level or two where the GS's steps each rounded down (area 70: 1.5 levels on
+  average, never more than 9; the walk 0.8, at most 7); a few pixels on a cut-out's edge where an alpha just above
+  the reference now passes (area 91: 3 pixels, 26 levels). Within 8 levels everywhere else.
+- Tests: `scn_core`'s model batch (its texture from the file read by the GPU's filter; its tests, blend and texture
+  function the game's where the registers say others; the GS's when it has no pixels of the game's; the texture
+  dropped).
+- The walk headless (8,000 vblanks): 10.7 s, as before 3a. Vulkan's validation over the walk at 16x: no errors.
 
 ## What each slice saves (to measure, not promised)
 

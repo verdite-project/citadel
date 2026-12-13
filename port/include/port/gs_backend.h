@@ -8,6 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "port/draw_record.h"
+
 struct PortStateIo;
 struct PortScreenLook; /* port/include/port/screen_shader.h */
 struct PortModelSetup; /* port/include/port/model_maths.h */
@@ -112,8 +114,10 @@ typedef struct PortGsModelBatch {
     uint64_t texture;      /* its texture: the decode's serial (PortModelTexture.serial), given before; 0: the GS's
                               (TEX0 where it is drawn: none, one drawn into VRAM, the light map's pass) */
     uint32_t pass;         /* PortModelPass: of the light map's two, one batch each */
-    uint32_t unused;
+    uint32_t has_pixels;   /* 1: its pixels drawn as `pixels` says (slice 3c); 0: as the GS's registers say (the
+                              light map's pass, context 2's) */
     float material[3][4];  /* PortModelMaterial */
+    PortDrawPixels pixels;
 } PortGsModelBatch;
 
 /* Where a record's model is, for the pictures between (docs/plans/native-renderer.md, step 2d): handed with its

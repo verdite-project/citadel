@@ -51,6 +51,8 @@ struct BuildStats {
     // STA_SCENE_TEXTURE_CHECK: those draws' textures against GS memory's at the draw (TEX0 there, the CPU's copy):
     // alike texel for texel, unlike, or not compared (the CPU's copy not the newest, or another size)
     uint64_t texture_checks_alike = 0, texture_checks_unlike = 0, texture_checks_not_compared = 0;
+    // STA_SCENE_MATERIAL_CHECK: model batches' pixels as the game chose them against the GS's registers where they draw
+    uint64_t material_checks_alike = 0, material_checks_unlike = 0;
     uint64_t inexact_blend = 0, date = 0, fbmsk = 0, region_wrap = 0, lines_points = 0, clut_stale = 0;
 };
 
@@ -80,8 +82,9 @@ public:
     // scn_model.vert from `batch` (its vertices in the model store, its pass and material; its setup, matrices and
     // flags are the builder's to fill). What it may cover is taken to be the whole scissor rectangle, what it may
     // sample the whole texture. The record's first batch keeps its place (Scene::records) for the pictures between.
-    // texture: the serial of its texture (model_texture), or 0: the GS's (TEX0 there).
-    void model_batch(const GsPrim &registers, const ModelDraw &batch, uint64_t texture);
+    // texture: the serial of its texture (model_texture), or 0: the GS's (TEX0 there). pixels: how its pixels are
+    // drawn as the game chose it (slice 3c), or nullptr: as the registers say.
+    void model_batch(const GsPrim &registers, const ModelDraw &batch, uint64_t texture, const PortDrawPixels *pixels);
     // (--draw native; slice 3) A texture decoded from its file (port/include/port/model_textures.h), kept by its
     // serial until model_texture_dropped: a model batch naming it (model_batch's texture) samples it, not the GS's
     // memory. texels: its levels, level 0 first.

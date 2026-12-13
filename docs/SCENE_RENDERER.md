@@ -398,6 +398,8 @@ Developers' tools:
   convertible, and the model store's use (conversions kept, its most, any refused for room); the textures decoded
   from their files (native renderer step 3a), the textured batches drawn with one and with the GS's, and their
   hashing.
+- `STA_SCENE_MATERIAL_CHECK=1` (step 3c): each model batch's pixels as the game chose them (`PortDrawPixels`)
+  against the GS's registers where it draws; the counts alike and unlike (the first few logged) at exit.
 - `STA_SCENE_TEXTURE_CHECK=1` (step 3a): each model batch's texture from its file against GS memory's where it
   draws (TEX0 there), texel by texel once a vblank; the counts alike, unlike (the first few logged) and not compared
   at exit.

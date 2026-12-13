@@ -3665,6 +3665,11 @@ void scene_close() {
                          "draws sampled them\n",
                          static_cast<unsigned long long>(b.model_textures),
                          static_cast<unsigned long long>(b.model_textured));
+            if (b.material_checks_alike + b.material_checks_unlike != 0) {
+                std::fprintf(stderr, "[port] scene renderer: material check: %llu alike the GS's registers, %llu unlike\n",
+                             static_cast<unsigned long long>(b.material_checks_alike),
+                             static_cast<unsigned long long>(b.material_checks_unlike));
+            }
             if (b.texture_checks_alike + b.texture_checks_unlike + b.texture_checks_not_compared != 0) {
                 std::fprintf(stderr,
                              "[port] scene renderer: texture check: %llu alike GS memory's, %llu unlike, %llu not "
@@ -4882,7 +4887,8 @@ void model_batch_now(const PortGsModelBatch &b) {
     d.first_target = place->first_target;
     d.target_count = place->target_count;
     std::memcpy(d.material, b.material, sizeof(d.material));
-    g->builder->model_batch(gs_front_registers(g->front, GS_TRIANGLE), d, b.texture);
+    g->builder->model_batch(gs_front_registers(g->front, GS_TRIANGLE), d, b.texture,
+                            b.has_pixels ? &b.pixels : nullptr);
 }
 
 // ---- Save states (port/include/port/savestate.h; the renderer's thread) -----------------------------------------

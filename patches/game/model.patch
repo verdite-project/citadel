@@ -1,5 +1,5 @@
 diff --git a/src/game/model/model.c b/src/game/model/model.c
-index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352dea502b8f 100644
+index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..da3c763e9ff508abbfc6a50309557dd6b42825c6 100644
 --- a/src/game/model/model.c
 +++ b/src/game/model/model.c
 @@ -7,6 +7,10 @@
@@ -13,7 +13,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
  
  typedef struct {
      f32 x, y, z;
-@@ -149,6 +153,129 @@ s32 mdl_last_key_kinds;
+@@ -149,6 +153,159 @@ s32 mdl_last_key_kinds;
  MdlLights *mdl_cur_lights;
  s32 tex_anim_tables_ready;
  
@@ -29,6 +29,11 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
 +static s32 mdl_record_material_rows;
 +/* (the texture Mdl_BindMaterial bound, when it is a file's: TEX_KIND_FILE) */
 +static Texture *mdl_record_texture;
++/* (the tests Mdl_SetTestMode set last, the PABE model.c wrote last, and the TEX0 of the texture bound last: any
++   kind's) */
++static PortDrawPixels mdl_record_tests;
++static u8 mdl_record_pabe;
++static u64 mdl_record_tex0;
 +
 +/* PC: a mesh's record. bones: the matrices sent to VU1 0x18 on, bone_count of them; morph_count and morph_mode as
 +   the mode word says (0 where it says none). Returns the VIF code for the set-up packet's first tag. */
@@ -91,6 +96,30 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
 +    out->tex1 = tex->tex1_word;
 +}
 +
++/* PC: how a batch's pixels are drawn, as Mdl_SetTestMode and Mdl_BindMaterial set the GS for it: a translucent or
++   antialiased batch blends by its alpha (ALPHA 0x44), any other by its material's */
++static void Mdl_RecordPixels(MdlDrawFlags flags, PortDrawPixels *out) {
++    MdlMaterial *mat = mdl_record_material;
++
++    *out = mdl_record_tests;
++    if (flags.translucent || flags.antialias || mat == NULL) {
++        out->blend[0] = PORT_BLEND_SOURCE;
++        out->blend[1] = PORT_BLEND_DESTINATION;
++        out->blend[2] = PORT_BLEND_SOURCE;
++        out->blend[3] = PORT_BLEND_DESTINATION;
++        out->blend_fix = 0;
++    } else {
++        out->blend[0] = mat->alpha_a;
++        out->blend[1] = mat->alpha_b;
++        out->blend[2] = mat->alpha_c;
++        out->blend[3] = mat->alpha_d;
++        out->blend_fix = mat->alpha_fix;
++    }
++    out->pabe = mdl_record_pabe;
++    out->texture_function = (mdl_record_tex0 >> 35) & 3;
++    out->texture_alpha = (mdl_record_tex0 >> 34) & 1;
++}
++
 +/* PC: a batch's record: its vertices at vtx, drawn by VU1's program at vu1_addr. Returns the VIF code to send in
 +   place of the batch's packets when the renderer draws it from the record (--draw native), else 0. */
 +static u32 Mdl_RecordBatch(MdlBatch *batch, u8 *vtx, s32 dma_offset, s32 vu1_addr, MdlDrawFlags flags) {
@@ -124,6 +153,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
 +    if (flags.textured && mdl_record_texture != NULL) {
 +        Mdl_RecordTexture(mdl_record_texture, &record.texture);
 +    }
++    Mdl_RecordPixels(flags, &record.pixels);
 +    return port_draw_batch(&record);
 +}
 +
@@ -143,7 +173,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
  void Mdl_FlushLayer(void) {
      if (mdl_layer_open != 0) {
          GsPkt_CloseChain();
-@@ -191,7 +318,7 @@ s32 Mdl_SetLayer(MdlInst **handle, MdlDrawMode mode, s32 base) {
+@@ -191,7 +348,7 @@ s32 Mdl_SetLayer(MdlInst **handle, MdlDrawMode mode, s32 base) {
              frame = NULL;
          } else {
              frame = MDL_FRAME(inst, sel);
@@ -152,7 +182,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          }
  
          sceVu0AddVector(&center, &(*(*handle)->res)->center, &frame->bones[0].m.m[3]);
-@@ -344,7 +471,11 @@ void Mdl_DecodeBoneKey(Vec *out, s32 format, MotKeyH *key, u16 *indices, void *v
+@@ -344,7 +501,11 @@ void Mdl_DecodeBoneKey(Vec *out, s32 format, MotKeyH *key, u16 *indices, void *v
              s32 value_idx = *indices++;
  
              if (format == MOT_KEY_PACKED_FLOAT) {
@@ -164,7 +194,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
  
                  dst->x = src->x;
                  dst->y = src->y;
-@@ -468,21 +599,25 @@ void Mdl_UploadLights(MdlFrame *frame, MdlLights *lights, Vec *center, Mtx *mtx,
+@@ -468,21 +629,25 @@ void Mdl_UploadLights(MdlFrame *frame, MdlLights *lights, Vec *center, Mtx *mtx,
              pkt[12].q = ((Qword *)lights)[9].q;
          } else {
              tag.w[0] = 0x3000000A;
@@ -193,7 +223,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
      }
  }
  
-@@ -734,7 +869,9 @@ void Mdl_DrawWithOverlay(MdlRes *res, MdlInst *inst, MdlFrame *frame, Vec *light
+@@ -734,7 +899,9 @@ void Mdl_DrawWithOverlay(MdlRes *res, MdlInst *inst, MdlFrame *frame, Vec *light
      view_dir.z = view_mtx.m[0].z * dir.x + view_mtx.m[1].z * dir.y + view_mtx.m[2].z * dir.z;
      sceVu0Normalize(&view_dir, &view_dir);
      view_dir.w = 2.0f * (game_settings.no_frustum_cull ? 500.0f : res->center.w);
@@ -204,7 +234,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
      cot = 1.0f / norm_x;
      cot_sq = cot * cot;
      norm_y = 0.48999998f;
-@@ -800,7 +937,7 @@ void Mdl_DrawWithOverlay(MdlRes *res, MdlInst *inst, MdlFrame *frame, Vec *light
+@@ -800,7 +967,7 @@ void Mdl_DrawWithOverlay(MdlRes *res, MdlInst *inst, MdlFrame *frame, Vec *light
              sceVu0CopyVector(&overlay.dir, &dir);
              overlay.near = near;
              overlay.far = far;
@@ -213,7 +243,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
              ScreenFx_DrawModelOverlay(&overlay);
          }
      }
-@@ -830,7 +967,8 @@ void Mdl_DrawMeshes(MdlRes *res, MdlInst *inst, MdlFrame *frame, MdlDrawMode mod
+@@ -830,7 +997,8 @@ void Mdl_DrawMeshes(MdlRes *res, MdlInst *inst, MdlFrame *frame, MdlDrawMode mod
      u8 *ptr;
  
      base = res->file->addr;
@@ -223,7 +253,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
      materials = (MdlMaterial *)(base + res->materials);
      meshes = res->meshes;
      bones = frame->bones;
-@@ -963,7 +1101,8 @@ void Mdl_DrawMeshesB(MdlRes *res, MdlInst *inst, MdlFrame *frame, MdlDrawMode mo
+@@ -963,7 +1131,8 @@ void Mdl_DrawMeshesB(MdlRes *res, MdlInst *inst, MdlFrame *frame, MdlDrawMode mo
      u8 *ptr;
  
      base = res->file->addr;
@@ -233,7 +263,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
      materials = (MdlMaterial *)(base + res->materials);
      meshes = res->meshes;
      bones = frame->bones;
-@@ -1098,9 +1237,10 @@ void Mdl_DrawMesh(
+@@ -1098,9 +1267,10 @@ void Mdl_DrawMesh(
      Vec bounds;
  
      base = res->file->addr;
@@ -245,7 +275,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
      bones = frame->bones;
      vis = 2;
      flags.w = 0;
-@@ -1209,9 +1349,10 @@ void Mdl_DrawBoneMesh(MdlRes *res, MdlInst *inst, MdlFrame *frame, s32 bone, Mdl
+@@ -1209,9 +1379,10 @@ void Mdl_DrawBoneMesh(MdlRes *res, MdlInst *inst, MdlFrame *frame, s32 bone, Mdl
  
      meshes = res->meshes;
      file = res->file;
@@ -257,7 +287,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
      materials = (MdlMaterial *)(base + res->materials);
      flags.w = 0;
      flags.gouraud = 1;
-@@ -1307,19 +1448,29 @@ static void Mdl_UploadBone(
+@@ -1307,19 +1478,29 @@ static void Mdl_UploadBone(
      u32 mode_bits;
      s32 mode_field;
  
@@ -289,7 +319,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          *vif_word = (((morphs >> 2) + 1) << 16) | 0x6C000038;
          pkt[0].q = tag.q;
          pkt++;
-@@ -1346,7 +1497,7 @@ static void Mdl_UploadBone(
+@@ -1346,7 +1527,7 @@ static void Mdl_UploadBone(
      sceVu0CopyVector(vec, &default_light_bone);
      tag.q = 0;
      tag.w[0] = 0x30000001;
@@ -298,7 +328,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
      *vif_word = 0x6C010029;
      pkt[2].q = tag.q;
      tag.q = 0;
-@@ -1367,22 +1518,38 @@ static void Mdl_UploadMeshBones(
+@@ -1367,22 +1548,38 @@ static void Mdl_UploadMeshBones(
      u32 mode_bits;
      u8 morphs;
  
@@ -339,7 +369,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
              tag.w[3] = ((i + 1) * 4 + 0x18) | 0x6C040000;
              *(u128 *)pkt = tag.q;
              pkt += 16;
-@@ -1390,7 +1557,7 @@ static void Mdl_UploadMeshBones(
+@@ -1390,7 +1587,7 @@ static void Mdl_UploadMeshBones(
      } else {
          for (i = 0; i < bone_count; i++) {
              tag.w[0] = 0x30000004;
@@ -348,7 +378,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
              tag.w[3] = ((i + 1) * 4 + 0x18) | 0x6C040000;
              *(u128 *)pkt = tag.q;
              pkt += 16;
-@@ -1399,7 +1566,7 @@ static void Mdl_UploadMeshBones(
+@@ -1399,7 +1596,7 @@ static void Mdl_UploadMeshBones(
  
      if ((morphs = geom->morph_count) != 0) {
          tag.w[0] = ((morphs >> 2) + 1) | 0x30000000;
@@ -357,7 +387,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          tag.w[3] = (((geom->morph_count >> 2) + 1) << 16) | 0x6C000038;
          *(u128 *)pkt = tag.q;
          pkt += 16;
-@@ -1425,7 +1592,7 @@ static void Mdl_UploadMeshBones(
+@@ -1425,7 +1622,7 @@ static void Mdl_UploadMeshBones(
      sceVu0CopyVector(&(frame->bones + 1)[geom->bone].default_light, &default_light_bone);
      tag.q = 0;
      tag.w[0] = 0x30000001;
@@ -366,7 +396,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
      tag.w[3] = 0x6C010029;
      ((u128 *)pkt)[2] = tag.q;
      tag.q = 0;
-@@ -1445,6 +1612,7 @@ static void Mdl_EmitBatchesPerMaterial(MdlMeshHeader *geom, MdlBoundedBatch *bat
+@@ -1445,6 +1642,7 @@ static void Mdl_EmitBatchesPerMaterial(MdlMeshHeader *geom, MdlBoundedBatch *bat
      Qword *pkt;
      Qword tag;
      Vec bounds;
@@ -374,7 +404,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
  
      cur_vis = vis;
      for (i = 0; i < count; i++) {
-@@ -1480,22 +1648,27 @@ static void Mdl_EmitBatchesPerMaterial(MdlMeshHeader *geom, MdlBoundedBatch *bat
+@@ -1480,22 +1678,27 @@ static void Mdl_EmitBatchesPerMaterial(MdlMeshHeader *geom, MdlBoundedBatch *bat
          }
  
          if (flags.light_tex_pass) {
@@ -406,7 +436,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
              pkt[2].q = tag.q;
              tag.q = 0;
              tag.w[0] = 0x10000000;
-@@ -1504,17 +1677,23 @@ static void Mdl_EmitBatchesPerMaterial(MdlMeshHeader *geom, MdlBoundedBatch *bat
+@@ -1504,17 +1707,23 @@ static void Mdl_EmitBatchesPerMaterial(MdlMeshHeader *geom, MdlBoundedBatch *bat
              pkt[3].q = tag.q;
              GsPkt_Commit();
          } else {
@@ -433,7 +463,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
              pkt[1].q = tag.q;
              tag.q = 0;
              tag.w[0] = 0x10000000;
-@@ -1541,6 +1720,7 @@ static void Mdl_EmitBatchesCulled(MdlMeshHeader *geom, MdlBoundedBatch *batches,
+@@ -1541,6 +1750,7 @@ static void Mdl_EmitBatchesCulled(MdlMeshHeader *geom, MdlBoundedBatch *batches,
      s32 cur_vis;
      u32 i;
      Qword *pkt;
@@ -441,7 +471,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
  
      cur_vis = vis;
      for (i = 0; i < count; i++) {
-@@ -1574,22 +1754,26 @@ static void Mdl_EmitBatchesCulled(MdlMeshHeader *geom, MdlBoundedBatch *batches,
+@@ -1574,22 +1784,26 @@ static void Mdl_EmitBatchesCulled(MdlMeshHeader *geom, MdlBoundedBatch *batches,
          if (flags.light_tex_pass) {
              u8 *vtx = verts + batch->vertex_offset * 16;
  
@@ -473,7 +503,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
              pkt[2].q = tag.q;
              tag.q = 0;
              tag.w[0] = 0x10000000;
-@@ -1600,17 +1784,22 @@ static void Mdl_EmitBatchesCulled(MdlMeshHeader *geom, MdlBoundedBatch *batches,
+@@ -1600,17 +1814,22 @@ static void Mdl_EmitBatchesCulled(MdlMeshHeader *geom, MdlBoundedBatch *batches,
          } else {
              u8 *vtx = verts + batch->vertex_offset * 16;
  
@@ -500,7 +530,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
              pkt[1].q = tag.q;
              tag.q = 0;
              tag.w[0] = 0x10000000;
-@@ -1636,7 +1825,23 @@ static void Mdl_EmitBatches(MdlMeshHeader *geom, MdlBatch *batches, u8 *verts, u
+@@ -1636,7 +1855,23 @@ static void Mdl_EmitBatches(MdlMeshHeader *geom, MdlBatch *batches, u8 *verts, u
      Qword *pkt;
      Qword tag;
      s32 only = game_settings.only_strip;
@@ -524,7 +554,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
      if (only == -1) {
          pkt = GsPkt_Alloc(count * 2 + 1);
          for (i = 0; i < count; i++) {
-@@ -1647,11 +1852,12 @@ static void Mdl_EmitBatches(MdlMeshHeader *geom, MdlBatch *batches, u8 *verts, u
+@@ -1647,11 +1882,12 @@ static void Mdl_EmitBatches(MdlMeshHeader *geom, MdlBatch *batches, u8 *verts, u
              }
  
              vtx = verts + batch->vertex_offset * 16;
@@ -539,7 +569,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
              if (i != 0) {
                  tag.w[2] = vu1_mesh_inside_addr | 0x15000000;
              }
-@@ -1660,7 +1866,7 @@ static void Mdl_EmitBatches(MdlMeshHeader *geom, MdlBatch *batches, u8 *verts, u
+@@ -1660,7 +1896,7 @@ static void Mdl_EmitBatches(MdlMeshHeader *geom, MdlBatch *batches, u8 *verts, u
              pkt[0].q = tag.q;
              tag.q = 0;
              tag.w[0] = batch->vertex_qwc | 0x30000000;
@@ -548,7 +578,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
              pkt[1].q = tag.q;
              pkt += 2;
              if (i == count - 1) {
-@@ -1679,15 +1885,16 @@ static void Mdl_EmitBatches(MdlMeshHeader *geom, MdlBatch *batches, u8 *verts, u
+@@ -1679,15 +1915,16 @@ static void Mdl_EmitBatches(MdlMeshHeader *geom, MdlBatch *batches, u8 *verts, u
                                     : &batches[only];
          pkt = GsPkt_Alloc(3);
          vtx = verts + batch->vertex_offset * 16;
@@ -568,12 +598,28 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          pkt[1].q = tag.q;
          tag.q = 0;
          tag.w[0] = 0x10000000;
-@@ -1758,10 +1965,13 @@ static void Mdl_BindMaterial(
+@@ -1699,6 +1936,14 @@ static void Mdl_EmitBatches(MdlMeshHeader *geom, MdlBatch *batches, u8 *verts, u
+ }
+ 
+ static void Mdl_SetTestMode(MdlDrawMode mode) {
++    /* PC: the draw records' (as each TEST below has it: no depth write is the alpha test failing to the frame
++       buffer alone, every pixel's colour written) */
++    memset(&mdl_record_tests, 0, sizeof(mdl_record_tests));
++    mdl_record_tests.depth_test = !mode.no_depth_test;
++    mdl_record_tests.depth_write = !mode.no_depth_write;
++    mdl_record_tests.alpha_test = !mode.no_depth_write;
++    mdl_record_tests.alpha_ref = mode.no_depth_write ? 0 : alpha_test_refs[mode.blend.alpha_ref];
++    mdl_record_pabe = 0;
+     switch ((mode.no_depth_test ? 2 : 0) | (mode.no_depth_write ? 1 : 0)) {
+     case MDL_TEST_DEPTH:
+         GsPkt_BeginAD();
+@@ -1758,10 +2003,14 @@ static void Mdl_BindMaterial(
          flags->antialias = 0;
      }
  
 +    mdl_record_material = mat; /* PC: the draw records' */
 +    mdl_record_texture = NULL;
++    mdl_record_tex0 = 0;
 +    mdl_record_material_rows = game_settings.drawing_effects ? 2 : 4;
      if (!game_settings.drawing_effects) {
          pkt = GsPkt_Alloc(1);
@@ -583,7 +629,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          tag.w[0] = 0x30000002;
          tag.w[3] = 0x6D040054;
          pkt->q = tag.q;
-@@ -1769,7 +1979,7 @@ static void Mdl_BindMaterial(
+@@ -1769,7 +2018,7 @@ static void Mdl_BindMaterial(
      } else {
          pkt = GsPkt_Alloc(1);
          fx_tag.q = 0;
@@ -592,7 +638,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          fx_tag.w[0] = 0x30000001;
          fx_tag.w[3] = 0x6D020054;
          pkt->q = fx_tag.q;
-@@ -1804,20 +2014,23 @@ static void Mdl_BindMaterial(
+@@ -1804,20 +2053,24 @@ static void Mdl_BindMaterial(
          if (mat->texture_hash != (u64)-1) {
              if (mat->texture == 0) {
                  if (res->textures) {
@@ -613,13 +659,22 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
  
              if (mat->texture) {
                  Tex_Bind(MDL_TEXTURE(mat->texture));
++                mdl_record_tex0 = MDL_TEXTURE(mat->texture)->tex0_word; /* PC: the draw records' */
 +                if (MDL_TEXTURE(mat->texture)->kind == TEX_KIND_FILE) {
 +                    mdl_record_texture = MDL_TEXTURE(mat->texture); /* PC: the draw records' */
 +                }
                  if (MDL_TEXTURE(mat->texture)->kind == TEX_KIND_RESIDENT) {
                      mat->texture = 0;
                  }
-@@ -1965,7 +2178,7 @@ void Mdl_LoadAnimModels(MdlPoolArg pool, MemPoolBlock *file, MdlRes ****out_mode
+@@ -1849,6 +2102,7 @@ static void Mdl_BindMaterial(
+ 
+     if (flags->pabe != mat->pabe) {
+         flags->pabe = mat->pabe;
++        mdl_record_pabe = flags->pabe; /* PC: the draw records' */
+         GsPkt_BeginAD();
+         GsPkt_SetReg(0x49, flags->pabe);
+         GsPkt_EndAD();
+@@ -1965,7 +2219,7 @@ void Mdl_LoadAnimModels(MdlPoolArg pool, MemPoolBlock *file, MdlRes ****out_mode
                          **models = handle;
                          if (tani != NULL) {
                              **counts = tani->block.count;
@@ -628,7 +683,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
                          } else {
                              **counts = 0;
                              **offsets = 0;
-@@ -1985,7 +2198,7 @@ void Mdl_LoadAnimModels(MdlPoolArg pool, MemPoolBlock *file, MdlRes ****out_mode
+@@ -1985,7 +2239,7 @@ void Mdl_LoadAnimModels(MdlPoolArg pool, MemPoolBlock *file, MdlRes ****out_mode
  }
  
  s32 Mdl_FindMotionTable(MdlRes *res) {
@@ -637,7 +692,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
              (s32)(mdl_tani_tag[0] | (mdl_tani_tag[1] << 8) | (mdl_tani_tag[2] << 0x10) |
                      (mdl_tani_tag[3] << 0x18)));
  
-@@ -1993,7 +2206,7 @@ s32 Mdl_FindMotionTable(MdlRes *res) {
+@@ -1993,7 +2247,7 @@ s32 Mdl_FindMotionTable(MdlRes *res) {
          return 0;
      }
  
@@ -646,7 +701,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
  }
  
  const s8 tex_prefix_txfn[8] = "TXFN";
-@@ -2111,7 +2324,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+@@ -2111,7 +2365,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
          break;
      case TAG_MATL:
          block = &chunk->block;
@@ -655,7 +710,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          break;
      case TAG_MODL:
          child = (StamChunk *)((u8 *)chunk + chunk->child_offset);
-@@ -2127,7 +2340,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+@@ -2127,7 +2381,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
          block = &chunk->block;
          data = Stam_GetData(block);
          if (mdl_reloc.in_model) {
@@ -664,7 +719,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          }
  
          break;
-@@ -2135,7 +2348,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+@@ -2135,7 +2389,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
          block = &chunk->block;
          data = Stam_GetData(block);
          if (mdl_reloc.in_model) {
@@ -673,7 +728,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          }
  
          break;
-@@ -2144,8 +2357,8 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+@@ -2144,8 +2398,8 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
          block2 = (StamBlock *)((u8 *)block + block->next);
          data = Stam_GetData(block);
          data2 = Stam_GetData(block2);
@@ -684,7 +739,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          mdl_reloc.mesh++;
          break;
      case TAG_ANIM:
-@@ -2159,7 +2372,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+@@ -2159,7 +2413,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
      case TAG_ASEQ:
          block = &chunk->block;
          child = (StamChunk *)((u8 *)chunk + chunk->child_offset);
@@ -693,7 +748,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          mdl_reloc.motions[mdl_reloc.motion].first_track = mdl_reloc.track;
          for (i = 0; i < chunk->child_count; i++) {
              Mdl_Relocate(child, res);
-@@ -2170,12 +2383,12 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+@@ -2170,12 +2424,12 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
          break;
      case TAG_TRK_:
          block = &chunk->block;
@@ -708,7 +763,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          break;
      case TAG_STMI:
      case TAG_STCI:
-@@ -2198,7 +2411,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+@@ -2198,7 +2452,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
          break;
      case TAG_MXTA:
          block = &chunk->block;
@@ -717,7 +772,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          mdl_reloc.tex_anims[mdl_reloc.tex_anim].id = (u32)chunk->block.count >> 16;
          mdl_reloc.tex_anims[mdl_reloc.tex_anim].frame_count = chunk->block.count & 0xFFF;
          mdl_reloc.tex_anim++;
-@@ -2219,15 +2432,15 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+@@ -2219,15 +2473,15 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
          data = Stam_GetData(block);
          block2 = (StamBlock *)((u8 *)block + block->next);
          data2 = Stam_GetData(block2);
@@ -736,7 +791,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
              }
  
              hitg++;
-@@ -2238,14 +2451,14 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+@@ -2238,14 +2492,14 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
      case TAG_HBBX:
          block = &chunk->block;
          data = Stam_GetData(block);
@@ -754,7 +809,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
              }
  
              hbbx++;
-@@ -2264,7 +2477,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
+@@ -2264,7 +2518,7 @@ static s32 Mdl_Relocate(StamChunk *chunk, MdlRes *res) {
          break;
      case TAG_KAGG:
          block = &chunk->block;
@@ -763,7 +818,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
          mdl_reloc.kagg++;
          break;
      }
-@@ -2457,7 +2670,7 @@ MdlFrame *Mdl_GetFrameData(MdlInst **handle) {
+@@ -2457,7 +2711,7 @@ MdlFrame *Mdl_GetFrameData(MdlInst **handle) {
      }
  
      frame = MDL_FRAME(inst, sel);
@@ -772,7 +827,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..3933453170f9ec2b896cc79dffb0352d
  
      return frame;
  }
-@@ -2471,7 +2684,7 @@ static inline MdlFrame *Mdl_GetFrameInline(MdlInst **handle, s32 sel) {
+@@ -2471,7 +2725,7 @@ static inline MdlFrame *Mdl_GetFrameInline(MdlInst **handle, s32 sel) {
      }
  
      frame = MDL_FRAME(inst, sel);

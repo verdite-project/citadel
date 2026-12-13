@@ -107,10 +107,53 @@ uvec4 sample_texture() {
                                                : gs_bilinear_fetch4(tex, p, clamp_u, clamp_v);
 }
 
+// A model batch drawn as the game chose it (DRAW_FLOAT, native renderer step 3c): the texture's function, the fog,
+// the alpha test and the source's part of the blend in float, none of the GS's integer steps (its >> 7, its fog's
+// rounding, its blend's truncation). 0x80 is 1, as the game's colours and alphas have it.
+void main_float() {
+    vec4 f = clamp(v_rgba, 0.0, 255.0);
+    if ((pc.flags & DRAW_TEXTURE) != 0u) {
+        vec4 t = vec4(sample_texture());
+        bool tcc = (pc.flags & DRAW_TCC) != 0u;
+        vec3 rgb;
+        float a = f.a;
+        switch (bits(pc.tex, 0u, 2u)) {
+        case 0u: rgb = t.rgb * f.rgb / 128.0; a = tcc ? t.a * f.a / 128.0 : f.a; break;
+        case 1u: rgb = t.rgb; a = tcc ? t.a : f.a; break;
+        case 2u: rgb = t.rgb * f.rgb / 128.0 + f.a; a = tcc ? t.a + f.a : f.a; break;
+        default: rgb = t.rgb * f.rgb / 128.0 + f.a; a = tcc ? t.a : f.a; break;
+        }
+        f = min(vec4(rgb, a), vec4(255.0));
+    }
+    if ((pc.flags & DRAW_FOG) != 0u) {
+        vec3 fogcol = vec3(bits(pc.fogcol, 0u, 8u), bits(pc.fogcol, 8u, 8u), bits(pc.fogcol, 16u, 8u));
+        f.rgb = mix(fogcol, f.rgb, clamp(v_fog, 0.0, 255.0) / 255.0);
+    }
+    if ((pc.flags & DRAW_ALPHA_PASS) != 0u && f.a <= float(bits(pc.tex, 8u, 8u))) {
+        discard; // (the game's one alpha test: drawn where its alpha is above the reference)
+    }
+    uint csel = bits(pc.tex, 18u, 2u);
+    float c = (csel == 2u ? float(bits(pc.tex, 24u, 8u)) : f.a) / 128.0;
+    vec3 s = f.rgb;
+    switch (bits(pc.tex, 16u, 2u)) {
+    case 0u: s = vec3(0.0); break;
+    case 1u: break;
+    case 2u: s = s * c; break;
+    default: s = s * (1.0 - c); break;
+    }
+    float a = (pc.flags & DRAW_FBA) != 0u && f.a < 128.0 ? f.a + 128.0 : f.a; // (FBA: the top bit set)
+    out_colour = vec4(s / 255.0, a / 255.0);
+    out_factor = vec4(0.0, 0.0, 0.0, min(c, 1.0));
+}
+
 void main() {
     v_rgba = v_whole != 0u ? v_whole_rgba : v_gs_rgba;
     v_stq = v_whole != 0u ? v_whole_stq : v_gs_stq;
     v_fog = v_whole != 0u ? v_whole_fog : v_gs_fog;
+    if ((pc.flags & DRAW_FLOAT) != 0u) {
+        main_float();
+        return;
+    }
     uvec4 f = uvec4(clamp(floor(v_rgba), 0.0, 255.0));
     if ((pc.flags & DRAW_TEXTURE) != 0u) {
         uvec4 t = sample_texture();

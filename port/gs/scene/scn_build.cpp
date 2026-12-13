@@ -192,8 +192,10 @@ struct Builder::State {
     };
     std::unordered_map<uint64_t, ModelTexture> model_textures;
     const ModelTexture *model_texture = nullptr;
+    const PortDrawPixels *model_pixels = nullptr; // (its pixels as the game chose them, slice 3c; nullptr: the GS's)
     std::set<std::pair<uint32_t, uint64_t>> texture_checked; // (STA_SCENE_TEXTURE_CHECK's this vblank: id, TEX0)
     bool texture_check = std::getenv("STA_SCENE_TEXTURE_CHECK") != nullptr;
+    bool material_check = std::getenv("STA_SCENE_MATERIAL_CHECK") != nullptr;
     // the last texture looked up, and the books as they were then (it stands while nothing has changed)
     struct LastSample {
         bool valid = false;
@@ -607,6 +609,58 @@ struct Builder::State {
     }
 
     Sampled last_sampled;
+
+    // STA_SCENE_MATERIAL_CHECK: a model batch's pixels as the game chose them against the GS's registers where it
+    // draws (TEST, ALPHA, PABE, TEX0's TFX and TCC; ZBUF's ZMSK is the frame's), field by field
+    void check_model_pixels(const GsPrim &p, const PortDrawPixels &want) {
+        uint64_t test = p.ctx.test;
+        bool ate = field(test, 0, 1) != 0;
+        uint32_t atst = field(test, 1, 3), aref = field(test, 4, 8), afail = field(test, 12, 2);
+        uint32_t ztst = field(test, 17, 2);
+        PortDrawPixels gs{};
+        bool known = field(test, 16, 1) != 0 && (ztst == 1 || ztst == 2);
+        gs.depth_test = ztst == 2;
+        if (!ate) {
+            gs.depth_write = 1;
+        } else if (atst == 0 && afail == 1) {
+            gs.depth_write = 0; // (never passes, the frame buffer alone written: every colour, no depth)
+        } else if (atst == 6 && afail == 0) {
+            gs.depth_write = 1;
+            gs.alpha_test = 1;
+            gs.alpha_ref = static_cast<uint8_t>(aref);
+        } else {
+            known = false;
+        }
+        bool abe = (p.flags & GS_PRIM_ABE) != 0, tme = (p.flags & GS_PRIM_TME) != 0;
+        for (int i = 0; i < 4; i++) {
+            gs.blend[i] = abe ? static_cast<uint8_t>(field(p.ctx.alpha, 2 * i, 2)) : 0;
+        }
+        gs.blend_fix = abe ? static_cast<uint8_t>(field(p.ctx.alpha, 32, 8)) : 0;
+        gs.pabe = abe ? static_cast<uint8_t>(field(p.pabe, 0, 1)) : 0;
+        gs.texture_function = tme ? static_cast<uint8_t>(field(p.ctx.tex0, 35, 2)) : 0;
+        gs.texture_alpha = tme ? static_cast<uint8_t>(field(p.ctx.tex0, 34, 1)) : 0;
+        PortDrawPixels w = want;
+        if (!abe) {
+            std::fill(std::begin(w.blend), std::end(w.blend), 0);
+            w.blend_fix = 0;
+            w.pabe = 0;
+        }
+        if (!tme) {
+            w.texture_function = w.texture_alpha = 0;
+        }
+        bool alike = known && std::memcmp(&gs, &w, sizeof(gs)) == 0;
+        if (!alike && stats.material_checks_unlike < 8) {
+            std::fprintf(stderr,
+                         "[port] scene renderer: material check: TEST %llx ALPHA %llx PABE %d TEX0 TFX %u TCC %u; the "
+                         "game's: depth test %u write %u, alpha test %u ref %u, blend %u %u %u %u fix %u, pabe %u, "
+                         "TFX %u TCC %u\n",
+                         static_cast<unsigned long long>(test), static_cast<unsigned long long>(p.ctx.alpha),
+                         static_cast<int>(field(p.pabe, 0, 1)), gs.texture_function, gs.texture_alpha, w.depth_test,
+                         w.depth_write, w.alpha_test, w.alpha_ref, w.blend[0], w.blend[1], w.blend[2], w.blend[3],
+                         w.blend_fix, w.pabe, w.texture_function, w.texture_alpha);
+        }
+        (alike ? stats.material_checks_alike : stats.material_checks_unlike)++;
+    }
 
     // STA_SCENE_TEXTURE_CHECK: a model batch's texture from its file against GS memory's at the draw, texel by texel
     void check_model_texture(const GsPrim &p, const ModelTexture &t) {
@@ -1188,13 +1242,18 @@ void Builder::model_texture_dropped(uint64_t serial) {
     s.model_textures.erase(found);
 }
 
-void Builder::model_batch(const GsPrim &registers, const ModelDraw &batch, uint64_t texture) {
+void Builder::model_batch(const GsPrim &registers, const ModelDraw &batch, uint64_t texture,
+                          const PortDrawPixels *pixels) {
     State &s = *s_;
     if (s.model_setup == no_model || batch.vertex_count < 3) {
         return;
     }
+    if (pixels != nullptr && s.material_check) {
+        s.check_model_pixels(registers, *pixels);
+    }
     auto found = texture != 0 ? s.model_textures.find(texture) : s.model_textures.end();
     s.model_texture = found != s.model_textures.end() ? &found->second : nullptr;
+    s.model_pixels = pixels;
     GsPrim p = registers;
     p.type = GS_TRIANGLE;
     p = whole_scissor(p); // (placed on the GPU: what it may cover and sample taken whole, as a clipped mesh's)
@@ -1214,6 +1273,7 @@ void Builder::model_batch(const GsPrim &registers, const ModelDraw &batch, uint6
     draw(p);
     s.model_draw = no_model;
     s.model_texture = nullptr;
+    s.model_pixels = nullptr;
 }
 
 void Builder::draw(const GsPrim &prim) {
@@ -1255,6 +1315,29 @@ void Builder::draw(const GsPrim &prim) {
     uint32_t ztst = field(test, 17, 2);
     bool ate = field(test, 0, 1) != 0;
     uint32_t atst = field(test, 1, 3), aref = field(test, 4, 8), afail = field(test, 12, 2);
+    uint64_t alpha = p.ctx.alpha;
+    bool pabe = field(p.pabe, 0, 1) != 0;
+    uint32_t tfx = field(p.ctx.tex0, 35, 2);
+    bool tcc = field(p.ctx.tex0, 34, 1) != 0;
+    // (a model batch's pixels as the game chose them, slice 3c: its tests, blend and texture function from them, the
+    // frame and depth buffers' from the registers; the depth test greater or equal, the alpha test greater than its
+    // reference, the pixels it fails drawn nowhere)
+    const PortDrawPixels *game = from_model ? s.model_pixels : nullptr;
+    if (game != nullptr) {
+        zte = true;
+        ztst = game->depth_test ? 2u : 1u;
+        zmsk = zmsk || !game->depth_write;
+        ate = game->alpha_test != 0;
+        atst = ate ? 6u : 0u;
+        aref = game->alpha_ref;
+        afail = 0;
+        alpha = static_cast<uint64_t>(game->blend[0]) | static_cast<uint64_t>(game->blend[1]) << 2 |
+                static_cast<uint64_t>(game->blend[2]) << 4 | static_cast<uint64_t>(game->blend[3]) << 6 |
+                static_cast<uint64_t>(game->blend_fix) << 32;
+        pabe = game->pabe != 0;
+        tfx = game->texture_function;
+        tcc = game->texture_alpha != 0;
+    }
 
     if (!prim_box(p, box)) {
         return;
@@ -1360,11 +1443,11 @@ void Builder::draw(const GsPrim &prim) {
               : off_picture || (from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_BETWEEN_ONLY)) ? Shown::between_only
                                                                                              : Shown::always;
     if ((p.flags & GS_PRIM_ABE) != 0) {
-        d.pipeline.blend = choose_blend(p.ctx.alpha);
+        d.pipeline.blend = choose_blend(alpha);
         if (!d.pipeline.blend.exact) {
             s.stats.inexact_blend++;
         }
-        if (field(p.pabe, 0, 1)) {
+        if (pabe) {
             s.stats.inexact_blend++; // PABE: not done
         }
     }
@@ -1380,12 +1463,12 @@ void Builder::draw(const GsPrim &prim) {
         uint64_t clamp = p.ctx.clamp;
         flags |= DRAW_TEXTURE;
         flags |= (p.flags & GS_PRIM_FST) ? DRAW_UV : 0;
-        flags |= field(p.ctx.tex0, 34, 1) ? DRAW_TCC : 0;
+        flags |= tcc ? DRAW_TCC : 0;
         c.tex_size[0] = static_cast<float>(f.width);
         c.tex_size[1] = static_cast<float>(f.height);
         c.image_inv[0] = 1.0f / tex.image_w;
         c.image_inv[1] = 1.0f / tex.image_h;
-        c.tex |= field(p.ctx.tex0, 35, 2);
+        c.tex |= tfx;
         d.source = tex.source;
         d.texture = tex.texture;
         bool linear = State::linear_filter(p);
@@ -1414,7 +1497,7 @@ void Builder::draw(const GsPrim &prim) {
     if (field(p.ctx.fba, 0, 1)) {
         flags |= DRAW_FBA;
     }
-    if (cpsm16) {
+    if (cpsm16 && game == nullptr) {
         flags |= DRAW_16BIT;
         if (field(p.dthe, 0, 1)) {
             flags |= DRAW_DITHER;
@@ -1427,10 +1510,12 @@ void Builder::draw(const GsPrim &prim) {
     if (d.pipeline.blend.enable) {
         c.tex |= static_cast<uint32_t>(d.pipeline.blend.c) << 18;
         c.tex |= static_cast<uint32_t>(d.pipeline.blend.dest) << 20;
-        c.tex |= field(p.ctx.alpha, 32, 8) << 24;
+        c.tex |= field(alpha, 32, 8) << 24;
     }
     c.tex |= atst << 2 | aref << 8;
-    if (d.pipeline.blend.enable) {
+    if (game != nullptr) {
+        flags |= DRAW_FLOAT; // (the colour's maths in float: none of the GS's integer steps)
+    } else if (d.pipeline.blend.enable) {
         // (the GS truncates the blend's sum, the blend unit rounds it: the shader moves the source by just under half
         // a level the way that makes the rounding a truncation)
         flags |= d.pipeline.blend.op == BlendOp::reverse_subtract ? DRAW_BLEND_UP : DRAW_BLEND_DOWN;

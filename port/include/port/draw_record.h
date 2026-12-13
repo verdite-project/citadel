@@ -173,6 +173,27 @@ typedef struct PortDrawTexture {
     uint64_t tex0, tex1;        /* the texture's TEX0 and TEX1 as bound (TBP0, CBP and CLD are VRAM's: not used) */
 } PortDrawTexture;
 
+/* How a batch's pixels are drawn over the frame (slice 3c), as the game chose it: the depth and alpha tests from the
+   model's MdlDrawMode (Mdl_SetTestMode), the blend from its MdlMaterial or its draw flags (Mdl_BindMaterial: a
+   translucent or antialiased batch blends by its alpha), PABE as model.c left it, the texture's function from its
+   TEX0. The renderer draws by these, not by the GS's registers. */
+typedef enum PortDrawBlendInput {
+    PORT_BLEND_SOURCE = 0,      /* A, B, D: the batch's colour; C: its alpha */
+    PORT_BLEND_DESTINATION = 1, /* ... the frame's colour; C: the frame's alpha */
+    PORT_BLEND_NONE = 2,        /* ... 0; C: blend_fix */
+} PortDrawBlendInput;
+typedef struct PortDrawPixels {
+    uint8_t depth_test;   /* 1: drawn where as near as the frame's or nearer; 0: everywhere */
+    uint8_t depth_write;
+    uint8_t alpha_test;   /* 1: drawn only where its alpha is above alpha_ref (the rest drawn nowhere) */
+    uint8_t alpha_ref;
+    uint8_t blend[4];     /* (PORT_PRIM_BLEND) (A - B) * C + D, each a PortDrawBlendInput; C 1.0 at 0x80 */
+    uint8_t blend_fix;
+    uint8_t pabe;         /* 1: blended only where its alpha has its top bit (the rest written as they are) */
+    uint8_t texture_function; /* (PORT_PRIM_TEXTURED) TEX0's TFX: 0 modulate, 1 decal, 2 highlight, 3 highlight 2 */
+    uint8_t texture_alpha;    /* TEX0's TCC: 1 the texture's alpha used */
+} PortDrawPixels;
+
 typedef struct PortDrawBatch {
     const void *file;          /* the model file (its MemPoolBlock: the same while the file is loaded, though the pool
                                   may move the file's bytes) */
@@ -189,6 +210,7 @@ typedef struct PortDrawBatch {
     uint32_t material_rows;    /* of them the batch's material sent: 4, or an effect's 2 (Mdl_BindMaterial with
                                   drawing_effects), whose third is port_draw_effect_colour's and fourth unused */
     PortDrawTexture texture;   /* (PORT_PRIM_TEXTURED) */
+    PortDrawPixels pixels;
 } PortDrawBatch;
 
 /* 1 when the game makes records (STA_SCENE_RECORD_CHECK, or --draw native) */

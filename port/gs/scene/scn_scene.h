@@ -122,6 +122,9 @@ enum : uint32_t {
     DRAW_BLEND_DOWN = 1u << 16, // the blend unit adds the source (add, subtract): it lowered to truncate, not round
     DRAW_BLEND_UP = 1u << 17,   // ... subtracts it (reverse subtract): it raised
     DRAW_FILTER_UNIT = 1u << 18, // (the drawer's) linear by the GPU's filter, where it was found exact (scn_filter.glsl)
+    DRAW_FLOAT = 1u << 20,       // the colour's maths in float, not the GS's integers (a model batch drawn as the game
+                                 // chose: native renderer step 3c): no truncation, no rounding of the texture's
+                                 // function or the fog, the alpha test on the alpha as it comes
     DRAW_GRAZING = 1u << 19,     // (the drawer's) the GPU's own filter (anisotropic: along the footprint, at its level)
 };
 
