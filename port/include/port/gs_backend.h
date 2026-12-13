@@ -109,6 +109,8 @@ typedef struct PortGsMesh {
 typedef struct PortGsModelBatch {
     uint64_t vertices;     /* its vertices: the conversion's serial (PortModelBatchVertices.serial), given before */
     uint64_t prim;         /* the PRIM VU1's kick would have set (the batch's GIF tag) */
+    uint64_t texture;      /* its texture: the decode's serial (PortModelTexture.serial), given before; 0: the GS's
+                              (TEX0 where it is drawn: none, one drawn into VRAM, the light map's pass) */
     uint32_t pass;         /* PortModelPass: of the light map's two, one batch each */
     uint32_t unused;
     float material[3][4];  /* PortModelMaterial */
@@ -216,6 +218,10 @@ typedef struct {
     void (*model_vertices)(uint64_t serial, const struct PortModelVertex *vertices, uint32_t count,
                            const float (*targets)[4], uint32_t target_count);
     void (*model_vertices_dropped)(uint64_t serial);
+    /* A texture decoded from its file (port/include/port/model_textures.h): its levels (level 0 first, each half the
+       last, at least 1), RGBA8 with the GS's alpha, kept by its serial until model_texture_dropped; copied */
+    void (*model_texture)(uint64_t serial, const uint32_t *texels, uint32_t width, uint32_t height, uint32_t levels);
+    void (*model_texture_dropped)(uint64_t serial);
     /* A record's set-up (port/include/port/model_maths.h) and where it is (PortGsModelPlace), copied: its batches
        follow */
     void (*model)(const struct PortModelSetup *setup, const PortGsModelPlace *place);

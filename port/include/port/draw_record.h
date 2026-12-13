@@ -158,6 +158,21 @@ typedef enum PortDrawPass {
 #define PORT_PRIM_BLEND 0x8u
 #define PORT_PRIM_ANTIALIAS 0x10u
 
+/* The texture a batch is drawn with (docs/plans/native-renderer.md, slice 3): one of a TTIX table's entries in a
+   loaded file, the texture Mdl_BindMaterial bound (Tex_Bind), as Tex_Upload would send it to VRAM. Each of its
+   levels and its palette is a DMA chain in the file (a CALL's target) of GIF packets that send the image to the GS.
+   A texture drawn into VRAM (TexAnim's, TEX_KIND_RESIDENT), the light map's (LightTex_Bind) or none: table_sent NULL,
+   and the renderer takes the GS's. */
+#define PORT_DRAW_TEXTURE_LEVELS 7
+typedef struct PortDrawTexture {
+    const uint8_t *table_sent;  /* the TTIX table where the DMA controller reads it this frame (as vertices_sent) */
+    uint32_t level_offset[PORT_DRAW_TEXTURE_LEVELS]; /* each level's chain, from the table; 0 ends them */
+    uint32_t palette_offset;    /* the palette's chain, from the table; 0: none */
+    uint32_t image_psm;         /* the formats the image and the palette are sent in (their BITBLTBUF's DPSM) */
+    uint32_t palette_psm;
+    uint64_t tex0, tex1;        /* the texture's TEX0 and TEX1 as bound (TBP0, CBP and CLD are VRAM's: not used) */
+} PortDrawTexture;
+
 typedef struct PortDrawBatch {
     const void *file;          /* the model file (its MemPoolBlock: the same while the file is loaded, though the pool
                                   may move the file's bytes) */
@@ -173,6 +188,7 @@ typedef struct PortDrawBatch {
                                   4.12) */
     uint32_t material_rows;    /* of them the batch's material sent: 4, or an effect's 2 (Mdl_BindMaterial with
                                   drawing_effects), whose third is port_draw_effect_colour's and fourth unused */
+    PortDrawTexture texture;   /* (PORT_PRIM_TEXTURED) */
 } PortDrawBatch;
 
 /* 1 when the game makes records (STA_SCENE_RECORD_CHECK, or --draw native) */
@@ -208,6 +224,9 @@ typedef struct PortDrawNativeTally {
     uint64_t lost;              /* batch MARKs with no record kept for them (none expected) */
     uint64_t not_converted;     /* batches whose vertices could not be converted (not drawn) */
     uint64_t conversions;       /* vertex conversions handed to the renderer */
+    uint64_t textures;          /* (slice 3) textures decoded from their files, handed to the renderer */
+    uint64_t textured;          /* textured batches drawn with one of those */
+    uint64_t textured_by_gs;    /* ... with the GS's (TEX0 where drawn: drawn into VRAM, or not decoded) */
 } PortDrawNativeTally;
 PortDrawNativeTally port_draw_native_tally(void);
 

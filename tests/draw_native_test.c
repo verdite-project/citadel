@@ -1,7 +1,8 @@
 /* --draw native's handling of the chain's MARKs (port/platform/draw_native.c): a record's set-up made from the
    chain's camera and fog where its first batch is met, and handed over once; each batch handed over with its
    conversion (the first time), pass, PRIM and material; the light map's batch as two passes; a batch MARK with no
-   record counted lost; conversions dropped told to the renderer. */
+   record counted lost; conversions dropped told to the renderer. A textured batch's texture decoded from its file and
+   handed over once, named by the batch's passes but the light map's, and dropped told likewise. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +12,7 @@
 #include "port/gs_backend.h"
 #include "port/model_maths.h"
 #include "port/model_samples.h"
+#include "port/model_textures.h"
 #include "port/model_vertices.h"
 #include "port/platform.h"
 
@@ -26,7 +28,9 @@ static int failures;
 
 /* ---- The renderer, as port/platform/gs.c hands it on: what it was given --------------------------------------- */
 static struct {
-    unsigned setups, batches, vertices, dropped;
+    unsigned setups, batches, vertices, dropped, textures, textures_dropped;
+    uint64_t texture_serial;
+    uint32_t texture_width, texture_height, texture_levels, texel0;
     PortModelSetup setup;
     PortGsModelPlace place;
     PortGsModelBatch batch[8];
@@ -46,6 +50,20 @@ void port_gs_model_vertices(uint64_t serial, const PortModelVertex *vertices, ui
 void port_gs_model_vertices_dropped(uint64_t serial) {
     (void)serial;
     given.dropped++;
+}
+
+void port_gs_model_texture(uint64_t serial, const uint32_t *texels, uint32_t width, uint32_t height, uint32_t levels) {
+    given.textures++;
+    given.texture_serial = serial;
+    given.texture_width = width;
+    given.texture_height = height;
+    given.texture_levels = levels;
+    given.texel0 = texels[0];
+}
+
+void port_gs_model_texture_dropped(uint64_t serial) {
+    (void)serial;
+    given.textures_dropped++;
 }
 
 void port_gs_model(const PortModelSetup *setup, PortGsModelPlace *place) {
@@ -73,6 +91,31 @@ static int same_words(const void *a, const void *b, size_t bytes) {
         }
     }
     return 1;
+}
+
+/* ---- A texture's table, as the game's files hold it (port/include/port/model_textures.h): a 4 x 4 PSMCT32
+   texture's one level, its texels 0x80000000 + i ------------------------------------------------------------------ */
+static uint8_t texture_table[16 + 16 * 8 + 64];
+
+static PortDrawTexture make_texture(void) {
+    static const uint32_t chain[8][4] = {
+        {0x6000000Bu, 0, 0, 0},           {0, 0, 0, 0x5100000Au},   {4, 0x10000000u, 0xE, 0},
+        {0xFFFFFFFFu, 0xFFFFFFFFu, 0x3F, 0}, {0, 0, 0x51, 0}, {4, 4, 0x52, 0}, {0, 0, 0x53, 0},
+        {0x8004u, 0x08000000u, 0, 0},
+    };
+    PortDrawTexture t;
+
+    memcpy(texture_table + 16, chain, sizeof(chain));
+    for (uint32_t i = 0; i < 16; i++) {
+        uint32_t texel = 0x80000000u + i;
+
+        memcpy(texture_table + 16 + sizeof(chain) + 4 * i, &texel, 4);
+    }
+    memset(&t, 0, sizeof(t));
+    t.table_sent = texture_table;
+    t.level_offset[0] = 16;
+    t.tex0 = (uint64_t)2 << 26 | (uint64_t)2 << 30; /* PSMCT32, 4 x 4 */
+    return t;
 }
 
 /* ---- A frame as the game builds it, and its chain run -------------------------------------------------------- */
@@ -118,6 +161,7 @@ int main(void) {
     b.vertices_sent = s.block;
     b.pass = PORT_PASS_CLIPPED;
     b.prim = PORT_PRIM_GOURAUD | PORT_PRIM_TEXTURED | PORT_PRIM_FOG;
+    b.texture = make_texture();
 
     /* off: no MARK for a batch (VU1 draws it) */
     CHECK(!port_draw_native_on());
@@ -146,6 +190,11 @@ int main(void) {
     CHECK(given.batches == 2);
     CHECK(given.batch[0].vertices == given.vertices_serial && given.batch[1].vertices == given.vertices_serial);
     CHECK(given.batch[0].pass == PORT_MODEL_LIT);
+    /* its texture decoded from its table, handed over once, named by both */
+    CHECK(given.textures == 1 && given.texture_serial != 0);
+    CHECK(given.texture_width == 4 && given.texture_height == 4 && given.texture_levels == 1);
+    CHECK(given.texel0 == 0x80000000u);
+    CHECK(given.batch[0].texture == given.texture_serial && given.batch[1].texture == given.texture_serial);
     CHECK(given.batch[0].prim == (4u | (PORT_PRIM_GOURAUD | PORT_PRIM_TEXTURED | PORT_PRIM_FOG) << 3));
     {
         PortModelMaterial m = port_model_material(&b, s.effect_colour);
@@ -160,11 +209,20 @@ int main(void) {
     CHECK(given.setups == 1 && given.batches == 2 && given.vertices == 0); /* (converted already) */
     CHECK(given.batch[0].pass == PORT_MODEL_LIT && given.batch[1].pass == PORT_MODEL_LIGHT_MAPPED);
     CHECK(given.batch[1].prim == 0x25C);
+    /* (the lit pass samples the batch's texture; the light-mapped one the light map, the GS's) */
+    CHECK(given.textures == 0 && given.batch[0].texture != 0 && given.batch[1].texture == 0);
     memset(&given, 0, sizeof(given));
     b.pass = PORT_PASS_INSIDE;
     build(&s, b, 1);
     run(1);
     CHECK(given.batches == 1 && given.batch[0].pass == PORT_MODEL_INSIDE);
+    /* untextured: no texture named */
+    memset(&given, 0, sizeof(given));
+    b.prim = PORT_PRIM_GOURAUD;
+    build(&s, b, 1);
+    run(1);
+    CHECK(given.batches == 1 && given.batch[0].texture == 0 && given.textures == 0);
+    b.prim = PORT_PRIM_GOURAUD | PORT_PRIM_TEXTURED;
 
     /* a batch MARK beyond the record's batches: lost, nothing handed over */
     memset(&given, 0, sizeof(given));
@@ -180,8 +238,10 @@ int main(void) {
         port_draw_frame_sent();
     }
     CHECK(given.dropped == 1);
+    CHECK(given.textures_dropped == 1);
 
     port_model_vertices_clear();
+    port_model_textures_clear();
     if (failures != 0) {
         return EXIT_FAILURE;
     }

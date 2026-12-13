@@ -290,6 +290,8 @@ struct PortGsModelBatch;
 void port_gs_model_vertices(uint64_t serial, const struct PortModelVertex *vertices, uint32_t count,
                             const float (*targets)[4], uint32_t target_count);
 void port_gs_model_vertices_dropped(uint64_t serial);
+void port_gs_model_texture(uint64_t serial, const uint32_t *texels, uint32_t width, uint32_t height, uint32_t levels);
+void port_gs_model_texture_dropped(uint64_t serial);
 struct PortGsModelPlace;
 void port_gs_model(const struct PortModelSetup *setup, struct PortGsModelPlace *place);
 void port_gs_model_batch(const struct PortGsModelBatch *batch);

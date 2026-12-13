@@ -28,6 +28,7 @@
 #include "port/draw_census.h"
 #include "port/draw_layers.h"
 #include "port/draw_record.h"
+#include "port/model_textures.h"
 #include "port/flash_recorder.h"
 #include "port/gs_backend.h"
 #include "port/gs_squeeze.h"
@@ -107,6 +108,14 @@ static void close_renderers(void) {
                  "to the renderer; %llu batches without a record, %llu not convertible (not drawn)",
                  (unsigned long long)t.records, (unsigned long long)t.batches, (unsigned long long)t.conversions,
                  (unsigned long long)t.lost, (unsigned long long)t.not_converted);
+        port_log("--draw native: %llu textures decoded from their files; %llu textured batches drawn with one, %llu "
+                 "with the GS's",
+                 (unsigned long long)t.textures, (unsigned long long)t.textured, (unsigned long long)t.textured_by_gs);
+        PortModelTexturesTally tt = port_model_textures_tally();
+        port_log("--draw native: textures found again %llu times, hashed %llu times (%.1f MB), %llu not decodable, %llu "
+                 "kept",
+                 (unsigned long long)tt.found, (unsigned long long)tt.hashed, (double)tt.hashed_bytes / (1 << 20),
+                 (unsigned long long)tt.not_decoded, (unsigned long long)tt.kept);
     }
     port_window_close(); /* (it may draw on the renderer's device) */
     if (renderer != NULL) {
@@ -532,6 +541,16 @@ void port_gs_model_vertices(uint64_t serial, const PortModelVertex *vertices, ui
 void port_gs_model_vertices_dropped(uint64_t serial) {
     if (renderer != NULL) {
         renderer->model_vertices_dropped(serial);
+    }
+}
+
+void port_gs_model_texture(uint64_t serial, const uint32_t *texels, uint32_t width, uint32_t height, uint32_t levels) {
+    renderer->model_texture(serial, texels, width, height, levels);
+}
+
+void port_gs_model_texture_dropped(uint64_t serial) {
+    if (renderer != NULL) {
+        renderer->model_texture_dropped(serial);
     }
 }
 

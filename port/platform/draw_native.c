@@ -18,6 +18,7 @@
 #include "port/draw_record.h"
 #include "port/gs_backend.h"
 #include "port/model_maths.h"
+#include "port/model_textures.h"
 #include "port/model_vertices.h"
 #include "port/platform.h"
 
@@ -100,12 +101,31 @@ static int batch_vertices(const DrawRecordKept *kept, const PortDrawBatch *b, Po
     return 1;
 }
 
-static void send_pass(uint64_t serial, uint64_t prim, PortModelPass pass, const PortModelMaterial *material) {
+/* the batch's texture decoded from its file, handed to the renderer the first time; its serial, or 0: the GS's */
+static uint64_t batch_texture(const PortDrawBatch *b) {
+    PortModelTexture t;
+
+    if (!(b->prim & PORT_PRIM_TEXTURED)) {
+        return 0;
+    }
+    t = port_model_texture(&b->texture);
+    if (t.decoded_now) {
+        port_gs_model_texture(t.serial, t.texels, t.width, t.height, t.levels);
+        tally.textures++;
+    }
+    tally.textured += t.serial != 0;
+    tally.textured_by_gs += t.serial == 0;
+    return t.serial;
+}
+
+static void send_pass(uint64_t serial, uint64_t prim, uint64_t texture, PortModelPass pass,
+                      const PortModelMaterial *material) {
     PortGsModelBatch batch;
 
     memset(&batch, 0, sizeof(batch));
     batch.vertices = serial;
     batch.prim = prim;
+    batch.texture = texture;
     batch.pass = (uint32_t)pass;
     memcpy(batch.material, material->rows, sizeof(batch.material));
     port_gs_model_batch(&batch);
@@ -115,7 +135,7 @@ static void batch_met(uint32_t mark) {
     const DrawBatchKept *kept;
     PortModelBatchVertices vertices;
     PortModelMaterial material;
-    uint64_t prim;
+    uint64_t prim, texture;
 
     if (current != NULL && draw_record_find(current_mark) != current) {
         current = NULL; /* (no longer kept) */
@@ -133,18 +153,19 @@ static void batch_met(uint32_t mark) {
         send_setup(current);
         setup_sent = 1;
     }
+    texture = batch_texture(&kept->batch);
     material = port_model_material(&kept->batch, kept->effect_colour);
     prim = GS_TRIANGLE_STRIP | (uint64_t)kept->batch.prim << PRIM_ATTRIBUTES_SHIFT;
     switch (kept->batch.pass) {
     case PORT_PASS_INSIDE:
-        send_pass(vertices.serial, prim, PORT_MODEL_INSIDE, &material);
+        send_pass(vertices.serial, prim, texture, PORT_MODEL_INSIDE, &material);
         break;
     case PORT_PASS_CLIPPED:
-        send_pass(vertices.serial, prim, PORT_MODEL_LIT, &material);
+        send_pass(vertices.serial, prim, texture, PORT_MODEL_LIT, &material);
         break;
     case PORT_PASS_LIGHT_MAP:
-        send_pass(vertices.serial, prim, PORT_MODEL_LIT, &material);
-        send_pass(vertices.serial, LIGHT_MAP_PRIM, PORT_MODEL_LIGHT_MAPPED, &material);
+        send_pass(vertices.serial, prim, texture, PORT_MODEL_LIT, &material);
+        send_pass(vertices.serial, LIGHT_MAP_PRIM, 0, PORT_MODEL_LIGHT_MAPPED, &material); /* (the light map's) */
         break;
     }
     tally.batches++;
@@ -172,8 +193,14 @@ static void dropped(uint64_t serial, void *ctx) {
     port_gs_model_vertices_dropped(serial);
 }
 
+static void texture_dropped(uint64_t serial, void *ctx) {
+    (void)ctx;
+    port_gs_model_texture_dropped(serial);
+}
+
 void draw_native_frame(void) {
     port_model_vertices_frame(dropped, NULL);
+    port_model_textures_frame(texture_dropped, NULL);
 }
 
 PortDrawNativeTally port_draw_native_tally(void) {

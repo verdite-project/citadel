@@ -395,7 +395,12 @@ Developers' tools:
   and uploads.
   `STA_SCENE_STEPS=N`: each scene's first N steps only.
 - `--draw native` logs at exit the records and batches drawn from the records, those without a record or not
-  convertible, and the model store's use (conversions kept, its most, any refused for room).
+  convertible, and the model store's use (conversions kept, its most, any refused for room); the textures decoded
+  from their files (native renderer step 3a), the textured batches drawn with one and with the GS's, and their
+  hashing.
+- `STA_SCENE_TEXTURE_CHECK=1` (step 3a): each model batch's texture from its file against GS memory's where it
+  draws (TEX0 there), texel by texel once a vblank; the counts alike, unlike (the first few logged) and not compared
+  at exit.
 - `STA_SCENE_MODEL_CHECK=1` (the native renderer's step 2b): at the start, the draw records' maths in the shader
   (`scn_model.glsl`) against the C's (`port/platform/model_maths.c`) on 20,000 made-up batches in every mode, on the
   GPU; the count of vertices unlike on stderr (RX 9070 XT: 383,338 vertices, none unlike).

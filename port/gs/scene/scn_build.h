@@ -46,6 +46,11 @@ struct BuildStats {
              uploads_skipped = 0, uploads_done = 0, upload_bytes = 0;
     uint64_t shadows_native = 0; // the game's shadows drawn the PC's way (scn_shadow.h)
     uint64_t model_batches = 0;  // (--draw native) model batches drawn from their records
+    uint64_t model_textures = 0; // ... textures decoded from their files, taken (Builder::model_texture)
+    uint64_t model_textured = 0; // ... draws of model batches sampling one, not GS memory
+    // STA_SCENE_TEXTURE_CHECK: those draws' textures against GS memory's at the draw (TEX0 there, the CPU's copy):
+    // alike texel for texel, unlike, or not compared (the CPU's copy not the newest, or another size)
+    uint64_t texture_checks_alike = 0, texture_checks_unlike = 0, texture_checks_not_compared = 0;
     uint64_t inexact_blend = 0, date = 0, fbmsk = 0, region_wrap = 0, lines_points = 0, clut_stale = 0;
 };
 
@@ -75,7 +80,14 @@ public:
     // scn_model.vert from `batch` (its vertices in the model store, its pass and material; its setup, matrices and
     // flags are the builder's to fill). What it may cover is taken to be the whole scissor rectangle, what it may
     // sample the whole texture. The record's first batch keeps its place (Scene::records) for the pictures between.
-    void model_batch(const GsPrim &registers, const ModelDraw &batch);
+    // texture: the serial of its texture (model_texture), or 0: the GS's (TEX0 there).
+    void model_batch(const GsPrim &registers, const ModelDraw &batch, uint64_t texture);
+    // (--draw native; slice 3) A texture decoded from its file (port/include/port/model_textures.h), kept by its
+    // serial until model_texture_dropped: a model batch naming it (model_batch's texture) samples it, not the GS's
+    // memory. texels: its levels, level 0 first.
+    void model_texture(uint64_t serial, std::span<const uint32_t> texels, uint32_t width, uint32_t height,
+                       uint32_t levels);
+    void model_texture_dropped(uint64_t serial);
     // A piece of VU1's clipper the front end is about to be given, until end_frame_piece: drawn in the game's own
     // frame only (PortGsRenderer::frame_piece)
     void begin_frame_piece();

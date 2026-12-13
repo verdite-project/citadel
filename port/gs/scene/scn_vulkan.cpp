@@ -3656,6 +3656,22 @@ void scene_close() {
         for (Image &im : g->texture_pool.spare) {
             destroy_image(im);
         }
+        if (g->builder != nullptr && g->builder->stats().model_textures != 0) {
+            const BuildStats &b = g->builder->stats();
+            std::fprintf(stderr,
+                         "[port] scene renderer: --draw native: %llu textures taken from their files, %llu model "
+                         "draws sampled them\n",
+                         static_cast<unsigned long long>(b.model_textures),
+                         static_cast<unsigned long long>(b.model_textured));
+            if (b.texture_checks_alike + b.texture_checks_unlike + b.texture_checks_not_compared != 0) {
+                std::fprintf(stderr,
+                             "[port] scene renderer: texture check: %llu alike GS memory's, %llu unlike, %llu not "
+                             "compared\n",
+                             static_cast<unsigned long long>(b.texture_checks_alike),
+                             static_cast<unsigned long long>(b.texture_checks_unlike),
+                             static_cast<unsigned long long>(b.texture_checks_not_compared));
+            }
+        }
         if (g->builder != nullptr && g->builder->stats().shadows_native != 0) {
             std::fprintf(stderr, "[port] scene renderer: the game's shadow drawn the PC's way %llu times\n",
                          static_cast<unsigned long long>(g->builder->stats().shadows_native));
@@ -4092,6 +4108,14 @@ struct ModelVerticesPacket {
 struct ModelDroppedPacket {
     uint64_t serial = 0;
 };
+struct ModelTexturePacket {
+    uint64_t serial = 0;
+    uint32_t width = 0, height = 0, levels = 0;
+    std::vector<uint32_t> texels;
+};
+struct ModelTextureDroppedPacket {
+    uint64_t serial = 0;
+};
 struct ModelPacket {
     PortModelSetup setup{};
     PortGsModelPlace place{};
@@ -4130,7 +4154,8 @@ struct ScaleChange {
     Reply *reply = nullptr;
 };
 using Message = std::variant<GifPacket, MeshPacket, VblankPicture, BetweenPicture, StatePart, ScaleChange,
-                             ModelVerticesPacket, ModelDroppedPacket, ModelPacket, ModelBatchPacket>;
+                             ModelVerticesPacket, ModelDroppedPacket, ModelPacket, ModelBatchPacket,
+                             ModelTexturePacket, ModelTextureDroppedPacket>;
 
 size_t message_bytes(const Message &m) {
     if (const GifPacket *p = std::get_if<GifPacket>(&m)) {
@@ -4141,6 +4166,9 @@ size_t message_bytes(const Message &m) {
     }
     if (const ModelVerticesPacket *p = std::get_if<ModelVerticesPacket>(&m)) {
         return p->vertices.size() * sizeof(PortModelVertex) + p->targets.size() * 16;
+    }
+    if (const ModelTexturePacket *p = std::get_if<ModelTexturePacket>(&m)) {
+        return p->texels.size() * sizeof(uint32_t);
     }
     return 0;
 }
@@ -4852,7 +4880,7 @@ void model_batch_now(const PortGsModelBatch &b) {
     d.first_target = place->first_target;
     d.target_count = place->target_count;
     std::memcpy(d.material, b.material, sizeof(d.material));
-    g->builder->model_batch(gs_front_registers(g->front, GS_TRIANGLE), d);
+    g->builder->model_batch(gs_front_registers(g->front, GS_TRIANGLE), d, b.texture);
 }
 
 // ---- Save states (port/include/port/savestate.h; the renderer's thread) -----------------------------------------
@@ -5111,6 +5139,10 @@ void process(Message &m) {
         if (g->model_store != nullptr) {
             g->model_store->drop(dropped->serial, g->vblanks);
         }
+    } else if (const ModelTexturePacket *texture = std::get_if<ModelTexturePacket>(&m)) {
+        g->builder->model_texture(texture->serial, texture->texels, texture->width, texture->height, texture->levels);
+    } else if (const ModelTextureDroppedPacket *dropped_texture = std::get_if<ModelTextureDroppedPacket>(&m)) {
+        g->builder->model_texture_dropped(dropped_texture->serial);
     } else if (const ModelPacket *model = std::get_if<ModelPacket>(&m)) {
         g->builder->model(model->setup, model->place);
     } else if (const ModelBatchPacket *batch = std::get_if<ModelBatchPacket>(&m)) {
@@ -5236,6 +5268,27 @@ void scene_model_vertices(uint64_t serial, const PortModelVertex *vertices, uint
 
 void scene_model_vertices_dropped(uint64_t serial) {
     ModelDroppedPacket p;
+    p.serial = serial;
+    post(std::move(p), false);
+}
+
+// (texels: its levels one after another, level 0 first, each half the last)
+void scene_model_texture(uint64_t serial, const uint32_t *texels, uint32_t width, uint32_t height, uint32_t levels) {
+    ModelTexturePacket p;
+    p.serial = serial;
+    p.width = width;
+    p.height = height;
+    p.levels = levels;
+    size_t count = 0;
+    for (uint32_t i = 0; i < levels; i++) {
+        count += static_cast<size_t>(std::max(width >> i, 1u)) * std::max(height >> i, 1u);
+    }
+    p.texels.assign(texels, texels + count);
+    post(std::move(p), false);
+}
+
+void scene_model_texture_dropped(uint64_t serial) {
+    ModelTextureDroppedPacket p;
     p.serial = serial;
     post(std::move(p), false);
 }
@@ -5426,5 +5479,7 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_world_gif,
                                                  scn::scene_model_vertices,
                                                  scn::scene_model_vertices_dropped,
+                                                 scn::scene_model_texture,
+                                                 scn::scene_model_texture_dropped,
                                                  scn::scene_model,
                                                  scn::scene_model_batch};

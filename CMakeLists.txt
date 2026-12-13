@@ -406,7 +406,7 @@ endforeach()
 # renderer's pictures
 # the draw records' maths (native renderer step 2b): model vertices converted once, placed as VU1 would, made-up draws
 # to check them by. Read by the game's record check and the scene renderer's GPU check (STA_SCENE_MODEL_CHECK).
-add_library(sta_model_maths STATIC port/platform/model_maths.c port/platform/model_vertices.c
+add_library(sta_model_maths STATIC port/platform/model_maths.c port/platform/model_vertices.c port/platform/model_textures.c
     port/platform/model_samples.c)
 target_include_directories(sta_model_maths PUBLIC port/include)
 target_compile_options(sta_model_maths PRIVATE -Wall -Wextra -Wshadow)
@@ -816,6 +816,11 @@ target_include_directories(model_maths_test PRIVATE port/include ${CMAKE_BINARY_
 target_compile_options(model_maths_test PRIVATE -Wall -Wextra -Wshadow)
 target_link_libraries(model_maths_test PRIVATE sta_model_maths m)
 add_test(NAME model_maths COMMAND model_maths_test)
+# model textures decoded from their files' upload chains, and kept by their bytes (port/include/port/model_textures.h)
+add_executable(model_textures_test tests/model_textures_test.c)
+target_compile_options(model_textures_test PRIVATE -Wall -Wextra -Wshadow)
+target_link_libraries(model_textures_test PRIVATE sta_model_maths m)
+add_test(NAME model_textures COMMAND model_textures_test)
 add_executable(scn_core_test tests/scn_core_test.cpp)
 target_link_libraries(scn_core_test PRIVATE sta_scene_core)
 set_target_properties(scn_core_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)

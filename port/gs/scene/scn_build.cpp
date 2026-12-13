@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <set>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -183,6 +184,16 @@ struct Builder::State {
     uint32_t model_matrices = no_matrices;
     uint32_t model_draw = no_model;
     uint32_t model_vertex_count = 0;
+    // (--draw native) the textures decoded from their files, by serial, and the one the batch being drawn samples
+    struct ModelTexture {
+        uint32_t id = no_texture;
+        uint32_t width = 0, height = 0;
+        std::vector<uint32_t> level0; // (STA_SCENE_TEXTURE_CHECK's)
+    };
+    std::unordered_map<uint64_t, ModelTexture> model_textures;
+    const ModelTexture *model_texture = nullptr;
+    std::set<std::pair<uint32_t, uint64_t>> texture_checked; // (STA_SCENE_TEXTURE_CHECK's this vblank: id, TEX0)
+    bool texture_check = std::getenv("STA_SCENE_TEXTURE_CHECK") != nullptr;
     // the last texture looked up, and the books as they were then (it stands while nothing has changed)
     struct LastSample {
         bool valid = false;
@@ -596,6 +607,34 @@ struct Builder::State {
     }
 
     Sampled last_sampled;
+
+    // STA_SCENE_TEXTURE_CHECK: a model batch's texture from its file against GS memory's at the draw, texel by texel
+    void check_model_texture(const GsPrim &p, const ModelTexture &t) {
+        if (!texture_checked.insert({t.id, p.ctx.tex0 ^ mix64(clut_hash)}).second) {
+            return; // (once a vblank)
+        }
+        TextureFormat f = texture_format(p.ctx.tex0, p.texa);
+        texture_blocks(f, scratch_blocks);
+        if (f.width != t.width || f.height != t.height || !books.in_sync(cpu_holder, scratch_blocks)) {
+            stats.texture_checks_not_compared++;
+            return;
+        }
+        std::vector<uint32_t> gs;
+        mem.decode(f, gs);
+        bool alike = gs == t.level0;
+        if (!alike && stats.texture_checks_unlike < 8) {
+            size_t at = 0;
+            while (at < gs.size() && gs[at] == t.level0[at]) {
+                at++;
+            }
+            std::fprintf(stderr,
+                         "[port] scene renderer: texture check: TEX0 %016llx unlike GS memory's at texel %zu "
+                         "(%zu, %zu): %08x against %08x\n",
+                         static_cast<unsigned long long>(p.ctx.tex0), at, at % t.width, at / t.width,
+                         at < gs.size() ? gs[at] : 0u, at < t.level0.size() ? t.level0[at] : 0u);
+        }
+        (alike ? stats.texture_checks_alike : stats.texture_checks_unlike)++;
+    }
 
     Sampled sample(const GsPrim &p, uint32_t colour_index) {
         if (last.valid && last.tex0 == p.ctx.tex0 && last.texa == p.texa && last.clut == clut_hash &&
@@ -1112,11 +1151,49 @@ void Builder::model(const PortModelSetup &setup, const PortGsModelPlace &place) 
     s.model_matrices = no_matrices;
 }
 
-void Builder::model_batch(const GsPrim &registers, const ModelDraw &batch) {
+void Builder::model_texture(uint64_t serial, std::span<const uint32_t> texels, uint32_t width, uint32_t height,
+                            uint32_t levels) {
+    State &s = *s_;
+    (void)levels;
+    if (texels.size() < static_cast<size_t>(width) * height) {
+        return;
+    }
+    State::ModelTexture &t = s.model_textures[serial];
+    if (t.id != no_texture) {
+        s.scene.textures_dropped.push_back(t.id);
+    }
+    t.id = s.next_texture_id++;
+    t.width = width;
+    t.height = height;
+    TextureMake make;
+    make.texture = t.id;
+    make.width = width;
+    make.height = height;
+    make.rgba.assign(texels.begin(), texels.begin() + static_cast<ptrdiff_t>(width) * height);
+    if (s.texture_check) {
+        t.level0 = make.rgba;
+    }
+    s.scene.textures.push_back(std::move(make));
+    s.stats.model_textures++;
+}
+
+void Builder::model_texture_dropped(uint64_t serial) {
+    State &s = *s_;
+    auto found = s.model_textures.find(serial);
+    if (found == s.model_textures.end()) {
+        return;
+    }
+    s.scene.textures_dropped.push_back(found->second.id);
+    s.model_textures.erase(found);
+}
+
+void Builder::model_batch(const GsPrim &registers, const ModelDraw &batch, uint64_t texture) {
     State &s = *s_;
     if (s.model_setup == no_model || batch.vertex_count < 3) {
         return;
     }
+    auto found = texture != 0 ? s.model_textures.find(texture) : s.model_textures.end();
+    s.model_texture = found != s.model_textures.end() ? &found->second : nullptr;
     GsPrim p = registers;
     p.type = GS_TRIANGLE;
     p = whole_scissor(p); // (placed on the GPU: what it may cover and sample taken whole, as a clipped mesh's)
@@ -1135,6 +1212,7 @@ void Builder::model_batch(const GsPrim &registers, const ModelDraw &batch) {
     s.stats.model_batches++;
     draw(p);
     s.model_draw = no_model;
+    s.model_texture = nullptr;
 }
 
 void Builder::draw(const GsPrim &prim) {
@@ -1222,7 +1300,17 @@ void Builder::draw(const GsPrim &prim) {
 
     // the texture first: it may move blocks (a spill of the surface drawn into among them)
     State::Sampled tex;
-    if (p.flags & GS_PRIM_TME) {
+    if ((p.flags & GS_PRIM_TME) && s.model_texture != nullptr) {
+        // (a model batch's texture decoded from its file: not GS memory)
+        tex.source = TextureSource::texture;
+        tex.texture = s.model_texture->id;
+        tex.image_w = static_cast<float>(s.model_texture->width);
+        tex.image_h = static_cast<float>(s.model_texture->height);
+        s.stats.model_textured++;
+        if (s.texture_check) {
+            s.check_model_texture(p, *s.model_texture);
+        }
+    } else if (p.flags & GS_PRIM_TME) {
         tex = s.sample(p, colour);
         if (tex.feedback) {
             TextureFormat f = texture_format(p.ctx.tex0, p.texa);
@@ -1654,6 +1742,7 @@ void Builder::vblank(const uint64_t *privileged, Scene &out, Scanout &scan) {
     s.scene.textures_dropped.insert(s.scene.textures_dropped.end(), s.gpu_textures.begin(), s.gpu_textures.end());
     s.gpu_textures.clear();
     s.gpu_decoded.clear();
+    s.texture_checked.clear();
     for (auto it = s.textures.begin(); it != s.textures.end();) {
         if (s.vblank - it->second.last_used > texture_keep_vblanks) {
             if (it->second.id != no_texture) {

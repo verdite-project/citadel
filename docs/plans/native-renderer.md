@@ -166,6 +166,18 @@ void port_draw_model(const PortDrawRecord *record);
   Measured over the tour; where far-off surfaces now fight that the 16 bits made ties, D16 stays as the fallback.
 - **Checked**: the census's "bytes read from GS memory" is zero in the world pass; motion_compare, now with an
   expected difference (filtering, fog) the owner judges once on F8 captures side by side.
+- **In steps** (2026-12-13), each checked before the next:
+  - 3a. The textures from the game's files: each textured batch names the texture `Mdl_BindMaterial` bound (its
+    TTIX entry), decoded once from the file into RGBA8 and kept by its bytes; the model batches sample it, not GS
+    memory, with the GS's filtering still. Pictures byte for byte as before. **Done 2026-12-13** (below).
+  - 3b. Filtering: the GPU's bilinear with mip levels (the file's where it has them, made where not), anisotropy as
+    the setting it is; the GS's 4-bit bilinear goes for the model batches. The first step the owner judges.
+  - 3c. The materials from the game's flags (`MdlDrawFlags`, `MdlMaterial`): blend, alpha test, depth test and
+    write, fog; the GS's arithmetic goes for the model batches (truncation, dither, 16-bit).
+  - 3d. Depth: D32F.
+  - Left for later: the textures the game draws into VRAM (`TexAnim`'s, `TEX_KIND_RESIDENT`: the scrolling ones) and
+    the light map's (`LightTex_Bind`, made on the CPU), drawn from GS memory until their own step; the effects'
+    textures with slice 4.
 
 ### 4. Effects and shadow volumes
 
@@ -406,6 +418,42 @@ Checked:
   with the eye, the arm fixed to the view, t 1 to the bit, a camera that jumped), `draw_record` (identities moved
   with the pool's blocks), `draw_native` (the place handed over). All 62 tests pass.
 - ASan and UBSan over the walk with `--draw native`: no reports.
+
+### 3a's results (2026-12-13)
+
+With `--draw native` a textured model batch samples its texture decoded from the game's file, not GS memory:
+
+- **The game side** (`patches/game/model.patch`): `Mdl_BindMaterial` notes the texture it bound when it is a
+  file's (`TEX_KIND_FILE`), and each batch's record carries it (`PortDrawBatch.texture`, `draw_record.h`): its TTIX
+  table where the DMA controller reads it when the frame is sent (`file->dest + offset`, as the vertices'), each
+  level's and the palette's chain, the formats they are sent in, TEX0 and TEX1.
+- **The decode** (`port/include/port/model_textures.h`, `port/platform/model_textures.c`): each chain is what
+  `Tex_Upload` sends the GS (a RET tag, a qword of VIF codes ending in DIRECT, an A+D packet with TRXPOS and TRXREG, an
+  IMAGE packet). Every texture the models draw is sent in its own format, so the texels are read in the transfer's
+  order straight into RGBA8, with no GS memory or layout: PSMT8 and PSMT4 with PSMCT32 palettes (CSM1: an 8-bit
+  palette's entries 8-15 and 16-23 swapped in each 32), and PSMCT32. Found over the walk and the 28 areas: 8-bit
+  and 4-bit with and without TCC, four 32-bit textures, four with a second level; no 16- or 24-bit texture, no CSA.
+- **Kept by its bytes**, as the vertices are: a texture is hashed the first time it is met in a frame and found by
+  its place after that (the walk: 21,490 hashes, 1.3 GB over 4,000 frames, about 320 KB a frame, less than the
+  750 KB `Tex_Upload` sends the GS each frame); a decode unused for 600 frames is dropped. The texels are not kept
+  on the game's side: the renderer takes a copy when one is decoded (`PortGsRenderer::model_texture`, a new image in
+  its texture store) and the batch names it (`PortGsModelBatch.texture`). The light map's pass keeps the GS's
+  (context 2, `LightTex_Bind`'s), and so do textures drawn into VRAM (`TexAnim`'s): 0.3-4% of the textured batches
+  in areas 12, 61, 70, 71, 90, 91 and 92, none elsewhere.
+- **Sampled as before**: the same size, the GS's filtering and wrapping from TEX1 and CLAMP at the MARK, so the
+  pictures do not change; 3b changes the filtering.
+
+Checked:
+
+- `STA_SCENE_TEXTURE_CHECK=1` decodes GS memory with TEX0 where each model batch draws (once a vblank for each
+  texture and TEX0) and compares texel by texel: over the walk and the 28 areas' starts, 332,833 comparisons alike,
+  none unlike; 831 not compared (their sizes alike), where the CPU's copy of GS memory was not the newest (textures
+  placed in VRAM a drawn surface had covered: areas 64, 71, 91 and a few elsewhere).
+- Pictures (`--dump-frames`) of the walk (every 37th vblank from 5000) and areas 12, 61, 70 and 91 (every 13th of
+  their first 550), before against after: byte for byte, all 238.
+- Tests: `model_textures` (8-bit with the CSM1 swap, 4-bit, 32-bit with two levels, a short transfer, the chains and
+  formats not decoded, kept and found again by place and by bytes, a changed byte, dropped), `draw_native` (a
+  textured batch's texture handed over once and named by its passes but the light map's; dropped told).
 
 ## What each slice saves (to measure, not promised)
 
