@@ -186,7 +186,37 @@ void port_draw_model(const PortDrawRecord *record);
 The game's screen effects as passes over the native frame, folded into the final pass where they are a colour
 operation (Holyland's layers): the colour filter and fade (a layer), the radial blur and glow (a small blur chain at
 the frame's resolution, not a 256x128 copy), the water warp (the frame sampled through its grid), the screen flash.
-The flicker filter and the scanout shift stay drawn as now behind `--ps2-scanout`. The PS2 shadow mask path
+The flicker filter and the scanout shift stay drawn as now behind `--ps2-scanout`.
+
+**The glow must survive, made natively, not emulated.** It is the look players notice first when it is missing:
+PCSX2's hardware renderers lose it (a follower's captures, 2026-12-12: a sunlit canyon and a misty waterfall are
+bright and soft in PCSX2's software renderer, dark and hard in its Vulkan one). What the game does
+(`ScreenFx_DrawRadialBlur`, on in every area: `game_main.c` enables `blur[0]`; `point_light.c` sets each frame's
+strength, tint, radius and angle from the area's lights through `ScreenFx_SetRadialBlur`):
+
+1. the picture shown last (the other buffer of the pair) shrunk with bilinear filtering into a 256x256 buffer;
+2. softened (a copy of itself at a small offset, half strength), dithered, and the area's tint added (r, g, b);
+3. laid over the new frame as `copies` copies (2) offset by `radius` around the circle in `angle_step` steps, each
+   fainter by `falloff`, at the area's `alpha`.
+
+PCSX2's hardware renderer fails because steps 1-3 reach the picture through GS memory: a frame buffer read back as a
+texture at its address, drawn into a buffer that is then itself a texture. The native pass takes none of that path:
+
+- The game hands the pass its parameters (the `ScreenFxBlur` the call has: alpha, tint, radius, angle and step,
+  copies, falloff, soften, dither), as a screen pass in the native list, in place of its GS packets (the patch
+  branches at `ScreenFx_DrawRadialBlur`, as slice 2 did at the batch emitters). No GS packets parsed, no GS memory.
+- Its source is the renderer's own image of the last picture shown (kept, as the pictures between already keep the
+  frame), its buffers GPU images; the shrink, soften and copies are draws or a compute pass over them in float.
+- At 2x/3x the shrink keeps the game's 256x256 at 1x's scale times the resolution, so the glow's size and softness
+  stay the PS2's at any resolution; the 8-bit dither goes (decision 1's spirit: no GS arithmetic).
+- Pictures between: the glow is redrawn from the moved picture with the same parameters, not carried over.
+- **Checked** against `--draw ps2` (paraLLEl-GS does what the software renderer does, so it has the glow) over the
+  areas' starts: the glow's strength measured in each (its share of the picture), and the two captured scenes found
+  and added to the comparison set once a save reaches them. The census reads zero GS-memory reads for it.
+
+The enemies' overlay (`ScreenFx_BeginOffscreen` .. `EndOffscreen`: the depth buffer copied as a texture into a
+256x256 buffer, the enemies drawn into it, blurred, laid over) is the same kind of read-back; it is already native
+in the scene renderer's shadows (`scn_shadow`) and goes with slice 4's record, not through GS memory. The PS2 shadow mask path
 (`STA_SHADOWS=ps2`) goes with slice 7.
 
 ### 7. Retire the PS2 path
