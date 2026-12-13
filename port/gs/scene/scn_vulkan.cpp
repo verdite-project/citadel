@@ -1640,9 +1640,10 @@ void destroy_stand_ins(StandIns &s) {
 }
 
 // ---- Recording a scene --------------------------------------------------------------------------
-// The levels a texture's image is made with: all of them while anisotropic filtering is on (make_levels), else 1
+// The levels a texture's image is made with: all of them while anisotropic filtering is on or it is read by the
+// GPU's filter always (make_levels), else 1
 uint32_t texture_levels(const TextureMake &t) {
-    return grazing_taps() > PORT_ANISO_OFF ? levels_down_to_one(t.width, t.height) : 1;
+    return t.mipmapped || grazing_taps() > PORT_ANISO_OFF ? levels_down_to_one(t.width, t.height) : 1;
 }
 
 // A texture's smaller levels made from its first (written, the writes' barrier recorded): scn_levels.comp, each from
@@ -1829,9 +1830,10 @@ struct Recorder {
             vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p);
             bound = p;
         }
-        // (anisotropic: the 3D's bilinear textures, when it is on)
+        // (anisotropic: the 3D's bilinear textures, when it is on. A model texture from its file is read by the
+        // GPU's filter either way: off, its bilinear at the first level)
         const std::array<VkSampler, 4> *grazing =
-            d.grazing && grazing_taps() > PORT_ANISO_OFF ? grazing_samplers(grazing_taps()) : nullptr;
+            (d.grazing || d.gpu_filter) && grazing_taps() > PORT_ANISO_OFF ? grazing_samplers(grazing_taps()) : nullptr;
         VkDescriptorSet set = texture_set(d, grazing);
         if (set != bound_set) {
             bind_set(VK_PIPELINE_BIND_POINT_GRAPHICS, set);
@@ -1853,7 +1855,7 @@ struct Recorder {
         if (g->filter_unit) {
             constants.flags |= DRAW_FILTER_UNIT;
         }
-        if (grazing != nullptr) {
+        if (grazing != nullptr || d.gpu_filter) {
             constants.flags |= DRAW_GRAZING;
         }
         vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(DrawConstants), &constants);

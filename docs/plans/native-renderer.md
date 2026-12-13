@@ -170,8 +170,8 @@ void port_draw_model(const PortDrawRecord *record);
   - 3a. The textures from the game's files: each textured batch names the texture `Mdl_BindMaterial` bound (its
     TTIX entry), decoded once from the file into RGBA8 and kept by its bytes; the model batches sample it, not GS
     memory, with the GS's filtering still. Pictures byte for byte as before. **Done 2026-12-13** (below).
-  - 3b. Filtering: the GPU's bilinear with mip levels (the file's where it has them, made where not), anisotropy as
-    the setting it is; the GS's 4-bit bilinear goes for the model batches. The first step the owner judges.
+  - 3b. Filtering: the GPU's own filter for the model batches' textures, the GS's 4-bit bilinear gone; mip levels
+    with anisotropic filtering as the setting has it. **Done 2026-12-13** (below).
   - 3c. The materials from the game's flags (`MdlDrawFlags`, `MdlMaterial`): blend, alpha test, depth test and
     write, fog; the GS's arithmetic goes for the model batches (truncation, dither, 16-bit).
   - 3d. Depth: D32F.
@@ -454,6 +454,22 @@ Checked:
 - Tests: `model_textures` (8-bit with the CSM1 swap, 4-bit, 32-bit with two levels, a short transfer, the chains and
   formats not decoded, kept and found again by place and by bytes, a changed byte, dropped), `draw_native` (a
   textured batch's texture handed over once and named by its passes but the light map's; dropped told).
+
+### 3b's results (2026-12-13)
+
+A model batch's bilinear texture from its file (3a) is read by the GPU's filter (`Draw::gpu_filter`), never the
+GS's arithmetic (`gs_bilinear_fetch4`, 4 fetches with a 4-bit fraction):
+
+- **Anisotropic filtering on** (2 to 16 taps; 16 is what players are given, `docs/PLAYER_MENU.md`): from the
+  texture's levels, anisotropic, as every bilinear 3D texture already was (`DRAW_GRAZING`). Unchanged: the walk and
+  areas 12, 61, 70, 91 at `--anisotropy 16`, byte for byte as 3a.
+- **Off** (the PS2's look, the option's meaning, `docs/ANTI_ALIASING.md`): the GPU's bilinear at the first level.
+  Trilinear without anisotropy was tried first, as decision 1 reads: at 1x it blurred every wall seen at an angle
+  far past the PS2's picture (a pillar along the walk's corridor lost its grain), so off stays one level. Against 3a:
+  within 8 levels everywhere but 0.08% of one picture in area 70, the GS's and the GPU's fractions apart.
+- **The levels** are made on the GPU from the first (`scn_levels.comp`) for every model texture, kept with it (a
+  texture is kept long now, so turning anisotropy on finds them ready). The four textures whose files hold a second
+  level (TEX1 MXL 1) are not read at it: the GS path never did either (its decode is TBP's level).
 
 ## What each slice saves (to measure, not promised)
 

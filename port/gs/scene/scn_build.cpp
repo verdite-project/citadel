@@ -1170,6 +1170,7 @@ void Builder::model_texture(uint64_t serial, std::span<const uint32_t> texels, u
     make.width = width;
     make.height = height;
     make.rgba.assign(texels.begin(), texels.begin() + static_cast<ptrdiff_t>(width) * height);
+    make.mipmapped = true;
     if (s.texture_check) {
         t.level0 = make.rgba;
     }
@@ -1390,6 +1391,7 @@ void Builder::draw(const GsPrim &prim) {
         bool linear = State::linear_filter(p);
         d.filter = linear ? Filter::linear : Filter::nearest;
         d.grazing = linear && tex.source == TextureSource::texture && p.type == GS_TRIANGLE;
+        d.gpu_filter = linear && from_model && s.model_texture != nullptr;
         d.clamp_u = field(clamp, 0, 2) != 0;
         d.clamp_v = field(clamp, 2, 2) != 0;
         if (tex.source != TextureSource::texture) {

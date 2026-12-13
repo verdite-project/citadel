@@ -122,7 +122,7 @@ enum : uint32_t {
     DRAW_BLEND_DOWN = 1u << 16, // the blend unit adds the source (add, subtract): it lowered to truncate, not round
     DRAW_BLEND_UP = 1u << 17,   // ... subtracts it (reverse subtract): it raised
     DRAW_FILTER_UNIT = 1u << 18, // (the drawer's) linear by the GPU's filter, where it was found exact (scn_filter.glsl)
-    DRAW_GRAZING = 1u << 19,     // (the drawer's) anisotropic: the GPU's own filter along the footprint, at its level
+    DRAW_GRAZING = 1u << 19,     // (the drawer's) the GPU's own filter (anisotropic: along the footprint, at its level)
 };
 
 // The push constants of a draw (scn_draw.vert, scn_draw.frag): 64 bytes
@@ -178,6 +178,9 @@ struct Draw {
     Filter filter = Filter::nearest;
     bool clamp_u = false, clamp_v = false;
     bool grazing = false; // a triangle's texture read bilinear (the 3D's): read anisotropic when that is on
+    bool gpu_filter = false; // (a model batch's texture from its file, bilinear: native renderer step 3b) read by the
+                             // GPU's filter, not the GS's: anisotropic from its levels when that is on, else bilinear
+                             // at its first
     bool clipped = false; // (a mesh's) a triangle the GPU clips among them (mesh_clipped_bit): drawn again mirrored
                           // (scn_mesh.vert's second instance)
     int32_t scissor[4] = {}; // x0, y0, x1, y1 inclusive, GS pixels
@@ -190,6 +193,8 @@ struct TextureMake {
     uint32_t texture = no_texture;
     uint32_t width = 0, height = 0;
     std::vector<uint32_t> rgba;   // empty: decoded on the GPU (format, clut)
+    bool mipmapped = false;       // its levels made always (a model texture from its file, kept long: ready for
+                                  // anisotropic filtering turned on while it is kept)
     TextureFormat format;
     PixelRect decoded;            // (decoded on the GPU: the texels decoded, those the draws read; the rest undefined)
     std::array<uint16_t, 512> clut{};
