@@ -28,6 +28,7 @@ static int failures;
 static struct {
     unsigned setups, batches, vertices, dropped;
     PortModelSetup setup;
+    PortGsModelPlace place;
     PortGsModelBatch batch[8];
     uint64_t vertices_serial;
 } given;
@@ -47,9 +48,10 @@ void port_gs_model_vertices_dropped(uint64_t serial) {
     given.dropped++;
 }
 
-void port_gs_model(const PortModelSetup *setup) {
+void port_gs_model(const PortModelSetup *setup, PortGsModelPlace *place) {
     given.setups++;
     given.setup = *setup;
+    given.place = *place;
 }
 
 void port_gs_model_batch(const PortGsModelBatch *batch) {
@@ -110,6 +112,8 @@ int main(void) {
     PortModelSetup expected;
     PortDrawNativeTally t;
 
+    s.record.identity = &s; /* (any place: handed on as it is) */
+    s.record.mesh = 3;
     b.file = s.block;
     b.vertices_sent = s.block;
     b.pass = PORT_PASS_CLIPPED;
@@ -132,6 +136,12 @@ int main(void) {
     expected = port_model_setup(&state);
     CHECK(given.setups == 1);
     CHECK(same_words(&given.setup, &expected, sizeof(expected)));
+    /* its place: the record's identity, mesh and bones, the chain's camera and view */
+    CHECK(given.place.identity == (uint64_t)(uintptr_t)s.record.identity && given.place.mesh == s.record.mesh);
+    CHECK(given.place.bone_count == s.record.bone_count);
+    CHECK(same_words(given.place.bones, s.record.bones, sizeof(given.place.bones)));
+    CHECK(same_words(given.place.camera, s.camera, sizeof(given.place.camera)));
+    CHECK(same_words(given.place.view, s.view, sizeof(given.place.view)));
     CHECK(given.vertices == 1);
     CHECK(given.batches == 2);
     CHECK(given.batch[0].vertices == given.vertices_serial && given.batch[1].vertices == given.vertices_serial);

@@ -716,6 +716,132 @@ static void test_between() {
     }
 }
 
+// ---- Pictures between from the draw records (scn_between.h's records_between; native-renderer.md, step 2d) ----
+
+static bool near_d(const double a[16], const float b[16], double tolerance) {
+    for (int i = 0; i < 16; i++) {
+        if (std::fabs(a[i] - b[i]) > tolerance * (1.0 + std::fabs(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void widen_m(const M4 &m, double out[16]) {
+    for (int i = 0; i < 16; i++) {
+        out[i] = m.m[i];
+    }
+}
+
+// a stretch along each axis
+static M4 stretch(float x, float y, float z) {
+    M4 out = identity();
+    out.m[0] = x;
+    out.m[5] = y;
+    out.m[10] = z;
+    return out;
+}
+
+// A camera whose view is `view` (the world to the eye), as the chain hands it
+static SceneCamera camera_of(const M4 &view) {
+    SceneCamera c;
+    c.matrices = seen_from(0.0f, view);
+    c.matrices.clip_test = 1;
+    std::memcpy(c.view, view.m, sizeof(c.view));
+    return c;
+}
+
+// A record of one bone in `scene`, seen through its camera number `camera` (view: that camera's)
+static void add_record(Scene &scene, uint64_t identity, uint32_t camera, const M4 &view, const M4 &bone,
+                       bool view_fixed) {
+    RecordPlace r;
+    r.identity = identity;
+    r.mesh = 2;
+    r.bone_count = 1;
+    r.matrices = static_cast<uint32_t>(scene.mesh_matrices.size());
+    r.camera = camera;
+    r.view_fixed = view_fixed;
+    std::memcpy(r.bones[0], bone.m, sizeof(r.bones[0]));
+    MeshMatrices m = seen_from(0.0f, mul(view, bone));
+    m.flags = view_fixed ? mesh_view_fixed : 0u;
+    for (int k = 0; k < 4; k++) {
+        scene.mesh_matrices.push_back(m);
+    }
+    scene.records.push_back(r);
+}
+
+static void test_records_between() {
+    // a bone t of the way: its turn by the angle, its stretch and place along the line
+    {
+        double a[16], b[16], out[16], want[16];
+        widen_m(mul(place(0.2f, {0.0f, 1.0f, 2.0f}), stretch(2.0f, 1.0f, 1.0f)), a);
+        widen_m(mul(place(1.4f, {10.0f, 3.0f, 2.0f}), stretch(2.0f, 1.0f, 1.0f)), b);
+        CHECK(bone_between(a, b, 0.5, out));
+        float half[16];
+        std::memcpy(half, mul(place(0.8f, {5.0f, 2.0f, 2.0f}), stretch(2.0f, 1.0f, 1.0f)).m, sizeof(half));
+        CHECK(near_d(out, half, 1e-6)); // (element by element it would be shrunk to cos(0.6): 0.83)
+        CHECK(bone_between(a, b, 0.0, out));
+        widen_m(mul(place(0.2f, {0.0f, 1.0f, 2.0f}), stretch(2.0f, 1.0f, 1.0f)), want);
+        for (int i = 0; i < 16; i++) {
+            CHECK(std::fabs(out[i] - want[i]) < 1e-6);
+        }
+        widen_m(place(3.3f, {0.0f, 1.0f, 2.0f}), b); // (3.1 apart: which way round is not sure)
+        CHECK(!bone_between(a, b, 0.5, out));
+        widen_m(place(0.2f, {500.0f, 1.0f, 2.0f}), b); // (a jump)
+        CHECK(!bone_between(a, b, 0.5, out));
+        double none[16] = {};
+        CHECK(!bone_between(none, a, 0.5, out));
+    }
+    // the eye walks 15 on; a spinner turns 0.6; one model drawn twice (the n-th pairs with the n-th, though the second
+    // is nearer the first's place than its own); a lamp comes into view; the arm, fixed to the view, stays on the
+    // screen as it was
+    {
+        const M4 view_a = identity(), view_b = place(0.0f, {0.0f, 0.0f, -15.0f}), view_t = place(0.0f, {0, 0, -7.5f});
+        const M4 arm = place(0.1f, {1.0f, -1.0f, 3.0f}); // (in the eye's space)
+        const M4 view_a_inverse = identity(), view_b_inverse = place(0.0f, {0.0f, 0.0f, 15.0f});
+        FrameMeshes before;
+        Scene before_scene, frame;
+        before_scene.cameras = {camera_of(view_a)};
+        frame.cameras = {camera_of(view_b)};
+        add_record(before_scene, 100, 0, view_a, place(0.0f, {0.0f, 2.0f, 40.0f}), false);
+        add_record(before_scene, 200, 0, view_a, place(0.0f, {-4.0f, 0.0f, 50.0f}), false);
+        add_record(before_scene, 200, 0, view_a, place(0.0f, {-1.0f, 0.0f, 50.0f}), false);
+        add_record(before_scene, 400, 0, view_a, mul(view_a_inverse, arm), true);
+        before.matrices = before_scene.mesh_matrices;
+        before.records = before_scene.records;
+        before.cameras = before_scene.cameras;
+        add_record(frame, 100, 0, view_b, place(0.6f, {0.0f, 2.0f, 40.0f}), false);
+        add_record(frame, 200, 0, view_b, place(0.0f, {-3.0f, 0.0f, 50.0f}), false);
+        add_record(frame, 200, 0, view_b, place(0.0f, {1.0f, 0.0f, 50.0f}), false);
+        add_record(frame, 300, 0, view_b, place(0.0f, {2.0f, 2.0f, 45.0f}), false);
+        add_record(frame, 400, 0, view_b, mul(view_b_inverse, arm), true);
+        BetweenCount count;
+        std::vector<MeshMatrices> moved = matrices_between(before, frame, 0.5f, count);
+        CHECK(count.moved == 4 && count.cut == 0 && count.unpaired == 1);
+        auto want = [&](const M4 &bone) { return seen_from(0.0f, mul(view_t, bone)); };
+        CHECK(near(moved[0].screen, want(place(0.3f, {0.0f, 2.0f, 40.0f})).screen));
+        CHECK(near(moved[0].clip, want(place(0.3f, {0.0f, 2.0f, 40.0f})).clip));
+        CHECK(near(moved[4].clip, want(place(0.0f, {-3.5f, 0.0f, 50.0f})).clip));
+        CHECK(near(moved[8].clip, want(place(0.0f, {0.0f, 0.0f, 50.0f})).clip));
+        CHECK(near(moved[12].clip, want(place(0.0f, {2.0f, 2.0f, 45.0f})).clip)); // the lamp: with the eye only
+        CHECK(near(moved[16].screen, frame.mesh_matrices[16].screen));            // the arm
+        CHECK(near(moved[16].clip, frame.mesh_matrices[16].clip));
+        // at t 1, each where the frame has it, to the bit
+        BetweenCount at_frame;
+        std::vector<MeshMatrices> one = matrices_between(before, frame, 1.0f, at_frame);
+        for (size_t i = 0; i < one.size(); i++) {
+            CHECK(std::memcmp(one[i].screen, frame.mesh_matrices[i].screen, sizeof(one[i].screen)) == 0);
+            CHECK(std::memcmp(one[i].clip, frame.mesh_matrices[i].clip, sizeof(one[i].clip)) == 0);
+        }
+        // a camera that jumped moves nothing with it; a record that jumped is moved with its camera only
+        Scene jumped = frame;
+        jumped.cameras = {camera_of(place(1.2f, {0.0f, 0.0f, -15.0f}))};
+        BetweenCount cut;
+        std::vector<MeshMatrices> still = matrices_between(before, jumped, 0.5f, cut);
+        CHECK(near(still[12].clip, jumped.mesh_matrices[12].clip));
+    }
+}
+
 // Mesh triangles wholly off the picture: left out at 30 (the GS draws nothing of them); with pictures between every one
 // kept, drawn in them only (a turn of instant mouse look can bring in any), placed by its matrices and clipped by the
 // GPU (mesh_clipped_bit: its strip's place wraps that far off)
@@ -1136,6 +1262,7 @@ int main() {
     test_builder_state();
     test_gpu_texture_reused();
     test_between();
+    test_records_between();
     test_off_picture();
     test_budget();
     test_pull();

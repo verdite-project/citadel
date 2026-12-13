@@ -52,6 +52,20 @@ static void state_met(uint32_t mark) {
     fog = met->fog;
 }
 
+/* where the record's model is, for the pictures between (PortGsModelPlace; view_fixed is port_gs_model's) */
+static PortGsModelPlace *place_of(const DrawRecordKept *kept) {
+    static PortGsModelPlace place;
+
+    memset(&place, 0, sizeof(place));
+    place.identity = (uint64_t)(uintptr_t)kept->record.identity;
+    place.mesh = kept->record.mesh;
+    place.bone_count = kept->record.bone_count;
+    memcpy(place.bones, kept->record.bones, sizeof(place.bones));
+    memcpy(place.camera, camera, sizeof(place.camera));
+    memcpy(place.view, view, sizeof(place.view));
+    return &place;
+}
+
 static void send_setup(const DrawRecordKept *kept) {
     static const PortDrawPointLight none[PORT_DRAW_POINT_LIGHTS];
     const DrawPointLightsKept *points = draw_record_point_lights(kept);
@@ -65,7 +79,7 @@ static void send_setup(const DrawRecordKept *kept) {
     state.waves = &kept->waves;
     state.point_lights = points != NULL && points->read ? points->lights : none;
     setup = port_model_setup(&state);
-    port_gs_model(&setup);
+    port_gs_model(&setup, place_of(kept));
     tally.records++;
 }
 

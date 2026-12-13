@@ -27,17 +27,23 @@ inline constexpr double between_max_move_pixels = 320.0; // (half the picture's 
 // (the world's units: the player walks about 14 a game frame; turning leaves the distance as it is)
 inline constexpr double between_max_approach = 128.0;
 
-// A game frame's mesh batches, kept to be found again in the next one
+// A game frame's mesh batches and model records, kept to be found again in the next one
 struct FrameMeshes {
     std::vector<MeshInstance> instances;
     std::vector<MeshMatrices> matrices;
+    std::vector<RecordPlace> records;
+    std::vector<SceneCamera> cameras;
+
+    bool empty() const { return instances.empty() && records.empty(); }
 };
 
-// What matrices_between did with the frame's batches
+// What matrices_between did with the frame's batches and records
 struct BetweenCount {
     uint32_t moved = 0;    // found in the frame before and moved
-    uint32_t cut = 0;      // found, but jumped (is_cut): drawn where the frame has them
-    uint32_t unpaired = 0; // not in the frame before (come into view, or their vertices changed)
+    uint32_t cut = 0;      // found, but jumped (is_cut): drawn where the frame has them (a record: moved with its
+                           // camera only)
+    uint32_t unpaired = 0; // not in the frame before (come into view, or their vertices changed; a record: moved with
+                           // its camera only)
 };
 
 // Matrix a (the frame before's) t of the way to b (the frame's), element by element. Each is a projection (the same
@@ -53,10 +59,30 @@ void matrix_between(const float a[16], const float b[16], float t, float out[16]
 // between_max_move_pixels on the screen. Matrices with no inverse are a cut.
 bool is_cut(const MeshMatrices &a, const MeshMatrices &b);
 
-// The frame's mesh matrices (frame.mesh_matrices) at time t, each batch found in `before` (the same shape; of several,
-// the nearest pairs by the first clip matrix taken first, each taken once) moved t of the way from there
+// The frame's mesh matrices (frame.mesh_matrices) at time t: each mesh batch found in `before` (the same shape; of
+// several, the nearest pairs by the first clip matrix taken first, each taken once) moved t of the way from there,
+// and each model record as records_between moves it
 std::vector<MeshMatrices> matrices_between(const FrameMeshes &before, const Scene &frame, float t,
                                            BetweenCount &count);
+
+// The model records' matrices at time t (into `out`, frame.mesh_matrices or a copy; docs/plans/native-renderer.md,
+// step 2d). Each record is found in `before` by its identity and mesh (the n-th draw of one with the n-th) and the
+// same count of bones; its cameras by their number in the frame. A record found is seen through its camera t of the
+// way from the frame before's (element by element: the cameras of two frames differ by the eye's move, the view's
+// turn being taken out before, frame_before_seen_from_frame) with its bones t of the way (bone_between); fixed to the
+// view, its bones as the eye sees them (view times bone) t of the way, through the frame's projection. A record not
+// found, or that jumped (is_cut, as a batch), is moved with its camera only (none when its camera is not paired or
+// jumped). Each is the frame's matrices plus the change, worked in doubles, so at t 1 a record is where the frame has
+// it to the bit.
+void records_between(const FrameMeshes &before, const Scene &frame, float t, std::vector<MeshMatrices> &out,
+                     BetweenCount &count);
+
+// Bone matrix a (VU layout) t of the way to b: its rotation by the shorter turn (slerp), the rest of its linear part
+// (its stretch) and its place along the line. False when either has no rotation in it (an axis of nothing) or they
+// are turned nearly half way apart (more than 3 radians: which way round is not sure), or moved apart by more than
+// bone_max_move.
+inline constexpr double bone_max_move = 400.0; // the world's units (Holyland's INTERP_MAX_MOVE)
+bool bone_between(const double a[16], const double b[16], double t, double out[16]);
 
 // What turn_ahead did with the matrices
 struct LeadCount {

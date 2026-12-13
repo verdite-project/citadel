@@ -120,8 +120,10 @@ typedef struct PortDrawLights {
 #define PORT_DRAW_MORPH_WEIGHTS 8 /* the base shape's, then one a target */
 
 typedef struct PortDrawRecord {
-    const void *identity;                   /* the MdlInst: what pictures between pair by (2d; its place, which moves
-                                               when its pool compacts) */
+    const void *identity;                   /* the MdlInst: what pictures between pair by (2d). Its place, which
+                                               moves when its pool compacts (between the build and the send):
+                                               port_draw_moved moves it along, so the renderer has where it is when
+                                               the frame is sent, where the next frame's records find it */
     uint32_t mesh;                          /* the mesh's index in its model */
     uint32_t layer;                         /* draw_layers.h's (2c) */
     uint32_t flags;                         /* PORT_DRAW_* */
@@ -191,6 +193,9 @@ uint32_t port_draw_batch(const PortDrawBatch *batch);
 void port_draw_effect_colour(const int32_t colour[4]);
 /* (Gfx_SendPacket) The frame's packets are sent: what was sent by reference is read now */
 void port_draw_frame_sent(void);
+/* (Pool_Compact) A pool's block of `bytes` moved from `from` to `to`: the identities of the records made since the
+   frame was last sent that lie in it move with it */
+void port_draw_moved(const void *from, const void *to, uint32_t bytes);
 
 /* ---- --draw native's tap (port/platform/draw_native.c; VIF1 calls it while port_draw_native_on) ---------------- */
 

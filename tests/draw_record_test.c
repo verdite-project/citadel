@@ -284,6 +284,27 @@ int main(void) {
     CHECK(draw_record_find((mark - 4096) & 0x7FFF) == NULL);
     CHECK(draw_record_find((mark & 0x7FFF) | 0x8000) == NULL); /* (a camera's or fog's MARK) */
 
+    /* the pool compacts between the build and the send: a record's identity inside a block that moved moves with
+       it (to where the next frame's records will find the instance); one outside, or made before the frame was
+       last sent, does not */
+    {
+        static uint8_t pool[256];
+        uint32_t marks[3];
+
+        draw_record_reset();
+        r.identity = pool + 64;
+        marks[0] = port_draw_model(&r);
+        port_draw_frame_sent();
+        r.identity = pool + 100;
+        marks[1] = port_draw_model(&r);
+        r.identity = pool + 200;
+        marks[2] = port_draw_model(&r);
+        port_draw_moved(pool + 96, pool + 16, 64);
+        CHECK(draw_record_find(marks[0] & 0xFFFF)->record.identity == pool + 64);
+        CHECK(draw_record_find(marks[1] & 0xFFFF)->record.identity == pool + 20);
+        CHECK(draw_record_find(marks[2] & 0xFFFF)->record.identity == pool + 200);
+    }
+
     if (failures == 0) {
         printf("draw_record_test: ok\n");
     }

@@ -647,6 +647,26 @@ index b785e05027f71acc2a5de8f82b3ded0637913bf2..f0637ad708a58869ee5b336d3d2cd8ea
      Movie_ClearScreen(&movie_display, 0);
      movie_fade.r = 0;
      movie_fade.g = 0;
+diff --git a/src/game/core/pool.c b/src/game/core/pool.c
+index 8bf18e66ff4263744f9315d6adba2fd226d7e0b9..c1ed2ce9bbc3622b54e9db1ca9e5f78b951009b6 100644
+--- a/src/game/core/pool.c
++++ b/src/game/core/pool.c
+@@ -1,6 +1,7 @@
+ #include "game/core.h"
+ #include "sdk/string.h"
+ #include "sdk/eekernel.h"
++#include "port/draw_record.h"
+ 
+ s32 Pool_Compact(MemPool *pool) {
+     u32 plan_done;
+@@ -48,6 +49,7 @@ s32 Pool_Compact(MemPool *pool) {
+                 } else {
+                     memcpy(to, from, size);
+                 }
++                port_draw_moved(from, to, size); /* PC: the draw records' identities move with their instances */
+ 
+                 block->addr = block->dest;
+             }
 diff --git a/src/game/core/pool_list.c b/src/game/core/pool_list.c
 index 8304bff94bb9a205ab5582e2686bf3fcb680e566..ca40608da2dfe13a647ff941e028bfe867ae1adf 100644
 --- a/src/game/core/pool_list.c
@@ -671,7 +691,7 @@ index 8304bff94bb9a205ab5582e2686bf3fcb680e566..ca40608da2dfe13a647ff941e028bfe8
              capacity *= 2;
 diff --git a/src/game/core/quicksave.c b/src/game/core/quicksave.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e107e7c7cac
+index 0000000000000000000000000000000000000000..bfdcfe046cf126f42f98a34514d42fbcb7915319
 --- /dev/null
 +++ b/src/game/core/quicksave.c
 @@ -0,0 +1,213 @@

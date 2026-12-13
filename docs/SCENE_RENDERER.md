@@ -156,6 +156,13 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     (the player walks about 14 a frame; a turn leaves it as it is), or whose origin, in view in both, moved more than
     half the screen, is a cut, drawn where the frame has it; when more batches are cuts than moved, the vblank shows the frame before, as
     the PS2. Batches not in the frame before (come into view) are drawn where the frame has them.
+  - **Each model record found again** (`--draw native`; `records_between`, docs/plans/native-renderer.md 2d): not by
+    shape but by what the game drew, its model instance and mesh (`RecordPlace`: the record's identity, which the
+    pool's compaction carries along, `port_draw_moved`; of several draws of one in a frame, the n-th with the n-th),
+    and its camera by its number in the frame. Its bones go t of the way by their own turn (slerp) and move, seen
+    through its camera t of the way; fixed to the view (the arms), its bones as the eye sees them (view times bone)
+    go t of the way through the frame's projection. One not found, or a cut (as a batch's), moves with its camera
+    only. Each is the frame's matrices plus the change, so at t 1 it is the frame's to the bit.
   - **Stand-ins.** The frame's steps are recorded again, and everything they write goes into a stand-in: each surface
     drawn or filled (copied from the surface as the frame left it), its feedback copy, the textures decoded on the GPU,
     the GPU's copy of GS memory (4 MB, copied for a kept frame's first picture between, after

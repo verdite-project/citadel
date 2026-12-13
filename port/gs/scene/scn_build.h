@@ -68,14 +68,14 @@ public:
     // the serial the strip's first vertex gets (gs_front_vertex_serial). The mesh is the caller's until end_mesh.
     void begin_mesh(const PortGsMesh &mesh, uint32_t first_serial);
     void end_mesh();
-    // (--draw native; docs/plans/native-renderer.md, step 2c) A model's record: its set-up (copied); the batches after
-    // it are its. view_fixed: drawn in the game's view layers (as PortGsMesh::view_fixed).
-    void model(const PortModelSetup &setup, bool view_fixed);
+    // (--draw native; docs/plans/native-renderer.md, step 2c) A model's record: its set-up and place (copied); the
+    // batches after it are its.
+    void model(const PortModelSetup &setup, const PortGsModelPlace &place);
     // One of its batches, drawn with `registers` (the front end's for its PRIM: gs_front_registers), placed by
     // scn_model.vert from `batch` (its vertices in the model store, its pass and material; its setup, matrices and
     // flags are the builder's to fill). What it may cover is taken to be the whole scissor rectangle, what it may
-    // sample the whole texture. shape: what pictures between find it again by (its vertices' and pass's).
-    void model_batch(const GsPrim &registers, const ModelDraw &batch, uint64_t shape);
+    // sample the whole texture. The record's first batch keeps its place (Scene::records) for the pictures between.
+    void model_batch(const GsPrim &registers, const ModelDraw &batch);
     // A piece of VU1's clipper the front end is about to be given, until end_frame_piece: drawn in the game's own
     // frame only (PortGsRenderer::frame_piece)
     void begin_frame_piece();

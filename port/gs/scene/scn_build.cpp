@@ -179,7 +179,7 @@ struct Builder::State {
     // (--draw native) the record whose batches come (model), its set-up in scene.model_setups, its four matrices in
     // scene.mesh_matrices (none until its first batch), and the batch being drawn (model_batch: its ModelDraw)
     uint32_t model_setup = no_model;
-    bool model_view_fixed = false;
+    PortGsModelPlace model_place{};
     uint32_t model_matrices = no_matrices;
     uint32_t model_draw = no_model;
     uint32_t model_vertex_count = 0;
@@ -1070,15 +1070,49 @@ uint32_t model_matrices(Scene &scene, const PortModelSetup &setup, bool view_fix
     return n;
 }
 
-void Builder::model(const PortModelSetup &setup, bool view_fixed) {
+// The camera a record is seen through, in scene.cameras: the last one kept when it is the same (a frame has a few:
+// the world's, the view layers')
+uint32_t record_camera(Scene &scene, const PortGsModelPlace &place, const MeshMatrices &first) {
+    SceneCamera c;
+    std::memcpy(c.matrices.screen, place.camera[0], sizeof(c.matrices.screen));
+    std::memcpy(c.matrices.clip, place.camera[1], sizeof(c.matrices.clip));
+    std::memcpy(c.matrices.fog, first.fog, sizeof(c.matrices.fog));
+    std::memcpy(c.matrices.offset, first.offset, sizeof(c.matrices.offset));
+    c.matrices.clip_test = 1; // (its clip is the clip test's camera, whether the record is tested or not)
+    c.matrices.flags = first.flags;
+    std::memcpy(c.view, place.view, sizeof(c.view));
+    if (!scene.cameras.empty()) {
+        const SceneCamera &last = scene.cameras.back();
+        if (last.matrices == c.matrices && std::memcmp(last.view, c.view, sizeof(c.view)) == 0) {
+            return static_cast<uint32_t>(scene.cameras.size() - 1);
+        }
+    }
+    scene.cameras.push_back(c);
+    return static_cast<uint32_t>(scene.cameras.size() - 1);
+}
+
+// The record's place, kept for the pictures between, its matrices at `matrices`
+void keep_record(Scene &scene, const PortGsModelPlace &place, uint32_t matrices) {
+    RecordPlace r;
+    r.identity = place.identity;
+    r.mesh = place.mesh;
+    r.bone_count = std::clamp(place.bone_count, 1u, 4u);
+    r.matrices = matrices;
+    r.camera = record_camera(scene, place, scene.mesh_matrices[matrices]);
+    r.view_fixed = place.view_fixed != 0;
+    std::memcpy(r.bones, place.bones, sizeof(r.bones));
+    scene.records.push_back(r);
+}
+
+void Builder::model(const PortModelSetup &setup, const PortGsModelPlace &place) {
     State &s = *s_;
     s.model_setup = static_cast<uint32_t>(s.scene.model_setups.size());
     s.scene.model_setups.push_back(setup);
-    s.model_view_fixed = view_fixed;
+    s.model_place = place;
     s.model_matrices = no_matrices;
 }
 
-void Builder::model_batch(const GsPrim &registers, const ModelDraw &batch, uint64_t shape) {
+void Builder::model_batch(const GsPrim &registers, const ModelDraw &batch) {
     State &s = *s_;
     if (s.model_setup == no_model || batch.vertex_count < 3) {
         return;
@@ -1088,20 +1122,16 @@ void Builder::model_batch(const GsPrim &registers, const ModelDraw &batch, uint6
     p = whole_scissor(p); // (placed on the GPU: what it may cover and sample taken whole, as a clipped mesh's)
     const PortModelSetup &setup = s.scene.model_setups[s.model_setup];
     if (s.model_matrices == no_matrices) {
-        s.model_matrices = model_matrices(s.scene, setup, s.model_view_fixed, p);
+        s.model_matrices = model_matrices(s.scene, setup, s.model_place.view_fixed != 0, p);
+        keep_record(s.scene, s.model_place, s.model_matrices);
     }
     ModelDraw d = batch;
     d.setup = s.model_setup;
     d.matrices = s.model_matrices;
     d.flags = (p.flags & GS_PRIM_IIP) ? 0u : model_flat;
-    MeshInstance instance;
-    instance.shape = shape;
-    instance.matrices = s.model_matrices;
-    instance.used = batch.pass == PORT_MODEL_INSIDE ? 1u : (1u << std::min(setup.bone_count, 4u)) - 1u;
     s.model_draw = static_cast<uint32_t>(s.scene.model_draws.size());
     s.model_vertex_count = 3 * (batch.vertex_count - 2);
     s.scene.model_draws.push_back(d);
-    s.scene.mesh_instances.push_back(instance);
     s.stats.model_batches++;
     draw(p);
     s.model_draw = no_model;

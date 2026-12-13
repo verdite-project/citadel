@@ -148,7 +148,8 @@ void port_draw_model(const PortDrawRecord *record);
     buffers, which go with 2c's draws.
   - 2c. The draws from the records; the game no longer sends those batches to VU1 (`--draw native`). **Done
     2026-12-12** (below); `--draw ps2` stays the default until the owner has looked at the differences.
-  - 2d. Pictures between and instant mouse look from the records (identity, bones, camera).
+  - 2d. Pictures between and instant mouse look from the records (identity, bones, camera). **Done 2026-12-13**
+    (below).
 
 ### 3. Textures and materials
 
@@ -369,6 +370,42 @@ Checked:
   map as two, a lost batch, conversions dropped) and `scn_model_store` (places, holding, joining, refusing).
 - ASan and UBSan over the walk with `--draw native` (one fault found and fixed: a copy of no morph targets from a null
   pointer). The validation layer: no errors.
+
+### 2d's results (2026-12-13)
+
+With `--draw native` the pictures between find each model record again by what the game drew, not by its vertices'
+shape, and move its bones, not its finished matrices (`records_between` in `port/gs/scene/scn_between.h`; tested in
+`tests/scn_core_test.cpp`):
+
+- **The interface**: `PortGsRenderer::model` takes a `PortGsModelPlace` beside the set-up: the record's identity and
+  mesh, its bones (to the world), the chain's camera (0 and 1) and the frame's view. The scene keeps a
+  `RecordPlace` for each record that drew and a `SceneCamera` for each camera they are seen through.
+- **Identity that holds from frame to frame**: the record's `MdlInst` moves when its pool compacts, which happens
+  between the build and the send. `Pool_Compact` now calls `port_draw_moved` for each block it moves
+  (`patches/game/core.patch`), and the records not yet sent move with it, so a record's identity is where the next
+  frame's records will find it. Of several draws of one instance and mesh in a frame, the n-th pairs with the n-th.
+- **The maths**: a record's camera goes t of the way element by element (the view's turn is already taken out,
+  so two frames' cameras differ by the eye's move); its bones go t of the way by their own turn (slerp, Holyland's
+  `part_moves` split into rotation and stretch) and move. Fixed to the view (the arms and the held item), the bones
+  as the eye sees them (view times bone) go t of the way, through the frame's projection (camera times the view's
+  inverse: checked in the walk, the projection found from one frame's camera and the next's agree to 1.5e-6 of its
+  largest element). A record not found, or a cut, moves with its camera alone (before, it stood where the frame had it). Each is the frame's matrices plus a change worked in doubles, so at t 1 it is the frame's to the bit.
+- **Instant mouse look** was already turning the records' matrices through their projection, which is the camera
+  turned (`turn_ahead`); with records there are no screen points for models left to turn. Unchanged.
+
+Checked:
+
+- The walk (8,000 vblanks, 60 a second): 3,626 pictures between, as before; records moved 366,816, cut 180, not in
+  the frame before 392 (counted by record). The shape pairing it replaces counted by batch: 1,735,074 moved, 34,392
+  cut, 4,274 unpaired.
+- `tools/between_check.py` over the walk and the areas, old pairing against new (both `--draw native`): the same
+  rates in every case (median 1.415 on average for both); the sampled pictures alike to 0.00002 of a level.
+- Every second vblank from 5600 to 7598 of the walk, old against new: 0.0035% of pixels more than 8 apart on
+  average, 0.12% at most, all on the held weapon as it swings (now turned part of the way, not blended).
+- Tests: `scn_core` (bone t of the way: turn, stretch, jumps refused; records paired n-th with n-th, a newcomer moved
+  with the eye, the arm fixed to the view, t 1 to the bit, a camera that jumped), `draw_record` (identities moved
+  with the pool's blocks), `draw_native` (the place handed over). All 62 tests pass.
+- ASan and UBSan over the walk with `--draw native`: no reports.
 
 ## What each slice saves (to measure, not promised)
 

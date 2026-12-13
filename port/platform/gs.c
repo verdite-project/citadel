@@ -535,8 +535,9 @@ void port_gs_model_vertices_dropped(uint64_t serial) {
     }
 }
 
-void port_gs_model(const PortModelSetup *setup) {
-    renderer->model(setup, port_draw_layers_view_fixed());
+void port_gs_model(const PortModelSetup *setup, PortGsModelPlace *place) {
+    place->view_fixed = port_draw_layers_view_fixed();
+    renderer->model(setup, place);
 }
 
 void port_gs_model_batch(const PortGsModelBatch *batch) {

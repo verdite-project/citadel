@@ -350,7 +350,7 @@ struct VkState {
     uint64_t frame_vblank = 0;   // the vblank it came at; 0: none kept
     uint64_t frame_serial = 0;   // a number of its own for each frame kept
     uint64_t frame_interval = 0; // vblanks from the frame before's to it; 0: no frame before
-    FrameMeshes before;          // the frame before's batches
+    FrameMeshes before;          // the frame before's batches and records
     // the frame before's shadow volumes (each ShadowPass's vertices), moved toward the frame's in a picture between as
     // its meshes are: a shadow drawn where the frame has it while the body under it moves on jiggled at each frame
     std::vector<std::vector<Vertex>> shadows_before;
@@ -3773,8 +3773,7 @@ void release_frame() {
     g->frame_interval = 0;
     g->frame_lead.valid = 0;
     g->before_lead.valid = 0;
-    g->before.instances.clear();
-    g->before.matrices.clear();
+    g->before = FrameMeshes();
     g->shadows_before.clear();
 }
 
@@ -3848,11 +3847,12 @@ void keep_frame(uint64_t vblank) {
     if (g->frame_vblank != 0) {
         g->before.instances = g->frame.mesh_instances;
         g->before.matrices = g->frame.mesh_matrices;
+        g->before.records = g->frame.records;
+        g->before.cameras = g->frame.cameras;
         g->shadows_before = shadow_volumes(g->frame);
         g->frame_interval = vblank - g->frame_vblank;
     } else {
-        g->before.instances.clear();
-        g->before.matrices.clear();
+        g->before = FrameMeshes();
         g->shadows_before.clear();
         g->frame_interval = 0;
     }
@@ -3869,7 +3869,7 @@ void keep_frame(uint64_t vblank) {
 // it to move from
 float between_time(uint64_t vblank, float phase) {
     if (g->frame_rate < 60 || g->frame_vblank == 0 || g->frame_interval < 2 || g->frame_interval > 4 ||
-        g->before.instances.empty() || vblank < g->frame_vblank) {
+        g->before.empty() || vblank < g->frame_vblank) {
         return -1.0f;
     }
     float since = static_cast<float>(vblank - g->frame_vblank) + phase;
@@ -3975,7 +3975,16 @@ bool turn_taken_out() {
 FrameMeshes frame_before_seen_from_frame() {
     FrameMeshes before = g->before;
     if (turn_taken_out()) {
-        turn_ahead(before.matrices, g->before_lead, view_turn(g->before_lead, g->frame_lead));
+        MouseTurn turn = view_turn(g->before_lead, g->frame_lead);
+        turn_ahead(before.matrices, g->before_lead, turn);
+        std::vector<MeshMatrices> cameras;
+        for (const SceneCamera &c : before.cameras) {
+            cameras.push_back(c.matrices);
+        }
+        turn_ahead(cameras, g->before_lead, turn);
+        for (size_t i = 0; i < cameras.size(); i++) {
+            before.cameras[i].matrices = cameras[i];
+        }
     }
     return before;
 }
@@ -4085,7 +4094,7 @@ struct ModelDroppedPacket {
 };
 struct ModelPacket {
     PortModelSetup setup{};
-    bool view_fixed = false;
+    PortGsModelPlace place{};
 };
 struct ModelBatchPacket {
     PortGsModelBatch batch{};
@@ -4601,7 +4610,7 @@ void vsync_now(VblankPicture &v) {
         std::fprintf(stderr, "[port] no between at vblank %llu: %s, kept frame %llu, interval %llu, batches before %zu\n",
                      static_cast<unsigned long long>(vblank), nothing ? "nothing sent" : "a scene that is no frame",
                      static_cast<unsigned long long>(g->frame_vblank), static_cast<unsigned long long>(g->frame_interval),
-                     g->before.instances.size());
+                     g->before.instances.size() + g->before.records.size());
     }
     uint32_t target = no_surface;
     if (t >= 0.0f) {
@@ -4843,8 +4852,7 @@ void model_batch_now(const PortGsModelBatch &b) {
     d.first_target = place->first_target;
     d.target_count = place->target_count;
     std::memcpy(d.material, b.material, sizeof(d.material));
-    uint64_t shape = b.vertices * 0x9E3779B97F4A7C15ull ^ (static_cast<uint64_t>(b.pass) + 1) * 0xC2B2AE3D27D4EB4Full;
-    g->builder->model_batch(gs_front_registers(g->front, GS_TRIANGLE), d, shape);
+    g->builder->model_batch(gs_front_registers(g->front, GS_TRIANGLE), d);
 }
 
 // ---- Save states (port/include/port/savestate.h; the renderer's thread) -----------------------------------------
@@ -5104,7 +5112,7 @@ void process(Message &m) {
             g->model_store->drop(dropped->serial, g->vblanks);
         }
     } else if (const ModelPacket *model = std::get_if<ModelPacket>(&m)) {
-        g->builder->model(model->setup, model->view_fixed);
+        g->builder->model(model->setup, model->place);
     } else if (const ModelBatchPacket *batch = std::get_if<ModelBatchPacket>(&m)) {
         ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
         model_batch_now(batch->batch);
@@ -5232,10 +5240,10 @@ void scene_model_vertices_dropped(uint64_t serial) {
     post(std::move(p), false);
 }
 
-void scene_model(const PortModelSetup *setup, int view_fixed) {
+void scene_model(const PortModelSetup *setup, const PortGsModelPlace *place) {
     ModelPacket p;
     p.setup = *setup;
-    p.view_fixed = view_fixed != 0;
+    p.place = *place;
     post(std::move(p), false);
 }
 

@@ -282,15 +282,16 @@ void port_gs_mesh_frame_piece(const void *data, size_t bytes);
 void port_gs_mesh_left_out(const struct PortGsMesh *mesh);
 /* Model batches from their draw records (--draw native, port/include/port/draw_record.h; PortGsRenderer::model and
    the rest, port/include/port/gs_backend.h), from port/platform/draw_native.c as VIF1 meets their MARKs: a
-   conversion's vertices for the renderer to keep, one dropped, a record's set-up (fixed to the view where the chain
-   is in the view's layers, as port_gs_mesh's), and its batches. */
+   conversion's vertices for the renderer to keep, one dropped, a record's set-up and place (its view_fixed set here:
+   fixed to the view where the chain is in the view's layers, as port_gs_mesh's), and its batches. */
 struct PortModelSetup;
 struct PortModelVertex;
 struct PortGsModelBatch;
 void port_gs_model_vertices(uint64_t serial, const struct PortModelVertex *vertices, uint32_t count,
                             const float (*targets)[4], uint32_t target_count);
 void port_gs_model_vertices_dropped(uint64_t serial);
-void port_gs_model(const struct PortModelSetup *setup);
+struct PortGsModelPlace;
+void port_gs_model(const struct PortModelSetup *setup, struct PortGsModelPlace *place);
 void port_gs_model_batch(const struct PortGsModelBatch *batch);
 /* Pictures between the game's frames (PortGsRenderer::set_frame_rate): 1 when the renderer makes them (the scene
    renderer, not compared with paraLLEl-GS); they need its meshes too (--native-draw on). port_gs_set_frame_rate

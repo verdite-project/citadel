@@ -62,10 +62,30 @@ struct MeshInstance {
     uint32_t used = 0;     // which of the four its vertices use (bit k: matrices + k)
 };
 
+// A model's record drawn (--draw native), for the pictures between (docs/plans/native-renderer.md, step 2d;
+// scn_between.h's records_between): what finds it again in the next game frame, where its bones are, and the camera
+// it is seen through. Matrices are VU layout (a column after another), as MeshMatrices' are.
+struct RecordPlace {
+    uint64_t identity = 0;   // PortGsModelPlace's: its model instance ...
+    uint32_t mesh = 0;       // ... and mesh (of several draws of one in a frame, the n-th pairs with the n-th)
+    uint32_t bone_count = 0; // 1 to 4
+    uint32_t matrices = 0;   // its four in Scene::mesh_matrices (bone by bone: camera times bone)
+    uint32_t camera = 0;     // in Scene::cameras
+    bool view_fixed = false; // (mesh_view_fixed) moved as the eye sees it: view times bone
+    float bones[4][16] = {}; // to the world
+};
+
+// A camera the records are seen through (the chain's: VU1 0x00, 0x04 and the frame's view, 0x10), as a mesh's
+// matrices with no bone (screen and clip the world's; turn_ahead turns it as it turns a batch's), and its view
+struct SceneCamera {
+    MeshMatrices matrices;
+    float view[16] = {};
+};
+
 // A model batch drawn from its draw record (--draw native; docs/plans/native-renderer.md, step 2c), as scn_model.vert
 // reads it (std430: change both together). Its vertices are in the model store (scn_model_store.h), its record's
 // set-up in Scene::model_setups; its bones' screen and clip matrices are its record's four in Scene::mesh_matrices,
-// which pictures between move and instant mouse look turns as they do a mesh's.
+// which pictures between move (by its RecordPlace) and instant mouse look turns as it does a mesh's.
 struct ModelDraw {
     uint32_t setup = 0;        // its record's, in Scene::model_setups
     uint32_t pass = 0;         // PortModelPass
@@ -236,7 +256,9 @@ struct Scene {
     std::vector<Draw> draws;
     std::vector<Vertex> vertices;
     std::vector<MeshMatrices> mesh_matrices;
-    std::vector<MeshInstance> mesh_instances; // (the batches that drew, in the stream's order)
+    std::vector<MeshInstance> mesh_instances; // (the mesh batches that drew, in the stream's order)
+    std::vector<RecordPlace> records;         // (--draw native: the records that drew, in the stream's order)
+    std::vector<SceneCamera> cameras;         // (... the cameras they are seen through)
     std::vector<PortModelSetup> model_setups; // (--draw native: the records' set-ups, in the stream's order)
     std::vector<ModelDraw> model_draws;
     std::vector<std::vector<uint32_t>> block_lists;
@@ -258,6 +280,8 @@ struct Scene {
         vertices.clear();
         mesh_matrices.clear();
         mesh_instances.clear();
+        records.clear();
+        cameras.clear();
         model_setups.clear();
         model_draws.clear();
         block_lists.clear();

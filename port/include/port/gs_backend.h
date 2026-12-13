@@ -114,6 +114,23 @@ typedef struct PortGsModelBatch {
     float material[3][4];  /* PortModelMaterial */
 } PortGsModelBatch;
 
+/* Where a record's model is, for the pictures between (docs/plans/native-renderer.md, step 2d): handed with its
+   set-up (PortGsRenderer::model). The renderer finds the record again in the next game frame by its identity and
+   mesh (of several draws of one, the n-th by the n-th), moves its bones t of the way by their own turn and move, and
+   sees them through the camera t of the way; fixed to the view (the first-person arms), the bones as the eye sees
+   them (view times bone) are moved instead. Matrices are VU layout (draw_record.h's). */
+typedef struct PortGsModelPlace {
+    uint64_t identity;      /* PortDrawRecord.identity: the model instance, where it is when the frame is sent */
+    uint32_t mesh;          /* PortDrawRecord.mesh */
+    uint32_t bone_count;    /* of bones: 1 to 4 */
+    int view_fixed;         /* 1: drawn in the game's view layers (as PortGsMesh's) */
+    uint32_t unused;
+    float bones[4][4][4];   /* PortDrawRecord.bones: the bones to the world */
+    float camera[2][4][4];  /* the chain's camera there: 0 the world to the screen, 1 to the clip test's space (VU1
+                               0x00, 0x04; the set-up's screen and clip are these times the bones) */
+    float view[4][4];       /* the frame's view, the world to the eye's space (VU1 0x10): camera = projection view */
+} PortGsModelPlace;
+
 /* When a vblank's picture comes out of vsync. */
 typedef enum {
     PORT_GS_PICTURE_SAME_VBLANK, /* vsync waits for the vblank's work: the picture is that vblank's */
@@ -199,8 +216,9 @@ typedef struct {
     void (*model_vertices)(uint64_t serial, const struct PortModelVertex *vertices, uint32_t count,
                            const float (*targets)[4], uint32_t target_count);
     void (*model_vertices_dropped)(uint64_t serial);
-    /* A record's set-up (port/include/port/model_maths.h), copied: its batches follow. view_fixed as PortGsMesh's. */
-    void (*model)(const struct PortModelSetup *setup, int view_fixed);
+    /* A record's set-up (port/include/port/model_maths.h) and where it is (PortGsModelPlace), copied: its batches
+       follow */
+    void (*model)(const struct PortModelSetup *setup, const PortGsModelPlace *place);
     /* One of the last set-up's batches */
     void (*model_batch)(const PortGsModelBatch *batch);
 } PortGsRenderer;

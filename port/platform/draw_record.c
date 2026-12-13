@@ -23,6 +23,7 @@ static DrawBatchKept batches[BATCHES];
 static DrawStateKept states[STATES];
 static DrawPointLightsKept point_light_sets[POINT_LIGHT_SETS];
 static uint32_t record_serial; /* the next one's */
+static uint32_t records_sent;  /* the serials below this one's were made before the frame was last sent */
 static uint64_t batch_serial;
 static uint32_t state_serial;
 static uint64_t point_light_serial;
@@ -159,11 +160,29 @@ void port_draw_frame_sent(void) {
         return;
     }
     read_references();
+    records_sent = record_serial;
     if (port_draw_check_on()) {
         draw_record_check_frame();
     }
     if (native) {
         draw_native_frame();
+    }
+}
+
+void port_draw_moved(const void *from, const void *to, uint32_t bytes) {
+    uintptr_t start = (uintptr_t)from;
+    uint32_t serial = record_serial - records_sent > RECORDS ? record_serial - RECORDS : records_sent;
+
+    if (!port_draw_records_on()) {
+        return;
+    }
+    for (; serial != record_serial; serial++) {
+        PortDrawRecord *record = &records[serial % RECORDS].record;
+        uintptr_t at = (uintptr_t)record->identity;
+
+        if (at >= start && at - start < bytes) {
+            record->identity = (const uint8_t *)to + (at - start);
+        }
     }
 }
 
@@ -250,6 +269,7 @@ void draw_record_reset(void) {
     memset(states, 0, sizeof(states));
     memset(point_light_sets, 0, sizeof(point_light_sets));
     record_serial = 0;
+    records_sent = 0;
     batch_serial = 0;
     state_serial = 0;
     point_light_serial = 0;
