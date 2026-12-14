@@ -1282,8 +1282,14 @@ static void check_run(uint32_t pc, uint32_t top, uint32_t itop) {
     }
 }
 
+/* (fegetround reads x87's mode, which the game's fibers keep as the host's, to nearest; fesetround sets x87's and
+   MXCSR's both: so the run puts MXCSR back as it found it itself, else the game's floats after it round to nearest,
+   not toward zero as the EE's) */
 static void run(uint32_t pc, uint32_t top, uint32_t itop) {
     int saved_round = fegetround();
+#if VU_DAZ
+    const unsigned entry_csr = _mm_getcsr();
+#endif
 
     if (!vu.decoded) {
         vu.flags_read = 0;
@@ -1308,10 +1314,10 @@ static void run(uint32_t pc, uint32_t top, uint32_t itop) {
         interpret(pc, top, itop);
     }
     port_gs_kicks_from(PORT_GS_KICKS_OTHER);
-#if VU_DAZ
-    _mm_setcsr(run_csr);
-#endif
     fesetround(saved_round);
+#if VU_DAZ
+    _mm_setcsr(entry_csr);
+#endif
 }
 
 /* The frame profiler's zone for a run that starts at pc (a pair address): one a start address, named

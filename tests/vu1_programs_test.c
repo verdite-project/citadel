@@ -12,7 +12,8 @@
    Then with --native-draw (a renderer that takes meshes): each strip of a mesh batch in a mode drawn natively
    comes as a mesh instead, and the mesh must say what the strip says. Its vertices placed by its matrices land
    where the strip's XYZF2 puts them (to VU1's rounding), with the strip's colours and S T Q, drawn as the strip
-   draws them; the clipper's pieces go aside, and nothing else is kicked down PATH1. */
+   draws them; the clipper's pieces go aside, and nothing else is kicked down PATH1. A run leaves the float mode it
+   was called in as it was (the EE's, toward zero). */
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -589,6 +590,19 @@ int main(void) {
     CHECK(vu1_programs_kicks(0x372) == PORT_GS_KICKS_WORLD && vu1_programs_kicks(0x4EE) == PORT_GS_KICKS_WORLD);
     CHECK(vu1_programs_kicks(0x786) == PORT_GS_KICKS_2D);
     CHECK(vu1_programs_kicks(0x678) == PORT_GS_KICKS_OTHER && vu1_programs_kicks(0x123) == PORT_GS_KICKS_OTHER);
+
+#if defined(__x86_64__) || defined(__i386__)
+    /* a run leaves the caller's float mode as it found it: the game's fibers' (toward zero, FTZ, DAZ) with x87's
+       the host's (to nearest), which fegetround reads */
+    {
+        uint32_t before = port_host_float_begin(); /* (x87's mode is the host's: as a fiber's) */
+
+        __builtin_ia32_ldmxcsr(PORT_MXCSR_EE);
+        run_prim();
+        CHECK((__builtin_ia32_stmxcsr() & ~PORT_MXCSR_FLAGS) == PORT_MXCSR_EE);
+        port_host_float_end(before);
+    }
+#endif
 
     port_options.vu1 = PORT_VU1_C;
     takes_meshes = 1;
