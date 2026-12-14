@@ -987,6 +987,100 @@ static void test_model_batch() {
     CHECK(scene.textures_dropped.size() == 1);
 }
 
+// An animated texture (--draw native, native renderer step 3f): drawn into a texture of the builder's own, made once
+// for its slot (again at another size), its layers' draws from their textures (a layer whose texture is not held left
+// out), layer 0 replacing and the rest blending, in float, its sprites two triangles each in the texture's pixels; a
+// model batch naming the animation samples that texture
+static void test_model_animation() {
+    Builder builder(1, 1);
+    std::vector<uint32_t> texels(8 * 8, 0x80402010u);
+    builder.model_texture(5, texels, 8, 8, 1);
+
+    PortGsAnimation a{};
+    a.slot = 1;
+    a.width = 16;
+    a.height = 8;
+    a.layer_count = 3;
+    a.layers[0].texture = 5;
+    a.layers[0].tex1 = 1ull << 5; // (bilinear)
+    a.layers[0].colour = 0x80808080u;
+    a.layers[0].prim = PORT_PRIM_GOURAUD | PORT_PRIM_TEXTURED;
+    a.layers[0].pixels.texture_alpha = 1;
+    a.layers[0].sprite_count = 1;
+    a.layers[0].sprites[0] = PortDrawSprite{0, 0, 16, 8, 0.5f, 0, 8.5f, 8};
+    a.layers[1] = a.layers[0];
+    a.layers[1].texture = 99; // (not held: left out)
+    a.layers[2] = a.layers[0];
+    a.layers[2].prim |= PORT_PRIM_BLEND;
+    a.layers[2].pixels.blend[0] = PORT_BLEND_SOURCE; // (Cs * As + Cd)
+    a.layers[2].pixels.blend[1] = PORT_BLEND_NONE;
+    a.layers[2].pixels.blend[2] = PORT_BLEND_SOURCE;
+    a.layers[2].pixels.blend[3] = PORT_BLEND_DESTINATION;
+    a.layers[2].sprite_count = 2;
+    builder.model_animation(a);
+    builder.model_animation(a); // (the next game frame's: the same texture)
+
+    PortModelSetup setup{};
+    PortGsModelPlace place{};
+    place.bone_count = 1;
+    builder.model(setup, place);
+    GsPrim r;
+    std::memset(&r, 0, sizeof(r));
+    r.flags = GS_PRIM_IIP | GS_PRIM_TME;
+    r.ctx.frame = 10ull << 16;
+    r.ctx.scissor = 639ull << 16 | 447ull << 48;
+    r.ctx.tex0 = 4ull << 26 | 3ull << 30; // (16 x 8)
+    r.ctx.tex1 = 1ull << 5;
+    r.ctx.test = 0x30000;
+    ModelDraw batch;
+    batch.vertex_count = 4;
+    PortDrawPixels pixels{};
+    builder.model_batch(r, batch, PORT_GS_ANIMATION_TEXTURE(1), &pixels);
+
+    uint64_t privileged[30] = {};
+    Scene scene;
+    Scanout scan;
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.textures.size() == 2); // (the layer's, and the animation's once)
+    if (scene.textures.size() != 2) {
+        return;
+    }
+    const TextureMake &made = scene.textures[1];
+    CHECK(made.drawn && made.mipmapped && made.rgba.empty() && made.width == 16 && made.height == 8);
+    CHECK(scene.animations.size() == 2);
+    size_t steps = 0;
+    for (const Step &st : scene.steps) {
+        steps += st.kind == Step::Kind::animation;
+    }
+    CHECK(steps == 2);
+    const AnimationPass &pass = scene.animations[0];
+    CHECK(pass.texture == made.texture && pass.width == 16 && pass.height == 8 && pass.draw_count == 2);
+    CHECK(pass.check_surface == no_surface);
+    const Draw &bottom = scene.draws[pass.first_draw];
+    const Draw &top = scene.draws[pass.first_draw + 1];
+    CHECK(bottom.source == TextureSource::texture && bottom.texture == scene.textures[0].texture && bottom.gpu_filter);
+    CHECK(!bottom.pipeline.blend.enable && bottom.colour == no_surface && bottom.vertex_count == 6);
+    CHECK((bottom.constants.flags & (DRAW_FLOAT | DRAW_UV | DRAW_TCC | DRAW_TEXTURE)) ==
+          (DRAW_FLOAT | DRAW_UV | DRAW_TCC | DRAW_TEXTURE));
+    CHECK(bottom.constants.target_size[0] == 16.0f && bottom.scissor[2] == 15 && bottom.scissor[3] == 7);
+    const Vertex &v = scene.vertices[bottom.first_vertex + 1]; // (top right)
+    CHECK(v.x == 16.0f && v.y == 0.0f && v.s == 8.5f && v.t == 0.0f && v.rgba == 0x80808080u);
+    CHECK(top.pipeline.blend.enable && top.pipeline.blend.source == SourceScale::c && top.vertex_count == 12);
+    CHECK(builder.stats().model_animations == 2 && builder.stats().animation_layers == 4);
+    // the model batch samples it
+    const Draw *model = nullptr;
+    for (const Draw &d : scene.draws) {
+        model = d.pipeline.model ? &d : model;
+    }
+    CHECK(model != nullptr && model->source == TextureSource::texture && model->texture == made.texture);
+
+    // at another size: made again, the old one let go of
+    a.width = 32;
+    builder.model_animation(a);
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.textures.size() == 1 && scene.textures[0].width == 32 && scene.textures_dropped.size() == 1);
+}
+
 // The pictures' costs (scn_budget.h): a high percentile of the last few, when a picture is ready, the GPU's queue
 static void test_budget() {
     {
@@ -1328,6 +1422,7 @@ static void test_shadow_box() {
 
 int main() {
     test_model_batch();
+    test_model_animation();
     test_turn_screen_points();
     test_shadow_box();
     test_shadow_watch();

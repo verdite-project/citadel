@@ -102,6 +102,29 @@ typedef struct PortGsMesh {
                        held item), fixed to the view, not to the world (port_gs_mesh sets it) */
 } PortGsMesh;
 
+/* An animated texture the renderer draws (--draw native; docs/plans/native-renderer.md, step 3f; draw_record.h's
+   PortDrawAnimation) where the game drew it into VRAM: each layer's texture by its decode's serial (given before),
+   drawn over the one before into a texture of the renderer's own, kept for the animation's slot. A model batch
+   samples it by PORT_GS_ANIMATION_TEXTURE(slot) as its texture. */
+#define PORT_GS_ANIMATION_TEXTURE(slot) (0x8000000000000000ull | (uint64_t)(slot)) /* (no decode's serial) */
+typedef struct PortGsAnimationLayer {
+    uint64_t texture;   /* the decode's serial (PortModelTexture.serial) */
+    uint64_t tex1;      /* its TEX1: how it is filtered */
+    uint32_t colour;
+    uint32_t prim;      /* PORT_PRIM_* */
+    PortDrawPixels pixels;
+    uint32_t sprite_count;
+    PortDrawSprite sprites[PORT_DRAW_ANIMATION_SPRITES];
+} PortGsAnimationLayer;
+typedef struct PortGsAnimation {
+    uint32_t slot;
+    uint32_t width, height;
+    uint64_t tex1;
+    uint32_t vram_base; /* (STA_SCENE_TEXANIM_CHECK's) where the game draws it in VRAM (TBP0): compared with that */
+    uint32_t layer_count;
+    PortGsAnimationLayer layers[PORT_DRAW_ANIMATION_LAYERS];
+} PortGsAnimation;
+
 /* A model batch drawn from its draw record (--draw native; docs/plans/native-renderer.md, step 2c), where VU1 would
    have kicked its strip: the game sends VU1 no batch, the port hands the renderer the record's set-up
    (PortGsRenderer::model) and then each of its batches (model_batch). The renderer places, lights and fogs the
@@ -111,8 +134,8 @@ typedef struct PortGsMesh {
 typedef struct PortGsModelBatch {
     uint64_t vertices;     /* its vertices: the conversion's serial (PortModelBatchVertices.serial), given before */
     uint64_t prim;         /* the PRIM VU1's kick would have set (the batch's GIF tag) */
-    uint64_t texture;      /* its texture: the decode's serial (PortModelTexture.serial), given before; 0: the GS's
-                              (TEX0 where it is drawn: none, one drawn into VRAM, the light map's pass) */
+    uint64_t texture;      /* its texture: the decode's serial (PortModelTexture.serial), given before, or an
+                              animation's (PORT_GS_ANIMATION_TEXTURE); 0: the GS's (TEX0 where it is drawn) */
     uint32_t pass;         /* PortModelPass: of the light map's two, one batch each */
     uint32_t has_pixels;   /* 1: its pixels drawn as `pixels` says (slice 3c); 0: as the GS's registers say (the
                               light map's pass, context 2's) */
@@ -231,6 +254,8 @@ typedef struct {
     void (*model)(const struct PortModelSetup *setup, const PortGsModelPlace *place);
     /* One of the last set-up's batches */
     void (*model_batch)(const PortGsModelBatch *batch);
+    /* An animated texture drawn (PortGsAnimation, copied), before the batches that sample it */
+    void (*model_animation)(const PortGsAnimation *animation);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

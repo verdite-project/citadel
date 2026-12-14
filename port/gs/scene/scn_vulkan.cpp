@@ -196,7 +196,28 @@ struct Slot {
     PictureKind kind = PictureKind::frame; // what it draws, as the budget times it
     double began_s = 0, cpu_s = 0;         // its recording begun, and from then to submitted
     uint64_t serial = 0;                   // its submission's (GpuQueueTime)
+    // (STA_SCENE_TEXANIM_CHECK) animated textures and the GS's drawing of them read back, compared when it is done
+    struct TexanimCompare {
+        VkDeviceSize native_at = 0, gs_at = 0;
+        uint32_t width = 0, height = 0, gs_row = 0, step_x = 1, step_y = 1;
+    };
+    Buffer texanim_bytes;
+    VkDeviceSize texanim_used = 0;
+    std::vector<TexanimCompare> texanim_compares;
 };
+
+// (STA_SCENE_TEXANIM_CHECK) what the animated texture check found: textures whose every texel is within
+// texanim_levels of the GS's drawing of it, others, and those not compared (no GS surface found, or no room)
+constexpr int texanim_levels = 8;
+constexpr VkDeviceSize texanim_bytes_most = 32u << 20;
+struct TexanimTally {
+    uint64_t alike = 0, unlike = 0, not_compared = 0;
+    int worst = 0;
+};
+bool texanim_check_on() {
+    static const bool on = std::getenv("STA_SCENE_TEXANIM_CHECK") != nullptr;
+    return on;
+}
 
 // What a scene let go of: its images destroyed once the work that uses them is done
 struct Drops {
@@ -322,6 +343,7 @@ struct VkState {
     std::unique_ptr<ModelStore> model_store;
     bool model_store_failed = false;
     uint64_t model_batches_lost = 0; // (batches whose vertices the store does not hold: not drawn)
+    TexanimTally texanim;
     std::unordered_map<std::pair<PipelineKey, VkFormat>, VkPipeline, PipelineKeyHash, PipelineKeyEq> draw_pipelines;
     Image dummy; // a 1x1 texture for draws that sample none
 
@@ -1362,6 +1384,29 @@ Image take_texture_image(uint32_t width, uint32_t height, VkImageUsageFlags usag
     return im;
 }
 
+// (STA_SCENE_TEXANIM_CHECK) The slot's animated textures against the GS's drawing of them, read back with its work: each
+// texel against the GS's pixel at its place (the top-left one of its block at the renderer's scale)
+void compare_texanims(Slot &slot) {
+    const auto *bytes = static_cast<const uint8_t *>(slot.texanim_bytes.mapped);
+    for (const Slot::TexanimCompare &c : slot.texanim_compares) {
+        int worst = 0;
+        for (uint32_t y = 0; y < c.height; y++) {
+            for (uint32_t x = 0; x < c.width; x++) {
+                const uint8_t *n = bytes + c.native_at + (static_cast<size_t>(y) * c.width + x) * 4;
+                const uint8_t *gs = bytes + c.gs_at +
+                                    (static_cast<size_t>(y) * c.step_y * c.gs_row + static_cast<size_t>(x) * c.step_x) * 4;
+                for (int i = 0; i < 4; i++) {
+                    worst = std::max(worst, std::abs(static_cast<int>(n[i]) - static_cast<int>(gs[i])));
+                }
+            }
+        }
+        (worst <= texanim_levels ? g->texanim.alike : g->texanim.unlike)++;
+        g->texanim.worst = std::max(g->texanim.worst, worst);
+    }
+    slot.texanim_compares.clear();
+    slot.texanim_used = 0;
+}
+
 // The slot's work done (waited for): timed, what it let go of destroyed. 1 when it had work in flight.
 bool retire_slot(Slot &slot) {
     if (!slot.in_flight) {
@@ -1384,6 +1429,7 @@ bool retire_slot(Slot &slot) {
         pool_texture_image(im);
     }
     slot.textures_let_go.clear();
+    compare_texanims(slot);
     return true;
 }
 
@@ -2102,6 +2148,106 @@ struct Recorder {
 
     // The game's shadow the PC's way (scn_shadow.h): the volumes counted at the frame's size against its depth, then
     // the frame darkened where the count says shadow
+    // An animated texture drawn (native renderer step 3f): its layers into its first level, one over another, then its
+    // levels made. Not in a picture between: the texture keeps its game frame's drawing.
+    void animation(const Scene &s, const Step &step) {
+        const AnimationPass &a = s.animations[step.index];
+        auto it = g->textures.find(a.texture);
+        if (stand_ins != nullptr || it == g->textures.end()) {
+            return;
+        }
+        const Image &im = it->second;
+        VkRenderingAttachmentInfo c{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        c.imageView = im.levels > 1 ? im.level_views[0] : im.view;
+        c.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        c.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; // (layer 0 covers it all: cleared to begin from the same zeros)
+        c.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        info.renderArea = {{0, 0}, {im.width, im.height}};
+        info.layerCount = 1;
+        info.colorAttachmentCount = 1;
+        info.pColorAttachments = &c;
+        kind(GPU_WORK_DRAW);
+        vt().vkCmdBeginRendering(cmd(), &info);
+        VkViewport vp{0, 0, static_cast<float>(im.width), static_cast<float>(im.height), 0.0f, 1.0f};
+        vt().vkCmdSetViewport(cmd(), 0, 1, &vp);
+        VkRect2D whole{{0, 0}, {im.width, im.height}};
+        vt().vkCmdSetScissor(cmd(), 0, 1, &whole);
+        VkBuffer vb = rec().arena.buffer;
+        vt().vkCmdBindVertexBuffers(cmd(), 0, 1, &vb, &vertices_at);
+        bound = VK_NULL_HANDLE;
+        bound_set = VK_NULL_HANDLE;
+        for (uint32_t i = 0; i < a.draw_count; i++) {
+            const Draw &d = s.draws[a.first_draw + i];
+            VkPipeline p = draw_pipeline(d.pipeline, VK_FORMAT_UNDEFINED);
+            if (p != bound) {
+                vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+                bound = p;
+            }
+            const std::array<VkSampler, 4> *grazing =
+                d.gpu_filter && grazing_taps() > PORT_ANISO_OFF ? grazing_samplers(grazing_taps()) : nullptr;
+            VkDescriptorSet set = texture_set(d, grazing);
+            if (set != bound_set) {
+                bind_set(VK_PIPELINE_BIND_POINT_GRAPHICS, set);
+                bound_set = set;
+            }
+            DrawConstants constants = d.constants;
+            if (d.gpu_filter) {
+                constants.flags |= DRAW_GRAZING;
+            }
+            vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(DrawConstants), &constants);
+            vt().vkCmdDraw(cmd(), d.vertex_count, 1, d.first_vertex, 0);
+        }
+        vt().vkCmdEndRendering(cmd());
+        barrier();
+        bound = VK_NULL_HANDLE;
+        bound_set = VK_NULL_HANDLE;
+        if (texanim_check_on()) {
+            read_back_texanim(a, im);
+        }
+        make_levels(im);
+    }
+
+    // (STA_SCENE_TEXANIM_CHECK) The texture just drawn and the GS's drawing of it (its surface's top left, at the
+    // renderer's scale) copied into the slot's read-back buffer, compared when the slot's work is done
+    void read_back_texanim(const AnimationPass &a, const Image &im) {
+        Slot &slot = *g->recording;
+        const SurfaceImages *gs = a.check_surface != no_surface ? surface(a.check_surface) : nullptr;
+        uint32_t gs_w = a.width * g->scale_x, gs_h = a.height * g->scale_y;
+        VkDeviceSize native_bytes = align_up(static_cast<VkDeviceSize>(a.width) * a.height * 4);
+        VkDeviceSize gs_bytes = align_up(static_cast<VkDeviceSize>(gs_w) * gs_h * 4);
+        if (gs == nullptr || gs->image.width < gs_w || gs->image.height < gs_h ||
+            slot.texanim_used + native_bytes + gs_bytes > texanim_bytes_most) {
+            g->texanim.not_compared++;
+            return;
+        }
+        if (slot.texanim_bytes.buffer == VK_NULL_HANDLE &&
+            !create_buffer(slot.texanim_bytes, texanim_bytes_most, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Host::reads)) {
+            g->texanim.not_compared++;
+            return;
+        }
+        Slot::TexanimCompare cmp;
+        cmp.native_at = slot.texanim_used;
+        cmp.gs_at = slot.texanim_used + native_bytes;
+        cmp.width = a.width;
+        cmp.height = a.height;
+        cmp.gs_row = gs_w;
+        cmp.step_x = g->scale_x;
+        cmp.step_y = g->scale_y;
+        VkBufferImageCopy region{};
+        region.bufferOffset = cmp.native_at;
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {a.width, a.height, 1};
+        vt().vkCmdCopyImageToBuffer(cmd(), im.image, VK_IMAGE_LAYOUT_GENERAL, slot.texanim_bytes.buffer, 1, &region);
+        region.bufferOffset = cmp.gs_at;
+        region.imageExtent = {gs_w, gs_h, 1};
+        vt().vkCmdCopyImageToBuffer(cmd(), gs->image.image, VK_IMAGE_LAYOUT_GENERAL, slot.texanim_bytes.buffer, 1,
+                                    &region);
+        barrier();
+        slot.texanim_used = cmp.gs_at + gs_bytes;
+        slot.texanim_compares.push_back(cmp);
+    }
+
     void shadow(const Scene &s, const Step &step) {
         const ShadowPass &sp = s.shadows[step.index];
         SurfaceImages *colour = surface(sp.colour), *depth = surface(sp.depth);
@@ -2302,7 +2448,8 @@ void make_textures(Recorder &r, const Scene &s) {
         const uint32_t levels = texture_levels(t);
         // (written by compute where it is decoded, or its levels made)
         VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                                  (t.rgba.empty() || levels > 1 ? VK_IMAGE_USAGE_STORAGE_BIT : 0);
+                                  (t.rgba.empty() || levels > 1 ? VK_IMAGE_USAGE_STORAGE_BIT : 0) |
+                                  (t.drawn ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
         Image im = take_texture_image(t.width, t.height, usage, levels);
         if (im.image == VK_NULL_HANDLE) {
             continue;
@@ -2790,6 +2937,7 @@ void record_steps(Recorder &r, const Scene &s) {
         case Step::Kind::texture_decode: r.texture_decode(s, step); break;
         case Step::Kind::feedback_copy: r.feedback_copy(s, step); break;
         case Step::Kind::shadow: r.shadow(s, step); break;
+        case Step::Kind::animation: r.animation(s, step); break;
         case Step::Kind::draw: break;
         }
         stamp();
@@ -3074,6 +3222,7 @@ void destroy_slot(Slot &slot) {
     destroy_image(slot.between);
     destroy_image(slot.small);
     destroy_buffer(slot.pixels);
+    destroy_buffer(slot.texanim_bytes);
     if (slot.stamps != VK_NULL_HANDLE) {
         vt().vkDestroyQueryPool(g->device, slot.stamps, nullptr);
     }
@@ -3670,6 +3819,22 @@ void scene_close() {
                              static_cast<unsigned long long>(b.material_checks_alike),
                              static_cast<unsigned long long>(b.material_checks_unlike));
             }
+            if (b.model_animations != 0) {
+                std::fprintf(stderr,
+                             "[port] scene renderer: --draw native: %llu animated textures drawn, %llu layers (%llu "
+                             "with PABE, not done)\n",
+                             static_cast<unsigned long long>(b.model_animations),
+                             static_cast<unsigned long long>(b.animation_layers),
+                             static_cast<unsigned long long>(b.animation_layers_pabe));
+            }
+            if (g->texanim.alike + g->texanim.unlike + g->texanim.not_compared != 0) {
+                std::fprintf(stderr,
+                             "[port] scene renderer: animated texture check: %llu alike the GS's drawing (every texel "
+                             "within %d levels), %llu unlike, %llu not compared; the most a texel was off: %d\n",
+                             static_cast<unsigned long long>(g->texanim.alike), texanim_levels,
+                             static_cast<unsigned long long>(g->texanim.unlike),
+                             static_cast<unsigned long long>(g->texanim.not_compared), g->texanim.worst);
+            }
             if (b.texture_checks_alike + b.texture_checks_unlike + b.texture_checks_not_compared != 0) {
                 std::fprintf(stderr,
                              "[port] scene renderer: texture check: %llu alike GS memory's, %llu unlike, %llu not "
@@ -4130,6 +4295,9 @@ struct ModelPacket {
 struct ModelBatchPacket {
     PortGsModelBatch batch{};
 };
+struct ModelAnimationPacket {
+    std::vector<PortGsAnimation> animation; // (one: held apart, not in every message)
+};
 // A sender's wait for its vblank (pixels that must be that vblank's): answered on the renderer's thread
 struct Reply {
     int result = 0;
@@ -4162,7 +4330,7 @@ struct ScaleChange {
 };
 using Message = std::variant<GifPacket, MeshPacket, VblankPicture, BetweenPicture, StatePart, ScaleChange,
                              ModelVerticesPacket, ModelDroppedPacket, ModelPacket, ModelBatchPacket,
-                             ModelTexturePacket, ModelTextureDroppedPacket>;
+                             ModelTexturePacket, ModelTextureDroppedPacket, ModelAnimationPacket>;
 
 size_t message_bytes(const Message &m) {
     if (const GifPacket *p = std::get_if<GifPacket>(&m)) {
@@ -5153,6 +5321,8 @@ void process(Message &m) {
         g->builder->model_texture_dropped(dropped_texture->serial);
     } else if (const ModelPacket *model = std::get_if<ModelPacket>(&m)) {
         g->builder->model(model->setup, model->place);
+    } else if (const ModelAnimationPacket *animation = std::get_if<ModelAnimationPacket>(&m)) {
+        g->builder->model_animation(animation->animation.front());
     } else if (const ModelBatchPacket *batch = std::get_if<ModelBatchPacket>(&m)) {
         ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
         model_batch_now(batch->batch);
@@ -5305,6 +5475,12 @@ void scene_model(const PortModelSetup *setup, const PortGsModelPlace *place) {
     ModelPacket p;
     p.setup = *setup;
     p.place = *place;
+    post(std::move(p), false);
+}
+
+void scene_model_animation(const PortGsAnimation *animation) {
+    ModelAnimationPacket p;
+    p.animation.assign(animation, animation + 1);
     post(std::move(p), false);
 }
 
@@ -5490,4 +5666,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_model_texture,
                                                  scn::scene_model_texture_dropped,
                                                  scn::scene_model,
-                                                 scn::scene_model_batch};
+                                                 scn::scene_model_batch,
+                                                 scn::scene_model_animation};

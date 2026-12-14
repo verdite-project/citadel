@@ -198,6 +198,8 @@ struct TextureMake {
     std::vector<uint32_t> rgba;   // empty: decoded on the GPU (format, clut)
     bool mipmapped = false;       // its levels made always (a model texture from its file, kept long: ready for
                                   // anisotropic filtering turned on while it is kept)
+    bool drawn = false;           // (an animated texture's, native renderer step 3f) drawn into by its animation's
+                                  // steps (Step::Kind::animation), no texels: its levels made after each
     TextureFormat format;
     PixelRect decoded;            // (decoded on the GPU: the texels decoded, those the draws read; the rest undefined)
     std::array<uint16_t, 512> clut{};
@@ -215,6 +217,8 @@ struct Step {
         feedback_copy,  // feedback_rects[index] of surface `surface` copied for the draws after that read it as they
                         // draw into it
         shadow,         // shadows[index]: the game's shadow drawn the PC's way (scn_shadow.h)
+        animation,      // animations[index]: an animated texture drawn (not in a picture between: the texture keeps
+                        // the game frame's)
     };
     Kind kind;
     uint32_t index = 0;
@@ -234,6 +238,18 @@ struct ShadowPass {
     float bias_ref = 0;   // ... times (Z / bias_ref) squared where Z is above bias_ref (nearer): the same distance in the
                           // world, Z being the GS's 1/w (0: the bias the same at every Z)
     float depth_scale = 0; // 1 / the depth format's largest Z
+};
+
+// An animated texture drawn (--draw native, native renderer step 3f; port/include/port/gs_backend.h's PortGsAnimation):
+// its layers, each a Draw (Scene::draws, not steps of their own) into the texture rather than a surface, one over
+// another from first_draw, the texture's levels made after. Its Draws' colour and depth are no_surface; their scissor
+// is the texture's.
+struct AnimationPass {
+    uint32_t texture = no_texture;
+    uint32_t width = 0, height = 0;
+    uint32_t first_draw = 0, draw_count = 0;
+    uint32_t check_surface = no_surface; // (STA_SCENE_TEXANIM_CHECK) the surface the GS's packets drew it into, its
+                                         // top left compared with the texture
 };
 
 // How a vertex's S T Q are turned with its place (turn_screen_points)
@@ -275,6 +291,7 @@ struct Scene {
     std::vector<LocalCopy> copies;
     std::vector<PixelRect> feedback_rects;
     std::vector<ShadowPass> shadows;
+    std::vector<AnimationPass> animations;
     std::vector<ScreenPoints> world_points;
     std::vector<TextureMake> textures; // made this vblank (CPU ones uploaded before every step)
     std::vector<uint32_t> textures_dropped;
@@ -298,6 +315,7 @@ struct Scene {
         copies.clear();
         feedback_rects.clear();
         shadows.clear();
+        animations.clear();
         world_points.clear();
         textures.clear();
         textures_dropped.clear();

@@ -53,6 +53,9 @@ struct BuildStats {
     uint64_t texture_checks_alike = 0, texture_checks_unlike = 0, texture_checks_not_compared = 0;
     // STA_SCENE_MATERIAL_CHECK: model batches' pixels as the game chose them against the GS's registers where they draw
     uint64_t material_checks_alike = 0, material_checks_unlike = 0;
+    uint64_t model_animations = 0;     // (3f) animated textures drawn (Builder::model_animation) ...
+    uint64_t animation_layers = 0;     // ... their layers ...
+    uint64_t animation_layers_pabe = 0; // ... of them with PABE (not done: blended everywhere, as the GS path)
     uint64_t inexact_blend = 0, date = 0, fbmsk = 0, region_wrap = 0, lines_points = 0, clut_stale = 0;
 };
 
@@ -91,6 +94,11 @@ public:
     void model_texture(uint64_t serial, std::span<const uint32_t> texels, uint32_t width, uint32_t height,
                        uint32_t levels);
     void model_texture_dropped(uint64_t serial);
+    // (--draw native; slice 3f) An animated texture drawn (copied): into a texture of the builder's own for its slot
+    // (made, or made again at another size), its layers' textures (model_texture's serials; a layer whose texture is
+    // not held is left out) drawn one over another where the stream is. A model batch whose texture is
+    // PORT_GS_ANIMATION_TEXTURE(slot) samples it, not the GS's memory.
+    void model_animation(const PortGsAnimation &animation);
     // A piece of VU1's clipper the front end is about to be given, until end_frame_piece: drawn in the game's own
     // frame only (PortGsRenderer::frame_piece)
     void begin_frame_piece();

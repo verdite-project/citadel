@@ -1,7 +1,7 @@
 /* The draw records (port/include/port/draw_record.h): kept in rings (the records, their batches, the chain's state:
    cameras and fogs, and the point lights sent), long enough for the check to meet them when the frame's chain runs
    (the frame they were made in; a frame has a few hundred records and a few thousand batches at most: the draw
-   census, docs/plans/native-renderer.md). What the game sends by reference (cameras, the default fog, the point
+   census, docs/plans/native-renderer.md), and the animated textures (at most 4 a frame). What the game sends by reference (cameras, the default fog, the point
    lights) is read at port_draw_frame_sent. One thread: the game's. */
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +13,7 @@
 #define STATES 4096u
 #define BATCHES 65536u
 #define POINT_LIGHT_SETS 4096u
+#define ANIMATIONS 16u /* four frames' */
 #define VIF_MARK 0x07000000u
 #define MARK_BITS 0x7FFFu
 #define STATE_MARK_BITS 0x3FFFu
@@ -22,6 +23,8 @@ static DrawRecordKept records[RECORDS];
 static DrawBatchKept batches[BATCHES];
 static DrawStateKept states[STATES];
 static DrawPointLightsKept point_light_sets[POINT_LIGHT_SETS];
+static PortDrawAnimation animations[ANIMATIONS];
+static uint32_t animation_serial;
 static uint32_t record_serial; /* the next one's */
 static uint32_t records_sent;  /* the serials below this one's were made before the frame was last sent */
 static uint64_t batch_serial;
@@ -92,6 +95,16 @@ uint32_t port_draw_fog_at(const PortDrawFog *fog) {
 
     if (kept != NULL) {
         kept->fog_at = fog;
+    }
+    return state_mark(kept);
+}
+
+uint32_t port_draw_animation(const PortDrawAnimation *animation) {
+    DrawStateKept *kept = new_state(DRAW_STATE_ANIMATION);
+
+    if (kept != NULL) {
+        animations[animation_serial % ANIMATIONS] = *animation;
+        kept->animation = animation_serial++;
     }
     return state_mark(kept);
 }
@@ -250,6 +263,13 @@ const DrawBatchKept *draw_record_batch(const DrawRecordKept *kept, uint32_t n) {
     return &batches[serial % BATCHES];
 }
 
+const PortDrawAnimation *draw_record_animation(const DrawStateKept *kept) {
+    if (kept->kind != DRAW_STATE_ANIMATION || animation_serial - kept->animation > ANIMATIONS) {
+        return NULL;
+    }
+    return &animations[kept->animation % ANIMATIONS];
+}
+
 const DrawPointLightsKept *draw_record_point_lights(const DrawRecordKept *kept) {
     uint64_t serial;
 
@@ -268,6 +288,8 @@ void draw_record_reset(void) {
     memset(records, 0, sizeof(records));
     memset(states, 0, sizeof(states));
     memset(point_light_sets, 0, sizeof(point_light_sets));
+    memset(animations, 0, sizeof(animations));
+    animation_serial = 0;
     record_serial = 0;
     records_sent = 0;
     batch_serial = 0;

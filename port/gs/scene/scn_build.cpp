@@ -196,6 +196,7 @@ struct Builder::State {
     std::set<std::pair<uint32_t, uint64_t>> texture_checked; // (STA_SCENE_TEXTURE_CHECK's this vblank: id, TEX0)
     bool texture_check = std::getenv("STA_SCENE_TEXTURE_CHECK") != nullptr;
     bool material_check = std::getenv("STA_SCENE_MATERIAL_CHECK") != nullptr;
+    bool texanim_check = std::getenv("STA_SCENE_TEXANIM_CHECK") != nullptr;
     // the last texture looked up, and the books as they were then (it stands while nothing has changed)
     struct LastSample {
         bool valid = false;
@@ -1246,6 +1247,116 @@ void Builder::model_texture_dropped(uint64_t serial) {
     s.model_textures.erase(found);
 }
 
+// A texture of the store an animation's layer reads: its number and size
+struct LayerTexture {
+    uint32_t id = no_texture;
+    uint32_t width = 0, height = 0;
+};
+
+// One layer of an animated texture: its sprites as triangles into the texture (two each, as a GS sprite's), sampled
+// wrapping, drawn in float as a model batch is (slice 3c): layer 0 replacing, the rest blending by their ALPHA
+static Draw animation_layer(const PortGsAnimation &a, const PortGsAnimationLayer &layer, const LayerTexture &texture,
+                            std::vector<Vertex> &vertices) {
+    Draw d;
+    d.source = TextureSource::texture;
+    d.texture = texture.id;
+    d.pipeline.colour_mask = 0xF;
+    d.scissor[2] = static_cast<int32_t>(a.width) - 1;
+    d.scissor[3] = static_cast<int32_t>(a.height) - 1;
+    // (GS_PRIM's bits as a sprite's: magnified, or read at its first level, by MMAG)
+    bool linear = field(layer.tex1, 5, 1) != 0;
+    d.filter = linear ? Filter::linear : Filter::nearest;
+    d.gpu_filter = linear;
+    DrawConstants &c = d.constants;
+    c.target_size[0] = static_cast<float>(a.width);
+    c.target_size[1] = static_cast<float>(a.height);
+    c.scale_x = c.scale_y = 1.0f;
+    c.tex_size[0] = static_cast<float>(texture.width);
+    c.tex_size[1] = static_cast<float>(texture.height);
+    c.image_inv[0] = 1.0f / static_cast<float>(texture.width);
+    c.image_inv[1] = 1.0f / static_cast<float>(texture.height);
+    c.flags = DRAW_TEXTURE | DRAW_UV | DRAW_FLOAT | (layer.pixels.texture_alpha ? DRAW_TCC : 0u) |
+              (linear ? DRAW_LINEAR : 0u);
+    c.tex = layer.pixels.texture_function & 3u;
+    if (layer.prim & PORT_PRIM_BLEND) {
+        uint64_t alpha = static_cast<uint64_t>(layer.pixels.blend[0]) | static_cast<uint64_t>(layer.pixels.blend[1]) << 2 |
+                         static_cast<uint64_t>(layer.pixels.blend[2]) << 4 |
+                         static_cast<uint64_t>(layer.pixels.blend[3]) << 6 |
+                         static_cast<uint64_t>(layer.pixels.blend_fix) << 32;
+        d.pipeline.blend = choose_blend(alpha);
+        c.tex |= static_cast<uint32_t>(d.pipeline.blend.source) << 16;
+        c.tex |= static_cast<uint32_t>(d.pipeline.blend.c) << 18;
+        c.tex |= static_cast<uint32_t>(d.pipeline.blend.dest) << 20;
+        c.tex |= static_cast<uint32_t>(layer.pixels.blend_fix) << 24;
+    } else {
+        c.tex |= static_cast<uint32_t>(SourceScale::one) << 16;
+    }
+    d.first_vertex = static_cast<uint32_t>(vertices.size());
+    for (uint32_t i = 0; i < layer.sprite_count && i < PORT_DRAW_ANIMATION_SPRITES; i++) {
+        const PortDrawSprite &sp = layer.sprites[i];
+        Vertex tl{sp.x0, sp.y0, 0.0f, layer.colour, sp.u0, sp.v0, 1.0f, 0.0f};
+        Vertex tr = tl, bl = tl, br = tl;
+        tr.x = br.x = sp.x1;
+        bl.y = br.y = sp.y1;
+        tr.s = br.s = sp.u1;
+        bl.t = br.t = sp.v1;
+        vertices.insert(vertices.end(), {tl, tr, bl, tr, br, bl});
+    }
+    d.vertex_count = static_cast<uint32_t>(vertices.size()) - d.first_vertex;
+    return d;
+}
+
+void Builder::model_animation(const PortGsAnimation &a) {
+    State &s = *s_;
+    if (a.width == 0 || a.height == 0 || a.width > 1024 || a.height > 1024 || a.layer_count == 0 ||
+        a.layer_count > PORT_DRAW_ANIMATION_LAYERS) {
+        return;
+    }
+    State::ModelTexture &t = s.model_textures[PORT_GS_ANIMATION_TEXTURE(a.slot)];
+    if (t.id == no_texture || t.width != a.width || t.height != a.height) {
+        if (t.id != no_texture) {
+            s.scene.textures_dropped.push_back(t.id);
+        }
+        t.id = s.next_texture_id++;
+        t.width = a.width;
+        t.height = a.height;
+        TextureMake make;
+        make.texture = t.id;
+        make.width = a.width;
+        make.height = a.height;
+        make.mipmapped = true;
+        make.drawn = true;
+        s.scene.textures.push_back(std::move(make));
+    }
+    s.end_batch();
+    AnimationPass pass;
+    pass.texture = t.id;
+    pass.width = a.width;
+    pass.height = a.height;
+    pass.first_draw = static_cast<uint32_t>(s.scene.draws.size());
+    for (uint32_t i = 0; i < a.layer_count; i++) {
+        const PortGsAnimationLayer &layer = a.layers[i];
+        auto found = s.model_textures.find(layer.texture);
+        if (found == s.model_textures.end() || found->second.id == no_texture || layer.sprite_count == 0) {
+            continue;
+        }
+        const State::ModelTexture &lt = found->second;
+        s.scene.draws.push_back(animation_layer(a, layer, LayerTexture{lt.id, lt.width, lt.height}, s.scene.vertices));
+        s.stats.animation_layers++;
+        s.stats.animation_layers_pabe += layer.pixels.pabe != 0 && (layer.prim & PORT_PRIM_BLEND) != 0;
+    }
+    pass.draw_count = static_cast<uint32_t>(s.scene.draws.size()) - pass.first_draw;
+    if (s.texanim_check) {
+        // (where TexAnim_Draw's FRAME puts it: FBP its TBP0 / 32, FBW its width / 64)
+        uint32_t index = s.find_surface(a.vram_base / 32 * 32, std::max(a.width / 64, 1u), GS_PSMCT32, false);
+        pass.check_surface = index != no_surface ? s.surfaces[index].id : no_surface;
+    }
+    s.scene.animations.push_back(pass);
+    s.scene.steps.push_back(Step{Step::Kind::animation, static_cast<uint32_t>(s.scene.animations.size() - 1),
+                                 no_surface});
+    s.stats.model_animations++;
+}
+
 void Builder::model_batch(const GsPrim &registers, const ModelDraw &batch, uint64_t texture,
                           const PortDrawPixels *pixels) {
     State &s = *s_;
@@ -1395,7 +1506,7 @@ void Builder::draw(const GsPrim &prim) {
         tex.image_w = static_cast<float>(s.model_texture->width);
         tex.image_h = static_cast<float>(s.model_texture->height);
         s.stats.model_textured++;
-        if (s.texture_check) {
+        if (s.texture_check && !s.model_texture->level0.empty()) { // (an animation's has none: 3f's check is its own)
             s.check_model_texture(p, *s.model_texture);
         }
     } else if (p.flags & GS_PRIM_TME) {

@@ -115,6 +115,10 @@ static void close_renderers(void) {
                  "with the GS's",
                  (unsigned long long)t.light_maps, (unsigned long long)t.light_mapped,
                  (unsigned long long)t.light_mapped_by_gs);
+        port_log("--draw native: %llu animated textures handed to the renderer to draw (%llu layers not decoded); %llu "
+                 "batches drawn with one",
+                 (unsigned long long)t.animations, (unsigned long long)t.layers_not_decoded,
+                 (unsigned long long)t.animated);
         PortModelTexturesTally tt = port_model_textures_tally();
         port_log("--draw native: textures found again %llu times, hashed %llu times (%.1f MB), %llu not decodable, %llu "
                  "kept",
@@ -561,6 +565,12 @@ void port_gs_model_texture_dropped(uint64_t serial) {
 void port_gs_model(const PortModelSetup *setup, PortGsModelPlace *place) {
     place->view_fixed = port_draw_layers_view_fixed();
     renderer->model(setup, place);
+}
+
+void port_gs_model_animation(const PortGsAnimation *animation) {
+    if (renderer->model_animation != NULL) {
+        renderer->model_animation(animation);
+    }
 }
 
 void port_gs_model_batch(const PortGsModelBatch *batch) {

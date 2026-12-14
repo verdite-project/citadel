@@ -583,10 +583,95 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..052448e9e0e95738cf472a6cfb37d218
      } else if (Vram_BlockOwner(vram_blocks[block].next) == NULL &&
                 block != vram_blocks[block].next) {
 diff --git a/src/game/gfx/texture_anim.c b/src/game/gfx/texture_anim.c
-index 3f644381b2d456ef2271e25043afd978beee92de..abc2b0beb0c16403337707bdd69ce2b8852c3b94 100644
+index 3f644381b2d456ef2271e25043afd978beee92de..a573aa542b835981393b37ba95e9c58f3a0772fb 100644
 --- a/src/game/gfx/texture_anim.c
 +++ b/src/game/gfx/texture_anim.c
-@@ -43,11 +43,11 @@ void Gfx_InitGifTagTables(void) {
+@@ -3,9 +3,84 @@
+ #include "sdk/string.h"
+ #include "sdk/math.h"
+ #include "game/model.h"
++#include "port/draw_record.h"
+ 
+ TexAnimState tex_anim_state;
+ 
++/* PC: the draw records' (port/include/port/draw_record.h, 3f): the animation TexAnim_Draw draws, as its layers'
++   sprites are drawn, handed to the port after them. Mdl_RecordTexture is model.c's. */
++void Mdl_RecordTexture(Texture *tex, PortDrawTexture *out);
++static PortDrawAnimation tex_anim_record;
++
++/* PC: a layer begun: its texture, colour and how it is drawn over the layers before */
++static void TexAnim_RecordLayer(s32 layer, TexAnimFrame *frame, TexAnimLayer *lay) {
++    PortDrawAnimationLayer *out = &tex_anim_record.layers[layer];
++
++    memset(out, 0, sizeof(*out));
++    if (lay->texture != NULL && lay->texture->kind == TEX_KIND_FILE) {
++        Mdl_RecordTexture(lay->texture, &out->texture);
++    }
++    out->colour = (u32)frame->color;
++    out->prim = PORT_PRIM_GOURAUD | PORT_PRIM_TEXTURED | (layer != 0 ? PORT_PRIM_BLEND : 0);
++    out->pixels.blend[0] = frame->alpha.a;
++    out->pixels.blend[1] = frame->alpha.b;
++    out->pixels.blend[2] = frame->alpha.c;
++    out->pixels.blend[3] = frame->alpha.d;
++    out->pixels.blend_fix = frame->alpha_fix;
++    out->pixels.pabe = frame->pabe;
++    if (lay->texture != NULL) {
++        out->pixels.texture_function = (lay->texture->tex0_word >> 35) & 3;
++        out->pixels.texture_alpha = (lay->texture->tex0_word >> 34) & 1;
++    }
++    tex_anim_record.layer_count = layer + 1;
++}
++
++/* PC: a sprite Draw_Sprite drew for the layer, in the texture's terms: its corners less the offset TexAnim_Draw set
++   (XYOFFSET), its texture coordinates in texels (the GS's are 16ths) */
++static void TexAnim_RecordSprite(TexAnim *anim, s32 layer, SpriteRect *rect) {
++    PortDrawAnimationLayer *out = &tex_anim_record.layers[layer];
++    PortDrawSprite *sprite;
++    f32 left = (f32)(0x800 - (s32)((u32)anim->width >> 1));
++    f32 top = (f32)(0x800 - (s32)((u32)anim->height >> 1));
++
++    if (out->sprite_count >= PORT_DRAW_ANIMATION_SPRITES) {
++        return;
++    }
++    sprite = &out->sprites[out->sprite_count++];
++    sprite->x0 = (f32)rect->x0 / 16.0f - left;
++    sprite->y0 = (f32)rect->y0 / 16.0f - top;
++    sprite->x1 = (f32)rect->x1 / 16.0f - left;
++    sprite->y1 = (f32)rect->y1 / 16.0f - top;
++    sprite->u0 = (f32)rect->u0 / 16.0f;
++    sprite->v0 = (f32)rect->v0 / 16.0f;
++    sprite->u1 = (f32)rect->u1 / 16.0f;
++    sprite->v1 = (f32)rect->v1 / 16.0f;
++}
++
++/* PC: the animation drawn: its record handed to the port, its MARK sent after its packets (VIF1 meets it before the
++   models that sample it) */
++static void TexAnim_RecordDone(TexAnim *anim) {
++    Qword *pkt;
++    Qword tag;
++    u32 mark;
++
++    tex_anim_record.slot = (u32)(anim - tex_anim_state.anims);
++    tex_anim_record.width = anim->width;
++    tex_anim_record.height = anim->height;
++    memcpy(&tex_anim_record.tex1, &anim->tex1, sizeof(tex_anim_record.tex1));
++    tex_anim_record.vram_base = anim->texture->tex0.TBP0;
++    mark = port_draw_animation(&tex_anim_record);
++    if (mark == 0) {
++        return;
++    }
++    pkt = GsPkt_Alloc(1);
++    tag.q = 0;
++    tag.w[0] = 0x10000000;
++    tag.w[3] = mark;
++    pkt[0].q = tag.q;
++    GsPkt_Commit();
++}
++
+ #define SET_PRIM(prim, iip, tme, fge, abe, aa1, fst, ctxt, fix)                                    \
+     ((u64)(prim) | ((u64)(iip) << 3) | ((u64)(tme) << 4) | ((u64)(fge) << 5) | ((u64)(abe) << 6) | \
+             ((u64)(aa1) << 7) | ((u64)(fst) << 8) | ((u64)(ctxt) << 9) | ((u64)(fix) << 10))
+@@ -43,11 +118,11 @@ void Gfx_InitGifTagTables(void) {
                                      abe = 1;
                                  }
  
@@ -600,6 +685,52 @@ index 3f644381b2d456ef2271e25043afd978beee92de..abc2b0beb0c16403337707bdd69ce2b8
                                  giftag.d[0] = SET_TAG(i, 1, 1, prim, 0, 3);
                                  mdl_giftags[(i << 5) | (iip << 4) | (tme << 3) | (fge << 2) |
                                              (abe_in << 1) | aa1_in][1] = giftag;
+@@ -90,6 +165,9 @@ void TexAnim_DrawFrame(TexAnim *anim, s32 layer, TexAnimFrame *frame, TexAnimLay
+         rect.blend = 1;
+     }
+ 
++    if (port_draw_records_on()) {
++        TexAnim_RecordLayer(layer, frame, lay); /* PC */
++    }
+     GsPkt_BeginAD();
+     GsPkt_SetReg(0x42, alpha);
+     GsPkt_SetReg(0x49, pabe);
+@@ -133,6 +211,9 @@ void TexAnim_DrawFrame(TexAnim *anim, s32 layer, TexAnimFrame *frame, TexAnimLay
+                 rect.u1 = wu1 + (lay->u + x1);
+                 rect.v1 = wv1 + (lay->v + oy * (j + 1));
+                 Draw_Sprite(&rect);
++                if (port_draw_records_on()) {
++                    TexAnim_RecordSprite(anim, layer, &rect); /* PC */
++                }
+             }
+         }
+     } else {
+@@ -147,6 +228,9 @@ void TexAnim_DrawFrame(TexAnim *anim, s32 layer, TexAnimFrame *frame, TexAnimLay
+         rect.u1 = lay->u + lay->size_u;
+         rect.v1 = lay->v + lay->size_v;
+         Draw_Sprite(&rect);
++        if (port_draw_records_on()) {
++            TexAnim_RecordSprite(anim, layer, &rect); /* PC */
++        }
+     }
+ }
+ 
+@@ -164,9 +248,15 @@ void TexAnim_Draw(TexAnim *anim) {
+     GsPkt_SetReg(8, 0);
+     GsPkt_SetReg(0x47, 0x31001);
+     GsPkt_Flush();
++    if (port_draw_records_on()) {
++        memset(&tex_anim_record, 0, sizeof(tex_anim_record)); /* PC */
++    }
+     for (i = 0; i < anim->count; i++) {
+         TexAnim_DrawFrame(anim, i, &anim->frames[i], &anim->layers[i]);
+     }
++    if (port_draw_records_on()) {
++        TexAnim_RecordDone(anim); /* PC */
++    }
+ }
+ 
+ static inline f32 TexAnim_Mul(s32 x, f32 k) {
 diff --git a/src/game/gfx/texture_hash.c b/src/game/gfx/texture_hash.c
 index f59e57a9b4082182900894e161db30975d4c55cc..c396269c5e2e8788ae1dc00b237c63aa32009be5 100644
 --- a/src/game/gfx/texture_hash.c

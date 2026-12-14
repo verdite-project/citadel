@@ -3,7 +3,9 @@
    conversion (the first time), pass, PRIM and material; the light map's batch as two passes; a batch MARK with no
    record counted lost; conversions dropped told to the renderer. A textured batch's texture decoded from its file and
    handed over once, named by the batch's passes but the light map's, and dropped told likewise. The light map's pass
-   (3e): its light map decoded and named, drawn by the record's pixels; without one, the GS's texture and registers. */
+   (3e): its light map decoded and named, drawn by the record's pixels; without one, the GS's texture and registers.
+   An animated texture (3f): handed over where its MARK is, its layers' textures decoded (a layer whose texture is
+   not, left out); a batch that binds it names it. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +38,8 @@ static struct {
     PortGsModelPlace place;
     PortGsModelBatch batch[8];
     uint64_t vertices_serial;
+    unsigned animations;
+    PortGsAnimation animation;
 } given;
 
 void port_gs_model_vertices(uint64_t serial, const PortModelVertex *vertices, uint32_t count,
@@ -71,6 +75,11 @@ void port_gs_model(const PortModelSetup *setup, PortGsModelPlace *place) {
     given.setups++;
     given.setup = *setup;
     given.place = *place;
+}
+
+void port_gs_model_animation(const PortGsAnimation *animation) {
+    given.animations++;
+    given.animation = *animation;
 }
 
 void port_gs_model_batch(const PortGsModelBatch *batch) {
@@ -243,6 +252,51 @@ int main(void) {
     CHECK(given.batches == 1 && given.batch[0].texture == 0 && given.textures == 0);
     b.prim = PORT_PRIM_GOURAUD | PORT_PRIM_TEXTURED;
 
+    /* an animated texture: handed over where its MARK is met, its layer 0's texture decoded and named, its layer 1
+       (no texture of a file's) left out; then a batch that binds it names it */
+    {
+        static PortDrawAnimation a;
+        static uint8_t layer_table[TEXTURE_TABLE_BYTES];
+        uint32_t mark;
+
+        memset(&a, 0, sizeof(a));
+        a.slot = 2;
+        a.width = a.height = 4;
+        a.tex1 = 0x60;
+        a.vram_base = 0x2340;
+        a.layer_count = 2;
+        a.layers[0].texture = make_texture(layer_table, 0x80405060u);
+        a.layers[0].texture.tex1 = 0x20;
+        a.layers[0].colour = 0x80808080u;
+        a.layers[0].prim = PORT_PRIM_GOURAUD | PORT_PRIM_TEXTURED;
+        a.layers[0].sprite_count = 1;
+        a.layers[0].sprites[0].x1 = a.layers[0].sprites[0].y1 = 4.0f;
+        a.layers[0].sprites[0].u0 = 1.5f;
+        a.layers[1].prim = PORT_PRIM_GOURAUD | PORT_PRIM_TEXTURED | PORT_PRIM_BLEND;
+        a.layers[1].sprite_count = 1;
+        memset(&given, 0, sizeof(given));
+        mark = port_draw_animation(&a);
+        CHECK((mark & 0xFF00C000u) == 0x07008000u); /* (a piece of the chain's state) */
+        port_draw_frame_sent();
+        port_draw_native_mark(mark & 0xFFFF);
+        CHECK(given.animations == 1 && given.textures == 1 && given.texel0 == 0x80405060u);
+        CHECK(given.animation.slot == 2 && given.animation.width == 4 && given.animation.height == 4);
+        CHECK(given.animation.tex1 == 0x60 && given.animation.vram_base == 0x2340);
+        CHECK(given.animation.layer_count == 1 && given.animation.layers[0].texture == given.texture_serial);
+        CHECK(given.animation.layers[0].tex1 == 0x20 && given.animation.layers[0].colour == 0x80808080u);
+        CHECK(given.animation.layers[0].sprite_count == 1 && given.animation.layers[0].sprites[0].u0 == 1.5f);
+        t = port_draw_native_tally();
+        CHECK(t.animations == 1 && t.layers_not_decoded == 1);
+
+        memset(&given, 0, sizeof(given));
+        b.texture.animation = 3; /* (1 + its slot) */
+        build(&s, b, 1);
+        run(1);
+        CHECK(given.batches == 1 && given.batch[0].texture == PORT_GS_ANIMATION_TEXTURE(2));
+        CHECK(port_draw_native_tally().animated == 1);
+        b.texture.animation = 0;
+    }
+
     /* a batch MARK beyond the record's batches: lost, nothing handed over */
     memset(&given, 0, sizeof(given));
     build(&s, b, 1);
@@ -257,7 +311,7 @@ int main(void) {
         port_draw_frame_sent();
     }
     CHECK(given.dropped == 1);
-    CHECK(given.textures_dropped == 2); /* (the batch's texture and the light map) */
+    CHECK(given.textures_dropped == 3); /* (the batch's texture, the light map and the animation's layer) */
 
     port_model_vertices_clear();
     port_model_textures_clear();

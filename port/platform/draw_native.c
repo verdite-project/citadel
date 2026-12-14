@@ -9,7 +9,8 @@
    vertices (converted once, port/include/port/model_vertices.h, and handed over the first time), its pass, material
    and PRIM. The light map's batches (VU1 0x094) are two: the lit pass, then the light-mapped one, with the PRIM of
    the game's light map GIF tags (texture_anim.c's mdl_light_tex_giftags), the light map from the game's cache and
-   its pixels from the record (3e).
+   its pixels from the record (3e). An animated texture's MARK (3f) hands the renderer the animation to draw, its
+   layers' textures decoded from their files as a batch's are; a batch that binds it names it.
 
    One thread: the game's (the DMA controller and VIF1 run on it). */
 #include <string.h>
@@ -38,11 +39,62 @@ static uint32_t current_mark;
 static int setup_sent;
 static PortDrawNativeTally tally;
 
+/* a file's texture (3a) for the renderer: decoded now (handed over), or as before; its serial, 0 when not decoded */
+static uint64_t file_texture(const PortDrawTexture *texture) {
+    PortModelTexture t = port_model_texture(texture);
+
+    if (t.decoded_now) {
+        port_gs_model_texture(t.serial, t.texels, t.width, t.height, t.levels);
+        tally.textures++;
+    }
+    return t.serial;
+}
+
+/* an animated texture drawn (3f): handed to the renderer with its layers' textures; a layer whose texture is not
+   decoded is left out */
+static void animation_met(const PortDrawAnimation *a) {
+    static PortGsAnimation out; /* (the game's thread alone) */
+
+    memset(&out, 0, sizeof(out));
+    out.slot = a->slot;
+    out.width = a->width;
+    out.height = a->height;
+    out.tex1 = a->tex1;
+    out.vram_base = a->vram_base;
+    for (uint32_t i = 0; i < a->layer_count && i < PORT_DRAW_ANIMATION_LAYERS; i++) {
+        const PortDrawAnimationLayer *from = &a->layers[i];
+        PortGsAnimationLayer *to = &out.layers[out.layer_count];
+
+        to->texture = file_texture(&from->texture);
+        if (to->texture == 0) {
+            tally.layers_not_decoded++;
+            continue;
+        }
+        to->tex1 = from->texture.tex1;
+        to->colour = from->colour;
+        to->prim = from->prim;
+        to->pixels = from->pixels;
+        to->sprite_count = from->sprite_count;
+        memcpy(to->sprites, from->sprites, sizeof(to->sprites));
+        out.layer_count++;
+    }
+    port_gs_model_animation(&out);
+    tally.animations++;
+}
+
 static void state_met(uint32_t mark) {
     const DrawStateKept *met = draw_record_state(mark);
 
     if (met == NULL || !met->read) {
         return; /* (no longer kept, or its references never read: the state stays as it was, as VU1's memory) */
+    }
+    if (met->kind == DRAW_STATE_ANIMATION) {
+        const PortDrawAnimation *a = draw_record_animation(met);
+
+        if (a != NULL) {
+            animation_met(a);
+        }
+        return;
     }
     if (met->kind == DRAW_STATE_CAMERA) {
         memcpy(camera, met->matrices, sizeof(camera));
@@ -102,21 +154,23 @@ static int batch_vertices(const DrawRecordKept *kept, const PortDrawBatch *b, Po
     return 1;
 }
 
-/* the batch's texture decoded from its file, handed to the renderer the first time; its serial, or 0: the GS's */
+/* the batch's texture: decoded from its file, handed to the renderer the first time, or an animation's (3f); its
+   serial, or 0: the GS's */
 static uint64_t batch_texture(const PortDrawBatch *b) {
-    PortModelTexture t;
+    uint64_t serial;
 
     if (!(b->prim & PORT_PRIM_TEXTURED)) {
         return 0;
     }
-    t = port_model_texture(&b->texture);
-    if (t.decoded_now) {
-        port_gs_model_texture(t.serial, t.texels, t.width, t.height, t.levels);
-        tally.textures++;
+    if (b->texture.animation != 0) {
+        tally.textured++;
+        tally.animated++;
+        return PORT_GS_ANIMATION_TEXTURE(b->texture.animation - 1);
     }
-    tally.textured += t.serial != 0;
-    tally.textured_by_gs += t.serial == 0;
-    return t.serial;
+    serial = file_texture(&b->texture);
+    tally.textured += serial != 0;
+    tally.textured_by_gs += serial == 0;
+    return serial;
 }
 
 /* the light-mapped pass's texture (3e), handed to the renderer the first time; its serial, or 0: the GS's */

@@ -19,6 +19,7 @@
 typedef enum DrawStateKind {
     DRAW_STATE_CAMERA, /* matrices (VU1 0x00-0x0F), and the view (0x10-0x13) if has_view */
     DRAW_STATE_FOG,    /* VU1 0x59 */
+    DRAW_STATE_ANIMATION, /* (3f) an animated texture drawn: the models after it sample it (draw_record_animation) */
 } DrawStateKind;
 
 /* As the frame's chain sends it: what the game sends by reference read when the frame was sent */
@@ -33,6 +34,7 @@ typedef struct DrawStateKept {
     const PortDrawMatrix *matrices_at; /* the game's, until read (NULL: a copy) */
     const PortDrawMatrix *view_at;
     const PortDrawFog *fog_at;
+    uint32_t animation;  /* (DRAW_STATE_ANIMATION) the animation's serial (draw_record_animation) */
 } DrawStateKept;
 
 /* Point lights sent for the models after, read when the frame was sent */
@@ -65,6 +67,8 @@ const DrawRecordKept *draw_record_find(uint32_t mark);
 const DrawStateKept *draw_record_state(uint32_t mark);
 /* Its batch n (below batch_count), NULL when no longer kept */
 const DrawBatchKept *draw_record_batch(const DrawRecordKept *kept, uint32_t n);
+/* The animation an animation's state names, NULL when no longer kept */
+const PortDrawAnimation *draw_record_animation(const DrawStateKept *kept);
 /* The point lights a record took, NULL when no longer kept */
 const DrawPointLightsKept *draw_record_point_lights(const DrawRecordKept *kept);
 /* Records made so far */

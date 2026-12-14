@@ -161,7 +161,8 @@ typedef enum PortDrawPass {
 /* The texture a batch is drawn with (docs/plans/native-renderer.md, slice 3): one of a TTIX table's entries in a
    loaded file, the texture Mdl_BindMaterial bound (Tex_Bind), as Tex_Upload would send it to VRAM. Each of its
    levels and its palette is a DMA chain in the file (a CALL's target) of GIF packets that send the image to the GS.
-   A texture drawn into VRAM (TexAnim's, TEX_KIND_RESIDENT) or none: table_sent NULL, and the renderer takes the GS's.
+   None: table_sent NULL and animation 0, and the renderer takes the GS's. A texture TexAnim draws (TEX_KIND_RESIDENT):
+   animation names it (3f).
    A light map (PortDrawBatch.light_map, 3e) is one too: LightTex_Bind's 16x16 texels sent by the same kind of chain,
    from the game's light texture cache (table_sent the LightTex, level_offset[0] its DMA tag's). */
 #define PORT_DRAW_TEXTURE_LEVELS 7
@@ -172,6 +173,8 @@ typedef struct PortDrawTexture {
     uint32_t image_psm;         /* the formats the image and the palette are sent in (their BITBLTBUF's DPSM) */
     uint32_t palette_psm;
     uint64_t tex0, tex1;        /* the texture's TEX0 and TEX1 as bound (TBP0, CBP and CLD are VRAM's: not used) */
+    uint32_t animation;         /* (3f) a texture TexAnim draws (TEX_KIND_RESIDENT): 1 + its slot in tex_anim_state,
+                                   the renderer's own drawing of it (port_draw_animation); table_sent NULL. 0: not */
 } PortDrawTexture;
 
 /* How a batch's pixels are drawn over the frame (slice 3c), as the game chose it: the depth and alpha tests from the
@@ -219,6 +222,45 @@ typedef struct PortDrawBatch {
     PortDrawPixels light_map_pixels;
 } PortDrawBatch;
 
+/* ---- An animated texture (3f; TexAnim_*, texture_anim.c) ------------------------------------------------------ */
+
+/* Each game frame TexAnim_DrawAll draws each live animation (up to 4) into a texture in VRAM: its layers (up to 8) one
+   over another as sprites, each layer one of the file's textures, wrapped (CLAMP REPEAT), modulated by a colour;
+   layer 0 replaces, the rest blend by their ALPHA. The game keeps all the maths (the scrolls TexAnim_Update moves,
+   the waves' 4 x 4 grids of sprites); the record is what TexAnim_DrawFrame drew, in the texture's terms. The renderer
+   draws it into a texture of its own where the chain has it, before the models after sample it; a batch that binds
+   the animation's texture names it (PortDrawTexture.animation). */
+#define PORT_DRAW_ANIMATION_LAYERS 8
+#define PORT_DRAW_ANIMATION_SPRITES 16 /* a wave's 4 x 4 */
+#define PORT_DRAW_ANIMATIONS 4
+
+typedef struct PortDrawSprite {
+    float x0, y0, x1, y1; /* the corners it covers, in the texture's pixels (0,0 its top left) */
+    float u0, v0, u1, v1; /* the layer's texture's texels read at them (wrapped past its size) */
+} PortDrawSprite;
+
+typedef struct PortDrawAnimationLayer {
+    PortDrawTexture texture; /* its file's (3a) */
+    uint32_t colour;         /* the sprites' (RGBA, R in the low byte, 0x80 is 1) */
+    uint32_t prim;           /* PORT_PRIM_*: GOURAUD | TEXTURED, and BLEND but for layer 0 */
+    PortDrawPixels pixels;   /* its blend (PORT_PRIM_BLEND) and PABE, its texture's function; no tests */
+    uint32_t sprite_count;
+    PortDrawSprite sprites[PORT_DRAW_ANIMATION_SPRITES];
+} PortDrawAnimationLayer;
+
+typedef struct PortDrawAnimation {
+    uint32_t slot;           /* its slot in tex_anim_state (0 to 3): PortDrawTexture.animation is 1 + this */
+    uint32_t width, height;  /* the texture's: layer 0's texture's */
+    uint64_t tex1;           /* how the models filter it (its TEX1: layer 0's texture's) */
+    uint32_t vram_base;      /* (the check's) where the game draws it in VRAM: its TBP0 */
+    uint32_t layer_count;
+    PortDrawAnimationLayer layers[PORT_DRAW_ANIMATION_LAYERS];
+} PortDrawAnimation;
+
+/* An animation drawn (copied). Returns the VIF code the game sends after the animation's packets: a MARK naming it,
+   which VIF1 meets before the models that sample it; 0 when records are off. */
+uint32_t port_draw_animation(const PortDrawAnimation *animation);
+
 /* 1 when the game makes records (STA_SCENE_RECORD_CHECK, or --draw native) */
 int port_draw_records_on(void);
 /* --draw native: from now on the batches go to the renderer (port_gs_model_batch), not to VU1; 0: to VU1. Set
@@ -258,6 +300,9 @@ typedef struct PortDrawNativeTally {
     uint64_t light_maps;        /* (3e) light maps taken from the game's cache, handed to the renderer */
     uint64_t light_mapped;      /* light-mapped passes drawn with one, by the record's pixels */
     uint64_t light_mapped_by_gs; /* ... with the GS's texture and registers (not decoded) */
+    uint64_t animations;        /* (3f) animated textures handed to the renderer to draw */
+    uint64_t animated;          /* textured batches drawn with one of those (counted in textured too) */
+    uint64_t layers_not_decoded; /* animations' layers whose texture was not decoded (not drawn) */
 } PortDrawNativeTally;
 PortDrawNativeTally port_draw_native_tally(void);
 

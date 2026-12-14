@@ -398,7 +398,10 @@ Developers' tools:
   convertible, and the model store's use (conversions kept, its most, any refused for room); the textures decoded
   from their files (native renderer step 3a), the textured batches drawn with one and with the GS's, and their
   hashing; the light maps taken from the game's cache (3e) and the light-mapped passes drawn with one and with the
-  GS's.
+  GS's; the animated textures handed to the renderer to draw (3f) and the batches drawn with one.
+- `STA_SCENE_TEXANIM_CHECK=1` (step 3f): each animated texture the renderer draws (`TexAnim`'s) against the GS
+  path's drawing of it in VRAM (the surface at its TBP), both read back and compared texel by texel when the GPU is
+  done; at exit the counts alike (every texel within 8 levels), unlike and not compared, and the most a texel was off.
 - `STA_SCENE_MATERIAL_CHECK=1` (step 3c): each model batch's pixels as the game chose them (`PortDrawPixels`)
   against the GS's registers where it draws (the light map's pass against context 2's, 3e); the counts alike and
   unlike (the first few logged) at exit.

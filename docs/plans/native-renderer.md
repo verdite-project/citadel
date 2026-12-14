@@ -178,7 +178,8 @@ void port_draw_model(const PortDrawRecord *record);
   - 3d. Depth: D32F. **Tried 2026-12-13, kept D16** (below): the game's surfaces rely on equal depths.
   - 3e. The light map's texture and pass from the record, not GS memory and context 2's registers. **Done
     2026-12-14** (below).
-  - 3f. The animated textures (`TexAnim`'s) drawn by the renderer into a texture of its own, not into VRAM (below).
+  - 3f. The animated textures (`TexAnim`'s) drawn by the renderer into a texture of its own, not into VRAM. **Done
+    2026-12-14** (below): no model batch reads GS memory now.
   - The effects' textures (`Sfx_*`, the glows, particles) move with slice 4, which draws the effects themselves.
 
 ### 3e-3f: the textures still read from GS memory (planned 2026-12-14)
@@ -606,6 +607,49 @@ Checked:
   light map handed over once and named by the light-mapped pass with the record's pixels; without one, the GS's).
 - ASan + UBSan: the tests, and area 91 (111,384 light-mapped passes): nothing from these changes (the script
   interpreter's misaligned reads, reported before, are the only reports).
+
+### 3f's results (2026-12-14)
+
+A model batch that binds an animated texture samples the renderer's own drawing of it, not the GS's VRAM:
+
+- **The game side** (`patches/game/gfx.patch`, `texture_anim.c`): with records on, `TexAnim_DrawFrame` notes each
+  layer (its file texture by 3a's `Mdl_RecordTexture`, its colour, ALPHA, PABE and texture function) and each sprite
+  just after `Draw_Sprite` draws it, in the texture's terms (corners less TexAnim_Draw's XYOFFSET, texture
+  coordinates in texels). So the game keeps every bit of the maths (scroll, wave, scripts' `TexAnim_SetScroll`) and
+  the record is what was drawn. `TexAnim_Draw` hands the animation over (`port_draw_animation`, `draw_record.h`) and
+  sends its MARK after its packets. The MARK is a kind of chain state (`DRAW_STATE_ANIMATION`): like a camera, the
+  models after it in the chain see it. `Mdl_BindMaterial` finds the slot of a bound `TEX_KIND_RESIDENT` texture in
+  `tex_anim_state` (now declared in `texture.h`) and the batch's texture names it (`PortDrawTexture.animation`).
+- **The renderer** (`Builder::model_animation`, the `animation` step in `scn_vulkan.cpp`): a texture of its own for
+  each of the four slots (`PORT_GS_ANIMATION_TEXTURE(slot)` among the model textures' serials), made again only when
+  the size changes. Where the chain has the MARK it draws each layer's sprites into it (two triangles a sprite) with
+  the draw shader in float (3c's `main_float`), the layer's texture by the GPU's filter, wrapped; layer 0 replacing,
+  the others by their ALPHA as Vulkan blend factors. Then its levels (`scn_levels.comp`). Not in a picture between:
+  the texture keeps the game frame's drawing, as planned.
+- **Not as planned**: the game still sends the sprite packets too. Effects can bind an animated texture
+  (`sfx_create.c`'s `Tex_Find`, which hands back `TexAnim_GetFrame`'s) and still sample VRAM until slice 4 moves
+  them; and the check compares against them. Slice 7 drops them. Cost: the walk headless (8,000 vblanks) 10.7 s to
+  11.0 s; areas 12 and 91 the same within the noise.
+- PABE in a layer is not done (blended everywhere), as the GS path never did it either; no layer met has it.
+
+Checked:
+
+- `STA_SCENE_TEXANIM_CHECK=1` (new): each animated texture drawn and the GS path's drawing of it (the surface at its
+  TBP) read back together and compared texel by texel when the GPU is done. Over the walk and the seven areas: 4,424
+  alike (every texel within 8 levels), none unlike; the most any texel was off: 6 (the float blend against the GS's
+  truncation).
+- The census's question for slice 3, whether the world pass's models read GS memory: the textured batches "drawn with
+  the GS's" are now 0 in the walk and every area tried (3a left 876 to 9,271 an area). What reads GS memory in the
+  world pass now is the effects, which slice 4 moves.
+- Pictures against 3e (the same cases): byte for byte but area 91 (within 5 levels: 0.02 on average). The batches
+  that sample an animated texture are off the picture in the other areas' starts: drawn black, only area 91's
+  pictures change (1.7% of them).
+- Tests: `scn_core` (the texture made once for the slot and again at another size, the layers' draws, a layer whose
+  texture is not held left out, the step, a model batch sampling it), `draw_native` (the animation handed over where
+  its MARK is, its layers' textures decoded; a batch naming it).
+- Vulkan validation (area 91, at 60 with anisotropic 16 and at 30 without): no errors. ASan + UBSan (area 12 at 60
+  with the check): nothing from these changes (UBSan's float-to-integer reports in `light.c` and `sfx_draw.c`, the
+  game's own, are the only ones).
 
 ## What each slice saves (to measure, not promised)
 
