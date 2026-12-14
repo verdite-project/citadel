@@ -235,6 +235,41 @@ the effects, which slice 4 moves.
 - `ScreenFx_DrawModelOverlay`'s shadow volumes (the model's kagg triangles and bones) as a record into `scn_shadow`'s counting (today it recognises 0x678's
   packets; the native shadows keep their look).
 
+### 4a-4d: the steps (planned 2026-12-14)
+
+What is left of the world pass that VU1 or GS memory makes, after slice 3: the effects' meshes are already records
+(`Sfx_DrawMesh` draws through `Mdl_DrawMeshesB`: slice 2's records, slice 3's textures). Left are the billboards
+(`Sfx_DrawBillboard`: VU1 0x4EE, one run a particle, its texture bound by `Tex_Bind` into VRAM) and the shadow
+volumes (`ScreenFx_DrawModelOverlay`: VU1 0x678, its sides found among the GS packets by `ShadowWatch`).
+
+- **4a. Billboard records, checked against VU1** (as 2a and 2b were). `Sfx_DrawBillboard` hands the port its draw
+  (the emitter's texture by 3a's `Mdl_RecordTexture` or 3f's animation slot, its pixels from `FxDraw`'s ALPHA, PABE
+  and depth bits, the raise) and each particle by reference (`FxPrim`'s three qwords, read when the frame is sent, as
+  the DMA reads them). Its MARK is a kind of chain state, before the particles' VU1 runs. The maths in plain C
+  (`billboard_maths.h`: the particle through the chain's camera, its corners turned on the screen, its S T), checked
+  at each 0x4EE run: VU1's input against the record bit for bit, its kicked corners against the maths
+  (`STA_SCENE_RECORD_CHECK=1`).
+- **4b. Billboards drawn from the records** (`--draw native`): the game sends VU1 no particle; the MARK hands the
+  renderer the draw, its particles and its texture (decoded from the file, or an animation's). The renderer places
+  each particle in a vertex shader (`scn_billboard.vert`, 4a's maths), two triangles a particle, drawn by the record's
+  pixels in float (3c's `DRAW_FLOAT`), the texture by the GPU's filter. Placed through the chain's camera kept as a
+  record's place, so pictures between move them with the camera and instant mouse look turns them as the models
+  (the particles' own moves between game frames are not paired: they stay where the game frame has them in the
+  world). Checked: pictures against 3f (the effects' areas: 12, 61, 70, 91 and the walk), expecting the float
+  difference only.
+- **4c. Shadow volume records, checked against VU1**: `ScreenFx_DrawModelOverlay` hands the port the overlay (the
+  mesh's kagg triangles in the file, its bones as `Mdl_UploadMeshBones` sent them, the light's direction and the
+  near and far `ScreenFx_DrawSprite` sends). The maths in C (`shadow_maths.h`: each triangle facing away from the
+  light, its corners and their extrusions clipped and placed, which way each side faces), checked against VU1 0x678's
+  kicked sides.
+- **4d. Shadows from the records**: the volumes placed by 4c's maths at the frame's own size (not the 256x256 copy's)
+  handed to `scn_shadow`'s counting where the game's stretch was; the game sends neither the depth copy, the volumes'
+  packets nor the stretch with `--draw native`. Its pictures between and mouse look as today's (the volumes'
+  vertices moved and turned). Checked: the shadow's darkened pixels against 4b's over the shadowed areas' starts.
+
+After 4d the world pass's draws are all records but for the GS packets the screen passes and the 2D send (slices 5
+and 6).
+
 ### 5. 2D
 
 - `ui_draw.c`, `font_draw.c` and `draw.c` hand a 2D list: sprites and quads with texture handles, colours, blend, in
