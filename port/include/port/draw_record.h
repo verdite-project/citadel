@@ -261,6 +261,45 @@ typedef struct PortDrawAnimation {
    which VIF1 meets before the models that sample it; 0 when records are off. */
 uint32_t port_draw_animation(const PortDrawAnimation *animation);
 
+/* ---- The effects' billboards (slice 4a; Sfx_DrawBillboard, VU1 0x4EE) ----------------------------------------- */
+
+/* Sfx_DrawBillboard draws an emitter's particles, each a square facing the screen, one VU1 run (0x4EE) a particle:
+   the particle through the chain's camera, its corners its size away on the screen, turned by its angle. The game
+   hands the draw (port_draw_billboards: its texture, its pixels, the raise) and then each particle by reference, as
+   the DMA controller reads it (FxPrim's first three qwords: read when the frame is sent). The draw's MARK is a kind
+   of chain state: the particles' runs after it are its own, in order. The maths: port/include/port/billboard_maths.h. */
+
+/* A particle as VU1 is sent it (FxPrim's first three qwords) */
+typedef struct PortDrawParticle {
+    float place[3];  /* in the world */
+    float cosine;    /* of its turn on the screen (VU1 takes the sine as the root of 1 - cos^2: 0 or more) */
+    float st[4];     /* its texture's texels: u0, v0 and u1, v1, the square's two corners */
+    float size[2];   /* across and up, in the world's units (through the camera's fourth matrix) */
+    uint32_t colour; /* RGBA, R in the low byte, 0x80 is 1 */
+    uint32_t flags;  /* PRIM's 11 bits as the game keeps them (VU1 sends 4 | them: a triangle strip, unless the
+                        game's own type bits make it another) and PORT_DRAW_PARTICLE_* */
+} PortDrawParticle;
+#define PORT_DRAW_PARTICLE_PRIM 0x7FFu
+#define PORT_DRAW_PARTICLE_SHOWN 0x800u      /* drawn (else VU1 skips it) */
+#define PORT_DRAW_PARTICLE_ST_TURNED 0x1000u /* (u0, v0) at the strip's first corner, not (u1, v1) */
+
+/* PortDrawPixels.depth_test for a billboard: drawn only where nearer than the frame's (ZTST greater) */
+#define PORT_DEPTH_TEST_GREATER 2u
+
+typedef struct PortDrawBillboards {
+    float raise;             /* added to each corner's depth on the screen: 200 for a raised emitter's, else 0 */
+    PortDrawTexture texture; /* a textured sprite's (FX_DRAW_TEXTURED_SPRITE: the node's texture, a file's or an
+                                animation's); else none */
+    PortDrawPixels pixels;   /* FxDraw's: the depth tested greater (or not at all), never written; its blend, PABE;
+                                the texture's function */
+} PortDrawBillboards;
+
+/* A billboard draw begun (copied). Returns the VIF code the game sends before its particles' packets: a MARK naming
+   it; 0 when records are off. */
+uint32_t port_draw_billboards(const PortDrawBillboards *billboards);
+/* One of the last port_draw_billboards' particles, by reference (read when the frame is sent) */
+void port_draw_particle(const PortDrawParticle *particle);
+
 /* 1 when the game makes records (STA_SCENE_RECORD_CHECK, or --draw native) */
 int port_draw_records_on(void);
 /* --draw native: from now on the batches go to the renderer (port_gs_model_batch), not to VU1; 0: to VU1. Set
@@ -319,6 +358,9 @@ void port_draw_check_run(uint32_t pc, const uint8_t *data, uint32_t top);
 /* (step 2b) A mesh program is about to kick the batch's strip at strip_at (its GIF tag; port/platform/vu1_mesh.c,
    the C programs alone): its vertices are checked against the record's maths (port/include/port/model_maths.h) */
 void port_draw_check_strip(const uint8_t *data, uint32_t strip_at);
+/* (4a) VU1's billboard program (0x4EE, port/platform/vu1_billboard.c) is about to kick its particle's packet at
+   packet_at (its GIF tag): the corners are checked against the maths (port/include/port/billboard_maths.h) */
+void port_draw_check_billboard(const uint8_t *data, uint32_t packet_at);
 
 /* What the check found so far, for the tests and the exit log */
 typedef struct PortDrawCheckTally {
@@ -331,6 +373,12 @@ typedef struct PortDrawCheckTally {
     uint64_t vertex_mismatches; /* vertices placed, coloured or fogged unlike VU1's */
     uint64_t degenerate;        /* vertices at w 0 (no place to compare: an area's first frames, no camera yet) */
     uint64_t not_compared;      /* strips not compared: the record unlike VU1's input, or its block not converted */
+    uint64_t particles;         /* (4a) billboard runs (0x4EE) checked against their particle's record */
+    uint64_t particle_mismatches; /* ... their input unlike the record's (the camera, the raise, the particle) */
+    uint64_t particles_unrecorded; /* 0x4EE runs with no particle recorded for them */
+    uint64_t particles_unrun;   /* particles recorded that VU1 never ran */
+    uint64_t particles_placed;  /* particles whose packet (or none) was compared with the maths */
+    uint64_t particles_misplaced; /* ... unlike VU1's: a corner's place, depth or S T, the colour, PRIM, drawn or not */
 } PortDrawCheckTally;
 PortDrawCheckTally port_draw_check_tally(void);
 

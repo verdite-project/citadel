@@ -20,6 +20,8 @@ typedef enum DrawStateKind {
     DRAW_STATE_CAMERA, /* matrices (VU1 0x00-0x0F), and the view (0x10-0x13) if has_view */
     DRAW_STATE_FOG,    /* VU1 0x59 */
     DRAW_STATE_ANIMATION, /* (3f) an animated texture drawn: the models after it sample it (draw_record_animation) */
+    DRAW_STATE_BILLBOARDS, /* (4a) a billboard draw begun: the particles' runs after it are its own
+                              (draw_record_billboards) */
 } DrawStateKind;
 
 /* As the frame's chain sends it: what the game sends by reference read when the frame was sent */
@@ -35,7 +37,16 @@ typedef struct DrawStateKept {
     const PortDrawMatrix *view_at;
     const PortDrawFog *fog_at;
     uint32_t animation;  /* (DRAW_STATE_ANIMATION) the animation's serial (draw_record_animation) */
+    uint32_t billboards; /* (DRAW_STATE_BILLBOARDS) the draw's serial (draw_record_billboards) */
 } DrawStateKept;
+
+/* A billboard draw and its particles (draw_record_particle) */
+typedef struct DrawBillboardsKept {
+    PortDrawBillboards draw;
+    uint32_t serial;
+    uint32_t particle_count;
+    uint64_t first_particle; /* the serial of its first particle */
+} DrawBillboardsKept;
 
 /* Point lights sent for the models after, read when the frame was sent */
 typedef struct DrawPointLightsKept {
@@ -69,6 +80,12 @@ const DrawStateKept *draw_record_state(uint32_t mark);
 const DrawBatchKept *draw_record_batch(const DrawRecordKept *kept, uint32_t n);
 /* The animation an animation's state names, NULL when no longer kept */
 const PortDrawAnimation *draw_record_animation(const DrawStateKept *kept);
+/* The billboard draw a billboards' state names, NULL when no longer kept */
+const DrawBillboardsKept *draw_record_billboards(const DrawStateKept *kept);
+/* Its particle n (below particle_count) as the frame sent it, NULL when no longer kept or not read yet */
+const PortDrawParticle *draw_record_particle(const DrawBillboardsKept *kept, uint32_t n);
+/* (the check's) Where the game keeps it: what the game's memory holds now, NULL when no longer kept */
+const PortDrawParticle *draw_record_particle_at(const DrawBillboardsKept *kept, uint32_t n);
 /* The point lights a record took, NULL when no longer kept */
 const DrawPointLightsKept *draw_record_point_lights(const DrawRecordKept *kept);
 /* Records made so far */

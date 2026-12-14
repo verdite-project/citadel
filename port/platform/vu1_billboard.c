@@ -14,6 +14,7 @@
    Q each MULQ reads its own DIV's, P the MFP its ESQRT's (13 cycles on, 12 due). */
 #include <stdint.h>
 
+#include "port/draw_record.h"
 #include "vu1_insn.h"
 
 #define ENTRY_SPRITES 0x4E2
@@ -296,6 +297,9 @@ uint32_t vu1_billboard_run(Vu *v, uint32_t pc, uint32_t top) {
     billboards(v, top);
     if (!billboard_tag(v)) {
         return 0x5B9;
+    }
+    if (port_draw_check_on()) {
+        port_draw_check_billboard(v->data, v->vi[4]); /* (the draw records' maths: port/include/port/draw_record.h) */
     }
     vu1_xgkick(v->vi[4]);                 /* 4F7 */
     return 0x4FB;

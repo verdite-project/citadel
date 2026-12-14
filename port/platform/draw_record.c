@@ -1,8 +1,9 @@
 /* The draw records (port/include/port/draw_record.h): kept in rings (the records, their batches, the chain's state:
    cameras and fogs, and the point lights sent), long enough for the check to meet them when the frame's chain runs
    (the frame they were made in; a frame has a few hundred records and a few thousand batches at most: the draw
-   census, docs/plans/native-renderer.md), and the animated textures (at most 4 a frame). What the game sends by reference (cameras, the default fog, the point
-   lights) is read at port_draw_frame_sent. One thread: the game's. */
+   census, docs/plans/native-renderer.md), the animated textures (at most 4 a frame) and the billboard draws and
+   their particles (4a). What the game sends by reference (cameras, the default fog, the point
+   lights, the particles) is read at port_draw_frame_sent. One thread: the game's. */
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,6 +15,8 @@
 #define BATCHES 65536u
 #define POINT_LIGHT_SETS 4096u
 #define ANIMATIONS 16u /* four frames' */
+#define BILLBOARD_DRAWS 1024u
+#define PARTICLES 32768u
 #define VIF_MARK 0x07000000u
 #define MARK_BITS 0x7FFFu
 #define STATE_MARK_BITS 0x3FFFu
@@ -25,6 +28,15 @@ static DrawStateKept states[STATES];
 static DrawPointLightsKept point_light_sets[POINT_LIGHT_SETS];
 static PortDrawAnimation animations[ANIMATIONS];
 static uint32_t animation_serial;
+static DrawBillboardsKept billboard_draws[BILLBOARD_DRAWS];
+static uint32_t billboards_serial;
+static struct {
+    PortDrawParticle value;        /* as the frame sent it */
+    const PortDrawParticle *at;    /* the game's (read when the frame is sent; the check looks again at the run) */
+    int read;
+} particles[PARTICLES];
+static uint64_t particle_serial;
+static uint64_t particles_read;    /* the serials below this one's are read */
 static uint32_t record_serial; /* the next one's */
 static uint32_t records_sent;  /* the serials below this one's were made before the frame was last sent */
 static uint64_t batch_serial;
@@ -109,6 +121,35 @@ uint32_t port_draw_animation(const PortDrawAnimation *animation) {
     return state_mark(kept);
 }
 
+uint32_t port_draw_billboards(const PortDrawBillboards *billboards) {
+    DrawStateKept *kept = new_state(DRAW_STATE_BILLBOARDS);
+    DrawBillboardsKept *draw;
+
+    if (kept == NULL) {
+        return 0;
+    }
+    draw = &billboard_draws[billboards_serial % BILLBOARD_DRAWS];
+    draw->draw = *billboards;
+    draw->serial = billboards_serial;
+    draw->particle_count = 0;
+    draw->first_particle = particle_serial;
+    kept->billboards = billboards_serial++;
+    return state_mark(kept);
+}
+
+void port_draw_particle(const PortDrawParticle *particle) {
+    DrawBillboardsKept *draw;
+
+    if (!port_draw_records_on() || billboards_serial == 0) {
+        return;
+    }
+    draw = &billboard_draws[(billboards_serial - 1) % BILLBOARD_DRAWS];
+    particles[particle_serial % PARTICLES].at = particle;
+    particles[particle_serial % PARTICLES].read = 0;
+    particle_serial++;
+    draw->particle_count++;
+}
+
 void port_draw_waves(const PortDrawWaves *waves) {
     state.waves = *waves;
 }
@@ -165,6 +206,17 @@ static void read_references(void) {
             kept->lights[n] = *kept->at[n]; /* (at stays: the check looks again when the chain runs) */
         }
         kept->read = 1;
+    }
+    if (particle_serial - particles_read > PARTICLES) {
+        particles_read = particle_serial - PARTICLES; /* (more in a frame than kept) */
+    }
+    for (; particles_read < particle_serial; particles_read++) {
+        uint64_t slot = particles_read % PARTICLES;
+
+        if (particles[slot].at != NULL) {
+            particles[slot].value = *particles[slot].at;
+            particles[slot].read = 1;
+        }
     }
 }
 
@@ -270,6 +322,31 @@ const PortDrawAnimation *draw_record_animation(const DrawStateKept *kept) {
     return &animations[kept->animation % ANIMATIONS];
 }
 
+const DrawBillboardsKept *draw_record_billboards(const DrawStateKept *kept) {
+    if (kept->kind != DRAW_STATE_BILLBOARDS || billboards_serial - kept->billboards > BILLBOARD_DRAWS) {
+        return NULL;
+    }
+    return &billboard_draws[kept->billboards % BILLBOARD_DRAWS];
+}
+
+const PortDrawParticle *draw_record_particle(const DrawBillboardsKept *kept, uint32_t n) {
+    uint64_t serial = kept->first_particle + n;
+
+    if (n >= kept->particle_count || particle_serial - serial > PARTICLES || serial >= particles_read) {
+        return NULL;
+    }
+    return &particles[serial % PARTICLES].value;
+}
+
+const PortDrawParticle *draw_record_particle_at(const DrawBillboardsKept *kept, uint32_t n) {
+    uint64_t serial = kept->first_particle + n;
+
+    if (n >= kept->particle_count || particle_serial - serial > PARTICLES) {
+        return NULL;
+    }
+    return particles[serial % PARTICLES].at;
+}
+
 const DrawPointLightsKept *draw_record_point_lights(const DrawRecordKept *kept) {
     uint64_t serial;
 
@@ -290,6 +367,11 @@ void draw_record_reset(void) {
     memset(point_light_sets, 0, sizeof(point_light_sets));
     memset(animations, 0, sizeof(animations));
     animation_serial = 0;
+    memset(billboard_draws, 0, sizeof(billboard_draws));
+    billboards_serial = 0;
+    memset(particles, 0, sizeof(particles));
+    particle_serial = 0;
+    particles_read = 0;
     record_serial = 0;
     records_sent = 0;
     batch_serial = 0;

@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "draw_record_internal.h"
+#include "port/billboard_maths.h"
 #include "port/draw_record.h"
 
 /* (draw_native.c's, not tested here) */
@@ -144,6 +145,158 @@ static void run_chain(uint32_t camera_mark, uint32_t mark, uint32_t qwords, uint
     port_draw_check_run(pc, vu, TOP);
 }
 
+/* ---- (4a) the billboards ---------------------------------------------------------------------------------- */
+/* VU1's memory as Sfx_DrawBillboard's packets fill it for one particle (the camera as the chain set it) */
+static void fill_particle(const PortDrawParticle *p, float raise) {
+    float offset[4] = {0, 0, raise, 0};
+    uint32_t tag[4] = {0x8001u, 0xA0000000u, 0x434343E0u, 0x43u};
+
+    put(0x00, camera, sizeof(camera));
+    put(TOP, offset, sizeof(offset));
+    put(TOP + 1, tag, sizeof(tag));
+    put(TOP + 2, p, sizeof(*p));
+}
+
+/* the packet VU1 would kick for the maths' corners, at qword `at`, the first corner's x moved by `off` sixteenths */
+static void fill_packet(uint32_t at, const PortBillboardPlaced *m, int32_t off) {
+    put_word(at + 1, 0, m->prim | 0x1800u); /* (VU1 sends the flags' high bits too; the GS takes 11) */
+    put_word(at + 2, 0, m->colour);
+    put_word(at + 2, 2, 1);
+    for (uint32_t k = 0; k < 4; k++) {
+        const PortBillboardCorner *c = &m->corners[k];
+
+        put_word(at + 3 + 2 * k, 0, (uint32_t)(int32_t)(c->u * 16.0f));
+        put_word(at + 3 + 2 * k, 1, (uint32_t)(int32_t)(c->v * 16.0f));
+        put_word(at + 4 + 2 * k, 0, (uint32_t)((int32_t)(c->x * 16.0f) + (k == 0 ? off : 0)));
+        put_word(at + 4 + 2 * k, 1, (uint32_t)(int32_t)(c->y * 16.0f));
+        put_word(at + 4 + 2 * k, 2, (uint32_t)(int32_t)(c->z * 16.0f));
+    }
+}
+
+/* a billboard draw of one particle made, the frame sent, the chain run to the particle's run */
+static uint32_t run_particle(PortDrawParticle *p, const PortDrawBillboards *draw) {
+    uint32_t camera_mark = port_draw_camera(camera, NULL);
+    uint32_t mark = port_draw_billboards(draw);
+
+    port_draw_particle(p);
+    port_draw_frame_sent();
+    fill_particle(p, draw->raise);
+    port_draw_check_mark(camera_mark & 0xFFFF);
+    port_draw_check_mark(mark & 0xFFFF);
+    port_draw_check_run(0x4EE, vu, TOP);
+    return mark;
+}
+
+static void check_billboards(void) {
+    PortDrawBillboards draw;
+    PortDrawParticle p;
+    PortDrawCheckTally before, t;
+    PortBillboardPlaced m;
+    uint32_t mark, camera_mark;
+
+    /* a camera that sees the particle: the screen's at its x y, depth 1000 a unit of w */
+    memset(camera, 0, sizeof(camera));
+    for (int i = 0; i < 4; i++) {
+        camera[0][i][i] = camera[1][i][i] = camera[3][i][i] = 1.0f;
+    }
+    camera[0][2][3] = camera[1][2][3] = 1.0f; /* (w = z) */
+    camera[0][3][3] = camera[1][3][3] = 0.0f;
+    camera[0][2][2] = 1000.0f;
+    memset(&draw, 0, sizeof(draw));
+    draw.raise = 200.0f;
+    memset(&p, 0, sizeof(p));
+    p.place[0] = 1.0f;
+    p.place[2] = 4.0f;
+    p.cosine = 0.6f;
+    p.st[2] = p.st[3] = 32.0f;
+    p.size[0] = p.size[1] = 2.0f;
+    p.colour = 0x80402010u;
+    p.flags = 0x58u | PORT_DRAW_PARTICLE_SHOWN;
+
+    /* made and run as the game does: alike, and its packet the maths' */
+    before = port_draw_check_tally();
+    camera_mark = port_draw_camera(camera, NULL);
+    mark = port_draw_billboards(&draw);
+    CHECK((mark & 0xFF00C000u) == 0x07008000u); /* (a kind of chain state) */
+    port_draw_particle(&p);
+    p.place[1] = 0.5f; /* (the game's write before the send: the record has it) */
+    port_draw_frame_sent();
+    fill_particle(&p, draw.raise);
+    port_draw_check_mark(camera_mark & 0xFFFF);
+    port_draw_check_mark(mark & 0xFFFF);
+    port_draw_check_run(0x4EE, vu, TOP);
+    m = port_billboard_place(camera, draw.raise, &p);
+    CHECK(m.drawn);
+    fill_packet(0x200, &m, 0);
+    port_draw_check_billboard(vu, 0x200);
+    port_draw_frame_sent();
+    t = port_draw_check_tally();
+    CHECK(t.particles == before.particles + 1 && t.particle_mismatches == before.particle_mismatches);
+    CHECK(t.particles_placed == before.particles_placed + 1 && t.particles_misplaced == before.particles_misplaced);
+
+    /* a corner 3 sixteenths off is found; one off is VU1's float */
+    run_particle(&p, &draw);
+    fill_packet(0x200, &m, 3);
+    port_draw_check_billboard(vu, 0x200);
+    run_particle(&p, &draw);
+    fill_packet(0x200, &m, 1);
+    port_draw_check_billboard(vu, 0x200);
+    port_draw_frame_sent();
+    CHECK(port_draw_check_tally().particles_misplaced == before.particles_misplaced + 1);
+
+    /* drawn by the maths, not kicked; and kicked, not drawn (no longer shown) */
+    run_particle(&p, &draw);
+    port_draw_frame_sent();
+    CHECK(port_draw_check_tally().particles_misplaced == before.particles_misplaced + 2);
+    p.flags &= ~PORT_DRAW_PARTICLE_SHOWN;
+    run_particle(&p, &draw);
+    port_draw_frame_sent(); /* (not kicked: alike) */
+    CHECK(port_draw_check_tally().particles_misplaced == before.particles_misplaced + 2);
+    run_particle(&p, &draw);
+    port_draw_check_billboard(vu, 0x200);
+    CHECK(port_draw_check_tally().particles_misplaced == before.particles_misplaced + 3);
+    p.flags |= PORT_DRAW_PARTICLE_SHOWN;
+
+    /* the raise and the particle unlike VU1's are found; the game's write after the send is not the record's */
+    before = port_draw_check_tally();
+    mark = port_draw_billboards(&draw);
+    port_draw_particle(&p);
+    port_draw_frame_sent();
+    fill_particle(&p, 0.0f);
+    port_draw_check_mark(mark & 0xFFFF);
+    port_draw_check_run(0x4EE, vu, TOP);
+    CHECK(port_draw_check_tally().particle_mismatches == before.particle_mismatches + 1);
+    mark = port_draw_billboards(&draw);
+    port_draw_particle(&p);
+    port_draw_frame_sent();
+    fill_particle(&p, draw.raise);
+    put_word(TOP + 4, 1, 0x12345u);
+    port_draw_check_mark(mark & 0xFFFF);
+    port_draw_check_run(0x4EE, vu, TOP);
+    CHECK(port_draw_check_tally().particle_mismatches == before.particle_mismatches + 2);
+    mark = port_draw_billboards(&draw);
+    port_draw_particle(&p);
+    port_draw_frame_sent();
+    p.colour = 0x11223344u; /* (after the send) */
+    fill_particle(&p, draw.raise);
+    port_draw_check_mark(mark & 0xFFFF);
+    port_draw_check_run(0x4EE, vu, TOP);
+    CHECK(port_draw_check_tally().particle_mismatches == before.particle_mismatches + 2);
+
+    /* a run past the draw's particles, and a particle never run */
+    port_draw_check_run(0x4EE, vu, TOP);
+    CHECK(port_draw_check_tally().particles_unrecorded == before.particles_unrecorded + 1);
+    mark = port_draw_billboards(&draw);
+    port_draw_particle(&p);
+    port_draw_particle(&p);
+    port_draw_frame_sent();
+    fill_particle(&p, draw.raise);
+    port_draw_check_mark(mark & 0xFFFF);
+    port_draw_check_run(0x4EE, vu, TOP);
+    port_draw_frame_sent();
+    CHECK(port_draw_check_tally().particles_unrun == before.particles_unrun + 1);
+}
+
 int main(void) {
     PortDrawRecord r = make_record();
     PortDrawBatch b = make_batch();
@@ -273,6 +426,8 @@ int main(void) {
         port_draw_frame_sent();
         CHECK(port_draw_check_tally().unrun == before.unrun + 1);
     }
+
+    check_billboards();
 
     /* past 32768 records, a MARK still finds its own (and not one 4096 before, whose slot it took) */
     draw_record_reset();

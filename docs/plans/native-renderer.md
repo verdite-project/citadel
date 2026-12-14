@@ -248,7 +248,7 @@ volumes (`ScreenFx_DrawModelOverlay`: VU1 0x678, its sides found among the GS pa
   the DMA reads them). Its MARK is a kind of chain state, before the particles' VU1 runs. The maths in plain C
   (`billboard_maths.h`: the particle through the chain's camera, its corners turned on the screen, its S T), checked
   at each 0x4EE run: VU1's input against the record bit for bit, its kicked corners against the maths
-  (`STA_SCENE_RECORD_CHECK=1`).
+  (`STA_SCENE_RECORD_CHECK=1`). **Done 2026-12-14** (below).
 - **4b. Billboards drawn from the records** (`--draw native`): the game sends VU1 no particle; the MARK hands the
   renderer the draw, its particles and its texture (decoded from the file, or an animation's). The renderer places
   each particle in a vertex shader (`scn_billboard.vert`, 4a's maths), two triangles a particle, drawn by the record's
@@ -685,6 +685,39 @@ Checked:
 - Vulkan validation (area 91, at 60 with anisotropic 16 and at 30 without): no errors. ASan + UBSan (area 12 at 60
   with the check): nothing from these changes (UBSan's float-to-integer reports in `light.c` and `sfx_draw.c`, the
   game's own, are the only ones).
+
+### 4a's results (2026-12-14)
+
+The billboards are records beside their packets, checked against VU1 (nothing drawn from them yet):
+
+- **The interface** (`draw_record.h`): `port_draw_billboards` (the draw: its texture as a record names it, a file's or
+  an animation's, `Mdl_RecordBoundTexture` in `model.patch`; its pixels from `FxDraw`; the raise) returns a MARK, a
+  kind of chain state (`DRAW_STATE_BILLBOARDS`), which `effect.patch` sends before the particles' packets; then
+  `port_draw_particle` for each, by reference (`FxPrim`'s first three qwords), read when the frame is sent.
+  `PortDrawPixels.depth_test` gains `PORT_DEPTH_TEST_GREATER`: the billboards test ZTST greater, not greater or equal.
+  Their depth is never written (TEST's alpha test never passes and keeps the colour).
+- **The maths** (`billboard_maths.h`, in `sta_model_maths`): the place through the camera's first matrix, the clip
+  test through its second (outside, the particle is not drawn: the game's look, kept), the size through the fourth's
+  first two columns, both over w; the corners turned by the cosine and the root of 1 - cos^2. Two VU things kept
+  because they show: the colour goes through a float add, so a denormal colour (alpha 0, blue under 0x80) comes out
+  0; and PRIM is 4 | the game's 11 bits (all the game's are strips: types other than 4 were never met).
+- **Not as planned**: none.
+
+Checked:
+
+- `tests/billboard_maths_test.c` (new): the maths against the game's own 0x4EE microcode run by the C VU on 50,000
+  made-up particles (21,464 drawn): every corner within two sixteenths, colour and PRIM exact, drawn or not alike.
+  One in a thousand corners is a sixteenth and a bit off at one: the VU rounds toward zero in its own order.
+- `STA_SCENE_RECORD_CHECK=1` over the walk and the 28 areas' starts: 668,000 particle runs, their input alike the
+  record bit for bit, every packet alike the maths; 0 runs without a record, 0 particles not run. Area 42's 7 (in
+  a run of 17,393) VU1 read as the game wrote them after the frame was sent, the port's DMA timing (as the point
+  lights'): counted apart, as the point lights are.
+- `tests/draw_record_test.c`: a particle made and run as the game does; a corner off, drawn and not drawn, the raise
+  and the particle unlike, the game's write after the send, runs past the draw and particles not run.
+- ASan + UBSan: the tests, and areas 12 and 42 with the check: nothing from these changes. Area 42 stops in the
+  game's own `Pool_Compact` (`memcpy` with overlapping ranges, from `Sfx_CompactPool`), so it was run again with
+  that check off; the rest are the game's own reports (light.c's NaN fog, sfx_draw.c's alpha, script.c's
+  misaligned reads).
 
 ## What each slice saves (to measure, not promised)
 

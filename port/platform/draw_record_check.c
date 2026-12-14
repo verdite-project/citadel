@@ -28,6 +28,7 @@
 #include <math.h>
 
 #include "draw_record_internal.h"
+#include "port/billboard_maths.h"
 #include "port/draw_record.h"
 #include "port/model_maths.h"
 #include "port/model_vertices.h"
@@ -37,8 +38,13 @@
 #define ENTRY_LIGHT_MAP 0x094
 #define ENTRY_CLIP 0x096
 #define ENTRY_NOCLIP 0x372
+#define ENTRY_BILLBOARDS 0x4EE
 #define SHOWN_EACH 4 /* mismatches written out per field */
 #define SENDS_KEPT 16
+/* (4a) a particle's corners: XYZF2's and UV's sixteenths, and a little for the VU's float where they are large
+   (its rounding toward zero, in its own order, leaves one in a thousand a sixteenth and a bit off) */
+#define PARTICLE_SIXTEENTHS 2.0
+#define PARTICLE_PART 2e-5
 
 typedef enum {
     FIELD_CAMERA,
@@ -69,6 +75,15 @@ typedef enum {
     FIELD_COLOUR,
     FIELD_FOG_F,
     FIELD_KICK,
+    FIELD_PARTICLE_CAMERA,
+    FIELD_PARTICLE_RAISE,
+    FIELD_PARTICLE,
+    FIELD_PARTICLE_DRAWN,
+    FIELD_PARTICLE_PRIM,
+    FIELD_PARTICLE_COLOUR,
+    FIELD_CORNER_PLACE,
+    FIELD_CORNER_DEPTH,
+    FIELD_CORNER_ST,
     FIELD_COUNT
 } Field;
 
@@ -101,6 +116,15 @@ static const char *const field_names[FIELD_COUNT] = {
     [FIELD_COLOUR] = "2b: colour (RGBA)",
     [FIELD_FOG_F] = "2b: fog (XYZF2's F)",
     [FIELD_KICK] = "2b: drawn or not (XYZF2's ADC)",
+    [FIELD_PARTICLE_CAMERA] = "4a: a particle's camera (0x00-0x0F)",
+    [FIELD_PARTICLE_RAISE] = "4a: the raise (TOP)",
+    [FIELD_PARTICLE] = "4a: the particle (TOP + 2 to 4)",
+    [FIELD_PARTICLE_DRAWN] = "4a: a particle drawn or not (kicked)",
+    [FIELD_PARTICLE_PRIM] = "4a: a particle's PRIM",
+    [FIELD_PARTICLE_COLOUR] = "4a: a particle's colour (RGBAQ)",
+    [FIELD_CORNER_PLACE] = "4a: a corner's place (XYZF2's x y, 1/16 pixel)",
+    [FIELD_CORNER_DEPTH] = "4a: a corner's depth (XYZF2's z)",
+    [FIELD_CORNER_ST] = "4a: a corner's S T (UV, 1/16 texel)",
 };
 
 static int on = -1; /* -1: not read yet */
@@ -132,6 +156,21 @@ static struct {
     int point_lights_late;   /* VU1's point lights are the game's written after the send: the maths take VU1's */
 } running;
 
+/* (4a) the billboard draw met last, how many of its particles VU1 has run, and the particle VU1 is running: its
+   maths, to meet the packet it kicks (or does not) */
+static const DrawBillboardsKept *billboards;
+static uint32_t billboards_mark;
+static uint32_t particles_run;
+static struct {
+    int pending;  /* a particle's input was alike: its packet is compared at the kick */
+    int kicked;
+    uint32_t serial; /* its draw's and its number, for the messages */
+    uint32_t index;
+    PortBillboardPlaced placed;
+} particle;
+static uint64_t particle_prims[8]; /* the particles' PRIM types (4 | the game's bits) */
+static uint64_t particles_written_after; /* particles VU1 ran as the game wrote them after the frame was sent */
+
 /* what channel 1 sent since the last run */
 static struct {
     const void *data;
@@ -140,7 +179,7 @@ static struct {
 static unsigned send_count;
 
 static void write_exit_report(void) {
-    if (tally.records == 0 && tally.unrecorded == 0) {
+    if (tally.records == 0 && tally.unrecorded == 0 && tally.particles == 0) {
         fprintf(stderr, "draw record check: no records met\n");
         return;
     }
@@ -161,6 +200,25 @@ static void write_exit_report(void) {
                 (unsigned long long)tally.vertex_mismatches, (unsigned long long)tally.degenerate,
                 (unsigned long long)tally.not_compared,
                 (unsigned long long)v.converted, (unsigned long long)v.found, (unsigned long long)v.not_converted);
+    }
+    if (tally.particles != 0 || tally.particles_unrecorded != 0) {
+        fprintf(stderr,
+                "draw record check: 4a: %llu particle runs checked, %llu unlike their record, %llu runs with no "
+                "particle recorded, %llu particles not run; %llu compared with the maths, %llu unlike VU1's packet; "
+                "PRIM types (point .. sprite): %llu %llu %llu %llu %llu %llu %llu %llu\n",
+                (unsigned long long)tally.particles, (unsigned long long)tally.particle_mismatches,
+                (unsigned long long)tally.particles_unrecorded, (unsigned long long)tally.particles_unrun,
+                (unsigned long long)tally.particles_placed, (unsigned long long)tally.particles_misplaced,
+                (unsigned long long)particle_prims[0], (unsigned long long)particle_prims[1],
+                (unsigned long long)particle_prims[2], (unsigned long long)particle_prims[3],
+                (unsigned long long)particle_prims[4], (unsigned long long)particle_prims[5],
+                (unsigned long long)particle_prims[6], (unsigned long long)particle_prims[7]);
+    }
+    if (particles_written_after != 0) {
+        fprintf(stderr,
+                "draw record check: 4a: %llu particles the game wrote after the frame was sent (the record keeps the "
+                "frame's; VU1 has the next frame's)\n",
+                (unsigned long long)particles_written_after);
     }
     if (point_lights_written_after != 0) {
         fprintf(stderr,
@@ -424,12 +482,143 @@ static void close_current(void) {
     current = NULL;
 }
 
+/* ---- Step 4a: the billboards ------------------------------------------------------------------------------------ */
+/* (after differs or same_bytes noted the difference, or with VU1's and the maths' values) */
+static void particle_mismatch(Field field, double vu, double maths) {
+    field_mismatches[field]++;
+    if (field_mismatches[field] <= SHOWN_EACH) {
+        fprintf(stderr,
+                "draw record check: frame %llu, billboard draw %u particle %u: %s unlike VU1's: VU1 %.7g, record "
+                "%.7g\n",
+                (unsigned long long)frames, particle.serial, particle.index, field_names[field], vu, maths);
+        shown_mismatches++;
+    }
+}
+
+/* a particle met with no kick: unlike, where the maths draw it */
+static void finish_particle(void) {
+    if (particle.pending && !particle.kicked && particle.placed.drawn) {
+        particle_mismatch(FIELD_PARTICLE_DRAWN, 0, 1);
+        tally.particles_misplaced++;
+    }
+    particle.pending = 0;
+}
+
+static void close_billboards(void) {
+    finish_particle();
+    if (billboards != NULL && billboards->serial == particle.serial && particles_run < billboards->particle_count) {
+        tally.particles_unrun += billboards->particle_count - particles_run;
+    }
+    billboards = NULL;
+}
+
+/* a billboards' MARK: the particle runs after it are its draw's */
+static void billboards_met(const DrawStateKept *met) {
+    close_billboards();
+    billboards = met != NULL && met->read ? draw_record_billboards(met) : NULL;
+    particles_run = 0;
+    particle.serial = billboards != NULL ? billboards->serial : 0;
+}
+
+/* a 0x4EE run: its input against the particle's record; alike, the maths made for its packet */
+static void particle_run(const uint8_t *data, uint32_t top) {
+    const PortDrawParticle *p;
+    float raise;
+
+    if (billboards != NULL && billboards->serial != particle.serial) {
+        billboards = NULL; /* (no longer kept) */
+    }
+    p = billboards != NULL && particles_run < billboards->particle_count
+            ? draw_record_particle(billboards, particles_run)
+            : NULL;
+    particle.index = particles_run++;
+    if (p == NULL || !camera_known) {
+        tally.particles_unrecorded++;
+        return;
+    }
+    tally.particles++;
+    raise = billboards->draw.raise;
+    if (!same_bytes(data, 0x00, camera_matrices, sizeof(camera_matrices))) {
+        particle_mismatch(FIELD_PARTICLE_CAMERA, difference.vu, difference.record);
+    } else if (differs(top, 2, word_at(data, top, 2), *(const uint32_t *)(const void *)&raise)) {
+        particle_mismatch(FIELD_PARTICLE_RAISE, as_float(difference.vu), raise);
+    } else if (!same_bytes(data, top + 2, p, sizeof(*p))) {
+        const PortDrawParticle *now = draw_record_particle_at(billboards, particle.index);
+
+        if (now != NULL && same_bytes(data, top + 2, now, sizeof(*now))) {
+            particles_written_after++; /* (VU1 has what the game wrote after the send: not the record's to keep) */
+            return;
+        }
+        particle_mismatch(FIELD_PARTICLE, difference.vu, difference.record);
+    } else {
+        particle.placed = port_billboard_place((const PortDrawMatrix *)camera_matrices, raise, p);
+        particle.pending = 1;
+        particle.kicked = 0;
+        tally.particles_placed++;
+        particle_prims[particle.placed.prim & 7]++;
+        return;
+    }
+    tally.particle_mismatches++;
+}
+
+/* XYZF2's and UV's words against the maths' (in sixteenths), as 2b's tolerance has it */
+static int corner_unlike(const uint8_t *data, uint32_t q, int lane, float maths, Field field) {
+    double vu = (double)(int32_t)word_at(data, q, lane), m = (double)maths * 16.0;
+
+    if (fabs(vu - m) <= PARTICLE_SIXTEENTHS + PARTICLE_PART * fabs(m)) {
+        return 0;
+    }
+    particle_mismatch(field, vu / 16.0, maths);
+    return 1;
+}
+
+/* the packet at its GIF tag: PRIM, RGBAQ, then UV and XYZF2 for each corner */
+static int packet_unlike(const uint8_t *data, uint32_t at, const PortBillboardPlaced *m) {
+    if ((word_at(data, at + 1, 0) & PORT_DRAW_PARTICLE_PRIM) != m->prim) { /* (the GS's 11 bits) */
+        particle_mismatch(FIELD_PARTICLE_PRIM, word_at(data, at + 1, 0), m->prim);
+        return 1;
+    }
+    if (word_at(data, at + 2, 0) != m->colour) {
+        particle_mismatch(FIELD_PARTICLE_COLOUR, word_at(data, at + 2, 0), m->colour);
+        return 1;
+    }
+    for (uint32_t k = 0; k < 4; k++) {
+        const PortBillboardCorner *c = &m->corners[k];
+        uint32_t uv = at + 3 + 2 * k, xyz = uv + 1;
+
+        if (corner_unlike(data, xyz, 0, c->x, FIELD_CORNER_PLACE) ||
+            corner_unlike(data, xyz, 1, c->y, FIELD_CORNER_PLACE) ||
+            corner_unlike(data, xyz, 2, c->z, FIELD_CORNER_DEPTH) ||
+            corner_unlike(data, uv, 0, c->u, FIELD_CORNER_ST) || corner_unlike(data, uv, 1, c->v, FIELD_CORNER_ST)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void port_draw_check_billboard(const uint8_t *data, uint32_t packet_at) {
+    if (!particle.pending) {
+        return;
+    }
+    particle.kicked = 1;
+    if (!particle.placed.drawn) {
+        particle_mismatch(FIELD_PARTICLE_DRAWN, 1, 0);
+        tally.particles_misplaced++;
+        return;
+    }
+    tally.particles_misplaced += packet_unlike(data, packet_at, &particle.placed) ? 1u : 0u;
+}
+
 /* ---- The taps -------------------------------------------------------------------------------------------------- */
 /* a camera's or a fog's MARK: VU1's from here on */
 static void state_met(uint32_t mark) {
     const DrawStateKept *met = draw_record_state(mark);
     int known = met != NULL && met->read;
 
+    if (met != NULL && met->kind == DRAW_STATE_BILLBOARDS) {
+        billboards_met(met);
+        return;
+    }
     if (met == NULL || met->kind == DRAW_STATE_CAMERA) {
         camera_known = known;
         if (known) {
@@ -478,6 +667,12 @@ void port_draw_check_run(uint32_t pc, const uint8_t *data, uint32_t top) {
     unsigned found = 0;
 
     memset(&running, 0, sizeof(running));
+    finish_particle();
+    if (pc == ENTRY_BILLBOARDS) {
+        particle_run(data, top);
+        send_count = 0;
+        return;
+    }
     if (pc != ENTRY_SETUP && pc != ENTRY_LIGHT_MAP && pc != ENTRY_CLIP && pc != ENTRY_NOCLIP) {
         send_count = 0;
         return;
@@ -677,6 +872,7 @@ void port_draw_check_strip(const uint8_t *data, uint32_t strip_at) {
 
 void draw_record_check_frame(void) {
     close_current();
+    close_billboards();
     port_model_vertices_frame(NULL, NULL);
     frames++;
     if (shown_mismatches != reported_mismatches) {
@@ -697,6 +893,11 @@ void draw_record_check_start(void) {
     memset(&running, 0, sizeof(running));
     send_count = 0;
     camera_known = view_known = fog_known = 0;
+    billboards = NULL;
+    particles_run = 0;
+    memset(&particle, 0, sizeof(particle));
+    memset(particle_prims, 0, sizeof(particle_prims));
+    particles_written_after = 0;
 }
 
 PortDrawCheckTally port_draw_check_tally(void) {

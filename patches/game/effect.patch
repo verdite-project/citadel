@@ -56,10 +56,15 @@ index a881449fe65d3e6383e0e3ac61d6b16dc0a12cf9..e8bf7a281c1ac768812c38d5f5cbd716
  
      sceVu0CopyMatrix((Mtx *)inst, &mtx_identity);
 diff --git a/src/game/effect/sfx_draw.c b/src/game/effect/sfx_draw.c
-index 8ee0f7e8655012c795c6887a26a9ade56acc338c..552dfd19237cf26ce2a2e36517c110fbe3543e90 100644
+index 8ee0f7e8655012c795c6887a26a9ade56acc338c..7b4a33e7eec727f15a84e86d9f51f99f3009dfb0 100644
 --- a/src/game/effect/sfx_draw.c
 +++ b/src/game/effect/sfx_draw.c
-@@ -4,6 +4,8 @@
+@@ -1,9 +1,13 @@
++#include <string.h>
++
+ #include "game/gfx.h"
+ #include "game/effect.h"
+ #include "game/map_object.h"
  #include "game/model.h"
  #include "game/entity.h"
  #include "game/player.h"
@@ -68,7 +73,7 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..552dfd19237cf26ce2a2e36517c110fb
  
  static inline void Fx_LinkSwapped(u16 left, u16 right) {
      fx_links[left].next = fx_links[right].next;
-@@ -185,6 +187,7 @@ body: {
+@@ -185,6 +189,7 @@ body: {
          tag.w[3] = 4096.0f * u2f(prim->a);
          pkt[1].q = tag.q;
          GsPkt_Commit();
@@ -76,7 +81,49 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..552dfd19237cf26ce2a2e36517c110fb
          if (prims->inst && (*(*prims->inst)->res)->motion_count) {
              Mdl_AnimateAll(*prims->inst, 0, 0.033333335f * part->frame);
          }
-@@ -242,6 +245,8 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -212,6 +217,41 @@ cond:
+     Gfx_ResetBlendState();
+ }
+ 
++/* PC: the draw records' (port/include/port/draw_record.h; docs/plans/native-renderer.md, step 4a): the billboard
++   draw as the registers below set it, its MARK sent before the particles. TEST's alpha test never passes and keeps
++   the colour (AFAIL FB_ONLY): the depth is never written. Mdl_RecordBoundTexture is model.c's. */
++void Mdl_RecordBoundTexture(Texture *tex, PortDrawTexture *out);
++
++static void Sfx_RecordBillboards(FxNode *node, FxEmitter *emitter, FxDraw *draw, u8 ztst, u8 alpha_c, u8 alpha_fix) {
++    PortDrawBillboards record;
++    Qword *q;
++    Qword tag;
++
++    if (!port_draw_records_on()) {
++        return;
++    }
++    memset(&record, 0, sizeof(record));
++    record.raise = emitter->raised ? 200.0f : 0.0f;
++    if (draw->type == 1 && node->tex) {
++        Mdl_RecordBoundTexture(node->tex, &record.texture);
++    }
++    record.pixels.depth_test = ztst == 3 ? PORT_DEPTH_TEST_GREATER : 0;
++    record.pixels.blend[0] = draw->alpha_a;
++    record.pixels.blend[1] = draw->alpha_b;
++    record.pixels.blend[2] = alpha_c;
++    record.pixels.blend[3] = draw->alpha_d;
++    record.pixels.blend_fix = alpha_fix;
++    record.pixels.pabe = draw->pabe;
++    record.pixels.texture_function = (record.texture.tex0 >> 35) & 3;
++    record.pixels.texture_alpha = (record.texture.tex0 >> 34) & 1;
++    q = GsPkt_Alloc(1);
++    tag.q = 0;
++    tag.w[0] = 0x10000000;
++    tag.w[3] = port_draw_billboards(&record);
++    q[0] = tag;
++    GsPkt_Commit();
++}
++
+ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDraw *draw) {
+     Vec pos;
+     Qword tag;
+@@ -242,6 +282,8 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
      s32 raised;
      s32 ofs;
  
@@ -85,7 +132,23 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..552dfd19237cf26ce2a2e36517c110fb
      if (draw->type == 1 && node->tex) {
          Tex_Bind(node->tex);
          GsPkt_CloseChain();
-@@ -345,7 +350,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -273,6 +315,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+                                ((u64)alpha_d << 6) | ((u64)alpha_fix << 32));
+     GsPkt_SetReg(0x49, pabe);
+     GsPkt_Flush();
++    Sfx_RecordBillboards(node, emitter, draw, ztst, alpha_c, alpha_fix); /* PC */
+     for (idx = node->head; idx != 0xFFFF; idx = fx_links[idx].sibling) {
+         part = &fx_particles[idx];
+         prims = fx_prims[idx];
+@@ -321,6 +364,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+         raised = emitter->raised;
+         ofs = vu1_billboard_addr;
+         prim = &prims[gs_dbuff_index];
++        port_draw_particle((const PortDrawParticle *)prim); /* PC: the draw records' (FxPrim's first three qwords) */
+         {
+             Qword *q = GsPkt_Alloc(6);
+ 
+@@ -345,7 +389,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
              q[3] = tag;
              tag.q = 0;
              tag.w[0] = 0x30000003;
