@@ -119,6 +119,10 @@ static void close_renderers(void) {
                  "batches drawn with one",
                  (unsigned long long)t.animations, (unsigned long long)t.layers_not_decoded,
                  (unsigned long long)t.animated);
+        port_log("--draw native: %llu billboard runs handed to the renderer, %llu particles (%llu fogged, not drawn "
+                 "so); %llu runs textured with the GS's",
+                 (unsigned long long)t.billboards, (unsigned long long)t.particles,
+                 (unsigned long long)t.particles_fogged, (unsigned long long)t.billboards_textured_by_gs);
         PortModelTexturesTally tt = port_model_textures_tally();
         port_log("--draw native: textures found again %llu times, hashed %llu times (%.1f MB), %llu not decodable, %llu "
                  "kept",
@@ -172,7 +176,7 @@ static void choose_draw(void) {
     if (!port_options.draw_native) {
         return;
     }
-    if (renderer->model_batch == NULL) {
+    if (renderer->model_batch == NULL || renderer->billboards == NULL) {
         why = "the renderer draws no records";
     } else if (reference != NULL) {
         why = "paraLLEl-GS, compared, takes VU1's packets";
@@ -187,7 +191,7 @@ static void choose_draw(void) {
         return;
     }
     port_draw_set_native(1);
-    port_log("--draw native: the models drawn from their draw records, not by VU1");
+    port_log("--draw native: the models and the effects' billboards drawn from their draw records, not by VU1");
 }
 
 const PortGsDevice *port_gs_init(void) {
@@ -571,6 +575,11 @@ void port_gs_model_animation(const PortGsAnimation *animation) {
     if (renderer->model_animation != NULL) {
         renderer->model_animation(animation);
     }
+}
+
+void port_gs_billboards(PortGsBillboards *billboards) {
+    billboards->view_fixed = port_draw_layers_view_fixed();
+    renderer->billboards(billboards);
 }
 
 void port_gs_model_batch(const PortGsModelBatch *batch) {

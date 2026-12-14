@@ -184,6 +184,9 @@ struct Builder::State {
     uint32_t model_matrices = no_matrices;
     uint32_t model_draw = no_model;
     uint32_t model_vertex_count = 0;
+    // (step 4b) the draw being drawn is a billboard run's (billboards): model_draw is billboard_vertices times its
+    // first BillboardParticle, model_vertex_count six a particle
+    bool billboard_draw = false;
     // (--draw native) the textures decoded from their files, by serial, and the one the batch being drawn samples
     struct ModelTexture {
         uint32_t id = no_texture;
@@ -1391,6 +1394,83 @@ void Builder::model_batch(const GsPrim &registers, const ModelDraw &batch, uint6
     s.model_pixels = nullptr;
 }
 
+// A billboard run's camera as a record's four matrices (each the camera's screen and clip: no bone; XYOFFSET from
+// the run's context), moved in pictures between and turned by instant mouse look as a record's
+uint32_t billboard_matrices(Scene &scene, const PortGsBillboards &b, const GsPrim &p) {
+    MeshMatrices m[4];
+    for (int k = 0; k < 4; k++) {
+        std::memcpy(m[k].screen, b.camera[0], sizeof(m[k].screen));
+        std::memcpy(m[k].clip, b.camera[1], sizeof(m[k].clip));
+        m[k].offset[0] = static_cast<float>(p.xyoffset[0]) / 16.0f;
+        m[k].offset[1] = static_cast<float>(p.xyoffset[1]) / 16.0f;
+        m[k].clip_test = 1;
+        m[k].flags = b.view_fixed ? mesh_view_fixed : 0u;
+    }
+    uint32_t n = static_cast<uint32_t>(scene.mesh_matrices.size());
+    scene.mesh_matrices.insert(scene.mesh_matrices.end(), m, m + 4);
+    return n;
+}
+
+// Its place for the pictures between: a record of no instance (never paired with another: moved with its camera
+// only, records_between) and one bone, the world as it is
+PortGsModelPlace billboard_place(const PortGsBillboards &b) {
+    PortGsModelPlace place{};
+    place.identity = 0;
+    place.mesh = 0xFFFFFFFFu;
+    place.bone_count = 1;
+    place.view_fixed = b.view_fixed;
+    for (int i = 0; i < 4; i++) {
+        place.bones[0][i][i] = 1.0f;
+    }
+    std::memcpy(place.camera, b.camera, sizeof(place.camera));
+    std::memcpy(place.view, b.view, sizeof(place.view));
+    return place;
+}
+
+BillboardParticle billboard_particle(const PortDrawParticle &from, const PortGsBillboards &b, uint32_t matrices) {
+    BillboardParticle p;
+    std::memcpy(p.place, from.place, sizeof(p.place));
+    p.cosine = from.cosine;
+    std::memcpy(p.st, from.st, sizeof(p.st));
+    std::memcpy(p.size, from.size, sizeof(p.size));
+    p.colour = from.colour;
+    p.flags = from.flags;
+    std::memcpy(p.size_x, b.camera[3][0], sizeof(p.size_x));
+    std::memcpy(p.size_y, b.camera[3][1], sizeof(p.size_y));
+    p.matrices = matrices;
+    p.raise = b.raise;
+    return p;
+}
+
+void Builder::billboards(const GsPrim &registers, const PortGsBillboards &b) {
+    State &s = *s_;
+    if (b.particle_count == 0 || b.particles == nullptr) {
+        return;
+    }
+    auto found = b.texture != 0 ? s.model_textures.find(b.texture) : s.model_textures.end();
+    s.model_texture = found != s.model_textures.end() ? &found->second : nullptr;
+    s.model_pixels = &b.pixels;
+    GsPrim p = registers;
+    p.type = GS_TRIANGLE;
+    p = whole_scissor(p); // (placed on the GPU: what it may cover and sample taken whole)
+    uint32_t matrices = billboard_matrices(s.scene, b, p);
+    keep_record(s.scene, billboard_place(b), matrices);
+    uint32_t first = static_cast<uint32_t>(s.scene.billboard_particles.size());
+    for (uint32_t i = 0; i < b.particle_count; i++) {
+        s.scene.billboard_particles.push_back(billboard_particle(b.particles[i], b, matrices));
+    }
+    s.model_draw = billboard_vertices * first;
+    s.model_vertex_count = billboard_vertices * b.particle_count;
+    s.billboard_draw = true;
+    s.stats.billboards++;
+    s.stats.particles += b.particle_count;
+    draw(p);
+    s.billboard_draw = false;
+    s.model_draw = no_model;
+    s.model_texture = nullptr;
+    s.model_pixels = nullptr;
+}
+
 void Builder::draw(const GsPrim &prim) {
     State &s = *s_;
     if (s.native_shadows && s.shadows.see(prim) == ShadowWatch::Part::stretch && s.draw_shadow(s.shadows.found())) {
@@ -1434,13 +1514,13 @@ void Builder::draw(const GsPrim &prim) {
     bool pabe = field(p.pabe, 0, 1) != 0;
     uint32_t tfx = field(p.ctx.tex0, 35, 2);
     bool tcc = field(p.ctx.tex0, 34, 1) != 0;
-    // (a model batch's pixels as the game chose them, slice 3c: its tests, blend and texture function from them, the
-    // frame and depth buffers' from the registers; the depth test greater or equal, the alpha test greater than its
-    // reference, the pixels it fails drawn nowhere)
+    // (a model batch's pixels as the game chose them, slice 3c, or a billboard run's, 4b: its tests, blend and texture
+    // function from them, the frame and depth buffers' from the registers; the depth test greater or equal (a
+    // billboard's greater), the alpha test greater than its reference, the pixels it fails drawn nowhere)
     const PortDrawPixels *game = from_model ? s.model_pixels : nullptr;
     if (game != nullptr) {
         zte = true;
-        ztst = game->depth_test ? 2u : 1u;
+        ztst = game->depth_test == PORT_DEPTH_TEST_GREATER ? 3u : game->depth_test ? 2u : 1u;
         zmsk = zmsk || !game->depth_write;
         ate = game->alpha_test != 0;
         atst = ate ? 6u : 0u;
@@ -1553,7 +1633,8 @@ void Builder::draw(const GsPrim &prim) {
     }
     d.pipeline.colour_mask = writes_colour ? mask : 0;
     d.pipeline.mesh = from_mesh;
-    d.pipeline.model = from_model;
+    d.pipeline.model = from_model && !s.billboard_draw;
+    d.pipeline.billboard = from_model && s.billboard_draw;
     d.shown = s.frame_piece ? Shown::frame_only
               : off_picture || (from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_BETWEEN_ONLY)) ? Shown::between_only
                                                                                              : Shown::always;

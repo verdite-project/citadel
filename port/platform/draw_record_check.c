@@ -607,7 +607,7 @@ static int packet_unlike(const uint8_t *data, uint32_t at, const PortBillboardPl
         const PortBillboardCorner *c = &m->corners[k];
         uint32_t uv = at + 3 + 2 * k, xyz = uv + 1;
 
-        /* (not the middle corners' depth: VU1 adds the place's to what the particle before left; billboard_maths.h) */
+        /* (not the middle corners' depth: VU1 adds the place's to what another program left; billboard_maths.h) */
         int depth_set = k == 0 || k == 3;
 
         if (corner_unlike(data, xyz, 0, c->x, FIELD_CORNER_PLACE) ||

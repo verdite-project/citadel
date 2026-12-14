@@ -53,6 +53,7 @@ struct BuildStats {
     uint64_t texture_checks_alike = 0, texture_checks_unlike = 0, texture_checks_not_compared = 0;
     // STA_SCENE_MATERIAL_CHECK: model batches' pixels as the game chose them against the GS's registers where they draw
     uint64_t material_checks_alike = 0, material_checks_unlike = 0;
+    uint64_t billboards = 0, particles = 0; // (4b) billboard runs drawn (Builder::billboards), their particles
     uint64_t model_animations = 0;     // (3f) animated textures drawn (Builder::model_animation) ...
     uint64_t animation_layers = 0;     // ... their layers ...
     uint64_t animation_layers_pabe = 0; // ... of them with PABE (not done: blended everywhere, as the GS path)
@@ -99,6 +100,12 @@ public:
     // not held is left out) drawn one over another where the stream is. A model batch whose texture is
     // PORT_GS_ANIMATION_TEXTURE(slot) samples it, not the GS's memory.
     void model_animation(const PortGsAnimation &animation);
+    // (--draw native; step 4b) An effect's billboards: a run of a draw's particles with one PRIM (copied), drawn with
+    // `registers` (the front end's for its PRIM) and the draw's pixels, placed by scn_billboard.vert through the
+    // draw's camera, which is kept as a record's place with no bone (Scene::records) so pictures between move the
+    // particles with the camera. Its texture as a model batch's (model_batch). What it may cover is taken to be the
+    // whole scissor rectangle.
+    void billboards(const GsPrim &registers, const PortGsBillboards &billboards);
     // A piece of VU1's clipper the front end is about to be given, until end_frame_piece: drawn in the game's own
     // frame only (PortGsRenderer::frame_piece)
     void begin_frame_piece();

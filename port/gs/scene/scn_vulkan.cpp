@@ -79,6 +79,7 @@ extern "C" {
 #include "scn_draw_vert_spv.h"
 #include "scn_mesh_vert_spv.h"
 #include "scn_model_vert_spv.h"
+#include "scn_billboard_vert_spv.h"
 #include "scn_fill_frag_spv.h"
 #include "scn_shadow_apply_frag_spv.h"
 #include "scn_shadow_count_frag_spv.h"
@@ -257,7 +258,7 @@ struct PipelineKeyHash {
         h = h * 31 + static_cast<size_t>(p.blend.op);
         h = h * 31 + (p.depth_test ? 1 : 0) + (p.depth_write ? 2 : 0) + p.depth_compare * 4u;
         h = h * 31 + p.colour_mask;
-        h = h * 31 + (p.mesh ? 1 : 0) + (p.model ? 2 : 0);
+        h = h * 31 + (p.mesh ? 1 : 0) + (p.model ? 2 : 0) + (p.billboard ? 4 : 0);
         return h;
     }
 };
@@ -268,7 +269,7 @@ struct PipelineKeyEq {
         return a.second == b.second && x.blend.enable == y.blend.enable && x.blend.dest == y.blend.dest &&
                x.blend.op == y.blend.op && x.depth_test == y.depth_test && x.depth_write == y.depth_write &&
                x.depth_compare == y.depth_compare && x.colour_mask == y.colour_mask && x.mesh == y.mesh &&
-               x.model == y.model;
+               x.model == y.model && x.billboard == y.billboard;
     }
 };
 
@@ -337,6 +338,7 @@ struct VkState {
     uint32_t push_bytes = 128; // (the pipelines' push constants: the GPU's most, up to 256)
     VkShaderModule draw_vert = VK_NULL_HANDLE, mesh_vert = VK_NULL_HANDLE, draw_frag = VK_NULL_HANDLE;
     VkShaderModule model_vert = VK_NULL_HANDLE;
+    VkShaderModule billboard_vert = VK_NULL_HANDLE;
     // --draw native's model store (scn_model_store.h): the conversions' vertices in one buffer the CPU writes, made
     // at the first conversion handed over; its books
     Buffer model_buffer;
@@ -986,7 +988,10 @@ VkPipeline draw_pipeline(const PipelineKey &key, VkFormat depth_format) {
         return it->second;
     }
     double begun = port_wall_seconds();
-    VkShaderModule vert = key.model ? g->model_vert : key.mesh ? g->mesh_vert : g->draw_vert;
+    VkShaderModule vert = key.billboard ? g->billboard_vert
+                          : key.model ? g->model_vert
+                          : key.mesh  ? g->mesh_vert
+                                      : g->draw_vert;
     VkPipeline p = graphics_pipeline(vert, g->draw_frag, key, depth_format, true, true);
     double ms = (port_wall_seconds() - begun) * 1e3;
     g->pipelines_made.count++;
@@ -1106,6 +1111,7 @@ bool create_pipelines() {
     g->draw_vert = module(scn_draw_vert_spv, sizeof(scn_draw_vert_spv));
     g->mesh_vert = module(scn_mesh_vert_spv, sizeof(scn_mesh_vert_spv));
     g->model_vert = module(scn_model_vert_spv, sizeof(scn_model_vert_spv));
+    g->billboard_vert = module(scn_billboard_vert_spv, sizeof(scn_billboard_vert_spv));
     g->draw_frag = module(scn_draw_frag_spv, sizeof(scn_draw_frag_spv));
     colour_fill.colour_mask = 0xF;
     depth_fill.depth_test = true;
@@ -1149,7 +1155,7 @@ bool create_pipelines() {
     }
     return g->fill_colour && g->fill_d16 && g->fill_d32 && g->spill && g->decode && g->scan && g->upload && g->copy &&
            g->fxaa && g->levels && g->smaa_edges && g->smaa_weights && g->smaa_blend &&
-           g->draw_vert && g->mesh_vert && g->model_vert && g->draw_frag;
+           g->draw_vert && g->mesh_vert && g->model_vert && g->billboard_vert && g->draw_frag;
 }
 
 bool create_samplers() {
@@ -1506,7 +1512,8 @@ VkDeviceSize arena_bytes(const Scene &s) {
     VkDeviceSize n = align_up(s.vertices.size() * sizeof(Vertex)) + align_up(s.block_bytes.size()) +
                      align_up(s.mesh_matrices.size() * sizeof(MeshMatrices)) +
                      align_up(s.model_setups.size() * sizeof(PortModelSetup)) +
-                     align_up(s.model_draws.size() * sizeof(ModelDraw));
+                     align_up(s.model_draws.size() * sizeof(ModelDraw)) +
+                     align_up(s.billboard_particles.size() * sizeof(BillboardParticle));
     for (const TextureMake &t : s.textures) {
         n += align_up(t.rgba.size() * 4) + align_up(512 * 4);
     }
@@ -1724,6 +1731,7 @@ struct Recorder {
     bool turned = false; // a mesh's matrices turned by instant mouse look: every mesh draw clipped by the GPU
     VkDeviceSize vertices_at = 0, block_bytes_at = 0, matrices_at = 0, matrices_bytes = 0;
     VkDeviceSize model_setups_at = 0, model_setups_bytes = 0, model_draws_at = 0, model_draws_bytes = 0;
+    VkDeviceSize billboards_at = 0, billboards_bytes = 0; // (the billboard particles': scn_billboard.vert)
     std::span<const Vertex> vertices; // what was put at vertices_at (the scene's, or moved: its shadows' places)
     std::span<const ModelDraw> model_draws; // what was put at model_draws_at
     size_t block_bytes_used = 0;
@@ -1845,6 +1853,9 @@ struct Recorder {
             w.buffer(3, g->model_buffer.buffer, 0, VK_WHOLE_SIZE);
             w.buffer(4, arena.buffer->buffer, model_draws_at, model_draws_bytes);
         }
+        if (billboards_bytes != 0) {
+            w.buffer(5, arena.buffer->buffer, billboards_at, billboards_bytes);
+        }
         VkDescriptorSet set = make_set(w);
         draw_sets.emplace(key, set);
         return set;
@@ -1855,7 +1866,8 @@ struct Recorder {
         const SurfaceImages *colour = surface(d.colour);
 
         if (colour == nullptr || d.vertex_count == 0 || (d.depth != no_surface && surface(d.depth) == nullptr) ||
-            (d.pipeline.model && (model_draws_bytes == 0 || g->model_buffer.buffer == VK_NULL_HANDLE))) {
+            (d.pipeline.model && (model_draws_bytes == 0 || g->model_buffer.buffer == VK_NULL_HANDLE)) ||
+            (d.pipeline.billboard && billboards_bytes == 0)) {
             return;
         }
         if (!in_pass || pass_colour != d.colour || (d.depth != no_surface && d.depth != pass_depth)) {
@@ -2997,7 +3009,7 @@ void print_step_times(const Scene &s, Slot &slot, bool between) {
             std::fprintf(stderr, " c%d z%d verts %u flags %03x src %d blend %d sc %d,%d-%d,%d", static_cast<int>(d.colour),
                          static_cast<int>(d.depth), d.vertex_count, d.constants.flags, static_cast<int>(d.source),
                          d.pipeline.blend.enable, d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3]);
-            if (!d.pipeline.mesh && !d.pipeline.model) { // (the triangles' area at 1x: the pixels shaded, overlaps
+            if (!d.pipeline.mesh && !d.pipeline.model && !d.pipeline.billboard) { // (the triangles' area at 1x: the pixels shaded, overlaps
                                                           // counted again)
                 double area = 0;
                 for (uint32_t v = d.first_vertex; v + 2 < d.first_vertex + d.vertex_count; v += 3) {
@@ -3031,6 +3043,8 @@ void put_scene(Recorder &r, const Scene &s, const std::vector<MeshMatrices> &mat
     r.model_draws_bytes = s.model_draws.size() * sizeof(ModelDraw);
     r.model_draws_at = r.arena.put(s.model_draws.data(), r.model_draws_bytes);
     r.model_draws = s.model_draws;
+    r.billboards_bytes = s.billboard_particles.size() * sizeof(BillboardParticle);
+    r.billboards_at = r.arena.put(s.billboard_particles.data(), r.billboards_bytes);
 }
 
 // The scene's steps, its meshes placed by `matrices` (its surfaces made first)
@@ -3895,7 +3909,7 @@ void scene_close() {
                 vt().vkDestroyPipeline(g->device, p, nullptr);
             }
         }
-        for (VkShaderModule m : {g->draw_vert, g->mesh_vert, g->model_vert, g->draw_frag}) {
+        for (VkShaderModule m : {g->draw_vert, g->mesh_vert, g->model_vert, g->billboard_vert, g->draw_frag}) {
             if (m != VK_NULL_HANDLE) {
                 vt().vkDestroyShaderModule(g->device, m, nullptr);
             }
@@ -4295,6 +4309,10 @@ struct ModelPacket {
 struct ModelBatchPacket {
     PortGsModelBatch batch{};
 };
+struct BillboardsPacket {
+    PortGsBillboards billboards{}; // (its particles pointer set where it is taken: to `particles`)
+    std::vector<PortDrawParticle> particles;
+};
 struct ModelAnimationPacket {
     std::vector<PortGsAnimation> animation; // (one: held apart, not in every message)
 };
@@ -4330,7 +4348,7 @@ struct ScaleChange {
 };
 using Message = std::variant<GifPacket, MeshPacket, VblankPicture, BetweenPicture, StatePart, ScaleChange,
                              ModelVerticesPacket, ModelDroppedPacket, ModelPacket, ModelBatchPacket,
-                             ModelTexturePacket, ModelTextureDroppedPacket, ModelAnimationPacket>;
+                             ModelTexturePacket, ModelTextureDroppedPacket, ModelAnimationPacket, BillboardsPacket>;
 
 size_t message_bytes(const Message &m) {
     if (const GifPacket *p = std::get_if<GifPacket>(&m)) {
@@ -4344,6 +4362,9 @@ size_t message_bytes(const Message &m) {
     }
     if (const ModelTexturePacket *p = std::get_if<ModelTexturePacket>(&m)) {
         return p->texels.size() * sizeof(uint32_t);
+    }
+    if (const BillboardsPacket *p = std::get_if<BillboardsPacket>(&m)) {
+        return p->particles.size() * sizeof(PortDrawParticle);
     }
     return 0;
 }
@@ -5059,6 +5080,14 @@ void model_batch_now(const PortGsModelBatch &b) {
                             b.has_pixels ? &b.pixels : nullptr);
 }
 
+// A billboard run (step 4b): its PRIM written as VU1's packets would, and drawn with the registers as they are
+void billboards_now(BillboardsPacket &p) {
+    gs_front_write(g->front, 0x00, p.billboards.prim); // PRIM
+    p.billboards.particles = p.particles.data();
+    p.billboards.particle_count = static_cast<uint32_t>(p.particles.size());
+    g->builder->billboards(gs_front_registers(g->front, GS_TRIANGLE), p.billboards);
+}
+
 // ---- Save states (port/include/port/savestate.h; the renderer's thread) -----------------------------------------
 // A state holds the GS as the builder keeps it (its memory with every block's newest content, the CLUT, a transfer
 // under way) and the front end's registers; no surface, texture or picture: a state loaded starts from the GS's memory
@@ -5326,6 +5355,9 @@ void process(Message &m) {
     } else if (const ModelBatchPacket *batch = std::get_if<ModelBatchPacket>(&m)) {
         ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
         model_batch_now(batch->batch);
+    } else if (BillboardsPacket *billboards = std::get_if<BillboardsPacket>(&m)) {
+        ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
+        billboards_now(*billboards);
     } else if (VblankPicture *vblank = std::get_if<VblankPicture>(&m)) {
         ThreadZone work(&vblank_zone, "scene: a vblank built and recorded", ZONE_WORK);
         vsync_now(*vblank);
@@ -5487,6 +5519,14 @@ void scene_model_animation(const PortGsAnimation *animation) {
 void scene_model_batch(const PortGsModelBatch *batch) {
     ModelBatchPacket p;
     p.batch = *batch;
+    post(std::move(p), false);
+}
+
+void scene_billboards(const PortGsBillboards *billboards) {
+    BillboardsPacket p;
+    p.billboards = *billboards;
+    p.billboards.particles = nullptr;
+    p.particles.assign(billboards->particles, billboards->particles + billboards->particle_count);
     post(std::move(p), false);
 }
 
@@ -5667,4 +5707,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_model_texture_dropped,
                                                  scn::scene_model,
                                                  scn::scene_model_batch,
-                                                 scn::scene_model_animation};
+                                                 scn::scene_model_animation,
+                                                 scn::scene_billboards};

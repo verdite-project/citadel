@@ -987,6 +987,107 @@ static void test_model_batch() {
     CHECK(scene.textures_dropped.size() == 1);
 }
 
+// An effect's billboards (--draw native, native renderer step 4b): a run of particles one draw of six vertices a
+// particle, placed by scn_billboard.vert; its pixels as the game chose them (depth greater, not written; in float),
+// its texture the one decoded from its file; its camera kept as a record's place of no bone, which pictures between
+// move with the camera
+static void billboard_frame(Builder &builder, float eye_x, Scene &scene) {
+    GsPrim r;
+    std::memset(&r, 0, sizeof(r));
+    r.flags = GS_PRIM_TME | GS_PRIM_ABE | GS_PRIM_FST;
+    r.ctx.frame = 10ull << 16;
+    r.ctx.zbuf = 0x100ull | 0x1ull << 24 | 1ull << 32; // (Z24, masked)
+    r.ctx.scissor = 639ull << 16 | 447ull << 48;
+    r.xyoffset[0] = 1728 * 16;
+    r.xyoffset[1] = 1824 * 16;
+    r.ctx.tex0 = 2ull << 26 | 2ull << 30;
+    r.ctx.test = 0x30000;
+    PortDrawParticle particles[2] = {};
+    for (int i = 0; i < 2; i++) {
+        particles[i].place[2] = 100.0f + static_cast<float>(i);
+        particles[i].size[0] = particles[i].size[1] = 4.0f;
+        particles[i].colour = 0x40FFFFFFu;
+        particles[i].flags = 0x154u | PORT_DRAW_PARTICLE_SHOWN;
+    }
+    PortGsBillboards b{};
+    b.prim = 0x154u;
+    b.texture = 7;
+    b.pixels.depth_test = PORT_DEPTH_TEST_GREATER;
+    b.pixels.blend[0] = PORT_BLEND_SOURCE;
+    b.pixels.blend[1] = PORT_BLEND_DESTINATION;
+    b.pixels.blend[2] = PORT_BLEND_SOURCE;
+    b.pixels.blend[3] = PORT_BLEND_DESTINATION;
+    b.pixels.texture_alpha = 1;
+    b.raise = 200.0f;
+    for (int m = 0; m < 4; m++) { // (a camera that looks down z from x = eye_x: screen = projection, moved)
+        for (int i = 0; i < 4; i++) {
+            b.camera[m][i][i] = 1.0f;
+        }
+        b.camera[m][3][0] = -eye_x;
+    }
+    b.camera[0][0][0] = b.camera[0][1][1] = 400.0f;
+    b.camera[0][2][0] = 2048.0f;
+    b.camera[0][2][1] = 2048.0f;
+    b.camera[0][2][3] = 1.0f;
+    b.camera[0][3][3] = 0.0f;
+    b.camera[3][0][0] = 400.0f; // (the size across and up as the screen sees it)
+    b.camera[3][1][1] = 400.0f;
+    b.particles = particles;
+    b.particle_count = 2;
+    builder.billboards(r, b);
+
+    uint64_t privileged[30] = {};
+    privileged[0] = 2;
+    privileged[18] = 10ull << 9; // (DISPFB2: a register every 16 bytes)
+    privileged[20] = 2559ull << 32 | 447ull << 44 | 3ull << 23; // (DISPLAY2)
+    Scanout scan;
+    builder.vblank(privileged, scene, scan);
+}
+
+static void test_billboards() {
+    Builder builder(1, 1);
+    std::vector<uint32_t> texels(16, 0x80402010u); // (4 x 4)
+    builder.model_texture(7, texels, 4, 4, 1);
+    Scene before, frame;
+    billboard_frame(builder, 0.0f, before);
+    billboard_frame(builder, 10.0f, frame);
+
+    CHECK(frame.billboard_particles.size() == 2 && frame.billboard_particles[1].place[2] == 101.0f);
+    CHECK(frame.billboard_particles[0].size_x[0] == 400.0f && frame.billboard_particles[0].size_y[1] == 400.0f);
+    CHECK(frame.billboard_particles[0].raise == 200.0f);
+    std::vector<const Draw *> drawn;
+    for (const Draw &d : frame.draws) {
+        if (d.pipeline.billboard) {
+            drawn.push_back(&d);
+        }
+    }
+    CHECK(drawn.size() == 1 && builder.stats().billboards == 2 && builder.stats().particles == 4);
+    if (drawn.size() != 1) {
+        return;
+    }
+    const Draw &d = *drawn[0];
+    CHECK(!d.pipeline.model && !d.pipeline.mesh);
+    CHECK(d.first_vertex == 0 && d.vertex_count == 2 * billboard_vertices);
+    CHECK(d.pipeline.depth_test && d.pipeline.depth_compare == 3 && !d.pipeline.depth_write);
+    CHECK(d.source == TextureSource::texture && d.gpu_filter == false); // (point sampled: TEX1 0)
+    CHECK((d.constants.flags & (DRAW_FLOAT | DRAW_UV | DRAW_TCC | DRAW_TEXTURE)) ==
+          (DRAW_FLOAT | DRAW_UV | DRAW_TCC | DRAW_TEXTURE));
+    CHECK(d.pipeline.blend.enable && d.pipeline.blend.source == SourceScale::c);
+
+    // its camera: a record of no bone, its four matrices the camera's; t half way, the camera half way
+    CHECK(frame.records.size() == 1 && frame.records[0].identity == 0 && frame.records[0].bone_count == 1);
+    uint32_t m = frame.billboard_particles[0].matrices;
+    CHECK(m == frame.records[0].matrices && m + 4 <= frame.mesh_matrices.size());
+    CHECK(frame.mesh_matrices[m].screen[12] == -10.0f && frame.mesh_matrices[m].clip[12] == -10.0f);
+    CHECK(frame.mesh_matrices[m].offset[0] == 1728.0f && frame.mesh_matrices[m].clip_test == 1);
+    FrameMeshes kept{before.mesh_instances, before.mesh_matrices, before.records, before.cameras};
+    std::vector<MeshMatrices> moved = frame.mesh_matrices;
+    BetweenCount count;
+    records_between(kept, frame, 0.5f, moved, count);
+    CHECK(count.moved == 1);
+    CHECK(std::fabs(moved[m].screen[12] + 5.0f) < 0.001f && std::fabs(moved[m].clip[12] + 5.0f) < 0.001f);
+}
+
 // An animated texture (--draw native, native renderer step 3f): drawn into a texture of the builder's own, made once
 // for its slot (again at another size), its layers' draws from their textures (a layer whose texture is not held left
 // out), layer 0 replacing and the rest blending, in float, its sprites two triangles each in the texture's pixels; a
@@ -1422,6 +1523,7 @@ static void test_shadow_box() {
 
 int main() {
     test_model_batch();
+    test_billboards();
     test_model_animation();
     test_turn_screen_points();
     test_shadow_box();

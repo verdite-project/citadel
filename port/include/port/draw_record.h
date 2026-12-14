@@ -267,7 +267,9 @@ uint32_t port_draw_animation(const PortDrawAnimation *animation);
    the particle through the chain's camera, its corners its size away on the screen, turned by its angle. The game
    hands the draw (port_draw_billboards: its texture, its pixels, the raise) and then each particle by reference, as
    the DMA controller reads it (FxPrim's first three qwords: read when the frame is sent). The draw's MARK is a kind
-   of chain state: the particles' runs after it are its own, in order. The maths: port/include/port/billboard_maths.h. */
+   of chain state: the particles' runs after it are its own, in order. The maths: port/include/port/billboard_maths.h.
+   Step 4b (--draw native): the game sends VU1 no particle; at the MARK the renderer is handed the draw's particles
+   (PortGsBillboards), a run of them with one PRIM at a time. */
 
 /* A particle as VU1 is sent it (FxPrim's first three qwords) */
 typedef struct PortDrawParticle {
@@ -342,6 +344,10 @@ typedef struct PortDrawNativeTally {
     uint64_t animations;        /* (3f) animated textures handed to the renderer to draw */
     uint64_t animated;          /* textured batches drawn with one of those (counted in textured too) */
     uint64_t layers_not_decoded; /* animations' layers whose texture was not decoded (not drawn) */
+    uint64_t billboards;        /* (4b) billboard draws' runs (a PRIM each) handed to the renderer ... */
+    uint64_t particles;         /* ... their particles */
+    uint64_t billboards_textured_by_gs; /* runs textured with the GS's (TEX0 where drawn: not decoded) */
+    uint64_t particles_fogged;  /* particles with FGE (not drawn fogged: the effects fog their alpha themselves) */
 } PortDrawNativeTally;
 PortDrawNativeTally port_draw_native_tally(void);
 

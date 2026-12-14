@@ -80,7 +80,7 @@ index a881449fe65d3e6383e0e3ac61d6b16dc0a12cf9..e8bf7a281c1ac768812c38d5f5cbd716
  
      sceVu0CopyMatrix((Mtx *)inst, &mtx_identity);
 diff --git a/src/game/effect/sfx_draw.c b/src/game/effect/sfx_draw.c
-index 8ee0f7e8655012c795c6887a26a9ade56acc338c..88ca15f7a28fa9424f140c6b32f16a454cdad9f1 100644
+index 8ee0f7e8655012c795c6887a26a9ade56acc338c..7e911fe0e663685302ac027eb586b5312a1ac8d6 100644
 --- a/src/game/effect/sfx_draw.c
 +++ b/src/game/effect/sfx_draw.c
 @@ -1,9 +1,13 @@
@@ -200,15 +200,18 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..88ca15f7a28fa9424f140c6b32f16a45
      for (idx = node->head; idx != 0xFFFF; idx = fx_links[idx].sibling) {
          part = &fx_particles[idx];
          prims = fx_prims[idx];
-@@ -321,6 +364,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -321,6 +364,10 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
          raised = emitter->raised;
          ofs = vu1_billboard_addr;
          prim = &prims[gs_dbuff_index];
 +        port_draw_particle((const PortDrawParticle *)prim); /* PC: the draw records' (FxPrim's first three qwords) */
++        if (port_draw_native_on()) {
++            continue; /* PC (--draw native): the renderer draws it from the record, VU1 is sent nothing */
++        }
          {
              Qword *q = GsPkt_Alloc(6);
  
-@@ -345,7 +389,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -345,7 +392,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
              q[3] = tag;
              tag.q = 0;
              tag.w[0] = 0x30000003;

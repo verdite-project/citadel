@@ -256,7 +256,7 @@ volumes (`ScreenFx_DrawModelOverlay`: VU1 0x678, its sides found among the GS pa
   record's place, so pictures between move them with the camera and instant mouse look turns them as the models
   (the particles' own moves between game frames are not paired: they stay where the game frame has them in the
   world). Checked: pictures against 3f (the effects' areas: 12, 61, 70, 91 and the walk), expecting the float
-  difference only.
+  difference only. **Done 2026-12-14** (below).
 - **4c. Shadow volume records, checked against VU1**: `ScreenFx_DrawModelOverlay` hands the port the overlay (the
   mesh's kagg triangles in the file, its bones as `Mdl_UploadMeshBones` sent them, the light's direction and the
   near and far `ScreenFx_DrawSprite` sends). The maths in C (`shadow_maths.h`: each triangle facing away from the
@@ -729,13 +729,58 @@ particles shown, 308,000 drawn (the rest outside the view), all textured by texe
 packet alike the maths but for two things, now in `billboard_maths.h` and the check:
 
 - the middle two corners' depth: VU1's program never sets those registers' z, so it adds the place's depth to what
-  the particle before left there, a sum that grows along the run (a slip in the game's program). The maths gives
-  them the place's depth and the check does not compare them;
+  was left there: after a billboard its own corner made a whole number (FTOI4), which the VU reads as 0; after another
+  program, what that left (3% of the particles drawn; a slip in the game's program). The maths gives them the place's
+  depth and the check does not compare them;
 - near the eye (w under 1,000) VU1's w loses its last bits (a sum of thousands down to tens): 61 corners in 668,000,
   at most a third of a pixel, so the check's allowance grows as 1/w there.
 
 Model particles (an effect spawning a model) still draw: 264 in nine runs, their instances found from the EE
 address. ASan + UBSan, areas 12 and 22 with the check: only the game's own reports.
+
+### 4b's results (2026-12-14)
+
+With `--draw native` the effects' billboards are drawn by the renderer from their records; VU1 is sent no particle:
+
+- **The interface**: `PortGsRenderer::billboards` (`gs_backend.h`'s `PortGsBillboards`: a run of a draw's particles
+  with one PRIM, its texture's serial, the draw's pixels and raise, the chain's camera and view; `port_gs_billboards`
+  sets `view_fixed`). `--draw native` now needs the renderer to take billboards as well as batches. The builder:
+  `Builder::billboards`; the scene: `BillboardParticle` (std430, 96 bytes: the particle, its draw's size columns,
+  camera and raise) in `Scene::billboard_particles`, `PipelineKey::billboard`. `PortDrawNativeTally` counts runs,
+  particles, fogged ones and runs textured with the GS's.
+- **The game** (`effect.patch`): `Sfx_DrawBillboard` still hands each particle over (`port_draw_particle`) and sends
+  the draw's MARK and GS registers, but none of the particle's VU1 packets.
+- **The port** (`draw_native.c`): at the draw's MARK its particles as the frame sent them, the ones not shown left out
+  (VU1 draws nothing for them), in runs of one PRIM (all the game's are one: TME, ABE, FST); the texture decoded from
+  its file as a batch's when the PRIM has TME.
+- **The renderer**: `scn_billboard.vert`, six vertices a particle, billboard_maths.c line for line (the clip test
+  culls a particle by putting its six at one point off the picture); drawn by the game's pixels in float, the depth
+  test greater (`PORT_DEPTH_TEST_GREATER` to ZTST 3), never written. The draw's camera is kept as four record
+  matrices with a record place of no instance and one bone (identity), so `records_between` moves it with the camera
+  (records of identity 0 pair n-th with n-th, and their bones are alike) and `turn_ahead` turns it.
+- **Not as planned**: none. The texture is the file's in every run seen (0 runs with the GS's).
+
+Checked:
+
+- Pictures, `--draw native` against `--draw ps2` (VU1's billboards), areas 62, 11 and 22 at vblanks 5000, 5200, 5400:
+  at most 290 pixels more than 8 apart, the torches' glows alike (a pixel's difference along their edges: the float
+  place against VU1's sixteenths); the walk every 25 vblanks from 1500: at most 62 pixels more than 32 apart, all on
+  models' edges.
+- Turning past area 62's torches at 60 a second: native, each glow stays round its torch, as both are at 30 a second.
+  With `--draw ps2` a glow is drawn beside its torch while the view turns: VU1's squares are screen points that
+  turning ahead moves as the world's triangles, and they go wrong (that path's flaw, gone with native drawing).
+- `tools/between_check.py` (walk, areas 62, 11, 22), native against ps2: the same rates (medians 1.69/1.67,
+  1.59/1.59, 1.42/1.57, 1.61/1.61; the same worst pictures).
+- The counts: the particles handed over equal the 4a check's shown ones run for run (walk 14,803, area 62 51,402,
+  area 22 65,840); 0 fogged, 0 textured with the GS's.
+- Vulkan validation over areas 62, 11, 22: no errors; one warning, the one `--draw ps2` gives too (a fill's colour
+  output with no attachment).
+- Tests: `draw_native` (runs split by PRIM, the unshown left out, a particle as the frame sent it, the camera and
+  view, the texture decoded once and only with TME, the tally), `scn_core` (one draw of six vertices a particle,
+  depth greater and not written, float, the file's texture, the camera as a record moved half way by
+  `records_between`). All 64 tests pass.
+- ASan + UBSan over the walk and areas 62 and 22 with `--draw native`: only the game's own reports (script.c's
+  misaligned reads).
 
 ## What each slice saves (to measure, not promised)
 

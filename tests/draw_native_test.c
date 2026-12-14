@@ -5,7 +5,9 @@
    handed over once, named by the batch's passes but the light map's, and dropped told likewise. The light map's pass
    (3e): its light map decoded and named, drawn by the record's pixels; without one, the GS's texture and registers.
    An animated texture (3f): handed over where its MARK is, its layers' textures decoded (a layer whose texture is
-   not, left out); a batch that binds it names it. */
+   not, left out); a batch that binds it names it. A billboard draw (4b): its particles handed over where its MARK
+   is, in runs of one PRIM, those not shown left out, with the chain's camera, the draw's pixels and raise, and its
+   texture where the run's PRIM has TME. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +42,9 @@ static struct {
     uint64_t vertices_serial;
     unsigned animations;
     PortGsAnimation animation;
+    unsigned billboard_runs;
+    PortGsBillboards billboards[4];
+    PortDrawParticle particles[4][4]; /* (each run's first four) */
 } given;
 
 void port_gs_model_vertices(uint64_t serial, const PortModelVertex *vertices, uint32_t count,
@@ -82,6 +87,16 @@ void port_gs_model_animation(const PortGsAnimation *animation) {
     given.animation = *animation;
 }
 
+void port_gs_billboards(PortGsBillboards *billboards) {
+    if (given.billboard_runs < 4) {
+        uint32_t n = billboards->particle_count < 4 ? billboards->particle_count : 4;
+
+        given.billboards[given.billboard_runs] = *billboards;
+        memcpy(given.particles[given.billboard_runs], billboards->particles, n * sizeof(PortDrawParticle));
+    }
+    given.billboard_runs++;
+}
+
 void port_gs_model_batch(const PortGsModelBatch *batch) {
     if (given.batches < 8) {
         given.batch[given.batches] = *batch;
@@ -108,6 +123,7 @@ static int same_words(const void *a, const void *b, size_t bytes) {
 #define TEXTURE_TABLE_BYTES (16 + 16 * 8 + 64)
 static uint8_t texture_table[TEXTURE_TABLE_BYTES];
 static uint8_t light_map_table[TEXTURE_TABLE_BYTES];
+static uint8_t billboard_table[TEXTURE_TABLE_BYTES];
 
 static PortDrawTexture make_texture(uint8_t *table, uint32_t first) {
     static const uint32_t chain[8][4] = {
@@ -158,6 +174,60 @@ static void run(uint32_t batch_count) {
     for (uint32_t n = 0; n < batch_count; n++) {
         port_draw_native_mark(batch_marks[n] & 0xFFFF);
     }
+}
+
+/* A billboard draw of five particles: two textured strips, one not shown, then an untextured one and a textured
+   one again (a run each) */
+static void check_billboards(const PortModelSample *s) {
+    PortDrawParticle particles[5];
+    PortDrawBillboards draw;
+    uint32_t mark;
+    PortDrawNativeTally before = port_draw_native_tally(), t;
+
+    memset(particles, 0, sizeof(particles));
+    for (int i = 0; i < 5; i++) {
+        particles[i].place[0] = (float)i;
+        particles[i].size[0] = particles[i].size[1] = 8.0f;
+        particles[i].colour = 0x40804020u + (uint32_t)i;
+        particles[i].flags = 0x150u | PORT_DRAW_PARTICLE_SHOWN; /* TME, ABE, FST */
+    }
+    particles[2].flags &= ~PORT_DRAW_PARTICLE_SHOWN;
+    particles[3].flags = 0x40u | PORT_DRAW_PARTICLE_SHOWN; /* ABE alone */
+    memset(&draw, 0, sizeof(draw));
+    draw.raise = 200.0f;
+    draw.texture = make_texture(billboard_table, 0x10203040u);
+    draw.pixels.depth_test = PORT_DEPTH_TEST_GREATER;
+    draw.pixels.blend[0] = 0;
+    draw.pixels.blend[1] = 1;
+    draw.pixels.blend[3] = 1;
+
+    memset(&given, 0, sizeof(given));
+    camera_mark = port_draw_camera(s->camera, &s->view);
+    mark = port_draw_billboards(&draw);
+    CHECK(mark != 0);
+    for (int i = 0; i < 5; i++) {
+        port_draw_particle(&particles[i]);
+    }
+    particles[0].colour = 0x7F000000u; /* (by reference: as the frame sends it) */
+    port_draw_frame_sent();
+    port_draw_native_mark(camera_mark & 0xFFFF);
+    port_draw_native_mark(mark & 0xFFFF);
+
+    CHECK(given.billboard_runs == 3);
+    CHECK(given.billboards[0].particle_count == 2 && given.billboards[0].prim == 0x154u);
+    CHECK(given.billboards[1].particle_count == 1 && given.billboards[1].prim == 0x44u);
+    CHECK(given.billboards[2].particle_count == 1 && given.billboards[2].prim == 0x154u);
+    CHECK(given.particles[0][0].colour == 0x7F000000u && given.particles[0][1].place[0] == 1.0f);
+    CHECK(given.particles[1][0].place[0] == 3.0f && given.particles[2][0].place[0] == 4.0f);
+    CHECK(given.billboards[0].texture != 0 && given.billboards[0].texture == given.texture_serial);
+    CHECK(given.billboards[1].texture == 0 && given.billboards[2].texture == given.texture_serial);
+    CHECK(given.textures == 1 && given.texel0 == 0x10203040u); /* (decoded once) */
+    CHECK(given.billboards[0].raise == 200.0f && given.billboards[0].pixels.depth_test == PORT_DEPTH_TEST_GREATER);
+    CHECK(same_words(given.billboards[0].camera, s->camera, sizeof(given.billboards[0].camera)));
+    CHECK(same_words(given.billboards[0].view, s->view, sizeof(given.billboards[0].view)));
+    t = port_draw_native_tally();
+    CHECK(t.billboards - before.billboards == 3 && t.particles - before.particles == 4);
+    CHECK(t.billboards_textured_by_gs == before.billboards_textured_by_gs && t.particles_fogged == before.particles_fogged);
 }
 
 int main(void) {
@@ -297,6 +367,8 @@ int main(void) {
         b.texture.animation = 0;
     }
 
+    check_billboards(&s);
+
     /* a batch MARK beyond the record's batches: lost, nothing handed over */
     memset(&given, 0, sizeof(given));
     build(&s, b, 1);
@@ -311,7 +383,7 @@ int main(void) {
         port_draw_frame_sent();
     }
     CHECK(given.dropped == 1);
-    CHECK(given.textures_dropped == 3); /* (the batch's texture, the light map and the animation's layer) */
+    CHECK(given.textures_dropped == 4); /* (the batch's texture, the light map, the animation's layer, the billboards') */
 
     port_model_vertices_clear();
     port_model_textures_clear();

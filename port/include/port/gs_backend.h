@@ -160,6 +160,25 @@ typedef struct PortGsModelPlace {
     float view[4][4];       /* the frame's view, the world to the eye's space (VU1 0x10): camera = projection view */
 } PortGsModelPlace;
 
+/* An effect's billboards drawn from their records (--draw native; docs/plans/native-renderer.md, step 4b), where VU1
+   would have kicked their squares: the game sends VU1 no particle, the port hands the renderer a billboard draw's
+   particles, a run of them with one PRIM at a time. The renderer places each (port/gs/scene/shaders/scn_billboard.vert,
+   the maths of port/include/port/billboard_maths.h) through the chain's camera, kept as a record's place with no bone
+   so pictures between move the particles with the camera and instant mouse look turns them, and draws them by the
+   game's pixels with the GS's frame and depth buffers where they are. Matrices are VU layout. */
+typedef struct PortGsBillboards {
+    uint64_t prim;            /* the GS PRIM VU1's packets would have set (PortBillboardPlaced.prim) */
+    uint64_t texture;         /* the decode's serial (given before), an animation's (PORT_GS_ANIMATION_TEXTURE), or 0:
+                                 the GS's (TEX0 where drawn) */
+    PortDrawPixels pixels;    /* the draw's (PortDrawBillboards.pixels) */
+    float raise;              /* PortDrawBillboards.raise */
+    int view_fixed;           /* 1: drawn in the game's view layers (port_gs_billboards sets it, as port_gs_model) */
+    float camera[4][4][4];    /* the chain's camera there (VU1 0x00-0x0F) */
+    float view[4][4];         /* the frame's view (VU1 0x10) */
+    const PortDrawParticle *particles; /* the caller's, until the call returns */
+    uint32_t particle_count;
+} PortGsBillboards;
+
 /* When a vblank's picture comes out of vsync. */
 typedef enum {
     PORT_GS_PICTURE_SAME_VBLANK, /* vsync waits for the vblank's work: the picture is that vblank's */
@@ -256,6 +275,9 @@ typedef struct {
     void (*model_batch)(const PortGsModelBatch *batch);
     /* An animated texture drawn (PortGsAnimation, copied), before the batches that sample it */
     void (*model_animation)(const PortGsAnimation *animation);
+    /* An effect's billboards (PortGsBillboards; its particles copied). NULL: the game's billboards are drawn by VU1
+       (the renderer takes no model batches either) */
+    void (*billboards)(const PortGsBillboards *billboards);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

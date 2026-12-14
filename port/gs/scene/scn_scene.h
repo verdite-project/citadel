@@ -101,6 +101,27 @@ static_assert(sizeof(ModelDraw) == 80);
 // ModelDraw::flags: not Gouraud shaded (PRIM's IIP clear): each triangle the colour of its last corner
 constexpr uint32_t model_flat = 1u;
 
+// An effect's particle drawn from its record (--draw native; docs/plans/native-renderer.md, step 4b), as
+// scn_billboard.vert reads it (std430: change both together): port/include/port/draw_record.h's PortDrawParticle, then
+// its draw's. Its square is six vertices (two triangles), placed by billboard_maths.h's maths through its draw's camera
+// in Scene::mesh_matrices: the frame's own, moved in pictures between and turned by instant mouse look as a record's.
+struct BillboardParticle {
+    float place[3] = {};  // PortDrawParticle's
+    float cosine = 0;
+    float st[4] = {};
+    float size[2] = {};
+    uint32_t colour = 0;
+    uint32_t flags = 0;
+    float size_x[4] = {}; // its draw's camera's fourth matrix, first column: the size across as the screen sees it ...
+    float size_y[4] = {}; // ... and its second: up
+    uint32_t matrices = 0; // its draw's camera, the first of four in Scene::mesh_matrices (kept as a record's)
+    float raise = 0;       // its draw's (PortGsBillboards::raise)
+    uint32_t unused[2] = {};
+};
+static_assert(sizeof(BillboardParticle) == 96);
+// A particle's square is two triangles
+inline constexpr uint32_t billboard_vertices = 6;
+
 // What the fragment shader does (scn_draw.frag's push constants, after the vertex shader's)
 enum : uint32_t {
     DRAW_TEXTURE = 1u << 0,   // TME
@@ -154,6 +175,8 @@ struct PipelineKey {
     uint8_t colour_mask = 0xF; // R G B A
     bool mesh = false;         // the vertices are a mesh's, placed by the GPU (scn_mesh.vert)
     bool model = false;        // a model batch's from its record (scn_model.vert): Draw::first_vertex its ModelDraw
+    bool billboard = false;    // an effect's particles from their records (scn_billboard.vert): Draw::first_vertex
+                               // billboard_vertices times its first BillboardParticle
     bool operator==(const PipelineKey &) const = default;
 };
 
@@ -285,6 +308,7 @@ struct Scene {
     std::vector<SceneCamera> cameras;         // (... the cameras they are seen through)
     std::vector<PortModelSetup> model_setups; // (--draw native: the records' set-ups, in the stream's order)
     std::vector<ModelDraw> model_draws;
+    std::vector<BillboardParticle> billboard_particles; // (--draw native, step 4b)
     std::vector<std::vector<uint32_t>> block_lists;
     std::vector<uint8_t> block_bytes; // (blocks_to_gpu's, 256 a block, in the steps' order)
     std::vector<GpuUpload> uploads;
@@ -309,6 +333,7 @@ struct Scene {
         cameras.clear();
         model_setups.clear();
         model_draws.clear();
+        billboard_particles.clear();
         block_lists.clear();
         block_bytes.clear();
         uploads.clear();

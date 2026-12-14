@@ -10,7 +10,9 @@
    and PRIM. The light map's batches (VU1 0x094) are two: the lit pass, then the light-mapped one, with the PRIM of
    the game's light map GIF tags (texture_anim.c's mdl_light_tex_giftags), the light map from the game's cache and
    its pixels from the record (3e). An animated texture's MARK (3f) hands the renderer the animation to draw, its
-   layers' textures decoded from their files as a batch's are; a batch that binds it names it.
+   layers' textures decoded from their files as a batch's are; a batch that binds it names it. A billboard draw's
+   MARK (4b) hands the renderer its particles (the game sent VU1 none), a run of them with one PRIM at a time, with the
+   chain's camera, its pixels and its texture.
 
    One thread: the game's (the DMA controller and VIF1 run on it). */
 #include <string.h>
@@ -28,6 +30,9 @@
 #define GS_TRIANGLE_STRIP 4u
 #define PRIM_ATTRIBUTES_SHIFT 3        /* PORT_PRIM_* are PRIM's IIP, TME, FGE, ABE and AA1, from its bit 3 */
 #define LIGHT_MAP_PRIM 0x25Cu          /* the light map's strip: IIP, TME, ABE, context 2 (mdl_light_tex_giftags) */
+#define GS_PRIM_TME 0x10u
+#define GS_PRIM_FGE 0x20u
+#define RUN_PARTICLES 1024u            /* a billboard run's most particles handed at once */
 
 /* the chain's camera and fog, as VU1 would have them where the chain is */
 static PortDrawMatrix camera[4];
@@ -82,11 +87,79 @@ static void animation_met(const PortDrawAnimation *a) {
     tally.animations++;
 }
 
+/* a billboard draw's texture for a run whose PRIM has TME: as a batch's (a file's decoded, or an animation's); its
+   serial, or 0: the GS's */
+static uint64_t billboard_texture(const PortDrawTexture *texture) {
+    uint64_t serial;
+
+    if (texture->animation != 0) {
+        return PORT_GS_ANIMATION_TEXTURE(texture->animation - 1);
+    }
+    serial = file_texture(texture);
+    tally.billboards_textured_by_gs += serial == 0;
+    return serial;
+}
+
+/* a run of a billboard draw's particles with one PRIM, handed to the renderer */
+static void send_billboards(const DrawBillboardsKept *kept, uint64_t prim, const PortDrawParticle *particles,
+                            uint32_t count) {
+    static PortGsBillboards out; /* (the game's thread alone) */
+
+    memset(&out, 0, sizeof(out));
+    out.prim = prim;
+    out.texture = (prim & GS_PRIM_TME) ? billboard_texture(&kept->draw.texture) : 0;
+    out.pixels = kept->draw.pixels;
+    out.raise = kept->draw.raise;
+    memcpy(out.camera, camera, sizeof(out.camera));
+    memcpy(out.view, view, sizeof(out.view));
+    out.particles = particles;
+    out.particle_count = count;
+    port_gs_billboards(&out);
+    tally.billboards++;
+    tally.particles += count;
+}
+
+/* a billboard draw (4b): its particles, in runs of one PRIM (a particle not shown is left out: VU1 draws nothing for
+   it), handed to the renderer */
+static void billboards_met(const DrawStateKept *met) {
+    static PortDrawParticle run[RUN_PARTICLES]; /* (the game's thread alone) */
+    const DrawBillboardsKept *kept = draw_record_billboards(met);
+    uint32_t count = 0;
+    uint64_t prim = 0;
+
+    if (kept == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < kept->particle_count; i++) {
+        const PortDrawParticle *p = draw_record_particle(kept, i);
+        uint64_t its_prim;
+
+        if (p == NULL || !(p->flags & PORT_DRAW_PARTICLE_SHOWN)) {
+            continue;
+        }
+        its_prim = (GS_TRIANGLE_STRIP | p->flags) & PORT_DRAW_PARTICLE_PRIM;
+        tally.particles_fogged += (its_prim & GS_PRIM_FGE) != 0;
+        if (count != 0 && (its_prim != prim || count == RUN_PARTICLES)) {
+            send_billboards(kept, prim, run, count);
+            count = 0;
+        }
+        prim = its_prim;
+        run[count++] = *p;
+    }
+    if (count != 0) {
+        send_billboards(kept, prim, run, count);
+    }
+}
+
 static void state_met(uint32_t mark) {
     const DrawStateKept *met = draw_record_state(mark);
 
     if (met == NULL || !met->read) {
         return; /* (no longer kept, or its references never read: the state stays as it was, as VU1's memory) */
+    }
+    if (met->kind == DRAW_STATE_BILLBOARDS) {
+        billboards_met(met);
+        return;
     }
     if (met->kind == DRAW_STATE_ANIMATION) {
         const PortDrawAnimation *a = draw_record_animation(met);
