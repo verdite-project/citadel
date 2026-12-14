@@ -20,10 +20,34 @@ index d2fd25ee75df3f16ec9a927f9b45179758765a8c..df83696e2074eaf8cee42fc39d33b489
          *pkt = tag;
          light_tex_calls++;
      }
+diff --git a/src/game/effect/fx_spawn.c b/src/game/effect/fx_spawn.c
+index 761a867e8ff3d120e65fa8284e974cd8b999cdc2..45dc0e0ff7cbea09ee21e530ec4ab386d63aaea1 100644
+--- a/src/game/effect/fx_spawn.c
++++ b/src/game/effect/fx_spawn.c
+@@ -272,7 +272,7 @@ s32 Fx_SpawnParticle(s32 part_id, s32 node_idx, FxParticle *parent, FxInstance *
+             prim->a = part->color.w * inst->header->values[4].v;
+             prim->has_instance = 1;
+             prim->c0 = 1;
+-            prim->inst = model_inst;
++            prim->inst = EE_WORD(model_inst); /* PC: an EE address (FX_PRIM_INST) */
+             prim->prim_lo &= ~0x20;
+         }
+     } else {
 diff --git a/src/game/effect/sfx_all.c b/src/game/effect/sfx_all.c
-index 210b50489f2e8a1fccdfada0801b6b148a233665..ec9d2a5cb5875209026adeb438674bb2cbe9ff68 100644
+index 210b50489f2e8a1fccdfada0801b6b148a233665..9704afcf0964aaf4fcffd3865befac34a82b2a7c 100644
 --- a/src/game/effect/sfx_all.c
 +++ b/src/game/effect/sfx_all.c
+@@ -137,8 +137,8 @@ s32 Fx_EndParticle(u16 id, FxParticle *part, FxPrim *prim) {
+     if (emitter->draw.type == 2) {
+         prims = fx_prims[id];
+         if (prims->inst) {
+-            Mdl_DestroyInstance(&sfx_mdl_pool, prims->inst);
+-            prims->inst = NULL;
++            Mdl_DestroyInstance(&sfx_mdl_pool, FX_PRIM_INST(prims));
++            prims->inst = 0;
+         }
+     }
+ 
 @@ -413,7 +413,7 @@ FxInstance *Sfx_SpawnFromStam(
      for (i = 0; i < list->child_count; i++) {
          if (chunk->tag == sfx_tag_effect && chunk->block.count == id) {
@@ -56,7 +80,7 @@ index a881449fe65d3e6383e0e3ac61d6b16dc0a12cf9..e8bf7a281c1ac768812c38d5f5cbd716
  
      sceVu0CopyMatrix((Mtx *)inst, &mtx_identity);
 diff --git a/src/game/effect/sfx_draw.c b/src/game/effect/sfx_draw.c
-index 8ee0f7e8655012c795c6887a26a9ade56acc338c..7b4a33e7eec727f15a84e86d9f51f99f3009dfb0 100644
+index 8ee0f7e8655012c795c6887a26a9ade56acc338c..88ca15f7a28fa9424f140c6b32f16a454cdad9f1 100644
 --- a/src/game/effect/sfx_draw.c
 +++ b/src/game/effect/sfx_draw.c
 @@ -1,9 +1,13 @@
@@ -73,14 +97,50 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..7b4a33e7eec727f15a84e86d9f51f99f
  
  static inline void Fx_LinkSwapped(u16 left, u16 right) {
      fx_links[left].next = fx_links[right].next;
-@@ -185,6 +189,7 @@ body: {
+@@ -68,7 +72,7 @@ void Sfx_SortByDepth(u16 head) {
+ 
+ static inline MdlFrame *Sfx_PrimFrameInline(FxPrim *prim) {
+     if (prim) {
+-        return Mdl_GetFrameData(prim->inst);
++        return Mdl_GetFrameData(FX_PRIM_INST(prim));
+     }
+ 
+     return 0;
+@@ -108,7 +112,7 @@ body: {
+     if (frame && prims->inst && prim->inst && frame && prims->has_instance) {
+         mode.w = draw->mode.w;
+         if (mode.depth_sort) {
+-            sceVu0AddVector(&center, &(*(*prims->inst)->res)->center, &frame->bones[0].m.m[3]);
++            sceVu0AddVector(&center, &(*(*FX_PRIM_INST(prims))->res)->center, &frame->bones[0].m.m[3]);
+             Mdl_SetLayerByDepth(&center, mode, 5);
+         }
+ 
+@@ -185,8 +189,9 @@ body: {
          tag.w[3] = 4096.0f * u2f(prim->a);
          pkt[1].q = tag.q;
          GsPkt_Commit();
+-        if (prims->inst && (*(*prims->inst)->res)->motion_count) {
+-            Mdl_AnimateAll(*prims->inst, 0, 0.033333335f * part->frame);
 +        port_draw_effect_colour((const int32_t *)tag.w); /* PC: the draw records' (VU1 0x56) */
-         if (prims->inst && (*(*prims->inst)->res)->motion_count) {
-             Mdl_AnimateAll(*prims->inst, 0, 0.033333335f * part->frame);
++        if (prims->inst && (*(*FX_PRIM_INST(prims))->res)->motion_count) {
++            Mdl_AnimateAll(*FX_PRIM_INST(prims), 0, 0.033333335f * part->frame);
          }
+ 
+         sceVu0UnitMatrix(&scale_mtx);
+@@ -195,10 +200,10 @@ body: {
+         scale_mtx.m[2].z = part->scale.z * inst->scale;
+         Fx_GetWorldMatrix(part, &world);
+         sceVu0MulMatrix(&world, &world, &scale_mtx);
+-        Mdl_UpdateBoneMatricesCur(*prims->inst, &world);
++        Mdl_UpdateBoneMatricesCur(*FX_PRIM_INST(prims), &world);
+         Mdl_UploadLightsCopy(
+-                frame, NULL, &(*(*prims->inst)->res)->center, &frame->bones[0].m, 0, 0);
+-        Mdl_DrawMeshesB(*(*prims->inst)->res, *prims->inst, frame, draw->mode);
++                frame, NULL, &(*(*FX_PRIM_INST(prims))->res)->center, &frame->bones[0].m, 0, 0);
++        Mdl_DrawMeshesB(*(*FX_PRIM_INST(prims))->res, *FX_PRIM_INST(prims), frame, draw->mode);
+         GsPkt_CloseChain();
+     }
+ 
 @@ -212,6 +217,41 @@ cond:
      Gfx_ResetBlendState();
  }

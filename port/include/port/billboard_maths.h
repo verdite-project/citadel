@@ -13,7 +13,10 @@
    Two things are kept from the VU because they show: the colour reaches the GS through a float add (0 + the colour's
    bits), so a colour whose top bits make a denormal (alpha 0 and blue under 0x80) comes out 0; and the corners'
    order with the texture's (PORT_DRAW_PARTICLE_ST_TURNED). Not kept: FTOI4's truncation of the place and S T (the
-   GPU takes them in float), the fog's F (the effects fog their alpha themselves, Sfx_DrawBillboard).
+   GPU takes them in float), the fog's F (the effects fog their alpha themselves, Sfx_DrawBillboard), and the middle
+   two corners' depth: the program never sets those registers' z, so VU1 adds the place's depth to whatever the
+   particle before (or the program before) left there, a sum that grows along the run. Here they have the place's
+   depth, and STA_SCENE_RECORD_CHECK does not compare them.
 
    Matrices are VU layout (draw_record.h's): m[i] is a column. No state; any thread. */
 #ifndef PORT_BILLBOARD_MATHS_H

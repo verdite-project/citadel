@@ -126,6 +126,36 @@ index 9b3c9afe08733da3d553fad833889ea96cbfcd5a..0c04123fd0d872f78c1153d180f6d67e
  extern MdlPool sfx_mdl_pool;
  extern MemPool sfx_pool;
  extern Vec sfx_world_offset;
+diff --git a/include/game/fx.h b/include/game/fx.h
+index 43b9d9d80ef904983bc96f0efda769c493350604..685733e853bb9e7dba11ad9ee47a02f7ea4d55a1 100644
+--- a/include/game/fx.h
++++ b/include/game/fx.h
+@@ -289,12 +289,14 @@ typedef struct FxEvent {
+ 
+ /* What a particle draws: two per particle in fx_prims, the one
+  * gs_dbuff_index picks drawn while the other is built. Sfx_DrawBillboard sends a sprite's
+- * to VU1 as three quadwords; a model particle keeps its instance in it. */
++ * to VU1 as three quadwords; a model particle keeps its instance in it.
++ * PC: the instance as an EE address (FX_PRIM_INST), so the record keeps the PS2's 48 bytes: VU1 reads the
++ * first three qwords as the PS2 laid them out (a pointer here moved every field after it, and VU1 drew none). */
+ typedef struct {
+     f32 x, y, z;
+     union {
+         f32 angle; /* a sprite's rotation */
+-        MdlInst **inst; /* a model's instance */
++        EEWord inst; /* a model's instance (MdlInst **) */
+     };
+     Vec uv; /* the texture rectangle: u0, v0, u1, v1 */
+     union {
+@@ -324,6 +326,8 @@ typedef struct {
+     u8 c2 : 6;
+     u8 pad_2F;
+ } FxPrim;
++/* PC: a model particle's instance (FxPrim.inst) */
++#define FX_PRIM_INST(prim) EE_PTR(MdlInst **, (prim)->inst)
+ 
+ /* One node of an instance's effect (FxInstance.nodes): the emitter of the same index, the list of
+  * its live particles and the record they start from. */
 diff --git a/include/game/gfx.h b/include/game/gfx.h
 index 9d4acf3327d3509343091f6c29ac52300d82ed26..41622ba2036dadbff0fdcb634b11a61c01e49aa1 100644
 --- a/include/game/gfx.h

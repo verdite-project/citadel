@@ -719,6 +719,24 @@ Checked:
   that check off; the rest are the game's own reports (light.c's NaN fog, sfx_draw.c's alpha, script.c's
   misaligned reads).
 
+**Found after (2026-12-14): the PC drew no effect sprite.** That check compared particles VU1 never drew: every one
+had size 0 and no "shown" bit. `FxPrim` held a model particle's instance as a pointer, 8 bytes on the PC, which
+moved every field after it, so VU1 read the sizes, colour and flags from the wrong place (the layout check listed
+it as runtime state only, but VU1 reads its first three qwords). Fixed: the instance is an EE address
+(`FX_PRIM_INST`), the record is the PS2's 48 bytes again, and `FxPrim` is off `layout_allow.txt`. The torches'
+glows, sparks and the rest now show (area 62's torches before and after). Over the walk and the 28 areas: 656,000
+particles shown, 308,000 drawn (the rest outside the view), all textured by texels (TME, FST), none fogged; every
+packet alike the maths but for two things, now in `billboard_maths.h` and the check:
+
+- the middle two corners' depth: VU1's program never sets those registers' z, so it adds the place's depth to what
+  the particle before left there, a sum that grows along the run (a slip in the game's program). The maths gives
+  them the place's depth and the check does not compare them;
+- near the eye (w under 1,000) VU1's w loses its last bits (a sum of thousands down to tens): 61 corners in 668,000,
+  at most a third of a pixel, so the check's allowance grows as 1/w there.
+
+Model particles (an effect spawning a model) still draw: 264 in nine runs, their instances found from the EE
+address. ASan + UBSan, areas 12 and 22 with the check: only the game's own reports.
+
 ## What each slice saves (to measure, not promised)
 
 - Slice 2: VU1's C on the game thread (0.9 ms a picture), the per-frame vertex copies, the GIF parsing of every
