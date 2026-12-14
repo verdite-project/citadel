@@ -330,6 +330,15 @@ typedef struct PortDrawShadow {
    tag: a MARK naming it, or 0 (a NOP) when records are off. */
 uint32_t port_draw_shadow(const PortDrawShadow *shadow);
 
+/* (4d) Where the game darkened the frame by its shadows (ScreenFx_EndOffscreen's stretch), the colour it sent: with
+   --draw native the game sends no depth copy, no volumes and no stretch, and the volumes of the kagg records met
+   since the last stretch are drawn here (port/platform/draw_native.c). Its MARK is chain state. */
+typedef struct PortDrawShadowStretch {
+    uint32_t colour; /* RGBAQ's R, G, B, A (R in the low byte): the shadow's colour, and its alpha how dark */
+} PortDrawShadowStretch;
+/* Returns the VIF code for the place: a MARK naming it, or 0 (a NOP) when records are off. */
+uint32_t port_draw_shadow_stretch(const PortDrawShadowStretch *stretch);
+
 /* 1 when the game makes records (STA_SCENE_RECORD_CHECK, or --draw native) */
 int port_draw_records_on(void);
 /* --draw native: from now on the batches go to the renderer (port_gs_model_batch), not to VU1; 0: to VU1. Set
@@ -376,6 +385,11 @@ typedef struct PortDrawNativeTally {
     uint64_t particles;         /* ... their particles */
     uint64_t billboards_textured_by_gs; /* runs textured with the GS's (TEX0 where drawn: not decoded) */
     uint64_t particles_fogged;  /* particles with FGE (not drawn fogged: the effects fog their alpha themselves) */
+    uint64_t shadows;           /* (4d) stretches whose volumes were handed to the renderer */
+    uint64_t shadow_triangles;  /* kagg triangles placed by the maths ... */
+    uint64_t shadow_volumes;    /* ... and of them drawn out as volumes (facing away from the light, in view) */
+    uint64_t shadow_vertices_lost; /* volumes' vertices past what a stretch holds (not drawn) */
+    uint64_t shadows_lost;      /* kagg records no longer kept, or met with no bones' record before them */
 } PortDrawNativeTally;
 PortDrawNativeTally port_draw_native_tally(void);
 

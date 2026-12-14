@@ -3862,6 +3862,11 @@ void scene_close() {
             std::fprintf(stderr, "[port] scene renderer: the game's shadow drawn the PC's way %llu times\n",
                          static_cast<unsigned long long>(g->builder->stats().shadows_native));
         }
+        if (g->builder != nullptr && g->builder->stats().shadows_from_records != 0) {
+            std::fprintf(stderr, "[port] scene renderer: shadows from their records %llu (%llu not drawn: TEXA)\n",
+                         static_cast<unsigned long long>(g->builder->stats().shadows_from_records),
+                         static_cast<unsigned long long>(g->builder->stats().shadows_untoned));
+        }
         if (g->texture_pool.made != 0) {
             std::fprintf(stderr, "[port] scene renderer: texture images made %llu, reused from the pool %llu\n",
                          static_cast<unsigned long long>(g->texture_pool.made),
@@ -4316,6 +4321,10 @@ struct BillboardsPacket {
 struct ModelAnimationPacket {
     std::vector<PortGsAnimation> animation; // (one: held apart, not in every message)
 };
+struct ShadowsPacket {
+    PortGsShadows shadows{}; // (its vertices pointer set where it is taken: to `vertices`)
+    std::vector<PortGsShadowVertex> vertices;
+};
 // A sender's wait for its vblank (pixels that must be that vblank's): answered on the renderer's thread
 struct Reply {
     int result = 0;
@@ -4348,7 +4357,8 @@ struct ScaleChange {
 };
 using Message = std::variant<GifPacket, MeshPacket, VblankPicture, BetweenPicture, StatePart, ScaleChange,
                              ModelVerticesPacket, ModelDroppedPacket, ModelPacket, ModelBatchPacket,
-                             ModelTexturePacket, ModelTextureDroppedPacket, ModelAnimationPacket, BillboardsPacket>;
+                             ModelTexturePacket, ModelTextureDroppedPacket, ModelAnimationPacket, BillboardsPacket,
+                             ShadowsPacket>;
 
 size_t message_bytes(const Message &m) {
     if (const GifPacket *p = std::get_if<GifPacket>(&m)) {
@@ -4365,6 +4375,9 @@ size_t message_bytes(const Message &m) {
     }
     if (const BillboardsPacket *p = std::get_if<BillboardsPacket>(&m)) {
         return p->particles.size() * sizeof(PortDrawParticle);
+    }
+    if (const ShadowsPacket *p = std::get_if<ShadowsPacket>(&m)) {
+        return p->vertices.size() * sizeof(PortGsShadowVertex);
     }
     return 0;
 }
@@ -5088,6 +5101,13 @@ void billboards_now(BillboardsPacket &p) {
     g->builder->billboards(gs_front_registers(g->front, GS_TRIANGLE), p.billboards);
 }
 
+void shadows_now(ShadowsPacket &p) {
+    gs_front_write(g->front, 0x00, p.shadows.prim); // PRIM (the stretch's: context 1)
+    p.shadows.vertices = p.vertices.data();
+    p.shadows.vertex_count = static_cast<uint32_t>(p.vertices.size());
+    g->builder->shadows(gs_front_registers(g->front, GS_SPRITE), p.shadows);
+}
+
 // ---- Save states (port/include/port/savestate.h; the renderer's thread) -----------------------------------------
 // A state holds the GS as the builder keeps it (its memory with every block's newest content, the CLUT, a transfer
 // under way) and the front end's registers; no surface, texture or picture: a state loaded starts from the GS's memory
@@ -5358,6 +5378,9 @@ void process(Message &m) {
     } else if (BillboardsPacket *billboards = std::get_if<BillboardsPacket>(&m)) {
         ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
         billboards_now(*billboards);
+    } else if (ShadowsPacket *shadows = std::get_if<ShadowsPacket>(&m)) {
+        ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
+        shadows_now(*shadows);
     } else if (VblankPicture *vblank = std::get_if<VblankPicture>(&m)) {
         ThreadZone work(&vblank_zone, "scene: a vblank built and recorded", ZONE_WORK);
         vsync_now(*vblank);
@@ -5527,6 +5550,14 @@ void scene_billboards(const PortGsBillboards *billboards) {
     p.billboards = *billboards;
     p.billboards.particles = nullptr;
     p.particles.assign(billboards->particles, billboards->particles + billboards->particle_count);
+    post(std::move(p), false);
+}
+
+void scene_shadows(const PortGsShadows *shadows) {
+    ShadowsPacket p;
+    p.shadows = *shadows;
+    p.shadows.vertices = nullptr;
+    p.vertices.assign(shadows->vertices, shadows->vertices + shadows->vertex_count);
     post(std::move(p), false);
 }
 
@@ -5708,4 +5739,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_model,
                                                  scn::scene_model_batch,
                                                  scn::scene_model_animation,
-                                                 scn::scene_billboards};
+                                                 scn::scene_billboards,
+                                                 scn::scene_shadows};

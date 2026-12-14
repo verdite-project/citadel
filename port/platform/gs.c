@@ -123,6 +123,11 @@ static void close_renderers(void) {
                  "so); %llu runs textured with the GS's",
                  (unsigned long long)t.billboards, (unsigned long long)t.particles,
                  (unsigned long long)t.particles_fogged, (unsigned long long)t.billboards_textured_by_gs);
+        port_log("--draw native: %llu shadows handed to the renderer, %llu kagg triangles placed, %llu drawn out as "
+                 "volumes; %llu volumes' vertices and %llu kagg records lost",
+                 (unsigned long long)t.shadows, (unsigned long long)t.shadow_triangles,
+                 (unsigned long long)t.shadow_volumes, (unsigned long long)t.shadow_vertices_lost,
+                 (unsigned long long)t.shadows_lost);
         PortModelTexturesTally tt = port_model_textures_tally();
         port_log("--draw native: textures found again %llu times, hashed %llu times (%.1f MB), %llu not decodable, %llu "
                  "kept",
@@ -176,7 +181,7 @@ static void choose_draw(void) {
     if (!port_options.draw_native) {
         return;
     }
-    if (renderer->model_batch == NULL || renderer->billboards == NULL) {
+    if (renderer->model_batch == NULL || renderer->billboards == NULL || renderer->shadows == NULL) {
         why = "the renderer draws no records";
     } else if (reference != NULL) {
         why = "paraLLEl-GS, compared, takes VU1's packets";
@@ -191,7 +196,8 @@ static void choose_draw(void) {
         return;
     }
     port_draw_set_native(1);
-    port_log("--draw native: the models and the effects' billboards drawn from their draw records, not by VU1");
+    port_log("--draw native: the models, the effects' billboards and the shadows drawn from their draw records, not by "
+             "VU1");
 }
 
 const PortGsDevice *port_gs_init(void) {
@@ -580,6 +586,10 @@ void port_gs_model_animation(const PortGsAnimation *animation) {
 void port_gs_billboards(PortGsBillboards *billboards) {
     billboards->view_fixed = port_draw_layers_view_fixed();
     renderer->billboards(billboards);
+}
+
+void port_gs_shadows(const PortGsShadows *shadows) {
+    renderer->shadows(shadows);
 }
 
 void port_gs_model_batch(const PortGsModelBatch *batch) {

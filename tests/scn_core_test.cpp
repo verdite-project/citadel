@@ -1399,6 +1399,66 @@ static void test_shadow_watch() {
     CHECK(w.see(grey) == ShadowWatch::Part::none);
 }
 
+// (4d) A shadow from its records (Builder::shadows): drawn as the game's own are (a shadow step), its volumes taken
+// off the frame's XYOFFSET, the frame, depth and scissor context 1's, the darkening from the colour and TEXA; one whose
+// TEXA would darken the unshadowed too left out
+static void test_shadows_from_records() {
+    GsPrim world;
+    std::memset(&world, 0, sizeof(world));
+    world.type = GS_TRIANGLE;
+    world.ctx.frame = 140ull | 10ull << 16;                                      // 4480, CT32
+    world.ctx.zbuf = 280ull | static_cast<uint64_t>(GS_PSMZ16S & 0xF) << 24;     // 8960, Z16S
+    world.ctx.test = 0x50000;                                                    // (ZTE, ZTST always)
+    world.ctx.scissor = 639ull << 16 | 447ull << 48;
+    world.xyoffset[0] = 1728 << 4;
+    world.xyoffset[1] = 1824 << 4;
+    const int32_t wx[3] = {0, 639, 0}, wy[3] = {0, 0, 447};
+    for (int i = 0; i < 3; i++) {
+        world.v[i].x = wx[i] << 4;
+        world.v[i].y = wy[i] << 4;
+        world.v[i].z = 1000;
+    }
+    GsPrim registers = world; // (the stretch's PRIM: a sprite, context 1)
+    registers.type = GS_SPRITE;
+    registers.texa = 0x80ull << 32;
+    const PortGsShadowVertex volume[6] = {{1738, 1924, 1800, 1}, {1748, 1924, 1800, 1}, {1738, 1944, 1800, 1},
+                                          {1738, 1924, 1800, -1}, {1758, 1924, 1800, -1}, {1738, 1954, 1800, -1}};
+    PortGsShadows shadows{};
+    shadows.prim = 0x156;
+    shadows.colour = 0x50000000u;
+    shadows.vertices = volume;
+    shadows.vertex_count = 6;
+
+    Builder builder(1, 1);
+    builder.draw(world);
+    builder.shadows(registers, shadows);
+    GsPrim grey = registers;
+    grey.texa |= 0x40;
+    builder.shadows(grey, shadows);
+    uint64_t privileged[30] = {};
+    privileged[0] = 2;
+    privileged[18] = 140ull | 10ull << 9;
+    privileged[20] = 2559ull << 32 | 447ull << 44 | 3ull << 23;
+    Scene scene;
+    Scanout scan;
+    builder.vblank(privileged, scene, scan);
+
+    CHECK(builder.stats().shadows_from_records == 2 && builder.stats().shadows_untoned == 1);
+    CHECK(scene.shadows.size() == 1 && builder.stats().shadows_native == 1);
+    if (scene.shadows.size() != 1) {
+        return;
+    }
+    const ShadowPass &pass = scene.shadows[0];
+    CHECK(pass.vertex_count == 6 && pass.first_vertex + 6 <= scene.vertices.size());
+    const Vertex &first = scene.vertices[pass.first_vertex];
+    CHECK(first.x == 10.0f && first.y == 100.0f && first.z == 1800.0f && first.s == 1.0f);
+    CHECK(scene.vertices[pass.first_vertex + 3].s == -1.0f);
+    CHECK(std::fabs(pass.darken - 0.625f) < 1e-6f && pass.tint[0] == 0.0f);
+    CHECK(pass.offset[0] == 1728.0f && pass.offset[1] == 1824.0f);
+    CHECK(pass.scissor[2] == 639 && pass.scissor[3] == 447);
+    CHECK(pass.depth_scale == 1.0f / 65535.0f);
+}
+
 // Instant mouse look's hand taken a steady time before each picture (scn_turn_lead.h)
 static void test_turn_lead() {
     TurnLead lead;
@@ -1528,6 +1588,7 @@ int main() {
     test_turn_screen_points();
     test_shadow_box();
     test_shadow_watch();
+    test_shadows_from_records();
     test_upload();
     test_decode();
     test_rect_blocks();

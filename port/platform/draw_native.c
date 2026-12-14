@@ -12,9 +12,12 @@
    its pixels from the record (3e). An animated texture's MARK (3f) hands the renderer the animation to draw, its
    layers' textures decoded from their files as a batch's are; a batch that binds it names it. A billboard draw's
    MARK (4b) hands the renderer its particles (the game sent VU1 none), a run of them with one PRIM at a time, with the
-   chain's camera, its pixels and its texture.
+   chain's camera, its pixels and its texture. A kagg record's MARK (4d) has its triangles placed as VU1's shadow
+   program would (port/include/port/shadow_maths.h), by the chain's camera and the bones of the record met before it,
+   at the frame's own size; the shadows' stretch's MARK hands the renderer the volumes placed since the last.
 
    One thread: the game's (the DMA controller and VIF1 run on it). */
+#include <stdint.h>
 #include <string.h>
 
 #include "draw_record_internal.h"
@@ -25,6 +28,7 @@
 #include "port/model_textures.h"
 #include "port/model_vertices.h"
 #include "port/platform.h"
+#include "port/shadow_maths.h"
 
 #define BATCH_NUMBER_BITS 0x3FFFu
 #define GS_TRIANGLE_STRIP 4u
@@ -33,6 +37,10 @@
 #define GS_PRIM_TME 0x10u
 #define GS_PRIM_FGE 0x20u
 #define RUN_PARTICLES 1024u            /* a billboard run's most particles handed at once */
+#define SHADOW_VERTICES 49152u         /* a stretch's most volumes' vertices (2048 volumes; the game's frames: at most a
+                                          few hundred) */
+#define VOLUME_VERTICES 24u /* a volume's: its eight triangles' (PORT_SHADOW_TRIANGLES) three corners */
+#define SHADOW_STRETCH_PRIM 0x156u     /* the stretch's PRIM: a sprite, TME, ABE, FST, context 1 */
 
 /* the chain's camera and fog, as VU1 would have them where the chain is */
 static PortDrawMatrix camera[4];
@@ -43,6 +51,9 @@ static const DrawRecordKept *current;
 static uint32_t current_mark;
 static int setup_sent;
 static PortDrawNativeTally tally;
+/* (4d) the volumes placed since the last stretch */
+static PortGsShadowVertex shadow_vertices[SHADOW_VERTICES];
+static uint32_t shadow_vertex_count;
 
 /* a file's texture (3a) for the renderer: decoded now (handed over), or as before; its serial, 0 when not decoded */
 static uint64_t file_texture(const PortDrawTexture *texture) {
@@ -151,6 +162,91 @@ static void billboards_met(const DrawStateKept *met) {
     }
 }
 
+/* a point's depth as the GS takes it: VU1 kicks it in whole sixteenths (FTOI4, saturating) as XYZF2, whose Z is
+   the word's bits 4 to 27 (24 bits, unsigned: a depth below 0, a point clipped behind the eye, is a large Z) */
+static float gs_depth(float z) {
+    double sixteenths = (double)z * 16.0;
+    int32_t word;
+
+    if (sixteenths >= 2147483647.0) {
+        word = INT32_MAX;
+    } else if (sixteenths <= -2147483648.0) {
+        word = INT32_MIN;
+    } else {
+        word = (int32_t)sixteenths;
+    }
+    return (float)(((uint32_t)word >> 4) & 0xFFFFFFu);
+}
+
+_Static_assert(VOLUME_VERTICES == PORT_SHADOW_TRIANGLES * 3, "a volume's vertices");
+
+/* a volume's triangles: each of the strip's eight, three corners, its sign */
+static void add_volume(const PortShadowPlaced *placed) {
+    if (shadow_vertex_count + VOLUME_VERTICES > SHADOW_VERTICES) {
+        tally.shadow_vertices_lost += VOLUME_VERTICES;
+        return;
+    }
+    for (int t = 0; t < PORT_SHADOW_TRIANGLES; t++) {
+        float sign = (placed->subtracts >> t) & 1u ? -1.0f : 1.0f;
+
+        for (int k = 0; k < 3; k++) {
+            const PortShadowPoint *p = &placed->strip[t + k];
+            PortGsShadowVertex *v = &shadow_vertices[shadow_vertex_count++];
+
+            v->x = p->x;
+            v->y = p->y;
+            v->z = gs_depth(p->z);
+            v->sign = sign;
+        }
+    }
+}
+
+/* a kagg record (4d): its triangles placed at the frame's own size (scale 1 about the centre: none) by the chain's
+   camera and the bones of the record met before it */
+static void shadow_met(const DrawStateKept *met) {
+    const DrawShadowKept *kept = draw_record_shadow(met);
+    PortDrawMatrix bones[4];
+    PortDrawShadow full;
+    PortShadowSetting setting;
+
+    if (current != NULL && draw_record_find(current_mark) != current) {
+        current = NULL; /* (no longer kept) */
+    }
+    if (kept == NULL || !kept->read || current == NULL) {
+        tally.shadows_lost++;
+        return;
+    }
+    memset(bones, 0, sizeof(bones));
+    memcpy(bones, current->record.bones, current->record.bone_count * sizeof(bones[0]));
+    full = kept->shadow;
+    full.scale[0] = full.scale[1] = 1.0f;
+    setting.camera = (const PortDrawMatrix *)camera;
+    setting.bones = (const PortDrawMatrix *)bones;
+    setting.shadow = &full;
+    for (uint32_t n = 0; n < kept->triangle_count; n++) {
+        PortShadowPlaced placed = port_shadow_place(&setting, draw_record_shadow_triangle(kept, n));
+
+        tally.shadow_triangles++;
+        if (placed.drawn) {
+            tally.shadow_volumes++;
+            add_volume(&placed);
+        }
+    }
+}
+
+/* the shadows' stretch (4d): the volumes since the last handed to the renderer */
+static void shadow_stretch_met(const DrawStateKept *met) {
+    PortGsShadows out;
+
+    out.prim = SHADOW_STRETCH_PRIM;
+    out.colour = met->shadow_colour;
+    out.vertices = shadow_vertices;
+    out.vertex_count = shadow_vertex_count;
+    port_gs_shadows(&out);
+    shadow_vertex_count = 0;
+    tally.shadows++;
+}
+
 static void state_met(uint32_t mark) {
     const DrawStateKept *met = draw_record_state(mark);
 
@@ -159,6 +255,14 @@ static void state_met(uint32_t mark) {
     }
     if (met->kind == DRAW_STATE_BILLBOARDS) {
         billboards_met(met);
+        return;
+    }
+    if (met->kind == DRAW_STATE_SHADOW) {
+        shadow_met(met);
+        return;
+    }
+    if (met->kind == DRAW_STATE_SHADOW_STRETCH) {
+        shadow_stretch_met(met);
         return;
     }
     if (met->kind == DRAW_STATE_ANIMATION) {

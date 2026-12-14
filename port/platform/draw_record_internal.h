@@ -23,6 +23,7 @@ typedef enum DrawStateKind {
     DRAW_STATE_BILLBOARDS, /* (4a) a billboard draw begun: the particles' runs after it are its own
                               (draw_record_billboards) */
     DRAW_STATE_SHADOW,     /* (4c) a kagg record's triangles: the shadow run after it is its own (draw_record_shadow) */
+    DRAW_STATE_SHADOW_STRETCH, /* (4d) where the game's shadows' stretch was: its colour (shadow_colour) */
 } DrawStateKind;
 
 /* As the frame's chain sends it: what the game sends by reference read when the frame was sent */
@@ -40,6 +41,7 @@ typedef struct DrawStateKept {
     uint32_t animation;  /* (DRAW_STATE_ANIMATION) the animation's serial (draw_record_animation) */
     uint32_t billboards; /* (DRAW_STATE_BILLBOARDS) the draw's serial (draw_record_billboards) */
     uint32_t shadow;     /* (DRAW_STATE_SHADOW) the kagg record's serial (draw_record_shadow) */
+    uint32_t shadow_colour; /* (DRAW_STATE_SHADOW_STRETCH) PortDrawShadowStretch.colour */
 } DrawStateKept;
 
 /* A kagg record and its triangles, copied when the frame was sent (draw_record_shadow_triangle) */

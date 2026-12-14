@@ -267,6 +267,7 @@ volumes (`ScreenFx_DrawModelOverlay`: VU1 0x678, its sides found among the GS pa
   handed to `scn_shadow`'s counting where the game's stretch was; the game sends neither the depth copy, the volumes'
   packets nor the stretch with `--draw native`. Its pictures between and mouse look as today's (the volumes'
   vertices moved and turned). Checked: the shadow's darkened pixels against 4b's over the shadowed areas' starts.
+  **Done 2026-12-14** (below).
 
 After 4d the world pass's draws are all records but for the GS packets the screen passes and the 2D send (slices 5
 and 6).
@@ -819,6 +820,49 @@ Checked:
   run, a point 3 sixteenths off and a side's sign found (1 sixteenth not), a triangle not kicked, the bones unlike,
   a run with no record and a record never run. All 65 tests pass; under ASan and UBSan too, and areas 12 and 62 with
   the check on report only the game's own (script.c, light.c, sfx_draw.c, as before).
+
+### 4d's results (2026-12-14)
+
+With `--draw native` the shadows are drawn from their records; the game sends no depth copy, no volumes and no
+stretch, and VU1 runs no 0x678:
+
+- **The interface**: `port_draw_shadow_stretch(const PortDrawShadowStretch *)` (`draw_record.h`: the stretch's
+  colour; its MARK, chain state `DRAW_STATE_SHADOW_STRETCH`, where the stretch's sprite was). `PortGsRenderer::shadows`
+  (`gs_backend.h`'s `PortGsShadows`: the stretch's PRIM and colour, the volumes' vertices in the GS's coordinates with
+  their sign), `port_gs_shadows`; `--draw native` now needs the renderer to take shadows too. The builder:
+  `Builder::shadows`, and `shadow_tone` (`scn_shadow.h`) shared with the watcher's stretch. `PortDrawNativeTally`
+  counts stretches, kagg triangles placed and volumes, and what was lost.
+- **The game** (`gfx.patch`): the shadow passes' primitives (the depth copy's sprite, the count's sprites, the
+  stretch) go to a scratch packet never sent; their register writes are sent as before, so the GS's state after them
+  is the PS2 path's (TEXA, which the depth copy's writes set, is what the stretch's darkening reads).
+  `ScreenFx_DrawModelOverlay` sends each kagg record's MARK alone, no triangles, constants or MSCAL.
+- **The port** (`draw_native.c`): at a kagg record's MARK its triangles placed by 4c's maths with scale 1 (the
+  frame's own size, not the 256x256 count's), by the chain's camera and the bones of the record met before it; at the
+  stretch's MARK the volumes since the last handed over.
+- **The renderer**: the frame, its depth, scissor and offset from context 1's registers (the stretch's PRIM written
+  first), the darkening from the colour and TEXA; then the same `ShadowPass` as the game's own (`draw_shadow`), so the
+  pictures between and instant mouse look move and turn the volumes as before.
+- **Found**: the volumes' packets are XYZF2, whose Z is the word's bits 4 to 27: the GS's Z is VU1's whole part
+  (651), not its sixteenths (10421). Handed over as the sixteenths, every volume counted far nearer than the frame and
+  parts of the shadows were lost (area 11's creature).
+
+Checked:
+
+- Pictures, 4d against 4c (`--draw native` with the game's own shadow passes and the watcher), areas 81, 42, 12 and
+  11 at vblanks 5000, 5200, 5400 and 5700: identical but for at most 11 pixels more than 8 apart (area 11: a few
+  edge pixels, the old path judged facing at the count's quarter size). The shadows counted alike: 699, 343, 702 and
+  692 drawn each way; their volumes the same size (area 11's first: 4440 vertices each).
+- Area 12's vblank 5400 is black with `--draw native` and lit with `--draw ps2`: a lightning flash a vblank apart,
+  the same at 4c (and the native pictures 7% brighter there than ps2's: also at 4c, not this step's).
+- `tools/between_check.py` (areas 11, 81, 12, 42), 4d against 4c: the same rates (area 11 median 1.42, worst 1.79).
+- The record check (`--draw ps2`, the stretch's MARK now in the chain) over the walk and the 28 areas: unchanged,
+  every record, batch, particle and shadow alike.
+- Vulkan validation over areas 11 and 81: no errors; the one known warning.
+- Tests: `draw_native` (a kagg record's volume placed at scale 1 with the record before's bones and handed over at
+  the stretch with its colour and PRIM, the depth as XYZF2 takes it, the next stretch only the volumes since, a kagg
+  record with no record before it lost), `scn_core` (a shadow from records drawn as a shadow step, its volumes off the
+  frame's XYOFFSET, darken 0.625, one with TA0 set left out). All 65 pass; under ASan and UBSan too, and areas 11 and
+  81 natively report only the game's own (script.c, light.c, sfx_draw.c).
 
 ## What each slice saves (to measure, not promised)
 

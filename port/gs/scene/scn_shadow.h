@@ -15,7 +15,8 @@
 // stretch the builder draws the shadow itself (Step::Kind::shadow): the volumes counted at the frame's own size against
 // its own depth, a volume counted only where it is clearly in front (ShadowPass::bias_z), and the frame darkened
 // where the count says shadow, its edge softened. The game's own parts 1 and 2 still draw (they are small); its
-// stretch does not.
+// stretch does not. With --draw native (docs/plans/native-renderer.md, step 4d) the game draws none of the three: the
+// volumes come placed from their records (Builder::shadows) and are drawn by the same shadow step.
 //
 // One thread: the game's (the builder's).
 #pragma once
@@ -40,6 +41,12 @@ struct ShadowFound {
     float offset[2] = {};        // the frame's XYOFFSET (the stretch's), pixels: a volume's x, y plus it are the GS's
                                  // primitive coordinates, as the frame's projection places them
 };
+
+// The stretch's colour and TEXA as what a pixel in shadow loses and the colour it moves toward (ShadowFound's darken
+// and tint, set): the mask's texel in shadow is a count below 0 whose 5-bit colours are all but always 31 (248
+// expanded), its alpha TEXA's TA1 times the colour's. false (found unchanged) where TEXA would leave the unshadowed
+// pixels changed too (TA0 not 0, or AEM on): not the PC's to draw.
+bool shadow_tone(uint32_t rgba, uint64_t texa, ShadowFound &found);
 
 // Where a shadow's volumes darken the frame: their box, a GS pixel more each side for the softened edge and one for
 // rounding, inside the scissor (x0, y0, x1, y1 inclusive, GS pixels) and at 0 or more. Empty (x0 > x1 or y0 > y1)

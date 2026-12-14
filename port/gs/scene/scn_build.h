@@ -54,6 +54,8 @@ struct BuildStats {
     // STA_SCENE_MATERIAL_CHECK: model batches' pixels as the game chose them against the GS's registers where they draw
     uint64_t material_checks_alike = 0, material_checks_unlike = 0;
     uint64_t billboards = 0, particles = 0; // (4b) billboard runs drawn (Builder::billboards), their particles
+    uint64_t shadows_from_records = 0;      // (4d) shadows handed over (Builder::shadows; drawn: shadows_native)
+    uint64_t shadows_untoned = 0;           // ... not drawn: TEXA would change the unshadowed too (shadow_tone)
     uint64_t model_animations = 0;     // (3f) animated textures drawn (Builder::model_animation) ...
     uint64_t animation_layers = 0;     // ... their layers ...
     uint64_t animation_layers_pabe = 0; // ... of them with PABE (not done: blended everywhere, as the GS path)
@@ -106,6 +108,11 @@ public:
     // particles with the camera. Its texture as a model batch's (model_batch). What it may cover is taken to be the
     // whole scissor rectangle.
     void billboards(const GsPrim &registers, const PortGsBillboards &billboards);
+    // (--draw native; step 4d) A frame's shadows where the game's stretch was (port/include/port/gs_backend.h's
+    // PortGsShadows): the volumes counted against the frame's depth and the frame darkened where they leave shadow
+    // (Step::Kind::shadow, as the game's own are drawn: scn_shadow.h), the frame, its depth, scissor and offset from
+    // `registers` (the front end's for the stretch's PRIM: context 1), the darkening from the colour and TEXA.
+    void shadows(const GsPrim &registers, const PortGsShadows &shadows);
     // A piece of VU1's clipper the front end is about to be given, until end_frame_piece: drawn in the game's own
     // frame only (PortGsRenderer::frame_piece)
     void begin_frame_piece();

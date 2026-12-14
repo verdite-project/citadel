@@ -301,6 +301,9 @@ void port_gs_model_animation(const struct PortGsAnimation *animation);
 /* (step 4b) An effect's billboards, a run of a draw's particles with one PRIM (its view_fixed set here) */
 struct PortGsBillboards;
 void port_gs_billboards(struct PortGsBillboards *billboards);
+/* (step 4d) A frame's shadows, where the game's stretch was */
+struct PortGsShadows;
+void port_gs_shadows(const struct PortGsShadows *shadows);
 /* Pictures between the game's frames (PortGsRenderer::set_frame_rate): 1 when the renderer makes them (the scene
    renderer, not compared with paraLLEl-GS); they need its meshes too (--native-draw on). port_gs_set_frame_rate
    (30, 60, 120, 180 or 240) changes --frame-rate at any vblank. */

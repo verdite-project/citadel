@@ -1471,6 +1471,35 @@ void Builder::billboards(const GsPrim &registers, const PortGsBillboards &b) {
     s.model_pixels = nullptr;
 }
 
+void Builder::shadows(const GsPrim &registers, const PortGsShadows &shadows) {
+    State &s = *s_;
+    ShadowFound found;
+    s.stats.shadows_from_records++;
+    if (!shadow_tone(shadows.colour, registers.texa, found)) {
+        s.stats.shadows_untoned++;
+        return;
+    }
+    const GsContextRegs &ctx = registers.ctx;
+    found.frame = ctx.frame;
+    found.scissor = ctx.scissor;
+    found.depth_base = field(ctx.zbuf, 0, 9) * 32;
+    found.depth_width_64 = field(ctx.frame, 16, 6);
+    found.depth_psm = field(ctx.zbuf, 24, 4) | 0x30u; // (ZBUF's PSM: a Z format's low four bits)
+    found.offset[0] = static_cast<float>(registers.xyoffset[0]) / 16.0f;
+    found.offset[1] = static_cast<float>(registers.xyoffset[1]) / 16.0f;
+    found.volumes.reserve(shadows.vertex_count);
+    for (uint32_t i = 0; i < shadows.vertex_count; i++) {
+        const PortGsShadowVertex &from = shadows.vertices[i];
+        Vertex v{};
+        v.x = from.x - found.offset[0];
+        v.y = from.y - found.offset[1];
+        v.z = from.z;
+        v.s = from.sign;
+        found.volumes.push_back(v);
+    }
+    s.draw_shadow(found);
+}
+
 void Builder::draw(const GsPrim &prim) {
     State &s = *s_;
     if (s.native_shadows && s.shadows.see(prim) == ShadowWatch::Part::stretch && s.draw_shadow(s.shadows.found())) {

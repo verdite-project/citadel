@@ -35,6 +35,19 @@ float texel(uint32_t uv, int shift) {
 
 } // namespace
 
+bool shadow_tone(uint32_t rgba, uint64_t texa, ShadowFound &found) {
+    const uint32_t ta0 = field(texa, 0, 8), aem = field(texa, 15, 1), ta1 = field(texa, 32, 8);
+    if (ta0 != 0 || aem != 0) {
+        return false;
+    }
+    const uint32_t as = (ta1 * (rgba >> 24)) >> 7;
+    for (int i = 0; i < 3; i++) {
+        found.tint[i] = static_cast<float>(std::min((248u * field(rgba, i * 8, 8)) >> 7, 255u)) / 255.0f;
+    }
+    found.darken = std::min(static_cast<float>(as) / 128.0f, 1.0f);
+    return true;
+}
+
 ShadowBox shadow_box(std::span<const Vertex> volumes, const int32_t scissor[4]) {
     if (volumes.empty()) {
         return ShadowBox{};
@@ -153,14 +166,8 @@ bool ShadowWatch::stretch(const GsPrim &p) {
     // always 31 (248 expanded), so the vertex's colour times 248 / 128. The game means it black (Enemies_DrawAll sets
     // only its alpha; patches/game/enemy.patch zeroes the rest, which on the PC were whatever the stack held: a dark
     // blue on Windows, 0, 0, 16); any colour is taken, the shadow moved toward it as the GS would
-    const uint32_t rgba = p.v[1].rgba;
-    const uint32_t ta0 = field(p.texa, 0, 8), aem = field(p.texa, 15, 1), ta1 = field(p.texa, 32, 8);
-    if (field(tex0, 35, 2) != 0 || field(tex0, 34, 1) == 0 || ta0 != 0 || aem != 0) {
+    if (field(tex0, 35, 2) != 0 || field(tex0, 34, 1) == 0 || !shadow_tone(p.v[1].rgba, p.texa, found_)) {
         return false;
-    }
-    const uint32_t as = (ta1 * (rgba >> 24)) >> 7;
-    for (int i = 0; i < 3; i++) {
-        found_.tint[i] = static_cast<float>(std::min((248u * field(rgba, i * 8, 8)) >> 7, 255u)) / 255.0f;
     }
     found_.frame = p.ctx.frame;
     found_.scissor = p.ctx.scissor;
@@ -168,7 +175,6 @@ bool ShadowWatch::stretch(const GsPrim &p) {
     found_.depth_width_64 = copy_.depth_width_64;
     found_.depth_psm = copy_.depth_psm;
     found_.volumes = volumes_;
-    found_.darken = std::min(static_cast<float>(as) / 128.0f, 1.0f);
     found_.offset[0] = static_cast<float>(p.xyoffset[0]) / 16.0f;
     found_.offset[1] = static_cast<float>(p.xyoffset[1]) / 16.0f;
     copy_ = DepthCopy();

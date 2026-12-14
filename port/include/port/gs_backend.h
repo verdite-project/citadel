@@ -179,6 +179,25 @@ typedef struct PortGsBillboards {
     uint32_t particle_count;
 } PortGsBillboards;
 
+/* A frame's shadows drawn from their records (--draw native; docs/plans/native-renderer.md, step 4d), where the game's
+   stretch was: the volumes of each kagg record met since the last, placed by port/include/port/shadow_maths.h at the
+   frame's own size (not the 256x256 count the game draws), each of their triangles adding to the count or subtracting
+   from it. The renderer counts them against the frame's depth and darkens the frame where they leave shadow
+   (port/gs/scene/scn_shadow.h), by the GS's registers there: context 1's FRAME, ZBUF, SCISSOR and XYOFFSET, and TEXA,
+   with the PRIM the stretch would have set. */
+typedef struct PortGsShadowVertex {
+    float x, y; /* the GS's coordinates (XYOFFSET not taken off), pixels */
+    float z;    /* the GS's Z (as XYZF2 takes VU1's word: its bits 4 to 27) */
+    float sign; /* its triangle's: +1 adds to the count, -1 subtracts */
+} PortGsShadowVertex;
+
+typedef struct PortGsShadows {
+    uint64_t prim;   /* the stretch's PRIM (a sprite, context 1): the registers it is drawn by */
+    uint32_t colour; /* PortDrawShadowStretch.colour */
+    const PortGsShadowVertex *vertices; /* three a triangle; the caller's, until the call returns */
+    uint32_t vertex_count;
+} PortGsShadows;
+
 /* When a vblank's picture comes out of vsync. */
 typedef enum {
     PORT_GS_PICTURE_SAME_VBLANK, /* vsync waits for the vblank's work: the picture is that vblank's */
@@ -278,6 +297,9 @@ typedef struct {
     /* An effect's billboards (PortGsBillboards; its particles copied). NULL: the game's billboards are drawn by VU1
        (the renderer takes no model batches either) */
     void (*billboards)(const PortGsBillboards *billboards);
+    /* (4d) A frame's shadows (PortGsShadows; its vertices copied). NULL: drawn the game's way (the renderer takes no
+       model batches either) */
+    void (*shadows)(const PortGsShadows *shadows);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

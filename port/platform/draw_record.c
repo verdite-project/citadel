@@ -173,6 +173,16 @@ uint32_t port_draw_shadow(const PortDrawShadow *shadow) {
     return state_mark(kept);
 }
 
+uint32_t port_draw_shadow_stretch(const PortDrawShadowStretch *stretch) {
+    DrawStateKept *kept = new_state(DRAW_STATE_SHADOW_STRETCH);
+
+    if (kept == NULL) {
+        return 0;
+    }
+    kept->shadow_colour = stretch->colour;
+    return state_mark(kept);
+}
+
 /* a kagg record's triangles copied into the ring */
 static void copy_triangles(DrawShadowKept *k) {
     uint32_t count = k->shadow.corners_sent != NULL ? k->shadow.triangle_count : 0;

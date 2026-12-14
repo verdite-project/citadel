@@ -480,19 +480,160 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..152307d661a4627ceef1ca6f5bf14ac2
          }
      }
 diff --git a/src/game/gfx/screen_fx_draw.c b/src/game/gfx/screen_fx_draw.c
-index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..a88fd1a2b081706ec19d2b5027d58967978776c8 100644
+index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..4e91b40bc54fc10f0930f73f61c8ec0eee7899a8 100644
 --- a/src/game/gfx/screen_fx_draw.c
 +++ b/src/game/gfx/screen_fx_draw.c
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,50 @@
  #include "game/gfx.h"
  #include "sdk/string.h"
  
 +#include "port/draw_record.h" /* PC: the shadows' volumes as draw records (docs/plans/native-renderer.md, step 4c) */
 +
++/* PC: a draw record's MARK alone in the chain, where the game's packets were (--draw native: the renderer draws it
++   where VIF1 meets it) */
++static void ScreenFx_EmitMark(u32 mark) {
++    Qword *pkt;
++    Qword tag;
++
++    pkt = GsPkt_Alloc(1);
++    tag.q = 0;
++    tag.w[0] = 0x10000000;
++    tag.w[3] = mark;
++    pkt[0].q = tag.q;
++    GsPkt_Commit();
++}
++
++/* PC: where the shadows darken the frame (the stretch), as a draw record (step 4d): the colour as the stretch sends
++   it, its MARK where the stretch's sprite is */
++static void ScreenFx_RecordShadowStretch(f32 *color) {
++    PortDrawShadowStretch stretch;
++
++    if (!port_draw_records_on()) {
++        return;
++    }
++    stretch.colour = ((u32)(255.0f * color[0]) & 0xFF) | ((u32)(255.0f * color[1]) & 0xFF) << 8 |
++                     ((u32)(255.0f * color[2]) & 0xFF) << 16 | ((u32)(128.0f * color[3]) & 0xFF) << 24;
++    ScreenFx_EmitMark(port_draw_shadow_stretch(&stretch));
++}
++
++/* PC: a shadow pass's primitive (--draw native, step 4d: the renderer counts the volumes against the frame's depth
++   and darkens the frame itself): the game's packet, or with --draw native a scratch one never sent; the registers
++   the passes set around them are sent as before */
++static Qword screen_fx_unsent[16];
++
++static Qword *ScreenFx_AllocPrimitive(s32 qwords) {
++    return port_draw_native_on() ? screen_fx_unsent : GsPkt_Alloc(qwords);
++}
++
++static void ScreenFx_CommitPrimitive(void) {
++    if (!port_draw_native_on()) {
++        GsPkt_Commit();
++    }
++}
++
  void ScreenFx_DrawBlurPasses(s32 w, s32 h, f32 *color) {
      Qword q1;
      Qword q2;
-@@ -231,6 +233,28 @@ void ScreenFx_DrawCopy(s32 w, s32 h) {
+@@ -17,7 +61,7 @@ void ScreenFx_DrawBlurPasses(s32 w, s32 h, f32 *color) {
+     GsPkt_SetReg(0x40, ((s64)((u16)w - 1) << 16) | ((s64)((u16)h - 1) << 48));
+     GsPkt_SetReg(0x41, ((s64)((u16)w - 1) << 16) | ((s64)((u16)h - 1) << 48));
+     GsPkt_EndAD();
+-    dst = GsPkt_Alloc(4);
++    dst = ScreenFx_AllocPrimitive(4);
+     q1.q = 0;
+     q1.w[0] = 0x10000003;
+     q1.w[3] = 0x50000003;
+@@ -35,13 +79,13 @@ void ScreenFx_DrawBlurPasses(s32 w, s32 h, f32 *color) {
+     q1.w[2] = -1;
+     q1.w[3] = 0;
+     dst[3].q = q1.q;
+-    GsPkt_Commit();
++    ScreenFx_CommitPrimitive();
+     GsPkt_BeginAD();
+     GsPkt_SetReg(0x4C, (u64)offscreen_zbp | ((s64)(s32)((u32)(u16)w >> 6) << 16) | 0xA000000);
+     GsPkt_SetReg(0x4E, (u64)offscreen_fbp | 0x3A000000);
+     GsPkt_SetReg(0x47, 0x71001);
+     GsPkt_EndAD();
+-    dst = GsPkt_Alloc(5);
++    dst = ScreenFx_AllocPrimitive(5);
+     q2.q = 0;
+     q2.w[0] = 0x10000004;
+     q2.w[3] = 0x50000004;
+@@ -64,13 +108,13 @@ void ScreenFx_DrawBlurPasses(s32 w, s32 h, f32 *color) {
+     q2.w[2] = 0x7400;
+     q2.w[3] = 0;
+     dst[4].q = q2.q;
+-    GsPkt_Commit();
++    ScreenFx_CommitPrimitive();
+     GsPkt_BeginAD();
+     GsPkt_SetReg(0x4C, (u64)offscreen_fbp | ((s64)(s32)((u32)(u16)w >> 6) << 16) | 0xA000000);
+     GsPkt_SetReg(0x4E, (u64)offscreen_zbp | 0x3A000000);
+     GsPkt_SetReg(0x47, 0x31001);
+     GsPkt_EndAD();
+-    dst = GsPkt_Alloc(5);
++    dst = ScreenFx_AllocPrimitive(5);
+     q3.q = 0;
+     q3.w[0] = 0x10000004;
+     q3.w[3] = 0x50000004;
+@@ -93,13 +137,13 @@ void ScreenFx_DrawBlurPasses(s32 w, s32 h, f32 *color) {
+     q3.w[2] = 0;
+     q3.w[3] = 0;
+     dst[4].q = q3.q;
+-    GsPkt_Commit();
++    ScreenFx_CommitPrimitive();
+     GsPkt_BeginAD();
+     GsPkt_SetReg(0x4C, (u64)offscreen_fbp | ((s64)(s32)((u32)(u16)w >> 6) << 16) | 0xA000000);
+     GsPkt_SetReg(0x4E, (u64)offscreen_zbp | 0x3A000000);
+     GsPkt_SetReg(0x47, 0x71001);
+     GsPkt_EndAD();
+-    dst = GsPkt_Alloc(5);
++    dst = ScreenFx_AllocPrimitive(5);
+     q4.q = 0;
+     q4.w[0] = 0x10000004;
+     q4.w[3] = 0x50000004;
+@@ -122,7 +166,7 @@ void ScreenFx_DrawBlurPasses(s32 w, s32 h, f32 *color) {
+     q4.w[2] = 0x3C00;
+     q4.w[3] = 0;
+     dst[4].q = q4.q;
+-    GsPkt_Commit();
++    ScreenFx_CommitPrimitive();
+     GsPkt_BeginAD();
+     GsPkt_SetReg(0x4C, (s64)(ScreenFx_DrawBufAddr() / 32) | 0xA0000);
+     GsPkt_SetReg(0x4E, 0x3A000118);
+@@ -131,7 +175,8 @@ void ScreenFx_DrawBlurPasses(s32 w, s32 h, f32 *color) {
+     GsPkt_SetReg(0x47, 0x31001);
+     GsPkt_SetReg(0x42, ((u64)0x80 << 32) | 0x44);
+     GsPkt_EndAD();
+-    dst = GsPkt_Alloc(10);
++    ScreenFx_RecordShadowStretch(color); /* PC: where the stretch is, its record (step 4d) */
++    dst = ScreenFx_AllocPrimitive(10);
+     q5.q = 0;
+     q5.w[0] = 0x10000009;
+     q5.w[3] = 0x50000009;
+@@ -172,7 +217,7 @@ void ScreenFx_DrawBlurPasses(s32 w, s32 h, f32 *color) {
+     q5.w[2] = 0;
+     q5.w[3] = 0;
+     dst[9].q = q5.q;
+-    GsPkt_Commit();
++    ScreenFx_CommitPrimitive();
+     Tex_FlushAll();
+ }
+ 
+@@ -188,7 +233,7 @@ void ScreenFx_DrawCopy(s32 w, s32 h) {
+     GsPkt_SetReg(0x3B, (u64)0x80 << 32);
+     GsPkt_SetReg(0x40, ((s64)((u16)w - 1) << 16) | ((s64)((u16)h - 1) << 48));
+     GsPkt_EndAD();
+-    dst = GsPkt_Alloc(9);
++    dst = ScreenFx_AllocPrimitive(9);
+     qw.q = 0;
+     qw.w[0] = 0x10000008;
+     qw.w[3] = 0x50000008;
+@@ -227,10 +272,32 @@ void ScreenFx_DrawCopy(s32 w, s32 h) {
+     qw.w[2] = 0x7400;
+     qw.w[3] = 0;
+     dst[8].q = qw.q;
+-    GsPkt_Commit();
++    ScreenFx_CommitPrimitive();
      Tex_FlushAll();
  }
  
@@ -521,7 +662,7 @@ index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..a88fd1a2b081706ec19d2b5027d58967
  void ScreenFx_DrawSprite(MdlKagg *rec, u32 width, u32 height, MdlOverlay *overlay) {
      Qword *dst;
      Qword qw;
-@@ -240,6 +264,7 @@ void ScreenFx_DrawSprite(MdlKagg *rec, u32 width, u32 height, MdlOverlay *overla
+@@ -240,6 +307,7 @@ void ScreenFx_DrawSprite(MdlKagg *rec, u32 width, u32 height, MdlOverlay *overla
      memset(dst, 0, 0x230);
      qw.q = 0;
      qw.w[0] = 0x10000022;
@@ -529,7 +670,20 @@ index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..a88fd1a2b081706ec19d2b5027d58967
      qw.w[3] = 0x6C228121;
      dst[0].q = qw.q;
      qw.d[0] = 0x8001 | ((u64)0x24000 << 32);
-@@ -395,7 +420,7 @@ loop:
+@@ -391,11 +459,20 @@ void ScreenFx_DrawModelOverlay(MdlOverlay *ov) {
+         return;
+ loop:
+         do {
++            if (port_draw_native_on()) {
++                /* PC: --draw native: the kagg record's MARK alone; the renderer draws its volumes (step 4d) */
++                ScreenFx_EmitMark(ScreenFx_RecordShadow(rec, (u16)offscreen_w, (u16)offscreen_h, ov));
++                if (rec->next == 0) {
++                    break;
++                }
++                rec = (MdlKagg *)((u8 *)rec + rec->next);
++                continue;
++            }
+             reloc = ov->reloc;
              dst = GsPkt_Alloc(1);
              ref_tag.q = 0;
              ref_tag.w[0] = rec->qwc | 0x30000000;
@@ -538,7 +692,7 @@ index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..a88fd1a2b081706ec19d2b5027d58967
              *dst = ref_tag.q;
              GsPkt_Commit();
              Tex_FlushAll();
-@@ -416,7 +441,7 @@ setup:
+@@ -416,7 +493,7 @@ setup:
          mscal_tag.q = 0;
          mscal_tag.w[0] = 0x10000000;
          mscal_tag.w[3] = 0x10000000;

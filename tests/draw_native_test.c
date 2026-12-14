@@ -7,7 +7,9 @@
    An animated texture (3f): handed over where its MARK is, its layers' textures decoded (a layer whose texture is
    not, left out); a batch that binds it names it. A billboard draw (4b): its particles handed over where its MARK
    is, in runs of one PRIM, those not shown left out, with the chain's camera, the draw's pixels and raise, and its
-   texture where the run's PRIM has TME. */
+   texture where the run's PRIM has TME. The shadows (4d): each kagg record's triangles placed by the maths at the
+   frame's own size with the bones of the record met before it, its volumes handed over at the stretch's MARK with
+   the stretch's colour and PRIM; a kagg record with no record before it counted lost. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +22,7 @@
 #include "port/model_textures.h"
 #include "port/model_vertices.h"
 #include "port/platform.h"
+#include "port/shadow_maths.h"
 
 static int failures;
 
@@ -45,6 +48,9 @@ static struct {
     unsigned billboard_runs;
     PortGsBillboards billboards[4];
     PortDrawParticle particles[4][4]; /* (each run's first four) */
+    unsigned shadows;
+    PortGsShadows shadow;
+    PortGsShadowVertex shadow_vertices[48]; /* (its first 48) */
 } given;
 
 void port_gs_model_vertices(uint64_t serial, const PortModelVertex *vertices, uint32_t count,
@@ -95,6 +101,14 @@ void port_gs_billboards(PortGsBillboards *billboards) {
         memcpy(given.particles[given.billboard_runs], billboards->particles, n * sizeof(PortDrawParticle));
     }
     given.billboard_runs++;
+}
+
+void port_gs_shadows(const PortGsShadows *shadows) {
+    uint32_t n = shadows->vertex_count < 48 ? shadows->vertex_count : 48;
+
+    given.shadow = *shadows;
+    memcpy(given.shadow_vertices, shadows->vertices, n * sizeof(PortGsShadowVertex));
+    given.shadows++;
 }
 
 void port_gs_model_batch(const PortGsModelBatch *batch) {
@@ -228,6 +242,93 @@ static void check_billboards(const PortModelSample *s) {
     t = port_draw_native_tally();
     CHECK(t.billboards - before.billboards == 3 && t.particles - before.particles == 4);
     CHECK(t.billboards_textured_by_gs == before.billboards_textured_by_gs && t.particles_fogged == before.particles_fogged);
+}
+
+/* a camera that sees the kagg triangle: clip space x, y, z / 2, w = z; the screen 100 units to clip space's one */
+static void shadow_camera(PortDrawMatrix out[4]) {
+    memset(out, 0, 4 * sizeof(out[0]));
+    out[1][0][0] = out[1][1][1] = out[1][2][3] = 1.0f;
+    out[1][2][2] = 0.5f;
+    out[2][0][0] = out[2][1][1] = 100.0f;
+    out[2][2][2] = 1.0f;
+    out[2][3][0] = 2048.0f;
+    out[2][3][1] = 1792.0f;
+    out[2][3][3] = 1.0f;
+}
+
+static void check_shadows(void) {
+    /* the file's corners: two triangles; A C B faces away from a light along +z, A B C toward it */
+    static const int16_t corners[24] = {16, 8, 64, 0, 16, 32, 64, 0, 32, 8, 64, 0,
+                                        16, 8, 64, 0, 32, 8, 64, 0, 16, 32, 64, 0};
+    PortDrawMatrix shadow_cam[4];
+    PortDrawRecord bones;
+    PortDrawShadow kagg;
+    PortDrawShadowStretch stretch = {0x40000000u};
+    PortShadowSetting setting;
+    PortShadowPlaced m;
+    PortDrawNativeTally before = port_draw_native_tally(), t;
+    uint32_t marks[4];
+
+    shadow_camera(shadow_cam);
+    memset(&bones, 0, sizeof(bones));
+    bones.identity = &bones;
+    bones.bone_count = 1;
+    for (int i = 0; i < 4; i++) {
+        bones.bones[0][i][i] = 1.0f;
+    }
+    bones.bones[0][3][0] = 0.25f; /* (moved: the bones are the record's) */
+    memset(&kagg, 0, sizeof(kagg));
+    kagg.corners_sent = corners;
+    kagg.triangle_count = 2;
+    kagg.light[2] = kagg.light[3] = 100.0f;
+    kagg.centre[0] = 1728.0f;
+    kagg.centre[1] = 1824.0f;
+    kagg.scale[0] = 0.4f; /* (the copy's: the volumes are placed at the frame's own size) */
+    kagg.scale[1] = 0.5f;
+
+    memset(&given, 0, sizeof(given));
+    marks[0] = port_draw_camera(shadow_cam, NULL);
+    marks[1] = port_draw_model(&bones);
+    marks[2] = port_draw_shadow(&kagg);
+    marks[3] = port_draw_shadow_stretch(&stretch);
+    port_draw_frame_sent();
+    for (int i = 0; i < 4; i++) {
+        CHECK(marks[i] != 0);
+        port_draw_native_mark(marks[i] & 0xFFFF);
+    }
+
+    kagg.scale[0] = kagg.scale[1] = 1.0f;
+    setting.camera = (const PortDrawMatrix *)shadow_cam;
+    setting.bones = (const PortDrawMatrix *)bones.bones;
+    setting.shadow = &kagg;
+    m = port_shadow_place(&setting, &(PortDrawShadowTriangle){{{16, 8, 64, 0}, {16, 32, 64, 0}, {32, 8, 64, 0}}});
+    CHECK(m.drawn);
+    CHECK(given.shadows == 1 && given.shadow.vertex_count == 24); /* (one volume: eight triangles) */
+    CHECK(given.shadow.colour == 0x40000000u && given.shadow.prim == 0x156u);
+    for (int t8 = 0; t8 < 8; t8++) {
+        for (int k = 0; k < 3; k++) {
+            const PortGsShadowVertex *v = &given.shadow_vertices[t8 * 3 + k];
+
+            CHECK(v->x == m.strip[t8 + k].x && v->y == m.strip[t8 + k].y);
+            CHECK(v->z == (float)(((uint32_t)(int32_t)(m.strip[t8 + k].z * 16.0f) >> 4) & 0xFFFFFFu));
+            CHECK(v->sign == ((m.subtracts >> t8) & 1u ? -1.0f : 1.0f));
+        }
+    }
+    CHECK(given.shadow_vertices[0].x == 2048.0f + 100.0f * 1.25f / 4.0f); /* (B at x 1.25, w 4: scale 1) */
+    t = port_draw_native_tally();
+    CHECK(t.shadows - before.shadows == 1 && t.shadow_triangles - before.shadow_triangles == 2);
+    CHECK(t.shadow_volumes - before.shadow_volumes == 1 && t.shadows_lost == before.shadows_lost);
+
+    /* the next stretch has only the volumes since; a kagg record with no record before it is lost */
+    draw_record_reset();
+    marks[2] = port_draw_shadow(&kagg);
+    marks[3] = port_draw_shadow_stretch(&stretch);
+    port_draw_frame_sent();
+    port_draw_native_mark(marks[2] & 0xFFFF);
+    port_draw_native_mark(marks[3] & 0xFFFF);
+    CHECK(given.shadows == 2 && given.shadow.vertex_count == 0);
+    t = port_draw_native_tally();
+    CHECK(t.shadows_lost == before.shadows_lost + 1);
 }
 
 int main(void) {
@@ -368,6 +469,7 @@ int main(void) {
     }
 
     check_billboards(&s);
+    check_shadows();
 
     /* a batch MARK beyond the record's batches: lost, nothing handed over */
     memset(&given, 0, sizeof(given));

@@ -29,8 +29,8 @@ extern "C" {
 #define PORT_SHADOW_STRIP 10    /* the strip's points */
 #define PORT_SHADOW_TRIANGLES 8 /* its triangles: t is points t, t + 1, t + 2 */
 
-/* A point on the GS's screen: x, y with the GS's offset, in pixels, z in the same units; each in whole sixteenths
-   as VU1 kicks them (12.4: the GS's Z is z times 16) */
+/* A point on the GS's screen: x, y with the GS's offset, in pixels, and z; each in whole sixteenths as VU1 kicks
+   them (FTOI4). The packets are XYZF2, whose Z is the word's bits 4 to 27: the GS's Z is z's whole part (24 bits). */
 typedef struct PortShadowPoint {
     float x, y, z;
 } PortShadowPoint;
