@@ -540,7 +540,7 @@ index be737b8e4cea6e815b43ffa820f55356c2b1f669..4dbfe4e1b843771a187b03c037234672
          list.place = DbMapProc_Place;
          list.elem_of = 0;
 diff --git a/src/game/ui/font_draw.c b/src/game/ui/font_draw.c
-index f9bd7e9b5449855c0c4dc5738e8ce93065b4edaa..4914619792ec9d1da1fc93ecb92395b67d9b9dc4 100644
+index f9bd7e9b5449855c0c4dc5738e8ce93065b4edaa..69ff9a3c7a1833e4d2341bb2b70fbf58d47fa330 100644
 --- a/src/game/ui/font_draw.c
 +++ b/src/game/ui/font_draw.c
 @@ -1,6 +1,8 @@
@@ -552,7 +552,7 @@ index f9bd7e9b5449855c0c4dc5738e8ce93065b4edaa..4914619792ec9d1da1fc93ecb92395b6
  
  /* The debug text colour from a character index on. */
  typedef struct {
-@@ -21,6 +23,33 @@ FontClut debug_font_clut = { .w = { 0x80000000, 0x80101010, 0x80202020, 0x803030
+@@ -21,6 +23,34 @@ FontClut debug_font_clut = { .w = { 0x80000000, 0x80101010, 0x80202020, 0x803030
  
  static void Font_EmitGlyph(s32 x, s32 y, s8 ch, u8 *col, s32 **cursor);
  
@@ -561,6 +561,7 @@ index f9bd7e9b5449855c0c4dc5738e8ce93065b4edaa..4914619792ec9d1da1fc93ecb92395b6
 +   VRAM (none of the files') */
 +static PortDrawFlat font_flat;
 +static u32 font_colour;
++static Qword font_scratch[32 * 5 + 3]; /* (--draw native, 5b: a batch's packet built here, never sent) */
 +
 +static void Font_RecordGlyph(const s32 *p) {
 +    u32 k;
@@ -586,15 +587,22 @@ index f9bd7e9b5449855c0c4dc5738e8ce93065b4edaa..4914619792ec9d1da1fc93ecb92395b6
  ShortVec2 debug_text_pos[4096];
  FontColorRun debug_text_colors[128];
  s8 debug_text_chars[4096];
-@@ -44,6 +73,7 @@ void Font_DrawDebugText(void) {
+@@ -44,6 +74,8 @@ void Font_DrawDebugText(void) {
      s32 char_no;
      Qword q;
      u64 *out;
 +    u32 *tag; /* PC */
++    u32 mark; /* PC */
  
      first = 0;
      char_no = 0;
-@@ -65,6 +95,10 @@ void Font_DrawDebugText(void) {
+@@ -60,11 +92,15 @@ void Font_DrawDebugText(void) {
+         GsPkt_SetReg(9, 5);
+         GsPkt_EndAD();
+         end = batch * 5;
+-        out = GsPkt_Alloc(end + 3);
++        out = port_draw_native_on() ? (u64 *)font_scratch : GsPkt_Alloc(end + 3); /* PC */
+         q.q = 0;
          q.w[0] = (end + 2) | 0x10000000;
          q.w[3] = ((end + 1) << 16) | 0x6C00C000;
          *(Qword *)out = q;
@@ -605,7 +613,7 @@ index f9bd7e9b5449855c0c4dc5738e8ce93065b4edaa..4914619792ec9d1da1fc93ecb92395b6
          out += 2;
          *out = (s64)batch | (((u64)0x51AF4000 << 32) | 0x8000);
          out++;
-@@ -79,6 +113,13 @@ void Font_DrawDebugText(void) {
+@@ -79,6 +115,24 @@ void Font_DrawDebugText(void) {
              char_no++;
              Font_EmitGlyph(debug_text_pos[i].x, debug_text_pos[i].y, debug_text_chars[i],
                      debug_text_color->color, (s32 **)&out);
@@ -615,7 +623,18 @@ index f9bd7e9b5449855c0c4dc5738e8ce93065b4edaa..4914619792ec9d1da1fc93ecb92395b6
 +        }
 +
 +        if (port_draw_records_on()) {
-+            tag[2] = port_draw_flat(&font_flat); /* PC: the 2D record's MARK (a NOP before) */
++            mark = port_draw_flat(&font_flat); /* PC: the 2D record's MARK, in the tag's slot (a NOP before) */
++            if (port_draw_native_on()) {
++                /* (--draw native, 5b: the renderer draws the record; VU1 is sent nothing, the chain only its MARK) */
++                Qword *alone = GsPkt_Alloc(1);
++
++                q.q = 0;
++                q.w[0] = 0x10000000;
++                q.w[3] = mark;
++                *alone = q;
++            } else {
++                tag[2] = mark;
++            }
          }
  
          q.q = 0;
@@ -2379,7 +2398,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..5695b9b6f0a5926e9802f4f2477fdd3b
  
          break;
 diff --git a/src/game/ui/ui_draw.c b/src/game/ui/ui_draw.c
-index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..722e122c78609e4b19c114dea0d0adf7d02eb851 100644
+index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..0d27030a88546c19f99ad1343f5bc38ef3bc704c 100644
 --- a/src/game/ui/ui_draw.c
 +++ b/src/game/ui/ui_draw.c
 @@ -4,10 +4,49 @@
@@ -2432,7 +2451,23 @@ index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..722e122c78609e4b19c114dea0d0adf7
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt). */
  void Ui_FlushSprites(void) {
      Qword q;
-@@ -22,6 +61,7 @@ void Ui_FlushSprites(void) {
+@@ -19,9 +58,23 @@ void Ui_FlushSprites(void) {
+             Tex_BindFlush(ui_sprite_tex);
+         }
+ 
++        if (port_draw_native_on()) {
++            /* PC (--draw native, 5b): the renderer draws the record; VU1 is sent nothing, the chain only its MARK */
++            out = GsPkt_Alloc(1);
++            q.q = 0;
++            q.w[0] = 0x10000000;
++            q.w[3] = Ui_RecordSprites(ui_sprite_tex != 0 ? 0x15C : 0x14C);
++            *out = q;
++            GsPkt_CloseChain();
++            ui_sprite_tex = (Texture *)-1;
++            ui_sprite_count = 0;
++            return;
++        }
++
          out = GsPkt_Alloc(ui_sprite_count * 9 + 3);
          q.q = 0;
          q.w[0] = (ui_sprite_count * 9 + 2) | 0x10000000;
@@ -2440,7 +2475,7 @@ index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..722e122c78609e4b19c114dea0d0adf7
          q.w[3] = ((ui_sprite_count * 9 + 1) << 16) | 0x6C00C000;
          out[0] = q;
          if (ui_sprite_tex != 0) {
-@@ -137,43 +177,43 @@ void Ui_DrawSprite(Texture *tex, const f32 *rect, const f32 *uv, const UiColor *
+@@ -137,43 +190,43 @@ void Ui_DrawSprite(Texture *tex, const f32 *rect, const f32 *uv, const UiColor *
      q.w[2] = 1;
      q.w[3] = 0;
      out[0] = q;
@@ -2500,7 +2535,7 @@ index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..722e122c78609e4b19c114dea0d0adf7
      q.w[2] = 0x10;
      q.w[3] = 0;
      out[8] = q;
-@@ -220,43 +260,43 @@ void Ui_DrawSpriteRotated(
+@@ -220,43 +273,43 @@ void Ui_DrawSpriteRotated(
      q.w[2] = 1;
      q.w[3] = 0;
      out[0] = q;

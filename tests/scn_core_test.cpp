@@ -1088,6 +1088,74 @@ static void test_billboards() {
     CHECK(std::fabs(moved[m].screen[12] + 5.0f) < 0.001f && std::fabs(moved[m].clip[12] + 5.0f) < 0.001f);
 }
 
+// The 2D drawn from its records (--draw native, native renderer step 5b): between begin_flat and end_flat a textured
+// primitive samples the record's texture where the GS's TEX0 is the one it was bound with, else the GS's; its colour's
+// maths in float into a 32-bit frame, the GS's integer steps into a 16-bit one; the alpha test's two passes both drawn
+// by it (where the test passes, and where it fails); after end_flat a primitive is the GS's again
+static void test_flat() {
+    Builder builder(1, 1);
+    std::vector<uint32_t> texels(16, 0x80402010u); // (4 x 4)
+    builder.model_texture(7, texels, 4, 4, 1);
+    std::vector<uint8_t> gs_texels(size_t{16} * 16 * 4, 0x7F);
+    GsUpload u{bitbltbuf(4000, 1, GS_PSMCT32), trxpos(0, 0), trxreg(16, 16), 0, gs_texels.data(), gs_texels.size()};
+    builder.upload(u);
+
+    GsPrim p;
+    std::memset(&p, 0, sizeof(p));
+    p.type = GS_TRIANGLE;
+    p.flags = GS_PRIM_TME | GS_PRIM_FST | GS_PRIM_ABE;
+    p.v[1].x = 64 << 4;
+    p.v[2].y = 32 << 4;
+    for (int i = 0; i < 3; i++) {
+        p.v[i].rgba = 0x80808080u;
+    }
+    p.ctx.frame = 10ull << 16;
+    p.ctx.scissor = 639ull << 16 | 447ull << 48;
+    p.ctx.alpha = 0x44; // (Cs - Cd) * As + Cd
+    const uint64_t bound = 4000ull | 1ull << 14 | 2ull << 26 | 2ull << 30;
+    p.ctx.tex0 = bound | 1ull << 35; // (another texture function: the same texture)
+
+    builder.begin_flat(7, bound);
+    builder.draw(p); // the record's texture
+    GsPrim other = p;
+    other.ctx.tex0 = 4100ull | 1ull << 14 | 2ull << 26 | 2ull << 30; // (another place: the GS's)
+    builder.draw(other);
+    GsPrim plain = p;
+    plain.flags = GS_PRIM_ABE;
+    plain.ctx.alpha = 0x48; // (Cs - Cd) * FIX + Cd: another blend, another draw
+    plain.ctx.test = 1 | 6 << 1 | 0x40 << 4 | 1 << 12; // (ATE, GREATER than 0x40, failing: the frame only: two passes)
+    builder.draw(plain);
+    GsPrim narrow = plain;
+    narrow.ctx.test = 0;
+    narrow.ctx.frame = 10ull << 16 | static_cast<uint64_t>(GS_PSMCT16) << 24;
+    builder.draw(narrow);
+    builder.end_flat();
+    builder.draw(other); // the GS's alone
+
+    uint64_t privileged[30] = {};
+    privileged[0] = 2;
+    privileged[18] = 10ull << 9;
+    privileged[20] = 2559ull << 32 | 447ull << 44 | 3ull << 23;
+    Scene scene;
+    Scanout scan;
+    builder.vblank(privileged, scene, scan);
+
+    const auto &st = builder.stats();
+    CHECK(st.flats == 1 && st.flat_prims == 4 && st.flat_prims_textured == 1 && st.flat_prims_by_gs == 1);
+    unsigned floats = 0, fails = 0, narrow_16 = 0, plain_gs = 0;
+    for (const Draw &d : scene.draws) {
+        uint32_t f = d.constants.flags;
+        floats += (f & DRAW_FLOAT) != 0;
+        fails += (f & (DRAW_FLOAT | DRAW_ALPHA_FAIL)) == (DRAW_FLOAT | DRAW_ALPHA_FAIL);
+        narrow_16 += (f & (DRAW_FLOAT | DRAW_16BIT)) == DRAW_16BIT;
+        plain_gs += (f & (DRAW_FLOAT | DRAW_TEXTURE)) == DRAW_TEXTURE;
+    }
+    CHECK(floats == 4);   // (the two textured, and the alpha test's two passes)
+    CHECK(fails == 1);    // (where the test fails, drawn in float too)
+    CHECK(narrow_16 == 1); // (into the 16-bit frame: the GS's steps)
+    CHECK(plain_gs == 1); // (after end_flat: the GS's)
+}
+
 // An animated texture (--draw native, native renderer step 3f): drawn into a texture of the builder's own, made once
 // for its slot (again at another size), its layers' draws from their textures (a layer whose texture is not held left
 // out), layer 0 replacing and the rest blending, in float, its sprites two triangles each in the texture's pixels; a
@@ -1584,6 +1652,7 @@ static void test_shadow_box() {
 int main() {
     test_model_batch();
     test_billboards();
+    test_flat();
     test_model_animation();
     test_turn_screen_points();
     test_shadow_box();

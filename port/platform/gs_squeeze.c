@@ -97,27 +97,31 @@ static int second_field(int packed) {
     return packed ? 4 : 2;
 }
 
-/* Whether the path's primitive now is the frame's 2D: the path squeezed, drawn into the frame at its draw offset,
-   and not a picture the GS drew */
-static int is_2d_now(const GsSqueeze *squeeze, int path) {
-    const GsSqueezePath *p = &squeeze->paths[path];
-    int context = (p->prim & PRIM_CTXT) != 0;
+/* Whether a primitive of PRIM prim is the frame's 2D now: drawn into the frame at its draw offset, and not a picture
+   the GS drew */
+static int is_frames_2d(const GsSqueeze *squeeze, uint32_t prim) {
+    int context = (prim & PRIM_CTXT) != 0;
 
-    return squeezing(squeeze, path) && squeeze->draw_offset_x[context] == squeeze->frame_offset_x &&
+    return squeeze->draw_offset_x[context] == squeeze->frame_offset_x &&
            squeeze->drawn_width[context] == squeeze->frame_width &&
-           !((p->prim & PRIM_TME) && is_drawn_picture(squeeze, squeeze->tbp[context]));
+           !((prim & PRIM_TME) && is_drawn_picture(squeeze, squeeze->tbp[context]));
+}
+
+/* ... and the path's primitive now: the path squeezed too */
+static int is_2d_now(const GsSqueeze *squeeze, int path) {
+    return squeezing(squeeze, path) && is_frames_2d(squeeze, squeeze->paths[path].prim);
 }
 
 static int is_past_edge(int x, int left, int right) {
     return x < left || x > right;
 }
 
-/* The run's vertex across the frame's edge from vertex `i` on the same row: a sprite's other corner, a strip's
-   vertex two before or after (STA's 2D strips are two rows); -1 if none is on the frame */
-static int row_partner(const GsSqueezePath *p, unsigned i, int left, int right) {
+/* The run's point across the frame's edge from point `i` on the same row: a sprite's other corner, a strip's point
+   two before or after (STA's 2D strips are two rows); -1 if none is on the frame */
+static int row_partner(uint32_t prim, const GsSqueezePoint *run, unsigned count, unsigned i, int left, int right) {
     int candidates[2] = {-1, -1};
 
-    if ((p->prim & PRIM_TYPE) == PRIM_SPRITE) {
+    if ((prim & PRIM_TYPE) == PRIM_SPRITE) {
         candidates[0] = (int)(i ^ 1u);
     } else {
         candidates[0] = (int)i - 2;
@@ -126,65 +130,60 @@ static int row_partner(const GsSqueezePath *p, unsigned i, int left, int right) 
     for (int c = 0; c < 2; c++) {
         int n = candidates[c];
 
-        if (n >= 0 && (unsigned)n < p->run_count && !is_past_edge(get_field(p->run[n].xyz, 0), left, right)) {
+        if (n >= 0 && (unsigned)n < count && !is_past_edge(run[n].x, left, right)) {
             return n;
         }
     }
     return -1;
 }
 
-/* A textured vertex past the frame's edge moved onto it, its Y and texture coordinate cut in proportion along the
-   row (as the PS2's scissor cut the picture); with nothing on the frame on its row, onto the edge as it is (it
-   draws nothing there) */
-static void cut_at_edge(GsSqueezePath *p, unsigned i, int left, int right) {
-    GsSqueezeVertex *v = &p->run[i];
-    int x = get_field(v->xyz, 0);
-    int edge = x < left ? left : right;
-    int n = row_partner(p, i, left, right);
+static int moved_along(int from, int to, double t) {
+    return from + (int)((to - from) * t + (to >= from ? 0.5 : -0.5));
+}
+
+/* A textured point past the frame's edge moved onto it, its Y and texture coordinate cut in proportion along the row
+   (as the PS2's scissor cut the picture); with nothing on the frame on its row, onto the edge as it is (it draws
+   nothing there) */
+static void cut_at_edge(uint32_t prim, GsSqueezePoint *run, unsigned count, unsigned i, int left, int right) {
+    GsSqueezePoint *v = &run[i];
+    int edge = v->x < left ? left : right;
+    int n = row_partner(prim, run, count, i, left, right);
 
     if (n >= 0) {
-        const GsSqueezeVertex *o = &p->run[n];
-        int ox = get_field(o->xyz, 0);
-        double t = (double)(edge - x) / (double)(ox - x);
-        int y = get_field(v->xyz, second_field(v->xyz_packed));
-        int oy = get_field(o->xyz, second_field(o->xyz_packed));
+        const GsSqueezePoint *o = &run[n];
+        double t = (double)(edge - v->x) / (double)(o->x - v->x);
 
-        set_field(v->xyz, second_field(v->xyz_packed), y + (int)((oy - y) * t + (oy >= y ? 0.5 : -0.5)));
-        if (v->uv != NULL && o->uv != NULL) {
-            for (int byte = 0; byte <= second_field(v->uv_packed); byte += second_field(v->uv_packed)) {
-                int obyte = byte == 0 ? 0 : second_field(o->uv_packed);
-                int c = get_field(v->uv, byte) & 0x3FFF;
-                int oc = get_field(o->uv, obyte) & 0x3FFF;
-                int cut = c + (int)((oc - c) * t + (oc >= c ? 0.5 : -0.5));
-
-                set_field(v->uv, byte, (get_field(v->uv, byte) & ~0x3FFF) | (cut & 0x3FFF));
-            }
+        v->y = moved_along(v->y, o->y, t);
+        if (v->has_uv && o->has_uv) {
+            v->u = moved_along(v->u, o->u, t) & 0x3FFF;
+            v->v = moved_along(v->v, o->v, t) & 0x3FFF;
         }
     }
-    set_field(v->xyz, 0, edge);
+    v->x = edge;
 }
 
-/* The middle of the piece vertex `i` is in: a sprite's two corners, else the whole run */
-static int piece_middle(const GsSqueezePath *p, unsigned i) {
-    unsigned first = 0, count = p->run_count;
+/* The middle of the piece point `i` is in: a sprite's two corners, else the whole run */
+static int piece_middle(uint32_t prim, const GsSqueezePoint *run, unsigned count, unsigned i) {
+    unsigned first = 0;
     long long sum = 0;
 
-    if ((p->prim & PRIM_TYPE) == PRIM_SPRITE && (i | 1u) < p->run_count) {
+    if ((prim & PRIM_TYPE) == PRIM_SPRITE && (i | 1u) < count) {
         first = i & ~1u;
-        count = 2;
+        count = first + 2;
     }
-    if (count == 0) {
+    if (count == first) {
         return 0;
     }
-    for (unsigned n = first; n < first + count; n++) {
-        sum += get_field(p->run[n].xyz, 0);
+    for (unsigned n = first; n < count; n++) {
+        sum += run[n].x;
     }
-    return (int)(sum / (long long)count);
+    return (int)(sum / (long long)(count - first));
 }
 
-/* Where vertex `i` is squeezed about, and how far it is moved after: the frame's middle; or, for the HUD
+/* Where point `i` is squeezed about, and how far it is moved after: the frame's middle; or, for the HUD
    (PORT_WIDESCREEN_HUD_SIDES), the frame's edge on its piece's side, moved in to the HUD area's */
-static int anchor_of(const GsSqueeze *squeeze, const GsSqueezePath *p, unsigned i, int *moved) {
+static int anchor_of(const GsSqueeze *squeeze, uint32_t prim, const GsSqueezePoint *run, unsigned count, unsigned i,
+                     int *moved) {
     int left = (int)squeeze->frame_offset_x;
     int right = left + (int)squeeze->frame_width * 16;
     int middle = (left + right) / 2;
@@ -193,7 +192,7 @@ static int anchor_of(const GsSqueeze *squeeze, const GsSqueezePath *p, unsigned 
     if (squeeze->mark != PORT_WIDESCREEN_HUD_SIDES) {
         return middle;
     }
-    if (piece_middle(p, i) < middle) {
+    if (piece_middle(prim, run, count, i) < middle) {
         *moved = squeeze->hud_inset;
         return left;
     }
@@ -201,41 +200,76 @@ static int anchor_of(const GsSqueeze *squeeze, const GsSqueezePath *p, unsigned 
     return right;
 }
 
-/* The run ended: its vertices squeezed. Left alone: a run wholly off the frame (what the game parks off the
-   screen); an untextured vertex at or past an edge (a fill reaching the edge). Cut at the edge first: a textured
-   strip's or sprite's vertex past it. */
-static void squeeze_run(GsSqueeze *squeeze, int path) {
-    GsSqueezePath *p = &squeeze->paths[path];
+/* A run's points squeezed. Left alone: a run wholly off the frame (what the game parks off the screen); an
+   untextured point at or past an edge (a fill reaching the edge). Cut at the edge first: a textured strip's or
+   sprite's point past it. */
+static void squeeze_points(const GsSqueeze *squeeze, uint32_t prim, GsSqueezePoint *run, unsigned count) {
     int left = (int)squeeze->frame_offset_x;
     int right = left + (int)squeeze->frame_width * 16;
-    int textured = (p->prim & PRIM_TME) != 0;
-    int cuttable = textured && ((p->prim & PRIM_TYPE) == PRIM_STRIP || (p->prim & PRIM_TYPE) == PRIM_SPRITE);
+    int textured = (prim & PRIM_TME) != 0;
+    int cuttable = textured && ((prim & PRIM_TYPE) == PRIM_STRIP || (prim & PRIM_TYPE) == PRIM_SPRITE);
     int on_frame = 0;
 
-    for (unsigned i = 0; i < p->run_count; i++) {
-        int x = get_field(p->run[i].xyz, 0);
-
-        on_frame |= x > left && x < right;
+    for (unsigned i = 0; i < count; i++) {
+        on_frame |= run[i].x > left && run[i].x < right;
     }
     if (!on_frame) {
-        p->run_count = 0;
         return;
     }
-    for (unsigned i = 0; i < p->run_count && cuttable; i++) {
-        if (is_past_edge(get_field(p->run[i].xyz, 0), left, right)) {
-            cut_at_edge(p, i, left, right);
+    for (unsigned i = 0; i < count && cuttable; i++) {
+        if (is_past_edge(run[i].x, left, right)) {
+            cut_at_edge(prim, run, count, i, left, right);
         }
     }
-    for (unsigned i = 0; i < p->run_count; i++) {
-        uint8_t *xyz = p->run[i].xyz;
-        int x = get_field(xyz, 0);
+    /* (in order: a point's piece's middle is read from the points squeezed so far, as it always was) */
+    for (unsigned i = 0; i < count; i++) {
         int moved = 0;
-        int anchor = anchor_of(squeeze, p, i, &moved);
+        int anchor = anchor_of(squeeze, prim, run, count, i, &moved);
 
-        if (!textured && (x <= left || x >= right)) {
+        if (!textured && (run[i].x <= left || run[i].x >= right)) {
             continue;
         }
-        set_field(xyz, 0, port_shape_squeeze_x(squeeze->shape, x, anchor) + moved);
+        run[i].x = port_shape_squeeze_x(squeeze->shape, run[i].x, anchor) + moved;
+    }
+}
+
+void gs_squeeze_points(const GsSqueeze *squeeze, uint32_t prim, GsSqueezePoint *points, unsigned count) {
+    if ((long long)squeeze->shape.across * 3 == (long long)squeeze->shape.down * 4 || !is_frames_2d(squeeze, prim)) {
+        return;
+    }
+    for (unsigned first = 0; first < count; first += GS_SQUEEZE_RUN) {
+        unsigned n = count - first < GS_SQUEEZE_RUN ? count - first : GS_SQUEEZE_RUN;
+
+        squeeze_points(squeeze, prim, points + first, n);
+    }
+}
+
+/* The path's run ended: its vertices squeezed in their packets */
+static void squeeze_run(GsSqueeze *squeeze, int path) {
+    GsSqueezePath *p = &squeeze->paths[path];
+    GsSqueezePoint points[GS_SQUEEZE_RUN];
+    unsigned count = p->run_count < GS_SQUEEZE_RUN ? p->run_count : GS_SQUEEZE_RUN; /* (take_vertex keeps it so) */
+
+    for (unsigned i = 0; i < count; i++) {
+        const GsSqueezeVertex *v = &p->run[i];
+
+        points[i].x = get_field(v->xyz, 0);
+        points[i].y = get_field(v->xyz, second_field(v->xyz_packed));
+        points[i].has_uv = v->uv != NULL;
+        points[i].u = v->uv != NULL ? get_field(v->uv, 0) & 0x3FFF : 0;
+        points[i].v = v->uv != NULL ? get_field(v->uv, second_field(v->uv_packed)) & 0x3FFF : 0;
+    }
+    squeeze_points(squeeze, p->prim, points, count);
+    for (unsigned i = 0; i < count; i++) {
+        const GsSqueezeVertex *v = &p->run[i];
+
+        set_field(v->xyz, 0, points[i].x);
+        set_field(v->xyz, second_field(v->xyz_packed), points[i].y);
+        if (v->uv != NULL) {
+            set_field(v->uv, 0, (get_field(v->uv, 0) & ~0x3FFF) | points[i].u);
+            set_field(v->uv, second_field(v->uv_packed),
+                      (get_field(v->uv, second_field(v->uv_packed)) & ~0x3FFF) | points[i].v);
+        }
     }
     p->run_count = 0;
 }

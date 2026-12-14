@@ -419,6 +419,11 @@ typedef struct PortDrawNativeTally {
     uint64_t shadow_volumes;    /* ... and of them drawn out as volumes (facing away from the light, in view) */
     uint64_t shadow_vertices_lost; /* volumes' vertices past what a stretch holds (not drawn) */
     uint64_t shadows_lost;      /* kagg records no longer kept, or met with no bones' record before them */
+    uint64_t flats;             /* (5b) 2D records handed to the renderer ... */
+    uint64_t flat_vertices;     /* ... their vertices */
+    uint64_t flats_textured;    /* ... textured, naming a texture decoded from its file (or an animation's) */
+    uint64_t flats_textured_by_gs; /* ... textured with no texture of their own (the GS's) */
+    uint64_t flats_lost;        /* 2D MARKs whose record is no longer kept (not drawn) */
 } PortDrawNativeTally;
 PortDrawNativeTally port_draw_native_tally(void);
 

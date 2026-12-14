@@ -56,6 +56,9 @@ struct BuildStats {
     uint64_t billboards = 0, particles = 0; // (4b) billboard runs drawn (Builder::billboards), their particles
     uint64_t shadows_from_records = 0;      // (4d) shadows handed over (Builder::shadows; drawn: shadows_native)
     uint64_t shadows_untoned = 0;           // ... not drawn: TEXA would change the unshadowed too (shadow_tone)
+    uint64_t flats = 0, flat_prims = 0;     // (5b) 2D records drawn (Builder::begin_flat), their primitives ...
+    uint64_t flat_prims_textured = 0;       // ... textured with their record's texture ...
+    uint64_t flat_prims_by_gs = 0;          // ... textured with the GS's: no texture of their own, or its TEX0 another
     uint64_t model_animations = 0;     // (3f) animated textures drawn (Builder::model_animation) ...
     uint64_t animation_layers = 0;     // ... their layers ...
     uint64_t animation_layers_pabe = 0; // ... of them with PABE (not done: blended everywhere, as the GS path)
@@ -113,6 +116,13 @@ public:
     // (Step::Kind::shadow, as the game's own are drawn: scn_shadow.h), the frame, its depth, scissor and offset from
     // `registers` (the front end's for the stretch's PRIM: context 1), the darkening from the colour and TEXA.
     void shadows(const GsPrim &registers, const PortGsShadows &shadows);
+    // (--draw native; step 5b) A 2D record's primitives, which the front end is about to be given (its vertices as
+    // its packet's register writes would come), until end_flat: drawn by the registers there, the colour's maths in
+    // float. A textured one samples `texture` (model_texture's serial, or an animation's; 0: none) where its TEX0 is
+    // `tex0`, the texture as it was bound (its place, width, format, size and palette), by the GPU's filter; else the
+    // GS's (a picture the GS drew, the debug font).
+    void begin_flat(uint64_t texture, uint64_t tex0);
+    void end_flat();
     // A piece of VU1's clipper the front end is about to be given, until end_frame_piece: drawn in the game's own
     // frame only (PortGsRenderer::frame_piece)
     void begin_frame_piece();

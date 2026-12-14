@@ -128,6 +128,11 @@ static void close_renderers(void) {
                  (unsigned long long)t.shadows, (unsigned long long)t.shadow_triangles,
                  (unsigned long long)t.shadow_volumes, (unsigned long long)t.shadow_vertices_lost,
                  (unsigned long long)t.shadows_lost);
+        port_log("--draw native: %llu 2D records handed to the renderer, %llu vertices; %llu textured naming a decoded "
+                 "texture, %llu with the GS's; %llu lost",
+                 (unsigned long long)t.flats, (unsigned long long)t.flat_vertices,
+                 (unsigned long long)t.flats_textured, (unsigned long long)t.flats_textured_by_gs,
+                 (unsigned long long)t.flats_lost);
         PortModelTexturesTally tt = port_model_textures_tally();
         port_log("--draw native: textures found again %llu times, hashed %llu times (%.1f MB), %llu not decodable, %llu "
                  "kept",
@@ -181,7 +186,8 @@ static void choose_draw(void) {
     if (!port_options.draw_native) {
         return;
     }
-    if (renderer->model_batch == NULL || renderer->billboards == NULL || renderer->shadows == NULL) {
+    if (renderer->model_batch == NULL || renderer->billboards == NULL || renderer->shadows == NULL ||
+        renderer->flat == NULL) {
         why = "the renderer draws no records";
     } else if (reference != NULL) {
         why = "paraLLEl-GS, compared, takes VU1's packets";
@@ -196,8 +202,8 @@ static void choose_draw(void) {
         return;
     }
     port_draw_set_native(1);
-    port_log("--draw native: the models, the effects' billboards and the shadows drawn from their draw records, not by "
-             "VU1");
+    port_log("--draw native: the models, the effects' billboards, the shadows and the 2D drawn from their draw records, "
+             "not by VU1");
 }
 
 const PortGsDevice *port_gs_init(void) {
@@ -325,13 +331,18 @@ void port_gs_kicks_from(PortGsKicks from) {
     kicks = from;
 }
 
-static const void *squeezed(int path, const void *data, size_t bytes) {
+/* the reader made, and the picture's shape and HUD area as they are now */
+static void squeeze_now(void) {
     if (!squeeze_ready) {
         gs_squeeze_init(&squeeze, SQUEEZE_FRAME_OFFSET_X, 640, 0);
         squeeze_ready = 1;
     }
     squeeze.shape = port_picture_shape();
     squeeze.hud_inset = port_widescreen_hud_inset();
+}
+
+static const void *squeezed(int path, const void *data, size_t bytes) {
+    squeeze_now();
     squeeze.squeezed_paths = 1 << 2 | 1 << 3 | (kicks == PORT_GS_KICKS_2D ? 1 << 1 : 0);
     if (!port_widescreen()) {
         uint64_t scratch[2 * 64];
@@ -590,6 +601,41 @@ void port_gs_billboards(PortGsBillboards *billboards) {
 
 void port_gs_shadows(const PortGsShadows *shadows) {
     renderer->shadows(shadows);
+}
+
+/* (step 5b) the record's places squeezed as its packet's would have been (by the registers the reader has met in
+   the chain before it, the game's last mark) */
+void port_gs_flat(PortGsFlat *flat) {
+    static PortDrawFlatVertex moved[PORT_DRAW_FLAT_VERTICES]; /* (the game's thread alone) */
+    GsSqueezePoint points[PORT_DRAW_FLAT_VERTICES];
+    uint32_t count = flat->vertex_count < PORT_DRAW_FLAT_VERTICES ? flat->vertex_count : PORT_DRAW_FLAT_VERTICES;
+
+    squeeze_now();
+    if (port_widescreen() && count != 0) {
+        int uv = (flat->prim & 0x110u) == 0x110u; /* (TME and FST: a UV, which an edge cuts; not ST) */
+
+        for (uint32_t i = 0; i < count; i++) {
+            const PortDrawFlatVertex *v = &flat->vertices[i];
+
+            points[i].x = (int32_t)(v->x * 16.0f);
+            points[i].y = (int32_t)(v->y * 16.0f);
+            points[i].u = uv ? (int32_t)(v->u * 16.0f) : 0;
+            points[i].v = uv ? (int32_t)(v->v * 16.0f) : 0;
+            points[i].has_uv = uv;
+        }
+        gs_squeeze_points(&squeeze, (uint32_t)flat->prim, points, count);
+        for (uint32_t i = 0; i < count; i++) {
+            moved[i] = flat->vertices[i];
+            moved[i].x = (float)(points[i].x & 0xFFFF) / 16.0f;
+            moved[i].y = (float)(points[i].y & 0xFFFF) / 16.0f;
+            if (uv) {
+                moved[i].u = (float)points[i].u / 16.0f;
+                moved[i].v = (float)points[i].v / 16.0f;
+            }
+        }
+        flat->vertices = moved;
+    }
+    renderer->flat(flat);
 }
 
 void port_gs_model_batch(const PortGsModelBatch *batch) {

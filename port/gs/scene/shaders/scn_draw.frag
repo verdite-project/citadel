@@ -43,6 +43,20 @@ bool compare(uint test, uint a, uint ref) {
     }
 }
 
+// compare's, on an alpha in float (DRAW_FLOAT's)
+bool compare_float(uint test, float a, float ref) {
+    switch (test) {
+    case 0u: return false;
+    case 1u: return true;
+    case 2u: return a < ref;
+    case 3u: return a <= ref;
+    case 4u: return a == ref;
+    case 5u: return a >= ref;
+    case 6u: return a > ref;
+    default: return a != ref;
+    }
+}
+
 // A texel's alpha as TEXA makes it (GS User's Manual 3.4.6): a surface sampled as a 24- or 16-bit texture keeps no
 // alpha of its own, only (16-bit) the stored bit
 uvec4 texa_alpha(uvec4 t) {
@@ -109,7 +123,8 @@ uvec4 sample_texture() {
 
 // A model batch drawn as the game chose it (DRAW_FLOAT, native renderer step 3c): the texture's function, the fog,
 // the alpha test and the source's part of the blend in float, none of the GS's integer steps (its >> 7, its fog's
-// rounding, its blend's truncation). 0x80 is 1, as the game's colours and alphas have it.
+// rounding, its blend's truncation). 0x80 is 1, as the game's colours and alphas have it. Also the 2D drawn from its
+// records (step 5b).
 void main_float() {
     vec4 f = clamp(v_rgba, 0.0, 255.0);
     if ((pc.flags & DRAW_TEXTURE) != 0u) {
@@ -129,8 +144,12 @@ void main_float() {
         vec3 fogcol = vec3(bits(pc.fogcol, 0u, 8u), bits(pc.fogcol, 8u, 8u), bits(pc.fogcol, 16u, 8u));
         f.rgb = mix(fogcol, f.rgb, clamp(v_fog, 0.0, 255.0) / 255.0);
     }
-    if ((pc.flags & DRAW_ALPHA_PASS) != 0u && f.a <= float(bits(pc.tex, 8u, 8u))) {
-        discard; // (the game's one alpha test: drawn where its alpha is above the reference)
+    if ((pc.flags & (DRAW_ALPHA_PASS | DRAW_ALPHA_FAIL)) != 0u) {
+        // (the test's method on the alpha in float: a model batch's is GREATER, the 2D's any of them)
+        bool passes = compare_float(bits(pc.tex, 2u, 3u), f.a, float(bits(pc.tex, 8u, 8u)));
+        if (passes == ((pc.flags & DRAW_ALPHA_FAIL) != 0u)) {
+            discard;
+        }
     }
     uint csel = bits(pc.tex, 18u, 2u);
     float c = (csel == 2u ? float(bits(pc.tex, 24u, 8u)) : f.a) / 128.0;

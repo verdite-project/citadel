@@ -3,7 +3,7 @@
    draws into a buffer narrower than the frame and pictures of one (STA's shadow mask) until an image is sent there,
    paths not 2D, runs parked off the frame, 4:3; a textured sprite or strip past an edge cut at it first, its UV
    with it, in PACKED's layout and in REGLIST's; after the game's HUD mark, each piece against the HUD area's edge
-   on its own side, and after its 2D mark in the middle again.
+   on its own side, and after its 2D mark in the middle again. A 2D record's points (5b) squeezed as a packet's.
 
      gs_squeeze_test */
 #include <stdint.h>
@@ -207,8 +207,58 @@ static void the_hud_by_side(void) {
     check(c.x[0] == squeezed(0x6E00), "the 2D after the HUD not in the middle");
 }
 
+/* (5b) A 2D record's points: squeezed as the same corners in a packet are, by the registers read; nothing at 4:3, in
+   another draw offset, or with a picture of a frame as its texture; the reader's state left as it was */
+static void points_as_packets(void) {
+    GsSqueeze s = setup(), before;
+    const int cases[3][2] = {{0x7000, 0x8800}, {LEFT - 0x200, 0x7400}, {LEFT, RIGHT}};
+    const int u[2] = {0, 0x800};
+    const uint32_t prims[3] = {PRIM_SPRITE | PRIM_TME, PRIM_SPRITE | PRIM_TME, PRIM_SPRITE};
+
+    for (int hud = 0; hud < 2; hud++) {
+        write_register(&s, 2, PORT_GS_REG_WIDESCREEN, hud ? PORT_WIDESCREEN_HUD_SIDES : PORT_WIDESCREEN_2D);
+        for (int k = 0; k < 3; k++) {
+            GsSqueezePoint p[2];
+            Corners c = packed_pair(&s, 1, prims[k], cases[k], u);
+
+            for (int i = 0; i < 2; i++) {
+                p[i].x = cases[k][i];
+                p[i].y = 0x7200 + i * 0x100;
+                p[i].u = u[i];
+                p[i].v = 0x80;
+                p[i].has_uv = (prims[k] & PRIM_TME) != 0;
+            }
+            before = s;
+            gs_squeeze_points(&s, prims[k], p, 2);
+            check(p[0].x == c.x[0] && p[1].x == c.x[1] && p[0].y == c.y[0] && p[1].y == c.y[1] &&
+                      p[0].u == c.u[0] && p[1].u == c.u[1],
+                  "a record's points squeezed unlike the same corners in a packet");
+            check(s.mark == before.mark && s.paths[1].prim == before.paths[1].prim, "the points changed the reader");
+        }
+    }
+    {
+        GsSqueezePoint p[2] = {{0x7000, 0x7200, 0, 0, 1}, {0x8800, 0x7300, 0x800, 0, 1}};
+
+        s.shape.across = 4;
+        s.shape.down = 3;
+        gs_squeeze_points(&s, PRIM_SPRITE | PRIM_TME, p, 2);
+        check(p[0].x == 0x7000 && p[1].x == 0x8800, "a record's points squeezed at 4:3");
+        s = setup();
+        write_register(&s, 2, REG_XYOFFSET_1, (uint64_t)0x7600 | (uint64_t)0x7900 << 32);
+        gs_squeeze_points(&s, PRIM_SPRITE | PRIM_TME, p, 2);
+        check(p[0].x == 0x7000 && p[1].x == 0x8800, "a record's points squeezed at another draw offset");
+        s = setup();
+        write_register(&s, 2, REG_TEX0_1, 0); /* (the frame's own TBP0: a picture the GS drew) */
+        gs_squeeze_points(&s, PRIM_SPRITE | PRIM_TME, p, 2);
+        check(p[0].x == 0x7000 && p[1].x == 0x8800, "a record's points squeezed textured with a picture of the frame");
+        gs_squeeze_points(&s, PRIM_SPRITE, p, 2);
+        check(p[0].x == squeezed(0x7000) && p[1].x == squeezed(0x8800), "an untextured record not squeezed");
+    }
+}
+
 int main(void) {
     the_frames_2d();
+    points_as_packets();
     the_hud_by_side();
     left_alone();
     the_shadow_mask();

@@ -9,7 +9,9 @@
    is, in runs of one PRIM, those not shown left out, with the chain's camera, the draw's pixels and raise, and its
    texture where the run's PRIM has TME. The shadows (4d): each kagg record's triangles placed by the maths at the
    frame's own size with the bones of the record met before it, its volumes handed over at the stretch's MARK with
-   the stretch's colour and PRIM; a kagg record with no record before it counted lost. */
+   the stretch's colour and PRIM; a kagg record with no record before it counted lost. A 2D record (5b): handed over
+   where its MARK is, its vertices as the game made them, a textured one with its file's texture decoded (once) and
+   the TEX0 it was bound with, or an animation's; an untextured one with none. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,6 +53,9 @@ static struct {
     unsigned shadows;
     PortGsShadows shadow;
     PortGsShadowVertex shadow_vertices[48]; /* (its first 48) */
+    unsigned flats;
+    PortGsFlat flat;
+    PortDrawFlatVertex flat_vertices[4]; /* (its first four) */
 } given;
 
 void port_gs_model_vertices(uint64_t serial, const PortModelVertex *vertices, uint32_t count,
@@ -109,6 +114,14 @@ void port_gs_shadows(const PortGsShadows *shadows) {
     given.shadow = *shadows;
     memcpy(given.shadow_vertices, shadows->vertices, n * sizeof(PortGsShadowVertex));
     given.shadows++;
+}
+
+void port_gs_flat(PortGsFlat *flat) {
+    uint32_t n = flat->vertex_count < 4 ? flat->vertex_count : 4;
+
+    given.flat = *flat;
+    memcpy(given.flat_vertices, flat->vertices, n * sizeof(PortDrawFlatVertex));
+    given.flats++;
 }
 
 void port_gs_model_batch(const PortGsModelBatch *batch) {
@@ -242,6 +255,52 @@ static void check_billboards(const PortModelSample *s) {
     t = port_draw_native_tally();
     CHECK(t.billboards - before.billboards == 3 && t.particles - before.particles == 4);
     CHECK(t.billboards_textured_by_gs == before.billboards_textured_by_gs && t.particles_fogged == before.particles_fogged);
+}
+
+/* Three 2D records: a textured quad (its texture a file's), an untextured triangle, a quad of an animation's texture */
+static void check_flats(void) {
+    static uint8_t flat_table[TEXTURE_TABLE_BYTES];
+    PortDrawFlat flat;
+    uint32_t marks[3];
+    PortDrawNativeTally before = port_draw_native_tally(), t;
+
+    memset(&flat, 0, sizeof(flat));
+    flat.prim = 0x15C; /* a strip: IIP, TME, ABE, FST */
+    flat.texture = make_texture(flat_table, 0x55667788u);
+    flat.texture.tex0 |= 0x1234; /* (its place in VRAM as bound) */
+    flat.vertex_count = 4;
+    for (uint32_t k = 0; k < 4; k++) {
+        flat.vertices[k].x = 1728.0f + 16.0f * (float)(k >> 1);
+        flat.vertices[k].y = 1824.0f + 8.0f * (float)(k & 1);
+        flat.vertices[k].colour = 0x80808080u;
+        flat.vertices[k].u = 0.5f + 4.0f * (float)(k >> 1);
+        flat.vertices[k].draws = k >= 2;
+    }
+    memset(&given, 0, sizeof(given));
+    marks[0] = port_draw_flat(&flat);
+    flat.prim = 0x43; /* a triangle: ABE */
+    flat.vertex_count = 3;
+    marks[1] = port_draw_flat(&flat);
+    flat.prim = 0x15C;
+    flat.vertex_count = 4;
+    flat.texture.table_sent = NULL;
+    flat.texture.animation = 3;
+    marks[2] = port_draw_flat(&flat);
+    port_draw_frame_sent();
+
+    port_draw_native_mark(marks[0] & 0xFFFF);
+    CHECK(given.flats == 1 && given.flat.prim == 0x15C && given.flat.vertex_count == 4);
+    CHECK(given.flat.texture != 0 && given.flat.texture == given.texture_serial && given.textures == 1);
+    CHECK(given.texel0 == 0x55667788u && given.flat.tex0 == flat.texture.tex0);
+    CHECK(given.flat_vertices[3].x == 1744.0f && given.flat_vertices[3].y == 1832.0f &&
+          given.flat_vertices[3].u == 4.5f && given.flat_vertices[3].draws == 1 && given.flat_vertices[0].draws == 0);
+    port_draw_native_mark(marks[1] & 0xFFFF);
+    CHECK(given.flats == 2 && given.flat.prim == 0x43 && given.flat.vertex_count == 3 && given.flat.texture == 0);
+    port_draw_native_mark(marks[2] & 0xFFFF);
+    CHECK(given.flats == 3 && given.flat.texture == PORT_GS_ANIMATION_TEXTURE(2) && given.textures == 1);
+    t = port_draw_native_tally();
+    CHECK(t.flats - before.flats == 3 && t.flat_vertices - before.flat_vertices == 11);
+    CHECK(t.flats_textured - before.flats_textured == 2 && t.flats_textured_by_gs == before.flats_textured_by_gs);
 }
 
 /* a camera that sees the kagg triangle: clip space x, y, z / 2, w = z; the screen 100 units to clip space's one */
@@ -470,6 +529,7 @@ int main(void) {
 
     check_billboards(&s);
     check_shadows();
+    check_flats();
 
     /* a batch MARK beyond the record's batches: lost, nothing handed over */
     memset(&given, 0, sizeof(given));
@@ -485,7 +545,8 @@ int main(void) {
         port_draw_frame_sent();
     }
     CHECK(given.dropped == 1);
-    CHECK(given.textures_dropped == 4); /* (the batch's texture, the light map, the animation's layer, the billboards') */
+    CHECK(given.textures_dropped == 5); /* (the batch's texture, the light map, the animation's layer, the billboards',
+                                           the 2D's) */
 
     port_model_vertices_clear();
     port_model_textures_clear();

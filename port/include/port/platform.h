@@ -304,6 +304,9 @@ void port_gs_billboards(struct PortGsBillboards *billboards);
 /* (step 4d) A frame's shadows, where the game's stretch was */
 struct PortGsShadows;
 void port_gs_shadows(const struct PortGsShadows *shadows);
+/* (step 5b) A 2D record, its vertices squeezed for the widescreen here (as the packets' are) */
+struct PortGsFlat;
+void port_gs_flat(struct PortGsFlat *flat);
 /* Pictures between the game's frames (PortGsRenderer::set_frame_rate): 1 when the renderer makes them (the scene
    renderer, not compared with paraLLEl-GS); they need its meshes too (--native-draw on). port_gs_set_frame_rate
    (30, 60, 120, 180 or 240) changes --frame-rate at any vblank. */

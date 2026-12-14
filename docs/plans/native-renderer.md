@@ -308,9 +308,11 @@ a caller wrote (a picture the GS drew: the dimmed world behind the menus, the sc
   (the callers' own state, as 4d's stretch is), its colour's maths in float (3c's `DRAW_FLOAT`), at the renderer's
   scale. The widescreen's squeeze moves the record's vertices by the packets' rules (`gs_squeeze.c`: a run at a
   time, the edges, the HUD's marks), not by rewriting packets. Checked: pictures against `--draw ps2` (the menus,
-  the HUD, the title, an area's start, at 4:3 and 16:9), the texture check over the 2D's file textures.
+  the HUD, the title, an area's start, at 4:3 and 16:9), the texture check over the 2D's file textures. **Done
+  2026-12-14** (below).
 - **5c. Pictures between** for the 2D, by identity (the plan's "moved by identity"): only if a 2D piece is seen to
   move between game frames (today the pictures between draw the 2D as the frame has it). Measured first, after 5b.
+  **Measured 2026-12-14: not needed** (below): in play the 2D does not move between game frames.
 
 Not as the plan had it: the 2D's pixels come from the GS's registers where the record is drawn, not from the record
 (the callers write them themselves, 30 files of `GsPkt_SetReg`; moving each into records would change no picture).
@@ -928,6 +930,70 @@ Checked:
   corner a sixteenth off, a depth, a colour, a texel, a corner drawing, the PRIM and the count each found; an
   untextured packet's texels not compared; a packet not PACKED; a run with no record, a record not run, vertices past
   64 not kept. All pass, under ASan and UBSan too.
+
+### 5b's results (2026-12-14)
+
+With `--draw native` the game sends VU1 no 2D packet; the renderer draws each 2D record at its MARK:
+
+- **The interface** (`gs_backend.h`): `PortGsRenderer::flat(const PortGsFlat *)`, the record's vertices copied:
+
+  ```c
+  typedef struct PortGsFlat {
+      uint64_t prim;    /* PortDrawFlat.prim */
+      uint64_t texture; /* (TME) the decode's serial, an animation's, or 0: the GS's */
+      uint64_t tex0;    /* its TEX0 as bound: the texture is drawn only where the GS's is this */
+      const PortDrawFlatVertex *vertices; /* the caller's, until the call returns */
+      uint32_t vertex_count;
+  } PortGsFlat;
+  ```
+
+  `port_gs_flat(PortGsFlat *)` (`platform.h`, `gs.c`) squeezes the vertices for the widescreen first, through the
+  squeeze's rules on points (`gs_squeeze_points`, `gs_squeeze.h`: the packets' rules, moved onto points, which the
+  packets now use too). `--draw native` needs the renderer's `flat`. The tally (`PortDrawNativeTally`): `flats`,
+  `flat_vertices`, `flats_textured`, `flats_textured_by_gs`, `flats_lost`.
+- **The game** (`gfx.patch`, `ui.patch`): `Draw_Prim` and `Ui_FlushSprites` send, in place of their packet, one tag
+  carrying the MARK (the texture flush and the callers' register writes as before); `Font_DrawDebugText` builds its
+  packet in a buffer of its own, never sent, and sends the MARK alone.
+- **The renderer** (`scn_vulkan.cpp`, `scn_build.cpp`): the record's vertices written to the GS front end as its
+  packet's register writes would be (PRIM, then RGBAQ, UV or ST, XYZ2 or XYZ3), so the GS's queue forms the
+  primitives and leaves the registers as the packet did; between `Builder::begin_flat` and `end_flat` a primitive
+  samples the record's texture where the GS's TEX0 is the bound one (place, width, format, size, palette), by the
+  GPU's filter, else the GS's; its colour's maths in float (`DRAW_FLOAT`) into a 32- or 24-bit buffer.
+- **Not as planned**: into a 16-bit buffer the 2D keeps the GS's integer steps (its rounding there, its dither); the
+  float path had only the game's one alpha test (greater, pass only), which the 2D's callers do not keep to: it now
+  does every method and the "fails" pass (the damage flash was drawn twice as bright without).
+- **Found on the way, fixed apart** (1ba6ef0): every VU1 run put the game's float rounding back to the host's (to
+  nearest), not the EE's (toward zero): `fegetround` reads x87's mode and `fesetround` sets MXCSR's too. With
+  `--draw native` VU1 no longer runs the 2D, so the game rounded as the EE does while `--draw ps2` did not: their game
+  memory came apart (a save state compared word by word: `cosine_table`, `noise_grad3`, the player's place one bit
+  apart) and the runs with it (area 42's damage). Now both modes' game memory is the same to the bit (apart from the
+  packets and the records) through area 42's start and area 22's.
+
+Checked:
+
+- Pictures, `--draw native` against `--draw ps2`, the same build: the walk (title, menus, new game, the HUD) at 4:3
+  and 16:9: at most 11 pixels more than 32 levels apart (text edges: the GPU's filter, the float maths); the 28
+  areas' starts at 4:3: 23 within 300 pixels more than 8 apart, at most 48 more than 32 (area 62: its world, below);
+  16:9's HUD at the corners in both.
+- The texture check (`STA_SCENE_TEXTURE_CHECK`) over the walk and four areas: every texture decoded alike GS
+  memory's. Of a walk's 2D primitives 733,491 drawn with their file's texture, 18,652 with the GS's (the screen
+  effects' pictures).
+- **Not 5b's**: area 22's world, 62's, the walk's forest are brighter natively (area 22's start: by 6 levels, 4% of
+  its pixels more than 8 apart). The same with the 2D through VU1 (5a with the rounding fix), and with no 2D drawn
+  at all; before the fix the two modes agreed there (both rounding to nearest). The records' maths match VU1's (the
+  record check over area 22: 0 unlike), so it is in the models' drawing on the GPU, slice 3's: to look into.
+- 5c, measured: over the walk's play and areas 11 and 81 (1,500 vblanks each, walking and turning), 2D records
+  compared with the last frame's (by PRIM, colour and texels): 52,179 in the same place, 28 moved (area 11, 7
+  frames); the rest changed what they show (fades, bars), not where. So the pictures between keep the frame's 2D.
+- Vulkan validation over the walk at 16:9: no errors; 10 warnings, one kind (a shader output not consumed).
+- Tests: `draw_native` (three records handed over at their MARKs: a textured quad with its file's texture decoded
+  once and its TEX0, an untextured triangle, an animation's), `scn_core` (the builder's 2D: the record's texture
+  where TEX0 is the bound one, else the GS's; float into a 32-bit frame and the GS's steps into a 16-bit one; the
+  alpha test's two passes in float; after `end_flat` the GS's), `gs_squeeze` (the points squeezed alike the packets,
+  for the 2D and the HUD's marks; nothing at 4:3, at another draw offset, or for a picture the GS drew),
+  `vu1_programs` (a run leaves the EE's float mode). All 65 pass; under ASan and UBSan too, and the walk natively at
+  4:3 and 16:9 reports only the game's own (`script.c`, `script_command.c`).
+- Not exercised: the debug font (off in every run).
 
 ## What each slice saves (to measure, not promised)
 

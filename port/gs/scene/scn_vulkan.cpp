@@ -3867,6 +3867,15 @@ void scene_close() {
                          static_cast<unsigned long long>(g->builder->stats().shadows_from_records),
                          static_cast<unsigned long long>(g->builder->stats().shadows_untoned));
         }
+        if (g->builder != nullptr && g->builder->stats().flats != 0) {
+            const auto &b = g->builder->stats();
+            std::fprintf(stderr,
+                         "[port] scene renderer: 2D records drawn %llu, %llu primitives (%llu textured with their "
+                         "record's texture, %llu with the GS's)\n",
+                         static_cast<unsigned long long>(b.flats), static_cast<unsigned long long>(b.flat_prims),
+                         static_cast<unsigned long long>(b.flat_prims_textured),
+                         static_cast<unsigned long long>(b.flat_prims_by_gs));
+        }
         if (g->texture_pool.made != 0) {
             std::fprintf(stderr, "[port] scene renderer: texture images made %llu, reused from the pool %llu\n",
                          static_cast<unsigned long long>(g->texture_pool.made),
@@ -4325,6 +4334,10 @@ struct ShadowsPacket {
     PortGsShadows shadows{}; // (its vertices pointer set where it is taken: to `vertices`)
     std::vector<PortGsShadowVertex> vertices;
 };
+struct FlatPacket {
+    PortGsFlat flat{}; // (its vertices pointer not used: `vertices`)
+    std::vector<PortDrawFlatVertex> vertices;
+};
 // A sender's wait for its vblank (pixels that must be that vblank's): answered on the renderer's thread
 struct Reply {
     int result = 0;
@@ -4358,7 +4371,7 @@ struct ScaleChange {
 using Message = std::variant<GifPacket, MeshPacket, VblankPicture, BetweenPicture, StatePart, ScaleChange,
                              ModelVerticesPacket, ModelDroppedPacket, ModelPacket, ModelBatchPacket,
                              ModelTexturePacket, ModelTextureDroppedPacket, ModelAnimationPacket, BillboardsPacket,
-                             ShadowsPacket>;
+                             ShadowsPacket, FlatPacket>;
 
 size_t message_bytes(const Message &m) {
     if (const GifPacket *p = std::get_if<GifPacket>(&m)) {
@@ -5101,6 +5114,32 @@ void billboards_now(BillboardsPacket &p) {
     g->builder->billboards(gs_front_registers(g->front, GS_TRIANGLE), p.billboards);
 }
 
+// A 2D record (step 5b): its vertices written to the front end as its packet's register writes would be (PRIM, then
+// each vertex's RGBAQ, UV or ST, and XYZ2, or XYZ3 where it does not draw), so the GS's queue forms its primitives and
+// leaves the registers as the packet left them; drawn as a 2D record's by the builder
+void flat_now(const FlatPacket &p) {
+    constexpr uint32_t prim_tme = 0x10u, prim_fst = 0x100u;
+    constexpr uint64_t q_one = 0x3F800000ull << 32; // (RGBAQ's Q: 1; the 2D reads UV, or ST with no divide)
+    const bool textured = (p.flat.prim & prim_tme) != 0, uv = (p.flat.prim & prim_fst) != 0;
+    g->builder->begin_flat(p.flat.texture, p.flat.tex0);
+    gs_front_write(g->front, 0x00, p.flat.prim); // PRIM
+    for (const PortDrawFlatVertex &v : p.vertices) {
+        gs_front_write(g->front, 0x01, v.colour | q_one); // RGBAQ
+        if (textured && uv) {
+            uint64_t u = static_cast<uint64_t>(v.u * 16.0f) & 0x3FFFu, t = static_cast<uint64_t>(v.v * 16.0f) & 0x3FFFu;
+            gs_front_write(g->front, 0x03, u | t << 16); // UV
+        } else if (textured) {
+            uint32_t s_bits = 0, t_bits = 0;
+            std::memcpy(&s_bits, &v.u, 4);
+            std::memcpy(&t_bits, &v.v, 4);
+            gs_front_write(g->front, 0x02, s_bits | static_cast<uint64_t>(t_bits) << 32); // ST
+        }
+        uint64_t x = static_cast<uint64_t>(v.x * 16.0f) & 0xFFFFu, y = static_cast<uint64_t>(v.y * 16.0f) & 0xFFFFu;
+        gs_front_write(g->front, v.draws ? 0x05 : 0x0D, x | y << 16 | static_cast<uint64_t>(v.z) << 32); // XYZ2, XYZ3
+    }
+    g->builder->end_flat();
+}
+
 void shadows_now(ShadowsPacket &p) {
     gs_front_write(g->front, 0x00, p.shadows.prim); // PRIM (the stretch's: context 1)
     p.shadows.vertices = p.vertices.data();
@@ -5381,6 +5420,9 @@ void process(Message &m) {
     } else if (ShadowsPacket *shadows = std::get_if<ShadowsPacket>(&m)) {
         ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
         shadows_now(*shadows);
+    } else if (const FlatPacket *flat = std::get_if<FlatPacket>(&m)) {
+        ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
+        flat_now(*flat);
     } else if (VblankPicture *vblank = std::get_if<VblankPicture>(&m)) {
         ThreadZone work(&vblank_zone, "scene: a vblank built and recorded", ZONE_WORK);
         vsync_now(*vblank);
@@ -5550,6 +5592,14 @@ void scene_billboards(const PortGsBillboards *billboards) {
     p.billboards = *billboards;
     p.billboards.particles = nullptr;
     p.particles.assign(billboards->particles, billboards->particles + billboards->particle_count);
+    post(std::move(p), false);
+}
+
+void scene_flat(const PortGsFlat *flat) {
+    FlatPacket p;
+    p.flat = *flat;
+    p.flat.vertices = nullptr;
+    p.vertices.assign(flat->vertices, flat->vertices + flat->vertex_count);
     post(std::move(p), false);
 }
 
@@ -5740,4 +5790,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_model_batch,
                                                  scn::scene_model_animation,
                                                  scn::scene_billboards,
-                                                 scn::scene_shadows};
+                                                 scn::scene_shadows,
+                                                 scn::scene_flat};

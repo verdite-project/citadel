@@ -14,7 +14,9 @@
    MARK (4b) hands the renderer its particles (the game sent VU1 none), a run of them with one PRIM at a time, with the
    chain's camera, its pixels and its texture. A kagg record's MARK (4d) has its triangles placed as VU1's shadow
    program would (port/include/port/shadow_maths.h), by the chain's camera and the bones of the record met before it,
-   at the frame's own size; the shadows' stretch's MARK hands the renderer the volumes placed since the last.
+   at the frame's own size; the shadows' stretch's MARK hands the renderer the volumes placed since the last. A 2D
+   record's MARK (5b) hands the renderer the record (the game sent VU1 no 2D packet), its texture decoded from its
+   file as a batch's.
 
    One thread: the game's (the DMA controller and VIF1 run on it). */
 #include <stdint.h>
@@ -162,6 +164,31 @@ static void billboards_met(const DrawStateKept *met) {
     }
 }
 
+/* a 2D record (5b), handed to the renderer with its texture where its PRIM has TME */
+static void flat_met(const DrawStateKept *met) {
+    const PortDrawFlat *flat = draw_record_flat(met);
+    PortGsFlat out;
+
+    if (flat == NULL) {
+        tally.flats_lost++;
+        return;
+    }
+    memset(&out, 0, sizeof(out));
+    out.prim = flat->prim;
+    if (flat->prim & GS_PRIM_TME) {
+        out.texture = flat->texture.animation != 0 ? PORT_GS_ANIMATION_TEXTURE(flat->texture.animation - 1)
+                                                   : file_texture(&flat->texture);
+        out.tex0 = flat->texture.tex0;
+        tally.flats_textured += out.texture != 0;
+        tally.flats_textured_by_gs += out.texture == 0;
+    }
+    out.vertices = flat->vertices;
+    out.vertex_count = flat->vertex_count;
+    port_gs_flat(&out);
+    tally.flats++;
+    tally.flat_vertices += flat->vertex_count;
+}
+
 /* a point's depth as the GS takes it: VU1 kicks it in whole sixteenths (FTOI4, saturating) as XYZF2, whose Z is
    the word's bits 4 to 27 (24 bits, unsigned: a depth below 0, a point clipped behind the eye, is a large Z) */
 static float gs_depth(float z) {
@@ -263,6 +290,10 @@ static void state_met(uint32_t mark) {
     }
     if (met->kind == DRAW_STATE_SHADOW_STRETCH) {
         shadow_stretch_met(met);
+        return;
+    }
+    if (met->kind == DRAW_STATE_FLAT) {
+        flat_met(met);
         return;
     }
     if (met->kind == DRAW_STATE_ANIMATION) {

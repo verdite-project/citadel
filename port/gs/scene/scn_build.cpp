@@ -196,6 +196,11 @@ struct Builder::State {
     std::unordered_map<uint64_t, ModelTexture> model_textures;
     const ModelTexture *model_texture = nullptr;
     const PortDrawPixels *model_pixels = nullptr; // (its pixels as the game chose them, slice 3c; nullptr: the GS's)
+    // (step 5b) a 2D record's primitives under way (begin_flat to end_flat): its texture's serial (0 none) and the TEX0
+    // it was bound with
+    bool flat_open = false;
+    uint64_t flat_texture = 0;
+    uint64_t flat_tex0 = 0;
     std::set<std::pair<uint32_t, uint64_t>> texture_checked; // (STA_SCENE_TEXTURE_CHECK's this vblank: id, TEX0)
     bool texture_check = std::getenv("STA_SCENE_TEXTURE_CHECK") != nullptr;
     bool material_check = std::getenv("STA_SCENE_MATERIAL_CHECK") != nullptr;
@@ -1500,6 +1505,26 @@ void Builder::shadows(const GsPrim &registers, const PortGsShadows &shadows) {
     s.draw_shadow(found);
 }
 
+// TEX0's place, width, format, size and palette (not the texture's function and alpha, nor the CLUT's load)
+static bool same_bound(uint64_t a, uint64_t b) {
+    constexpr uint64_t bound = 0x3FFFFFFFFull | 0x7FFFFull << 37; // (bits 0-33 and 37-55)
+    return ((a ^ b) & bound) == 0;
+}
+
+void Builder::begin_flat(uint64_t texture, uint64_t tex0) {
+    State &s = *s_;
+    s.flat_open = true;
+    s.flat_texture = texture;
+    s.flat_tex0 = tex0;
+    s.stats.flats++;
+}
+
+void Builder::end_flat() {
+    State &s = *s_;
+    s.flat_open = false;
+    s.model_texture = nullptr;
+}
+
 void Builder::draw(const GsPrim &prim) {
     State &s = *s_;
     if (s.native_shadows && s.shadows.see(prim) == ShadowWatch::Part::stretch && s.draw_shadow(s.shadows.found())) {
@@ -1606,6 +1631,21 @@ void Builder::draw(const GsPrim &prim) {
         depth = s.surface(zbp, fbw, surface_psm(zpsm), true, static_cast<uint32_t>(box.y1) + 1);
     }
 
+    // (a 2D record's: its texture where the GS's TEX0 is the one it was bound with, else the GS's)
+    if (s.flat_open) {
+        s.stats.flat_prims++;
+        s.model_texture = nullptr;
+        if (p.flags & GS_PRIM_TME) {
+            auto found = s.flat_texture != 0 ? s.model_textures.find(s.flat_texture) : s.model_textures.end();
+            if (found != s.model_textures.end() && same_bound(p.ctx.tex0, s.flat_tex0)) {
+                s.model_texture = &found->second;
+                s.stats.flat_prims_textured++;
+            } else {
+                s.stats.flat_prims_by_gs++;
+            }
+        }
+    }
+
     // the texture first: it may move blocks (a spill of the surface drawn into among them)
     State::Sampled tex;
     if ((p.flags & GS_PRIM_TME) && s.model_texture != nullptr) {
@@ -1699,7 +1739,7 @@ void Builder::draw(const GsPrim &prim) {
         bool linear = State::linear_filter(p);
         d.filter = linear ? Filter::linear : Filter::nearest;
         d.grazing = linear && tex.source == TextureSource::texture && p.type == GS_TRIANGLE;
-        d.gpu_filter = linear && from_model && s.model_texture != nullptr;
+        d.gpu_filter = linear && (from_model || s.flat_open) && s.model_texture != nullptr;
         d.clamp_u = field(clamp, 0, 2) != 0;
         d.clamp_v = field(clamp, 2, 2) != 0;
         if (tex.source != TextureSource::texture) {
@@ -1722,6 +1762,8 @@ void Builder::draw(const GsPrim &prim) {
     if (field(p.ctx.fba, 0, 1)) {
         flags |= DRAW_FBA;
     }
+    // (a 2D record's drawn in float, as a batch is, but into a 16-bit buffer as the GS draws: its rounding there)
+    const bool flat_float = s.flat_open && !cpsm16;
     if (cpsm16 && game == nullptr) {
         flags |= DRAW_16BIT;
         if (field(p.dthe, 0, 1)) {
@@ -1738,7 +1780,7 @@ void Builder::draw(const GsPrim &prim) {
         c.tex |= field(alpha, 32, 8) << 24;
     }
     c.tex |= atst << 2 | aref << 8;
-    if (game != nullptr) {
+    if (game != nullptr || flat_float) {
         flags |= DRAW_FLOAT; // (the colour's maths in float: none of the GS's integer steps)
     } else if (d.pipeline.blend.enable) {
         // (the GS truncates the blend's sum, the blend unit rounds it: the shader moves the source by just under half

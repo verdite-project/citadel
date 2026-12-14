@@ -198,6 +198,22 @@ typedef struct PortGsShadows {
     uint32_t vertex_count;
 } PortGsShadows;
 
+/* The 2D drawn from its records (--draw native; docs/plans/native-renderer.md, step 5b), where VU1 would have kicked
+   its packet: the game sends VU1 no 2D packet, the port hands the renderer the record (its vertices squeezed for the
+   widescreen first: port/include/port/gs_squeeze.h). The renderer takes its vertices as the packet's register writes
+   would come (PRIM, then each vertex's colour, texture place and place: the GS's queue forms the primitives, and the
+   registers are left as the packet left them) and draws them by the GS's registers there, the colour's maths in
+   float; textured with the file's texture where the GS's TEX0 is the one it was bound with (else the GS's: a
+   picture the GS drew, the debug font). */
+typedef struct PortGsFlat {
+    uint64_t prim;    /* PortDrawFlat.prim */
+    uint64_t texture; /* (TME) the decode's serial (given before), an animation's (PORT_GS_ANIMATION_TEXTURE), or 0: the
+                         GS's */
+    uint64_t tex0;    /* its TEX0 as bound (PortDrawTexture.tex0): the texture is drawn only where the GS's is this */
+    const PortDrawFlatVertex *vertices; /* the caller's, until the call returns */
+    uint32_t vertex_count;
+} PortGsFlat;
+
 /* When a vblank's picture comes out of vsync. */
 typedef enum {
     PORT_GS_PICTURE_SAME_VBLANK, /* vsync waits for the vblank's work: the picture is that vblank's */
@@ -300,6 +316,9 @@ typedef struct {
     /* (4d) A frame's shadows (PortGsShadows; its vertices copied). NULL: drawn the game's way (the renderer takes no
        model batches either) */
     void (*shadows)(const PortGsShadows *shadows);
+    /* (5b) A 2D record (PortGsFlat; its vertices copied). NULL: the game's 2D is drawn by VU1's packets (the renderer
+       takes no model batches either) */
+    void (*flat)(const PortGsFlat *flat);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

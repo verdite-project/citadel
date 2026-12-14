@@ -29,7 +29,8 @@
    edge on its side of the middle and moved in by hud_inset, against the HUD area's edge; after PORT_WIDESCREEN_2D,
    about the middle again.
 
-   No state of its own beyond the GsSqueeze it is given; the caller's thread. */
+   The rules work on a run's points (gs_squeeze_points), which the packets' reader fills from the qwords and writes
+   back. No state of its own beyond the GsSqueeze it is given; the caller's thread. */
 #ifndef PORT_GS_SQUEEZE_H
 #define PORT_GS_SQUEEZE_H
 
@@ -83,6 +84,14 @@ typedef struct {
     unsigned drawn_next;
 } GsSqueeze;
 
+/* A vertex as the squeeze's rules see it: its X and Y in 12.4 (the GS's 16 bits, XYOFFSET not taken off), its U and V
+   in 10.4 (14 bits), has_uv 0 for none (an untextured vertex, or ST's: not cut) */
+typedef struct {
+    int32_t x, y;
+    int32_t u, v;
+    int has_uv;
+} GsSqueezePoint;
+
 /* A reader for a frame `frame_width` pixels wide drawn at draw offset X `frame_offset_x`, squeezing `paths` (bit n:
    PATHn) */
 void gs_squeeze_init(GsSqueeze *squeeze, uint32_t frame_offset_x, uint32_t frame_width, int paths);
@@ -90,6 +99,12 @@ void gs_squeeze_init(GsSqueeze *squeeze, uint32_t frame_offset_x, uint32_t frame
 /* The path's qwords (16 bytes each) read on from where the last call left off, and the 2D's vertices squeezed in
    place to squeeze->shape. Reads (keeps the path's state) whatever the shape. */
 void gs_squeeze_gif(GsSqueeze *squeeze, int path, uint64_t *qwords, size_t count);
+
+/* (docs/plans/native-renderer.md, step 5b) A 2D record's vertices squeezed in place as a run of a packet with PRIM prim
+   would be where the reader is now (the registers it has read: the draw offset, the frame, the texture; the game's
+   last mark): nothing when the shape is 4:3 or the primitive is not the frame's 2D. Longer than GS_SQUEEZE_RUN, as
+   a packet's run, in parts. The reader's state is not changed. */
+void gs_squeeze_points(const GsSqueeze *squeeze, uint32_t prim, GsSqueezePoint *points, unsigned count);
 
 #ifdef __cplusplus
 }
