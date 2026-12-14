@@ -22,6 +22,7 @@ typedef enum DrawStateKind {
     DRAW_STATE_ANIMATION, /* (3f) an animated texture drawn: the models after it sample it (draw_record_animation) */
     DRAW_STATE_BILLBOARDS, /* (4a) a billboard draw begun: the particles' runs after it are its own
                               (draw_record_billboards) */
+    DRAW_STATE_SHADOW,     /* (4c) a kagg record's triangles: the shadow run after it is its own (draw_record_shadow) */
 } DrawStateKind;
 
 /* As the frame's chain sends it: what the game sends by reference read when the frame was sent */
@@ -38,7 +39,17 @@ typedef struct DrawStateKept {
     const PortDrawFog *fog_at;
     uint32_t animation;  /* (DRAW_STATE_ANIMATION) the animation's serial (draw_record_animation) */
     uint32_t billboards; /* (DRAW_STATE_BILLBOARDS) the draw's serial (draw_record_billboards) */
+    uint32_t shadow;     /* (DRAW_STATE_SHADOW) the kagg record's serial (draw_record_shadow) */
 } DrawStateKept;
+
+/* A kagg record and its triangles, copied when the frame was sent (draw_record_shadow_triangle) */
+typedef struct DrawShadowKept {
+    PortDrawShadow shadow;
+    uint32_t serial;
+    int read;                /* the frame was sent and its triangles copied */
+    uint32_t triangle_count; /* copied (all of them, unless more than the ring holds) */
+    uint64_t first_triangle; /* the serial of its first */
+} DrawShadowKept;
 
 /* A billboard draw and its particles (draw_record_particle) */
 typedef struct DrawBillboardsKept {
@@ -86,6 +97,10 @@ const DrawBillboardsKept *draw_record_billboards(const DrawStateKept *kept);
 const PortDrawParticle *draw_record_particle(const DrawBillboardsKept *kept, uint32_t n);
 /* (the check's) Where the game keeps it: what the game's memory holds now, NULL when no longer kept */
 const PortDrawParticle *draw_record_particle_at(const DrawBillboardsKept *kept, uint32_t n);
+/* The kagg record a shadow's state names, NULL when no longer kept */
+const DrawShadowKept *draw_record_shadow(const DrawStateKept *kept);
+/* Its triangle n as the frame sent it, NULL when no longer kept, not copied or not read yet */
+const PortDrawShadowTriangle *draw_record_shadow_triangle(const DrawShadowKept *kept, uint32_t n);
 /* The point lights a record took, NULL when no longer kept */
 const DrawPointLightsKept *draw_record_point_lights(const DrawRecordKept *kept);
 /* Records made so far */

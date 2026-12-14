@@ -406,7 +406,7 @@ endforeach()
 # renderer's pictures
 # the draw records' maths (native renderer step 2b): model vertices converted once, placed as VU1 would, made-up draws
 # to check them by. Read by the game's record check and the scene renderer's GPU check (STA_SCENE_MODEL_CHECK).
-add_library(sta_model_maths STATIC port/platform/model_maths.c port/platform/billboard_maths.c port/platform/model_vertices.c port/platform/model_textures.c
+add_library(sta_model_maths STATIC port/platform/model_maths.c port/platform/billboard_maths.c port/platform/shadow_maths.c port/platform/model_vertices.c port/platform/model_textures.c
     port/platform/model_samples.c)
 target_include_directories(sta_model_maths PUBLIC port/include)
 target_compile_options(sta_model_maths PRIVATE -Wall -Wextra -Wshadow)
@@ -823,6 +823,13 @@ target_include_directories(billboard_maths_test PRIVATE port/include ${CMAKE_BIN
 target_compile_options(billboard_maths_test PRIVATE -Wall -Wextra -Wshadow)
 target_link_libraries(billboard_maths_test PRIVATE sta_model_maths m)
 add_test(NAME billboard_maths COMMAND billboard_maths_test)
+# the shadows' maths against VU1's shadow program (0x678) on made-up models (port/include/port/shadow_maths.h)
+add_executable(shadow_maths_test tests/shadow_maths_test.c ${vu1_sources} port/platform/vif1.c
+    port/platform/draw_census.c)
+target_include_directories(shadow_maths_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)
+target_compile_options(shadow_maths_test PRIVATE -Wall -Wextra -Wshadow)
+target_link_libraries(shadow_maths_test PRIVATE sta_model_maths m)
+add_test(NAME shadow_maths COMMAND shadow_maths_test)
 # model textures decoded from their files' upload chains, and kept by their bytes (port/include/port/model_textures.h)
 add_executable(model_textures_test tests/model_textures_test.c)
 target_compile_options(model_textures_test PRIVATE -Wall -Wextra -Wshadow)

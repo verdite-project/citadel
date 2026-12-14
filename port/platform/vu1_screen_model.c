@@ -12,6 +12,7 @@
    (an MADD's read of ACC does not wait), named where it is read. */
 #include <stdint.h>
 
+#include "port/draw_record.h"
 #include "vu1_insn.h"
 
 /* ---- 0x702: a point and its extrusion, clipped and to the screen -------------------------------- */
@@ -252,6 +253,7 @@ static void colour_sides(Vu *v) {
 uint32_t vu1_screen_model_run(Vu *v, uint32_t pc, uint32_t top) {
     static const int bone[4] = {6, 7, 8, 9};
     int corner, again;
+    uint32_t triangle = 0;
 
     (void)pc;
     v->vi[4] = 0x115;                     /* 678 */
@@ -313,10 +315,16 @@ uint32_t vu1_screen_model_run(Vu *v, uint32_t pc, uint32_t top) {
         v->vi[1] = (uint16_t)(mac_flag(v) & v->vi[4]); /* 6B5 fmand: 6B1's S.x */
         if (v->vi[1] == v->vi[4] && extrude_corners(v)) { /* 6B7 ibne: facing away from the light */
             colour_sides(v);
+            if (port_draw_check_on()) {
+                PortDrawShadowKick kick = {triangle, v->vi[6]};
+
+                port_draw_check_shadow(v->data, kick); /* (the draw records' maths: port/include/port/draw_record.h) */
+            }
             vu1_xgkick(v->vi[6]);         /* 6FB */
             v->vi[6] = (uint16_t)(v->vi[6] + v->vi[3]); /* 6FC-6FD: the other buffer */
             v->vi[3] = (uint16_t)(0 - v->vi[3]);
         }
+        triangle++;
         again = (int16_t)v->vi[2] > 0;    /* 6FE ibgtz */
         v->vi[2]--;                       /* 6FF, its delay slot */
     } while (again);

@@ -123,6 +123,11 @@ void port_draw_check_strip(const uint8_t *data, uint32_t strip_at) {
     (void)strip_at;
 }
 
+void port_draw_check_shadow(const uint8_t *data, PortDrawShadowKick kick) {
+    (void)data;
+    (void)kick;
+}
+
 void port_draw_check_billboard(const uint8_t *data, uint32_t packet_at) {
     for (uint32_t q = 0; q < 11; q++) {
         memcpy(kicked[q], data + (size_t)((packet_at + q) & 1023) * 16, 16);

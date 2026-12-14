@@ -2,8 +2,9 @@
    cameras and fogs, and the point lights sent), long enough for the check to meet them when the frame's chain runs
    (the frame they were made in; a frame has a few hundred records and a few thousand batches at most: the draw
    census, docs/plans/native-renderer.md), the animated textures (at most 4 a frame) and the billboard draws and
-   their particles (4a). What the game sends by reference (cameras, the default fog, the point
-   lights, the particles) is read at port_draw_frame_sent. One thread: the game's. */
+   their particles (4a), the kagg records and their triangles (4c). What the game sends by reference (cameras, the
+   default fog, the point lights, the particles, the triangles) is read at port_draw_frame_sent. One thread: the
+   game's. */
 #include <stdlib.h>
 #include <string.h>
 
@@ -17,6 +18,8 @@
 #define ANIMATIONS 16u /* four frames' */
 #define BILLBOARD_DRAWS 1024u
 #define PARTICLES 32768u
+#define SHADOWS 1024u
+#define SHADOW_TRIANGLES 65536u
 #define VIF_MARK 0x07000000u
 #define MARK_BITS 0x7FFFu
 #define STATE_MARK_BITS 0x3FFFu
@@ -37,6 +40,11 @@ static struct {
 } particles[PARTICLES];
 static uint64_t particle_serial;
 static uint64_t particles_read;    /* the serials below this one's are read */
+static DrawShadowKept shadows[SHADOWS];
+static uint32_t shadow_serial;
+static uint32_t shadows_read;      /* the serials below this one's have their triangles copied */
+static PortDrawShadowTriangle shadow_triangles[SHADOW_TRIANGLES];
+static uint64_t shadow_triangle_serial;
 static uint32_t record_serial; /* the next one's */
 static uint32_t records_sent;  /* the serials below this one's were made before the frame was last sent */
 static uint64_t batch_serial;
@@ -150,6 +158,41 @@ void port_draw_particle(const PortDrawParticle *particle) {
     draw->particle_count++;
 }
 
+uint32_t port_draw_shadow(const PortDrawShadow *shadow) {
+    DrawStateKept *kept = new_state(DRAW_STATE_SHADOW);
+    DrawShadowKept *k;
+
+    if (kept == NULL) {
+        return 0;
+    }
+    k = &shadows[shadow_serial % SHADOWS];
+    memset(k, 0, sizeof(*k));
+    k->shadow = *shadow;
+    k->serial = shadow_serial;
+    kept->shadow = shadow_serial++;
+    return state_mark(kept);
+}
+
+/* a kagg record's triangles copied into the ring */
+static void copy_triangles(DrawShadowKept *k) {
+    uint32_t count = k->shadow.corners_sent != NULL ? k->shadow.triangle_count : 0;
+
+    if (count > SHADOW_TRIANGLES) {
+        count = SHADOW_TRIANGLES;
+    }
+    k->first_triangle = shadow_triangle_serial;
+    k->triangle_count = count;
+    for (uint32_t n = 0; n < count; n++) {
+        PortDrawShadowTriangle *t = &shadow_triangles[shadow_triangle_serial++ % SHADOW_TRIANGLES];
+        const int16_t *from = k->shadow.corners_sent + (size_t)n * 12;
+
+        for (int i = 0; i < 12; i++) {
+            t->corners[i / 4][i % 4] = from[i]; /* (VIF's V4-16 unpack: each widened, its sign kept) */
+        }
+    }
+    k->read = 1;
+}
+
 void port_draw_waves(const PortDrawWaves *waves) {
     state.waves = *waves;
 }
@@ -217,6 +260,12 @@ static void read_references(void) {
             particles[slot].value = *particles[slot].at;
             particles[slot].read = 1;
         }
+    }
+    if (shadow_serial - shadows_read > SHADOWS) {
+        shadows_read = shadow_serial - SHADOWS;
+    }
+    for (; shadows_read < shadow_serial; shadows_read++) {
+        copy_triangles(&shadows[shadows_read % SHADOWS]);
     }
 }
 
@@ -347,6 +396,22 @@ const PortDrawParticle *draw_record_particle_at(const DrawBillboardsKept *kept, 
     return particles[serial % PARTICLES].at;
 }
 
+const DrawShadowKept *draw_record_shadow(const DrawStateKept *kept) {
+    if (kept->kind != DRAW_STATE_SHADOW || shadow_serial - kept->shadow > SHADOWS) {
+        return NULL;
+    }
+    return &shadows[kept->shadow % SHADOWS];
+}
+
+const PortDrawShadowTriangle *draw_record_shadow_triangle(const DrawShadowKept *kept, uint32_t n) {
+    uint64_t serial = kept->first_triangle + n;
+
+    if (!kept->read || n >= kept->triangle_count || shadow_triangle_serial - serial > SHADOW_TRIANGLES) {
+        return NULL;
+    }
+    return &shadow_triangles[serial % SHADOW_TRIANGLES];
+}
+
 const DrawPointLightsKept *draw_record_point_lights(const DrawRecordKept *kept) {
     uint64_t serial;
 
@@ -372,6 +437,10 @@ void draw_record_reset(void) {
     memset(particles, 0, sizeof(particles));
     particle_serial = 0;
     particles_read = 0;
+    memset(shadows, 0, sizeof(shadows));
+    shadow_serial = 0;
+    shadows_read = 0;
+    shadow_triangle_serial = 0;
     record_serial = 0;
     records_sent = 0;
     batch_serial = 0;

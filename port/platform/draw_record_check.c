@@ -32,6 +32,7 @@
 #include "port/draw_record.h"
 #include "port/model_maths.h"
 #include "port/model_vertices.h"
+#include "port/shadow_maths.h"
 
 #define VU1_QWORDS 1024
 #define ENTRY_SETUP 0x000
@@ -39,6 +40,18 @@
 #define ENTRY_CLIP 0x096
 #define ENTRY_NOCLIP 0x372
 #define ENTRY_BILLBOARDS 0x4EE
+#define ENTRY_SHADOW 0x678
+/* (4c) the shadow program's packet: its first buffer after TOP, and in it the constants' qwords */
+#define SHADOW_PACKET 0x121
+#define SHADOW_COUNT 1
+#define SHADOW_CENTRE 2
+#define SHADOW_SCALE 4
+#define SHADOW_LIGHT 16
+#define SHADOW_BONES 0x18
+/* a triangle this near edge-on to the light (shadow_maths.h's facing) VU1's float decides its own way: drawn or not
+   it is counted apart (5 in 2 million, at most 4e-5: corners thousands from the origin, the light hundreds long) */
+#define SHADOW_EDGE_ON 1e-4f
+#define SHADOW_SUBTRACT 0x240u /* PRMODE's word: context 2 (subtracts); 0x40 context 1 (adds) */
 #define SHOWN_EACH 4 /* mismatches written out per field */
 #define SENDS_KEPT 16
 /* (4a) a particle's corners: XYZF2's and UV's sixteenths, and a little for the VU's float where they are large
@@ -87,6 +100,14 @@ typedef enum {
     FIELD_CORNER_PLACE,
     FIELD_CORNER_DEPTH,
     FIELD_CORNER_ST,
+    FIELD_SHADOW_CAMERA,
+    FIELD_SHADOW_BONES,
+    FIELD_SHADOW_CONSTANTS,
+    FIELD_SHADOW_TRIANGLES,
+    FIELD_SHADOW_DRAWN,
+    FIELD_SHADOW_POINT,
+    FIELD_SHADOW_DEPTH,
+    FIELD_SHADOW_SIGN,
     FIELD_COUNT
 } Field;
 
@@ -128,6 +149,14 @@ static const char *const field_names[FIELD_COUNT] = {
     [FIELD_CORNER_PLACE] = "4a: a corner's place (XYZF2's x y, 1/16 pixel)",
     [FIELD_CORNER_DEPTH] = "4a: a corner's depth (XYZF2's z)",
     [FIELD_CORNER_ST] = "4a: a corner's S T (UV, 1/16 texel)",
+    [FIELD_SHADOW_CAMERA] = "4c: a shadow's camera (0x00-0x0F)",
+    [FIELD_SHADOW_BONES] = "4c: a shadow's bones (0x18 on, the record before's)",
+    [FIELD_SHADOW_CONSTANTS] = "4c: a shadow's count, centre, scale or light (TOP + 0x122 on)",
+    [FIELD_SHADOW_TRIANGLES] = "4c: a shadow's triangles (TOP on)",
+    [FIELD_SHADOW_DRAWN] = "4c: a triangle drawn or not (kicked)",
+    [FIELD_SHADOW_POINT] = "4c: a volume's point (XYZ2's x y, 1/16 pixel)",
+    [FIELD_SHADOW_DEPTH] = "4c: a volume's depth (XYZ2's z)",
+    [FIELD_SHADOW_SIGN] = "4c: a volume triangle's sign (PRMODE's context)",
 };
 
 static int on = -1; /* -1: not read yet */
@@ -176,6 +205,31 @@ static uint64_t particles_written_after; /* particles VU1 ran as the game wrote 
 static uint64_t particles_fogged, particles_textured, particles_fst; /* PRIM's FGE, TME, FST */
 static uint64_t particles_shown, particles_drawn; /* marked shown; drawn by the maths (shown and in view) */
 
+/* (4c) the kagg record met last, whether VU1 has run it, and the run under way: its triangles' maths met in order,
+   each one the maths draw meeting VU1's kick */
+static const DrawShadowKept *shadow;
+static uint32_t shadow_serial_met;
+static int shadow_ran;
+static struct {
+    int pending; /* the run's input was alike: its triangles are compared */
+    PortShadowSetting setting;
+    PortDrawMatrix bones[4];
+    uint32_t next;     /* the next triangle not yet met */
+    uint32_t triangle; /* the one being compared (for the messages) */
+} shadow_run;
+static uint64_t shadow_drawn, shadow_subtracting; /* triangles the maths draw; volume triangles that subtract */
+static uint64_t shadow_edge_on; /* triangles VU1 drew or not unlike the maths, edge-on to the light */
+static uint64_t shadow_slivers; /* volume triangles signed unlike the maths, no wider than the tolerance */
+
+/* a triangle drawn by one and not the other: unlike, unless edge-on */
+static int shadow_drawn_unlike(float facing) {
+    if (fabsf(facing) < SHADOW_EDGE_ON) {
+        shadow_edge_on++;
+        return 0;
+    }
+    return 1;
+}
+
 /* what channel 1 sent since the last run */
 static struct {
     const void *data;
@@ -184,7 +238,7 @@ static struct {
 static unsigned send_count;
 
 static void write_exit_report(void) {
-    if (tally.records == 0 && tally.unrecorded == 0 && tally.particles == 0) {
+    if (tally.records == 0 && tally.unrecorded == 0 && tally.particles == 0 && tally.shadows == 0) {
         fprintf(stderr, "draw record check: no records met\n");
         return;
     }
@@ -224,6 +278,17 @@ static void write_exit_report(void) {
                 "textured (TME), %llu by texels (FST)\n", (unsigned long long)particles_shown,
                 (unsigned long long)particles_drawn, (unsigned long long)particles_fogged,
                 (unsigned long long)particles_textured, (unsigned long long)particles_fst);
+    }
+    if (tally.shadows != 0 || tally.shadows_unrecorded != 0 || tally.shadows_unrun != 0) {
+        fprintf(stderr,
+                "draw record check: 4c: %llu shadow runs checked, %llu unlike their record, %llu runs with no record, "
+                "%llu records not run; %llu triangles compared with the maths (%llu drawn, %llu of their volumes' "
+                "triangles subtracting), %llu unlike VU1's, %llu edge-on drawn by one only, %llu slivers signed otherwise\n",
+                (unsigned long long)tally.shadows, (unsigned long long)tally.shadow_mismatches,
+                (unsigned long long)tally.shadows_unrecorded, (unsigned long long)tally.shadows_unrun,
+                (unsigned long long)tally.shadow_triangles, (unsigned long long)shadow_drawn,
+                (unsigned long long)shadow_subtracting, (unsigned long long)tally.shadow_misplaced,
+                (unsigned long long)shadow_edge_on, (unsigned long long)shadow_slivers);
     }
     if (particles_written_after != 0) {
         fprintf(stderr,
@@ -633,6 +698,200 @@ void port_draw_check_billboard(const uint8_t *data, uint32_t packet_at) {
     tally.particles_misplaced += packet_unlike(data, packet_at, &particle.placed) ? 1u : 0u;
 }
 
+/* ---- Step 4c: the shadows' volumes ----------------------------------------------------------------------------- */
+static void shadow_mismatch(Field field, uint32_t triangle, float facing, double vu, double maths) {
+    field_mismatches[field]++;
+    if (field_mismatches[field] <= SHOWN_EACH) {
+        fprintf(stderr,
+                "draw record check: frame %llu, kagg record %u triangle %u (facing %.4g): %s unlike VU1's: VU1 %.7g, "
+                "record %.7g\n",
+                (unsigned long long)frames, shadow_serial_met, triangle, (double)facing, field_names[field], vu,
+                maths);
+        shown_mismatches++;
+    }
+}
+
+/* the triangles before `until` VU1 did not kick: unlike where the maths draw them */
+static void shadow_skip_to(uint32_t until) {
+    for (; shadow_run.next < until; shadow_run.next++) {
+        const PortDrawShadowTriangle *t = draw_record_shadow_triangle(shadow, shadow_run.next);
+        PortShadowPlaced m = port_shadow_place(&shadow_run.setting, t);
+
+        tally.shadow_triangles++;
+        if (m.drawn && shadow_drawn_unlike(m.facing)) {
+            shadow_mismatch(FIELD_SHADOW_DRAWN, shadow_run.next, m.facing, 0, 1);
+            tally.shadow_misplaced++;
+        }
+        shadow_drawn += m.drawn != 0;
+    }
+}
+
+static void finish_shadow_run(void) {
+    if (shadow_run.pending && shadow != NULL && shadow->serial == shadow_serial_met) {
+        shadow_skip_to(shadow->triangle_count);
+    }
+    shadow_run.pending = 0;
+}
+
+static void close_shadow(void) {
+    finish_shadow_run();
+    if (shadow != NULL && shadow->serial == shadow_serial_met && !shadow_ran) {
+        tally.shadows_unrun++;
+    }
+    shadow = NULL;
+}
+
+/* a kagg record's MARK: the shadow run after it is its own */
+static void shadow_met(const DrawStateKept *met) {
+    close_shadow();
+    shadow = met != NULL && met->read ? draw_record_shadow(met) : NULL;
+    shadow_serial_met = shadow != NULL ? shadow->serial : 0;
+    shadow_ran = 0;
+}
+
+/* the packet's constants (TOP + 0x121 on) against the record's */
+static int shadow_constants_alike(const uint8_t *data, uint32_t packet, const PortDrawShadow *s) {
+    return !differs(packet + SHADOW_COUNT, 0, word_at(data, packet + SHADOW_COUNT, 0), s->triangle_count - 1) &&
+           same_bytes(data, packet + SHADOW_CENTRE, s->centre, sizeof(s->centre)) &&
+           same_bytes(data, packet + SHADOW_SCALE, s->scale, sizeof(s->scale)) &&
+           same_bytes(data, packet + SHADOW_LIGHT, s->light, sizeof(s->light));
+}
+
+/* the triangles at TOP against the record's copy */
+static int shadow_triangles_alike(const uint8_t *data, uint32_t top) {
+    for (uint32_t n = 0; n < shadow->triangle_count; n++) {
+        const PortDrawShadowTriangle *t = draw_record_shadow_triangle(shadow, n);
+
+        if (t == NULL || !same_bytes(data, top + 3 * n, t, sizeof(*t))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* a 0x678 run: its input against the kagg record and the record before it (the bones); alike, its triangles are
+   met in order with the maths */
+static void shadow_run_met(const uint8_t *data, uint32_t top) {
+    Field unlike = FIELD_COUNT;
+
+    if (shadow != NULL && shadow->serial != shadow_serial_met) {
+        shadow = NULL; /* (no longer kept) */
+    }
+    if (shadow == NULL || shadow_ran || !camera_known || current == NULL ||
+        shadow->triangle_count != shadow->shadow.triangle_count) {
+        tally.shadows_unrecorded++;
+        return;
+    }
+    shadow_ran = 1;
+    tally.shadows++;
+    memset(shadow_run.bones, 0, sizeof(shadow_run.bones));
+    memcpy(shadow_run.bones, current->record.bones, current->record.bone_count * sizeof(shadow_run.bones[0]));
+    if (!same_bytes(data, 0x00, camera_matrices, sizeof(camera_matrices))) {
+        unlike = FIELD_SHADOW_CAMERA;
+    } else if (!same_bytes(data, SHADOW_BONES, shadow_run.bones, current->record.bone_count * sizeof(shadow_run.bones[0]))) {
+        unlike = FIELD_SHADOW_BONES;
+    } else if (!shadow_constants_alike(data, top + SHADOW_PACKET, &shadow->shadow)) {
+        unlike = FIELD_SHADOW_CONSTANTS;
+    } else if (!shadow_triangles_alike(data, top)) {
+        unlike = FIELD_SHADOW_TRIANGLES;
+    }
+    if (unlike != FIELD_COUNT) {
+        shadow_mismatch(unlike, 0, 0.0f, difference.vu, difference.record);
+        tally.shadow_mismatches++;
+        return;
+    }
+    shadow_run.setting.camera = (const PortDrawMatrix *)camera_matrices;
+    shadow_run.setting.bones = (const PortDrawMatrix *)shadow_run.bones;
+    shadow_run.setting.shadow = &shadow->shadow;
+    shadow_run.next = 0;
+    shadow_run.pending = 1;
+}
+
+/* a point's word (x, y or z) against the maths', in sixteenths, as 4a's tolerance has it */
+static int shadow_point_unlike(const uint8_t *data, uint32_t q, int lane, float maths) {
+    double vu = (double)(int32_t)word_at(data, q, lane), m = (double)maths * 16.0;
+
+    if (fabs(vu - m) <= PARTICLE_SIXTEENTHS + PARTICLE_PART * fabs(m)) {
+        return 0;
+    }
+    shadow_mismatch(lane == 2 ? FIELD_SHADOW_DEPTH : FIELD_SHADOW_POINT, shadow_run.triangle, 0.0f, vu / 16.0,
+                    maths);
+    return 1;
+}
+
+/* a volume triangle no wider than the points' tolerance (2 sixteenths), from VU1's points: its sign draws nothing
+   either way (a far end clipped onto the screen's edge, VU1's float a sixteenth inside it) */
+static int sliver(const uint8_t *data, uint32_t a, uint32_t b, uint32_t c) {
+    double ax = (int32_t)word_at(data, a, 0), ay = (int32_t)word_at(data, a, 1);
+    double ab[2] = {(int32_t)word_at(data, b, 0) - ax, (int32_t)word_at(data, b, 1) - ay};
+    double ac[2] = {(int32_t)word_at(data, c, 0) - ax, (int32_t)word_at(data, c, 1) - ay};
+    double bc[2] = {ac[0] - ab[0], ac[1] - ab[1]};
+    double longest = fmax(hypot(ab[0], ab[1]), fmax(hypot(ac[0], ac[1]), hypot(bc[0], bc[1])));
+
+    return longest == 0.0 || fabs(ab[0] * ac[1] - ab[1] * ac[0]) / longest <= 2.0;
+}
+
+/* the packet at its GIF tag against the maths: the strip's points and each triangle's PRMODE */
+/* each PRMODE VU1 writes: where in the packet, the volume triangle it signs (bit t of PortShadowPlaced.subtracts:
+   a side's two triangles share one) and the strip's three points whose turn decides it (B C A a B b C c a b) */
+static const struct {
+    uint32_t qword, triangle, points[3];
+} shadow_signs[6] = {{3, 0, {0, 1, 2}}, {5, 1, {1, 7, 2}}, {7, 2, {2, 3, 4}}, {10, 4, {4, 5, 6}}, {13, 6, {1, 7, 2}},
+              {15, 7, {7, 8, 9}}};
+
+static int shadow_packet_unlike(const uint8_t *data, uint32_t at, const PortShadowPlaced *m) {
+    static const uint32_t point_at[PORT_SHADOW_STRIP] = {1, 2, 4, 6, 8, 9, 11, 12, 14, 16};
+
+    for (int k = 0; k < PORT_SHADOW_STRIP; k++) {
+        const PortShadowPoint *p = &m->strip[k];
+        uint32_t q = at + point_at[k];
+
+        if (shadow_point_unlike(data, q, 0, p->x) || shadow_point_unlike(data, q, 1, p->y) ||
+            shadow_point_unlike(data, q, 2, p->z)) {
+            return 1;
+        }
+    }
+    for (int i = 0; i < 6; i++) {
+        const uint32_t *p = shadow_signs[i].points;
+        uint32_t vu = word_at(data, at + shadow_signs[i].qword, 0) == SHADOW_SUBTRACT;
+        uint32_t maths = (m->subtracts >> shadow_signs[i].triangle) & 1u;
+
+        if (vu != maths && sliver(data, at + point_at[p[0]], at + point_at[p[1]], at + point_at[p[2]])) {
+            shadow_slivers++;
+        } else if (vu != maths) {
+            shadow_mismatch(FIELD_SHADOW_SIGN, shadow_run.triangle, m->facing, vu, maths);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void port_draw_check_shadow(const uint8_t *data, PortDrawShadowKick kick) {
+    PortShadowPlaced m;
+
+    if (!shadow_run.pending || shadow == NULL || kick.triangle >= shadow->triangle_count ||
+        kick.triangle < shadow_run.next) {
+        return;
+    }
+    shadow_skip_to(kick.triangle);
+    m = port_shadow_place(&shadow_run.setting, draw_record_shadow_triangle(shadow, kick.triangle));
+    shadow_run.next = kick.triangle + 1;
+    shadow_run.triangle = kick.triangle;
+    tally.shadow_triangles++;
+    if (!m.drawn) {
+        if (shadow_drawn_unlike(m.facing)) {
+            shadow_mismatch(FIELD_SHADOW_DRAWN, kick.triangle, m.facing, 1, 0);
+            tally.shadow_misplaced++;
+        }
+        return;
+    }
+    shadow_drawn++;
+    for (int t = 0; t < PORT_SHADOW_TRIANGLES; t++) {
+        shadow_subtracting += (m.subtracts >> t) & 1u;
+    }
+    tally.shadow_misplaced += shadow_packet_unlike(data, kick.packet_at, &m) ? 1u : 0u;
+}
+
 /* ---- The taps -------------------------------------------------------------------------------------------------- */
 /* a camera's or a fog's MARK: VU1's from here on */
 static void state_met(uint32_t mark) {
@@ -641,6 +900,10 @@ static void state_met(uint32_t mark) {
 
     if (met != NULL && met->kind == DRAW_STATE_BILLBOARDS) {
         billboards_met(met);
+        return;
+    }
+    if (met != NULL && met->kind == DRAW_STATE_SHADOW) {
+        shadow_met(met);
         return;
     }
     if (met == NULL || met->kind == DRAW_STATE_CAMERA) {
@@ -692,6 +955,12 @@ void port_draw_check_run(uint32_t pc, const uint8_t *data, uint32_t top) {
 
     memset(&running, 0, sizeof(running));
     finish_particle();
+    finish_shadow_run();
+    if (pc == ENTRY_SHADOW) {
+        shadow_run_met(data, top);
+        send_count = 0;
+        return;
+    }
     if (pc == ENTRY_BILLBOARDS) {
         particle_run(data, top);
         send_count = 0;
@@ -897,6 +1166,7 @@ void port_draw_check_strip(const uint8_t *data, uint32_t strip_at) {
 void draw_record_check_frame(void) {
     close_current();
     close_billboards();
+    close_shadow();
     port_model_vertices_frame(NULL, NULL);
     frames++;
     if (shown_mismatches != reported_mismatches) {
@@ -924,6 +1194,10 @@ void draw_record_check_start(void) {
     particles_written_after = 0;
     particles_fogged = particles_textured = particles_fst = 0;
     particles_shown = particles_drawn = 0;
+    shadow = NULL;
+    shadow_ran = 0;
+    memset(&shadow_run, 0, sizeof(shadow_run));
+    shadow_drawn = shadow_subtracting = shadow_edge_on = shadow_slivers = 0;
 }
 
 PortDrawCheckTally port_draw_check_tally(void) {

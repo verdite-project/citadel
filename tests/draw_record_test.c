@@ -9,6 +9,7 @@
 #include "draw_record_internal.h"
 #include "port/billboard_maths.h"
 #include "port/draw_record.h"
+#include "port/shadow_maths.h"
 
 /* (draw_native.c's, not tested here) */
 void draw_native_frame(void) {
@@ -297,6 +298,190 @@ static void check_billboards(void) {
     CHECK(port_draw_check_tally().particles_unrun == before.particles_unrun + 1);
 }
 
+/* ---- (4c) the shadows' volumes ---------------------------------------------------------------------------- */
+#define SHADOW_PACKET (TOP + 0x121u)
+
+static const uint32_t shadow_point_at[PORT_SHADOW_STRIP] = {1, 2, 4, 6, 8, 9, 11, 12, 14, 16};
+static const uint32_t shadow_prmode_at[6] = {3, 5, 7, 10, 13, 15};
+static const int shadow_prmode_triangle[6] = {0, 1, 2, 4, 6, 7};
+
+/* the file's corners (V4-16): one triangle A C B facing away from a light along +z, its corners at z 4, bone 0 */
+static int16_t shadow_corners[12] = {16, 8, 64, 0, 16, 32, 64, 0, 32, 8, 64, 0};
+static PortDrawRecord shadow_bones;
+static PortDrawShadow shadow_record;
+
+/* VU1's memory as Mdl_UploadMeshBones's and ScreenFx_DrawSprite's packets fill it (the camera as the chain set it) */
+static void fill_shadow(void) {
+    uint32_t count[4] = {shadow_record.triangle_count - 1, 0x11, 0, 0};
+    float centre[4] = {1728.0f, 1824.0f, 0, 0};
+    float scale[4] = {shadow_record.scale[0], shadow_record.scale[1], 1.0f, 1.0f};
+
+    put(0x00, camera, sizeof(camera));
+    put(0x18, shadow_bones.bones, sizeof(shadow_bones.bones[0]));
+    for (int i = 0; i < 12; i++) {
+        put_word(TOP + (uint32_t)i / 4, i % 4, (uint32_t)(int32_t)shadow_corners[i]);
+    }
+    put(SHADOW_PACKET + 1, count, sizeof(count));
+    put(SHADOW_PACKET + 2, centre, sizeof(centre));
+    put(SHADOW_PACKET + 4, scale, sizeof(scale));
+    put(SHADOW_PACKET + 16, shadow_record.light, sizeof(shadow_record.light));
+}
+
+/* the packet VU1 would kick for the maths' volume at qword `at` */
+static void fill_shadow_packet(uint32_t at, const PortShadowPlaced *m) {
+    for (int k = 0; k < PORT_SHADOW_STRIP; k++) {
+        put_word(at + shadow_point_at[k], 0, (uint32_t)(int32_t)(m->strip[k].x * 16.0f));
+        put_word(at + shadow_point_at[k], 1, (uint32_t)(int32_t)(m->strip[k].y * 16.0f));
+        put_word(at + shadow_point_at[k], 2, (uint32_t)(int32_t)(m->strip[k].z * 16.0f));
+    }
+    for (int i = 0; i < 6; i++) {
+        put_word(at + shadow_prmode_at[i], 0, (m->subtracts >> shadow_prmode_triangle[i]) & 1u ? 0x240u : 0x40u);
+    }
+}
+
+/* ... its first point's x moved by `sixteenths` */
+static void move_first_point(uint32_t at, int32_t sixteenths) {
+    uint32_t x;
+
+    memcpy(&x, vu + (size_t)(at + shadow_point_at[0]) * 16, 4);
+    put_word(at + shadow_point_at[0], 0, (uint32_t)((int32_t)x + sixteenths));
+}
+
+/* ... the sign PRMODE number `n` (0-5) writes turned over */
+static void turn_sign_over(uint32_t at, int n) {
+    uint32_t prmode;
+
+    memcpy(&prmode, vu + (size_t)(at + shadow_prmode_at[n]) * 16, 4);
+    put_word(at + shadow_prmode_at[n], 0, prmode == 0x240u ? 0x40u : 0x240u);
+}
+
+static void kick_shadow(uint32_t at) {
+    PortDrawShadowKick kick = {0, at};
+
+    port_draw_check_shadow(vu, kick);
+}
+
+/* the bones' record and the kagg record made, the frame sent, the chain run to the shadow's run */
+static void run_shadow(void) {
+    uint32_t camera_mark = port_draw_camera(camera, NULL);
+    uint32_t bones_mark = port_draw_model(&shadow_bones);
+    uint32_t mark = port_draw_shadow(&shadow_record);
+
+    CHECK((mark & 0xFF00C000u) == 0x07008000u); /* (a kind of chain state) */
+    port_draw_frame_sent();
+    fill_shadow();
+    port_draw_check_mark(camera_mark & 0xFFFF);
+    port_draw_check_mark(bones_mark & 0xFFFF);
+    port_draw_check_mark(mark & 0xFFFF);
+    port_draw_check_run(0x678, vu, TOP);
+}
+
+static void check_shadows(void) {
+    PortShadowSetting setting = {camera, shadow_bones.bones, &shadow_record};
+    PortShadowPlaced m;
+    PortDrawCheckTally before, t;
+
+    /* a camera that sees it: clip space x, y, z / 2, w = z; the screen 100 units to clip space's one */
+    memset(camera, 0, sizeof(camera));
+    camera[1][0][0] = camera[1][1][1] = camera[1][2][3] = 1.0f;
+    camera[1][2][2] = 0.5f;
+    camera[2][0][0] = camera[2][1][1] = 100.0f;
+    camera[2][2][2] = 1.0f;
+    camera[2][3][0] = 2048.0f;
+    camera[2][3][1] = 1792.0f;
+    camera[2][3][3] = 1.0f;
+    memset(&shadow_bones, 0, sizeof(shadow_bones));
+    shadow_bones.identity = &shadow_bones;
+    shadow_bones.bone_count = 1;
+    for (int i = 0; i < 4; i++) {
+        shadow_bones.bones[0][i][i] = 1.0f;
+    }
+    memset(&shadow_record, 0, sizeof(shadow_record));
+    shadow_record.corners_sent = shadow_corners;
+    shadow_record.triangle_count = 1;
+    shadow_record.light[2] = 100.0f;
+    shadow_record.light[3] = 100.0f;
+    shadow_record.centre[0] = 1728.0f;
+    shadow_record.centre[1] = 1824.0f;
+    shadow_record.scale[0] = 0.4f;
+    shadow_record.scale[1] = 256.0f / 448.0f;
+
+    /* the triangle copied from the file's 16-bit corners, its sign kept; placed, the maths' packet alike */
+    m = port_shadow_place(&setting, &(PortDrawShadowTriangle){{{16, 8, 64, 0}, {16, 32, 64, 0}, {32, 8, 64, 0}}});
+    CHECK(m.drawn && m.facing < 0.0f && m.subtracts != 0 && m.subtracts != 0xFFu);
+    {
+        uint32_t mark = port_draw_shadow(&shadow_record);
+        const DrawShadowKept *kept;
+        const PortDrawShadowTriangle *copied;
+
+        shadow_corners[1] = -8;
+        port_draw_frame_sent();
+        shadow_corners[1] = 8; /* (after the send: the record keeps the frame's) */
+        kept = draw_record_shadow(draw_record_state(mark & 0xFFFF));
+        copied = kept != NULL ? draw_record_shadow_triangle(kept, 0) : NULL;
+        CHECK(copied != NULL && copied->corners[0][1] == -8 && copied->corners[1][1] == 32 &&
+              copied->corners[2][0] == 32);
+        CHECK(kept != NULL && draw_record_shadow_triangle(kept, 1) == NULL);
+        port_draw_frame_sent(); /* (not run: counted, and forgotten for what follows) */
+    }
+    before = port_draw_check_tally();
+    run_shadow();
+    fill_shadow_packet(0x200, &m);
+    kick_shadow(0x200);
+    port_draw_frame_sent();
+    t = port_draw_check_tally();
+    CHECK(t.shadows == before.shadows + 1 && t.shadow_mismatches == before.shadow_mismatches);
+    CHECK(t.shadow_triangles == before.shadow_triangles + 1 && t.shadow_misplaced == before.shadow_misplaced);
+
+    /* a point 3 sixteenths off and a side's sign turned over are found; one sixteenth off is VU1's float */
+    run_shadow();
+    fill_shadow_packet(0x200, &m);
+    move_first_point(0x200, 3);
+    kick_shadow(0x200);
+    run_shadow();
+    fill_shadow_packet(0x200, &m);
+    turn_sign_over(0x200, 2);
+    kick_shadow(0x200);
+    run_shadow();
+    fill_shadow_packet(0x200, &m);
+    move_first_point(0x200, 1);
+    kick_shadow(0x200);
+    port_draw_frame_sent();
+    CHECK(port_draw_check_tally().shadow_misplaced == before.shadow_misplaced + 2);
+
+    /* drawn by the maths, not kicked; the bones unlike the record before's */
+    run_shadow();
+    port_draw_frame_sent();
+    CHECK(port_draw_check_tally().shadow_misplaced == before.shadow_misplaced + 3);
+    {
+        uint32_t camera_mark = port_draw_camera(camera, NULL), bones_mark, mark;
+
+        shadow_bones.bones[0][3][0] = 5.0f;
+        bones_mark = port_draw_model(&shadow_bones);
+        shadow_bones.bones[0][3][0] = 0.0f;
+        mark = port_draw_shadow(&shadow_record);
+        port_draw_frame_sent();
+        fill_shadow();
+        port_draw_check_mark(camera_mark & 0xFFFF);
+        port_draw_check_mark(bones_mark & 0xFFFF);
+        port_draw_check_mark(mark & 0xFFFF);
+        port_draw_check_run(0x678, vu, TOP);
+    }
+    CHECK(port_draw_check_tally().shadow_mismatches == before.shadow_mismatches + 1);
+
+    /* a run with no kagg record, and a kagg record never run */
+    port_draw_check_run(0x678, vu, TOP);
+    CHECK(port_draw_check_tally().shadows_unrecorded == before.shadows_unrecorded + 1);
+    {
+        uint32_t mark = port_draw_shadow(&shadow_record);
+
+        port_draw_frame_sent();
+        port_draw_check_mark(mark & 0xFFFF);
+        port_draw_frame_sent();
+    }
+    CHECK(port_draw_check_tally().shadows_unrun == before.shadows_unrun + 1);
+}
+
 int main(void) {
     PortDrawRecord r = make_record();
     PortDrawBatch b = make_batch();
@@ -428,6 +613,7 @@ int main(void) {
     }
 
     check_billboards();
+    check_shadows();
 
     /* past 32768 records, a MARK still finds its own (and not one 4096 before, whose slot it took) */
     draw_record_reset();

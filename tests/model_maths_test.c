@@ -128,6 +128,11 @@ void port_draw_check_run(uint32_t pc, const uint8_t *data, uint32_t top) {
     (void)top;
 }
 
+void port_draw_check_shadow(const uint8_t *data, PortDrawShadowKick kick) {
+    (void)data;
+    (void)kick;
+}
+
 void port_draw_check_billboard(const uint8_t *data, uint32_t packet_at) {
     (void)data;
     (void)packet_at;

@@ -262,6 +262,7 @@ volumes (`ScreenFx_DrawModelOverlay`: VU1 0x678, its sides found among the GS pa
   near and far `ScreenFx_DrawSprite` sends). The maths in C (`shadow_maths.h`: each triangle facing away from the
   light, its corners and their extrusions clipped and placed, which way each side faces), checked against VU1 0x678's
   kicked sides.
+  **Done 2026-12-14** (below).
 - **4d. Shadows from the records**: the volumes placed by 4c's maths at the frame's own size (not the 256x256 copy's)
   handed to `scn_shadow`'s counting where the game's stretch was; the game sends neither the depth copy, the volumes'
   packets nor the stretch with `--draw native`. Its pictures between and mouse look as today's (the volumes'
@@ -781,6 +782,43 @@ Checked:
   `records_between`). All 64 tests pass.
 - ASan + UBSan over the walk and areas 62 and 22 with `--draw native`: only the game's own reports (script.c's
   misaligned reads).
+
+### 4c's results (2026-12-14)
+
+Each kagg record's shadow volumes are a record, and C maths places them as VU1 0x678 does:
+
+- **The interface** (`draw_record.h`): `port_draw_shadow(const PortDrawShadow *)` returns a MARK of a new kind of
+  chain state (`DRAW_STATE_SHADOW`); `PortDrawShadow` holds the file's corners by reference (`corners_sent`: the
+  V4-16 numbers after the packet's VIF code, as the DMA controller reads them), the triangle count, the light (its
+  direction times its reach, and the reach), the centre and scale `ScreenFx_DrawSprite` sends. The triangles are
+  copied (to `PortDrawShadowTriangle`, 32-bit) when the frame is sent. The bones are the record met before it (the
+  mesh's `Mdl_UploadMeshBones` record), the camera the chain's. `shadow_maths.h`: `port_shadow_place(setting,
+  triangle)` gives `PortShadowPlaced` (drawn, the ten strip points B C A a B b C c a b in sixteenths, which of the
+  eight triangles subtract, and `facing`: the normal's dot with the light over the edges' and the light's lengths).
+  The check's tap: `port_draw_check_shadow(data, PortDrawShadowKick)`; the tally's `shadows*` counts.
+- **The game** (`gfx.patch`): `ScreenFx_DrawSprite` makes the record and puts its MARK in the packet's free VIF slot
+  (a NOP before).
+- **Found**: VU1's sign flags read the sign bit, so a cross product of exactly -0 (two corners on one spot, or
+  three in a line) counts as negative; the maths take `signbit`, not `< 0`. A volume's far end clipped onto the
+  screen's edge lands a sixteenth inside it in VU1's float (31743 against 31744), so a sliver's sign can differ; it
+  draws nothing either way. Triangles within 4e-5 of edge-on to the light (corners thousands from the origin, the
+  light hundreds long) VU1's float decides its own way.
+
+Checked:
+
+- The record check over the walk and the 28 areas' starts: 201,664 shadow runs, 0 unlike their record, 0 runs
+  without one, 0 records not run; 2,054,745 triangles compared, 870,052 drawn, **0 unlike VU1's packets** (points to
+  a sixteenth, every sign exact); 5 edge-on triangles drawn by one only, counted apart (below 1e-4); 0 slivers. The
+  earlier checks unchanged: 2,159,992 records and 6,952,737 batches alike, 0 particles unlike.
+- `shadow_maths_test`: 0x678 run on 20,000 made-up models (8 triangles each, four bones, skinned triangles, lights
+  from 20 to 3000 long, models behind the eye and past the edges): 29,345 triangles drawn and compared, 0 unlike;
+  467 slivers signed otherwise. Its camera has a near and far depth: with the billboard test's (every point a hair
+  from the far plane) clipping divides tiny differences of thousands and two moved points came out 4 sixteenths
+  off; the game's camera never does.
+- `draw_record_test`: the corners copied with their sign at the send (the game's write after it not taken); an alike
+  run, a point 3 sixteenths off and a side's sign found (1 sixteenth not), a triangle not kicked, the bones unlike,
+  a run with no record and a record never run. All 65 tests pass; under ASan and UBSan too, and areas 12 and 62 with
+  the check on report only the game's own (script.c, light.c, sfx_draw.c, as before).
 
 ## What each slice saves (to measure, not promised)
 

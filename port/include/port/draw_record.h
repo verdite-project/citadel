@@ -302,6 +302,34 @@ uint32_t port_draw_billboards(const PortDrawBillboards *billboards);
 /* One of the last port_draw_billboards' particles, by reference (read when the frame is sent) */
 void port_draw_particle(const PortDrawParticle *particle);
 
+/* ---- The shadows' volumes (slice 4c; ScreenFx_DrawModelOverlay, VU1 0x678) ------------------------------------ */
+
+/* A shadowed model's mesh draws its shadow's volumes: Mdl_DrawWithOverlay sends the mesh's bones (a record,
+   port_draw_model, with no batches), then each of its kagg records' triangles to VU1 with a packet of constants, one
+   run (0x678) for them all: each triangle facing away from the light drawn out along it, its sides kicked as a strip
+   that adds to or subtracts from the count where the shadow is (port/include/port/shadow_maths.h). The game hands
+   each kagg record (port_draw_shadow): its MARK is chain state, met where its run is, its bones the record's met
+   before it, its camera the chain's. */
+
+/* A kagg triangle as VU1 holds it: each corner x, y, z in 12.4 and w its bone (0-3) */
+typedef struct PortDrawShadowTriangle {
+    int32_t corners[3][4];
+} PortDrawShadowTriangle;
+
+typedef struct PortDrawShadow {
+    const int16_t *corners_sent; /* the triangles as the DMA controller reads them (the file's copy that is sent):
+                                    after the VIF code that unpacks them (V4-16, signed), four 16-bit numbers a corner,
+                                    three corners a triangle; by reference, read when the frame is sent */
+    uint32_t triangle_count;
+    float light[4];  /* the light's direction times its reach (x, y, z: what each corner is drawn out by), the reach */
+    float centre[2]; /* the GS's coordinates the volumes are scaled about (the frame's centre with its offset) */
+    float scale[2];  /* ... and by (the depth copy's size over the frame's) */
+} PortDrawShadow;
+
+/* A kagg record's triangles drawn (copied; its triangles by reference). Returns the VIF code for its packet's first
+   tag: a MARK naming it, or 0 (a NOP) when records are off. */
+uint32_t port_draw_shadow(const PortDrawShadow *shadow);
+
 /* 1 when the game makes records (STA_SCENE_RECORD_CHECK, or --draw native) */
 int port_draw_records_on(void);
 /* --draw native: from now on the batches go to the renderer (port_gs_model_batch), not to VU1; 0: to VU1. Set
@@ -367,6 +395,13 @@ void port_draw_check_strip(const uint8_t *data, uint32_t strip_at);
 /* (4a) VU1's billboard program (0x4EE, port/platform/vu1_billboard.c) is about to kick its particle's packet at
    packet_at (its GIF tag): the corners are checked against the maths (port/include/port/billboard_maths.h) */
 void port_draw_check_billboard(const uint8_t *data, uint32_t packet_at);
+/* (4c) VU1's shadow program (0x678, port/platform/vu1_screen_model.c) is about to kick a triangle's sides: they are
+   checked against the maths (port/include/port/shadow_maths.h) */
+typedef struct PortDrawShadowKick {
+    uint32_t triangle;  /* from 0 in its run */
+    uint32_t packet_at; /* the qword of the packet's GIF tag */
+} PortDrawShadowKick;
+void port_draw_check_shadow(const uint8_t *data, PortDrawShadowKick kick);
 
 /* What the check found so far, for the tests and the exit log */
 typedef struct PortDrawCheckTally {
@@ -385,6 +420,12 @@ typedef struct PortDrawCheckTally {
     uint64_t particles_unrun;   /* particles recorded that VU1 never ran */
     uint64_t particles_placed;  /* particles whose packet (or none) was compared with the maths */
     uint64_t particles_misplaced; /* ... unlike VU1's: a corner's place, depth or S T, the colour, PRIM, drawn or not */
+    uint64_t shadows;           /* (4c) shadow runs (0x678) checked against their kagg record */
+    uint64_t shadow_mismatches; /* ... their input unlike the record's (the triangles, constants, bones, camera) */
+    uint64_t shadows_unrecorded; /* 0x678 runs with no kagg record for them */
+    uint64_t shadows_unrun;     /* kagg records VU1 never ran */
+    uint64_t shadow_triangles;  /* triangles whose sides (or none) were compared with the maths */
+    uint64_t shadow_misplaced;  /* ... unlike VU1's: a point's place or depth, a side's sign, kicked or not */
 } PortDrawCheckTally;
 PortDrawCheckTally port_draw_check_tally(void);
 

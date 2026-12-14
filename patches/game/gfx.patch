@@ -480,10 +480,56 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..152307d661a4627ceef1ca6f5bf14ac2
          }
      }
 diff --git a/src/game/gfx/screen_fx_draw.c b/src/game/gfx/screen_fx_draw.c
-index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..c227f4853bfdda7db74b4bb4430f32701a3c3024 100644
+index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..a88fd1a2b081706ec19d2b5027d58967978776c8 100644
 --- a/src/game/gfx/screen_fx_draw.c
 +++ b/src/game/gfx/screen_fx_draw.c
-@@ -395,7 +395,7 @@ loop:
+@@ -1,6 +1,8 @@
+ #include "game/gfx.h"
+ #include "sdk/string.h"
+ 
++#include "port/draw_record.h" /* PC: the shadows' volumes as draw records (docs/plans/native-renderer.md, step 4c) */
++
+ void ScreenFx_DrawBlurPasses(s32 w, s32 h, f32 *color) {
+     Qword q1;
+     Qword q2;
+@@ -231,6 +233,28 @@ void ScreenFx_DrawCopy(s32 w, s32 h) {
+     Tex_FlushAll();
+ }
+ 
++/* PC: the kagg record's draw record (port/include/port/draw_record.h): its triangles where the DMA controller reads
++   them (after their VIF code), the light, centre and scale this packet sends; its MARK, or 0 */
++static u32 ScreenFx_RecordShadow(MdlKagg *rec, u32 width, u32 height, MdlOverlay *overlay) {
++    PortDrawShadow record;
++
++    if (!port_draw_records_on()) {
++        return 0;
++    }
++    memset(&record, 0, sizeof(record));
++    record.corners_sent = (const int16_t *)((u8 *)(rec + 1) + overlay->reloc + 4);
++    record.triangle_count = (u32)rec->count;
++    record.light[0] = overlay->dir.x * overlay->dir.w;
++    record.light[1] = overlay->dir.y * overlay->dir.w;
++    record.light[2] = overlay->dir.z * overlay->dir.w;
++    record.light[3] = overlay->dir.w;
++    record.centre[0] = 1728.0f;
++    record.centre[1] = 1824.0f;
++    record.scale[0] = (f32)width / 640.0f;
++    record.scale[1] = (f32)height / 448.0f;
++    return port_draw_shadow(&record);
++}
++
+ void ScreenFx_DrawSprite(MdlKagg *rec, u32 width, u32 height, MdlOverlay *overlay) {
+     Qword *dst;
+     Qword qw;
+@@ -240,6 +264,7 @@ void ScreenFx_DrawSprite(MdlKagg *rec, u32 width, u32 height, MdlOverlay *overla
+     memset(dst, 0, 0x230);
+     qw.q = 0;
+     qw.w[0] = 0x10000022;
++    qw.w[2] = ScreenFx_RecordShadow(rec, width, height, overlay); /* PC: the record's MARK, where a NOP was */
+     qw.w[3] = 0x6C228121;
+     dst[0].q = qw.q;
+     qw.d[0] = 0x8001 | ((u64)0x24000 << 32);
+@@ -395,7 +420,7 @@ loop:
              dst = GsPkt_Alloc(1);
              ref_tag.q = 0;
              ref_tag.w[0] = rec->qwc | 0x30000000;
@@ -492,7 +538,7 @@ index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..c227f4853bfdda7db74b4bb4430f3270
              *dst = ref_tag.q;
              GsPkt_Commit();
              Tex_FlushAll();
-@@ -416,7 +416,7 @@ setup:
+@@ -416,7 +441,7 @@ setup:
          mscal_tag.q = 0;
          mscal_tag.w[0] = 0x10000000;
          mscal_tag.w[3] = 0x10000000;
