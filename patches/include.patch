@@ -316,15 +316,16 @@ index a39d4183b5b8c32c37a9127d75415d26eb1ace27..b4d37969d5e6772f5e8d7a77fe79f16d
      s32 track_size;
      u16 vol_r;
 diff --git a/include/game/texture.h b/include/game/texture.h
-index a10c52bedbb8733acef4975e376334093a53acb9..bc20bd1db926f79708cabbff3870e23976b55356 100644
+index a10c52bedbb8733acef4975e376334093a53acb9..9a74210292920ed8109834497a686e7ca1b55281 100644
 --- a/include/game/texture.h
 +++ b/include/game/texture.h
-@@ -190,6 +190,8 @@ typedef struct {
+@@ -190,6 +190,9 @@ typedef struct {
      TexAnim anims[4];
  } TexAnimState;
  
 +extern TexAnimState tex_anim_state; /* PC: model.c's draw records find a bound animation's slot in it */
 +
++extern Texture *tex_bound; /* PC: the texture Tex_Bind bound last (the 2D's records name it, draw.c) */
  extern TtixFile tex_archives[8];
  extern TexManager tex_mgr;
  extern Texture tex_slots[256];

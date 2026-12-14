@@ -339,6 +339,35 @@ typedef struct PortDrawShadowStretch {
 /* Returns the VIF code for the place: a MARK naming it, or 0 (a NOP) when records are off. */
 uint32_t port_draw_shadow_stretch(const PortDrawShadowStretch *stretch);
 
+/* ---- The 2D (slice 5a; Draw_Prim, Ui_FlushSprites, Font_DrawDebugText: VU1 0x786) ------------------------------ */
+
+/* The game builds its 2D packets itself, in the GS's coordinates, and VU1's program 0x786 kicks each as it is (no
+   maths). Each of the three hands the port the packet it builds as a record (port_draw_flat): its MARK, chain state,
+   is met before the packet's run. Step 5b (--draw native): the game sends no packet; the renderer draws the record
+   where its MARK is, by the GS's registers there (the callers write them themselves). */
+#define PORT_DRAW_FLAT_VERTICES 64 /* the most a packet has: Ui_FlushSprites' 16 quads, Font_DrawDebugText's 32 sprites */
+
+typedef struct PortDrawFlatVertex {
+    float x, y;      /* the GS's coordinates in pixels, XYOFFSET not taken off (the frame's top left: 1728, 1824) */
+    uint32_t z;      /* the GS's Z */
+    uint32_t colour; /* RGBA, R in the low byte, 0x80 is 1 */
+    float u, v;      /* (TME) texels, UV's over 16 (FST); without FST, ST's S and T */
+    uint32_t draws;  /* 1: the vertex draws its primitive (its ADC clear); 0: it only places a corner */
+} PortDrawFlatVertex;
+
+typedef struct PortDrawFlat {
+    uint32_t prim;           /* the GS's PRIM (11 bits): the type, IIP, TME, ABE, FST, CTXT */
+    PortDrawTexture texture; /* (TME) the texture Tex_Bind bound last, as a record names it (a file's, an animation's);
+                                the caller may have written another TEX0 since: 5b draws by it only where the GS's TEX0
+                                is still its */
+    uint32_t vertex_count;
+    PortDrawFlatVertex vertices[PORT_DRAW_FLAT_VERTICES];
+} PortDrawFlat;
+
+/* A 2D packet built (copied). Returns the VIF code for its first tag's free slot: a MARK naming it, or 0 (a NOP)
+   when records are off. */
+uint32_t port_draw_flat(const PortDrawFlat *flat);
+
 /* 1 when the game makes records (STA_SCENE_RECORD_CHECK, or --draw native) */
 int port_draw_records_on(void);
 /* --draw native: from now on the batches go to the renderer (port_gs_model_batch), not to VU1; 0: to VU1. Set
@@ -440,6 +469,10 @@ typedef struct PortDrawCheckTally {
     uint64_t shadows_unrun;     /* kagg records VU1 never ran */
     uint64_t shadow_triangles;  /* triangles whose sides (or none) were compared with the maths */
     uint64_t shadow_misplaced;  /* ... unlike VU1's: a point's place or depth, a side's sign, kicked or not */
+    uint64_t flats;             /* (5a) 2D runs (0x786) checked against their record */
+    uint64_t flat_mismatches;   /* ... their packet unlike the record (PRIM, a vertex, the count) */
+    uint64_t flats_unrecorded;  /* 0x786 runs with no 2D record for them */
+    uint64_t flats_unrun;       /* 2D records VU1 never ran */
 } PortDrawCheckTally;
 PortDrawCheckTally port_draw_check_tally(void);
 

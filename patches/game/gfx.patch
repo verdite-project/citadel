@@ -1,8 +1,61 @@
 diff --git a/src/game/gfx/draw.c b/src/game/gfx/draw.c
-index 1fe403be6542025e1a4108251923d5acc7a8334f..86469bbe661331cb15e1f86bd55ccf9da01dc84c 100644
+index 1fe403be6542025e1a4108251923d5acc7a8334f..5694a836a5c1ff72cd65ea4fa6a0c4abb6b336b8 100644
 --- a/src/game/gfx/draw.c
 +++ b/src/game/gfx/draw.c
-@@ -70,8 +70,8 @@ void Draw_Rect(s32 left, s32 top, s32 right, s32 bottom, s32 col) {
+@@ -3,6 +3,8 @@
+ #include "game/ee.h"
+ #include "sdk/string.h"
+ #include "sdk/math.h"
++#include "game/texture.h"
++#include "port/draw_record.h"
+ 
+ typedef struct {
+     s32 x, y, z, w;
+@@ -30,6 +32,43 @@ typedef struct {
+ 
+ static void Draw_Prim(DrawTri *tri);
+ 
++/* PC: the draw records' (port/include/port/draw_record.h, 5a): the triangle Draw_Prim sends, as the GS takes it (each
++   place's 16 bits, each UV's 14), its texture the one Tex_Bind bound last. Mdl_RecordBoundTexture is model.c's. */
++void Mdl_RecordBoundTexture(Texture *tex, PortDrawTexture *out);
++
++static u32 Draw_RecordPrim(const DrawTri *tri, u32 gs_prim) {
++    static PortDrawFlat flat;
++    u32 i;
++
++    if (!port_draw_records_on()) {
++        return 0;
++    }
++    memset(&flat, 0, sizeof(flat));
++    flat.prim = gs_prim & 0x7FF;
++    if (gs_prim & 0x10) {
++        Mdl_RecordBoundTexture(tex_bound, &flat.texture);
++    }
++    flat.vertex_count = 3;
++    for (i = 0; i < 3; i++) {
++        PortDrawFlatVertex *v = &flat.vertices[i];
++
++        v->x = (f32)(tri->pos[i].x & 0xFFFF) / 16.0f;
++        v->y = (f32)(tri->pos[i].y & 0xFFFF) / 16.0f;
++        v->z = (u32)(tri->pos[i].z >> 4);
++        v->draws = i == 2;
++        /* (without FST, the first two corners both take the first's colour) */
++        v->colour = tri->col[(gs_prim & 0x110) == 0x10 && i == 1 ? 0 : i];
++        if ((gs_prim & 0x110) == 0x110) {
++            v->u = (f32)(tri->uv[i].x & 0x3FFF) / 16.0f;
++            v->v = (f32)(tri->uv[i].y & 0x3FFF) / 16.0f;
++        } else if (gs_prim & 0x10) {
++            memcpy(&v->u, &tri->uv[i].x, 4); /* (ST: the words as floats) */
++            memcpy(&v->v, &tri->uv[i].y, 4);
++        }
++    }
++    return port_draw_flat(&flat);
++}
++
+ void Draw_Rect(s32 left, s32 top, s32 right, s32 bottom, s32 col) {
+     DrawTri tri;
+     s32 x0, y0, x1, y1;
+@@ -70,8 +109,8 @@ void Draw_Rect(s32 left, s32 top, s32 right, s32 bottom, s32 col) {
  void Draw_Sprite(SpriteRect *rect) {
      DrawTri tri;
  
@@ -13,7 +66,29 @@ index 1fe403be6542025e1a4108251923d5acc7a8334f..86469bbe661331cb15e1f86bd55ccf9d
      tri.col[0] = rect->color;
      tri.pos[0].z = 0;
      tri.pos[0].w = 0x10;
-@@ -323,7 +323,7 @@ void Draw_CapsuleWire(void *mtx, u32 col, f32 length) {
+@@ -141,8 +180,10 @@ static void Draw_Prim(DrawTri *tri) {
+     if (prim & 0x10) {
+         dst = GsPkt_Alloc(12);
+         qw.w[0] = 0x1000000B;
++        qw.w[2] = Draw_RecordPrim(tri, prim & ~6 | 3); /* PC: the 2D record's MARK (a NOP before) */
+         qw.w[3] = 0x6C0AC000;
+         dst[0] = qw;
++        qw.w[2] = 0;
+         if (!(tri->prim & 0x100)) {
+             qw.d[0] = ((u64)(u32)(prim & ~6 | 3) << 47) | (0x8001 | ((u64)0x90004000 << 32));
+             qw.d[1] = 0x21521521 | ((u64)5 << 32);
+@@ -250,8 +291,10 @@ static void Draw_Prim(DrawTri *tri) {
+     } else {
+         dst = GsPkt_Alloc(9);
+         qw.w[0] = 0x10000008;
++        qw.w[2] = Draw_RecordPrim(tri, prim & ~6 | 3); /* PC: the 2D record's MARK (a NOP before) */
+         qw.w[3] = 0x6C07C000;
+         dst[0] = qw;
++        qw.w[2] = 0;
+         qw.d[0] = ((u64)(u32)(prim & ~6 | 3) << 47) | (0x8001 | ((u64)0x60004000 << 32));
+         qw.d[1] = 0x515151;
+         dst[1] = qw;
+@@ -323,7 +366,7 @@ void Draw_CapsuleWire(void *mtx, u32 col, f32 length) {
  
      ring.c0 = col;
      ring.c1 = col;
@@ -702,7 +777,7 @@ index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..4e91b40bc54fc10f0930f73f61c8ec0e
      }
  }
 diff --git a/src/game/gfx/texture.c b/src/game/gfx/texture.c
-index 189c8d4df634c8afdcac9b6fc846c15c57265c09..052448e9e0e95738cf472a6cfb37d218faa1a511 100644
+index 189c8d4df634c8afdcac9b6fc846c15c57265c09..fab817b16de94ef6b5b260dd14fbef8c6c79ecf5 100644
 --- a/src/game/gfx/texture.c
 +++ b/src/game/gfx/texture.c
 @@ -2,6 +2,7 @@
@@ -713,7 +788,14 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..052448e9e0e95738cf472a6cfb37d218
  
  #ifdef __clang__
  /* Vram_FreeBlock is old-style: its callers pass an int, the callee makes the s16. */
-@@ -57,7 +58,7 @@ void Tex_Upload(TexUpload *entry) {
+@@ -51,13 +52,14 @@ TexUploadList tex_upload_lists[3266];
+ u8 tex_upload_groups[64];
+ TexSize tex_calc_size;
+ u64 tex_last_queued;
++Texture *tex_bound; /* PC (texture.h) */
+ s32 tex_upload_count;
+ 
+ void Tex_Upload(TexUpload *entry) {
      s32 level_qwc;
      s32 reloc;
      Texture *tex;
@@ -722,7 +804,7 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..052448e9e0e95738cf472a6cfb37d218
      TtixEntry *ent;
      s32 dbp;
      u32 dbw;
-@@ -129,8 +130,10 @@ void Tex_Upload(TexUpload *entry) {
+@@ -129,8 +131,10 @@ void Tex_Upload(TexUpload *entry) {
              table = (sptr)tex->file->addr + tex->offset;
              ent = (TtixEntry *)(tex->index * sizeof(TtixEntry) +
                                  ((sptr)tex->file->addr + tex->offset) + 0x10);
@@ -734,7 +816,7 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..052448e9e0e95738cf472a6cfb37d218
              dbp = vram + ((tex->palette_size + 15) >> 4);
              image_bitbltbuf = ent->image_bitbltbuf;
              GsPkt_BeginADDirect();
-@@ -140,7 +143,7 @@ void Tex_Upload(TexUpload *entry) {
+@@ -140,7 +144,7 @@ void Tex_Upload(TexUpload *entry) {
              GsPkt_EndADDirect();
              dst = GsPkt_AllocDirect(1);
              tag.s.id = 0x50000000;
@@ -743,7 +825,7 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..052448e9e0e95738cf472a6cfb37d218
              tag.d[1] = 0;
              *dst = tag;
              GsPkt_Nop();
-@@ -164,7 +167,7 @@ void Tex_Upload(TexUpload *entry) {
+@@ -164,7 +168,7 @@ void Tex_Upload(TexUpload *entry) {
                  GsPkt_EndADDirect();
                  dst = GsPkt_AllocDirect(1);
                  tag.s.id = 0x50000000;
@@ -752,7 +834,7 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..052448e9e0e95738cf472a6cfb37d218
                  tag.d[1] = 0;
                  *dst = tag;
                  GsPkt_Nop();
-@@ -178,7 +181,7 @@ void Tex_Upload(TexUpload *entry) {
+@@ -178,7 +182,7 @@ void Tex_Upload(TexUpload *entry) {
                  GsPkt_EndADDirect();
                  dst = GsPkt_AllocDirect(1);
                  tag.s.id = 0x50000000;
@@ -761,7 +843,7 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..052448e9e0e95738cf472a6cfb37d218
                  tag.d[1] = 0;
                  *dst = tag;
                  GsPkt_Nop();
-@@ -273,7 +276,7 @@ void Tex_SetTex0(Texture *tex, TtixTable *tbl, TtixEntry *ent) {
+@@ -273,7 +277,7 @@ void Tex_SetTex0(Texture *tex, TtixTable *tbl, TtixEntry *ent) {
      tex->image_size = tex_calc_size.image_size;
      tex->level0_size = tex_calc_size.level0_size;
      tex->palette_size = tex_calc_size.palette_size;
@@ -770,7 +852,16 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..052448e9e0e95738cf472a6cfb37d218
      ent->image_bitbltbuf.DBW = tex_calc_size.width >> 6;
      if (ent->image_bitbltbuf.DBW <= 0) {
          ent->image_bitbltbuf.DBW = 1;
-@@ -593,7 +596,11 @@ s16 Vram_ReleaseBlock(s32 block_in) {
+@@ -410,6 +414,8 @@ void Tex_Bind(Texture *tex) {
+         return;
+     }
+ 
++    tex_bound = tex; /* PC */
++
+     if (tex->kind == TEX_KIND_RESIDENT) {
+         tex_mgr.binds++;
+         tex_mgr.binds_total++;
+@@ -593,7 +599,11 @@ s16 Vram_ReleaseBlock(s32 block_in) {
          Vram_BlockGrow(prev_blk, block);
          /* the successor is read through a byte offset: retail recomputes this
           * address here instead of reusing the one `prev_blk` was read from */

@@ -280,6 +280,42 @@ and 6).
   instead of `gs_squeeze`'s rewrite of packets. Moved in pictures between by identity (what `gif_moves.h` does for
   Holyland, without guessing pairs).
 
+### 5a-5c: the steps (planned 2026-12-14)
+
+What the game does: three functions build every packet VU1's 0x786 kicks as it is (the census's 2D runs), on the EE,
+in the GS's own coordinates; VU1 does no maths for them:
+
+- `Draw_Prim` (`draw.c`, through `Draw_Rect` and `Draw_Sprite`): one triangle a packet, half a rectangle. The fades
+  and fills (`gs_packet.c`), the HUD's splatter, the screen effects' sprites (`screen_fx.c`), TexAnim's layers.
+- `Ui_FlushSprites` (`ui_draw.c`): up to 16 quads of one texture as a strip (`Ui_DrawSprite`,
+  `Ui_DrawSpriteRotated`): the menus, the HUD, the text.
+- `Font_DrawDebugText` (`font_draw.c`): the developer's text, up to 32 sprites a packet, context 2, its own font in
+  VRAM.
+
+Their pixels are the GS registers the callers (about 30 files) write themselves with `GsPkt_SetReg` (ALPHA_1, TEST_1,
+SCISSOR_1, XYOFFSET_1 ...), not a table of the game's; their texture is the one `Tex_Bind` bound (a file's) or a TEX0
+a caller wrote (a picture the GS drew: the dimmed world behind the menus, the screen effects; slice 6).
+
+- **5a. 2D records beside their packets, checked.** Each of the three hands the port the packet it builds as a 2D
+  record (`port_draw_flat`: PRIM, each vertex in the GS's pixels with XYOFFSET not taken off, its Z, colour, UV in
+  texels and whether it draws; the texture `Tex_Bind` bound last, as a record names it), its MARK (chain state) in
+  the packet's free VIF slot. The check (`STA_SCENE_RECORD_CHECK=1`): at each 0x786 run the GIF packet VU1 kicks is
+  read back into vertices and compared with the record, bit for bit; every run has its record, every record runs.
+  **Done 2026-12-14** (below).
+- **5b. 2D drawn from the records** (`--draw native`): the game sends VU1 no 2D packet; at the MARK the renderer is
+  handed the record (`PortGsRenderer::flat`). Its texture decoded from the file (3a) when the TEX0 there is the bound
+  texture's; else the GS's (a picture the GS drew, the debug font: counted). Drawn by the GS's registers where it is
+  (the callers' own state, as 4d's stretch is), its colour's maths in float (3c's `DRAW_FLOAT`), at the renderer's
+  scale. The widescreen's squeeze moves the record's vertices by the packets' rules (`gs_squeeze.c`: a run at a
+  time, the edges, the HUD's marks), not by rewriting packets. Checked: pictures against `--draw ps2` (the menus,
+  the HUD, the title, an area's start, at 4:3 and 16:9), the texture check over the 2D's file textures.
+- **5c. Pictures between** for the 2D, by identity (the plan's "moved by identity"): only if a 2D piece is seen to
+  move between game frames (today the pictures between draw the 2D as the frame has it). Measured first, after 5b.
+
+Not as the plan had it: the 2D's pixels come from the GS's registers where the record is drawn, not from the record
+(the callers write them themselves, 30 files of `GsPkt_SetReg`; moving each into records would change no picture).
+The layout by anchor is the squeeze's (the HUD's marks already place each piece by its side).
+
 ### 6. Screen passes
 
 The game's screen effects as passes over the native frame, folded into the final pass where they are a colour
@@ -863,6 +899,35 @@ Checked:
   record with no record before it lost), `scn_core` (a shadow from records drawn as a shadow step, its volumes off the
   frame's XYOFFSET, darken 0.625, one with TA0 set left out). All 65 pass; under ASan and UBSan too, and areas 11 and
   81 natively report only the game's own (script.c, light.c, sfx_draw.c).
+
+### 5a's results (2026-12-14)
+
+The 2D packets are records beside their packets, checked against what VU1 kicks (nothing drawn from them yet):
+
+- **The interface** (`draw_record.h`): `port_draw_flat(const PortDrawFlat *)` (copied) returns a MARK of a new kind
+  of chain state (`DRAW_STATE_FLAT`). `PortDrawFlat`: PRIM, the texture `Tex_Bind` bound last as a record names it
+  (`Mdl_RecordBoundTexture`), up to 64 `PortDrawFlatVertex` (the GS's coordinates in pixels with XYOFFSET not taken
+  off, as the GS takes them: each place's 16 bits, each UV's 14; Z, colour, UV in texels, whether it draws). The
+  check's tally: `flats`, `flat_mismatches`, `flats_unrecorded`, `flats_unrun`.
+- **The game**: `Draw_Prim` (`gfx.patch`), `Ui_FlushSprites` and `Font_DrawDebugText` (`ui.patch`) make the record and
+  put its MARK in the packet's first tag's free VIF slot; `Tex_Bind` keeps `tex_bound` (`include.patch`).
+- **The check**: at each 0x786 run the packet at TOP is read (PACKED tags to EOP: PRIM, RGBAQ by A+D or packed, UV,
+  ST, XYZ2, XYZF2) into a record's terms and compared field by field.
+- **Not as planned**: none.
+
+Checked:
+
+- `STA_SCENE_RECORD_CHECK=1` over the walk and the 28 areas' starts: 2,851,202 2D runs (653,616 triangles from
+  `Draw_Prim`, 2,197,586 quads' strips from `Ui_FlushSprites`; the debug font is off in these runs), **0 unlike their
+  record**, 0 runs without one, 0 records not run. The earlier checks unchanged: 2,159,992 records and 6,952,737
+  batches alike.
+- Of them 2,466,929 textured, every one naming a file's texture: including the screen effects' sprites, whose TEX0 the
+  caller writes itself (a picture the GS drew), so the record's name is the last `Tex_Bind`'s and not what they draw
+  with. 5b draws a record's texture only where the GS's TEX0 is its own.
+- `tests/draw_record_test.c`: a quad as `Ui_FlushSprites` builds it and a triangle as `Draw_Prim` does, alike; a
+  corner a sixteenth off, a depth, a colour, a texel, a corner drawing, the PRIM and the count each found; an
+  untextured packet's texels not compared; a packet not PACKED; a run with no record, a record not run, vertices past
+  64 not kept. All pass, under ASan and UBSan too.
 
 ## What each slice saves (to measure, not promised)
 

@@ -2,9 +2,9 @@
    cameras and fogs, and the point lights sent), long enough for the check to meet them when the frame's chain runs
    (the frame they were made in; a frame has a few hundred records and a few thousand batches at most: the draw
    census, docs/plans/native-renderer.md), the animated textures (at most 4 a frame) and the billboard draws and
-   their particles (4a), the kagg records and their triangles (4c). What the game sends by reference (cameras, the
-   default fog, the point lights, the particles, the triangles) is read at port_draw_frame_sent. One thread: the
-   game's. */
+   their particles (4a), the kagg records and their triangles (4c), the 2D packets (5a, copied). What the game sends
+   by reference (cameras, the default fog, the point lights, the particles, the triangles) is read at
+   port_draw_frame_sent. One thread: the game's. */
 #include <stdlib.h>
 #include <string.h>
 
@@ -20,6 +20,7 @@
 #define PARTICLES 32768u
 #define SHADOWS 1024u
 #define SHADOW_TRIANGLES 65536u
+#define FLATS 1024u /* a frame's 2D packets: 14-191 in the census's areas, more in a menu */
 #define VIF_MARK 0x07000000u
 #define MARK_BITS 0x7FFFu
 #define STATE_MARK_BITS 0x3FFFu
@@ -45,6 +46,8 @@ static uint32_t shadow_serial;
 static uint32_t shadows_read;      /* the serials below this one's have their triangles copied */
 static PortDrawShadowTriangle shadow_triangles[SHADOW_TRIANGLES];
 static uint64_t shadow_triangle_serial;
+static PortDrawFlat flats[FLATS];
+static uint32_t flat_serial;
 static uint32_t record_serial; /* the next one's */
 static uint32_t records_sent;  /* the serials below this one's were made before the frame was last sent */
 static uint64_t batch_serial;
@@ -180,6 +183,20 @@ uint32_t port_draw_shadow_stretch(const PortDrawShadowStretch *stretch) {
         return 0;
     }
     kept->shadow_colour = stretch->colour;
+    return state_mark(kept);
+}
+
+uint32_t port_draw_flat(const PortDrawFlat *flat) {
+    DrawStateKept *kept = new_state(DRAW_STATE_FLAT);
+
+    if (kept == NULL) {
+        return 0;
+    }
+    flats[flat_serial % FLATS] = *flat;
+    if (flats[flat_serial % FLATS].vertex_count > PORT_DRAW_FLAT_VERTICES) {
+        flats[flat_serial % FLATS].vertex_count = PORT_DRAW_FLAT_VERTICES;
+    }
+    kept->flat = flat_serial++;
     return state_mark(kept);
 }
 
@@ -388,6 +405,13 @@ const DrawBillboardsKept *draw_record_billboards(const DrawStateKept *kept) {
     return &billboard_draws[kept->billboards % BILLBOARD_DRAWS];
 }
 
+const PortDrawFlat *draw_record_flat(const DrawStateKept *kept) {
+    if (kept->kind != DRAW_STATE_FLAT || flat_serial - kept->flat > FLATS) {
+        return NULL;
+    }
+    return &flats[kept->flat % FLATS];
+}
+
 const PortDrawParticle *draw_record_particle(const DrawBillboardsKept *kept, uint32_t n) {
     uint64_t serial = kept->first_particle + n;
 
@@ -451,6 +475,8 @@ void draw_record_reset(void) {
     shadow_serial = 0;
     shadows_read = 0;
     shadow_triangle_serial = 0;
+    memset(flats, 0, sizeof(flats));
+    flat_serial = 0;
     record_serial = 0;
     records_sent = 0;
     batch_serial = 0;

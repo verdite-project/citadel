@@ -41,6 +41,7 @@
 #define ENTRY_NOCLIP 0x372
 #define ENTRY_BILLBOARDS 0x4EE
 #define ENTRY_SHADOW 0x678
+#define ENTRY_FLAT 0x786
 /* (4c) the shadow program's packet: its first buffer after TOP, and in it the constants' qwords */
 #define SHADOW_PACKET 0x121
 #define SHADOW_COUNT 1
@@ -108,6 +109,14 @@ typedef enum {
     FIELD_SHADOW_POINT,
     FIELD_SHADOW_DEPTH,
     FIELD_SHADOW_SIGN,
+    FIELD_FLAT_PACKET,
+    FIELD_FLAT_PRIM,
+    FIELD_FLAT_COUNT,
+    FIELD_FLAT_PLACE,
+    FIELD_FLAT_DEPTH,
+    FIELD_FLAT_COLOUR,
+    FIELD_FLAT_UV,
+    FIELD_FLAT_DRAWS,
     FIELD_COUNT
 } Field;
 
@@ -157,6 +166,14 @@ static const char *const field_names[FIELD_COUNT] = {
     [FIELD_SHADOW_POINT] = "4c: a volume's point (XYZ2's x y, 1/16 pixel)",
     [FIELD_SHADOW_DEPTH] = "4c: a volume's depth (XYZ2's z)",
     [FIELD_SHADOW_SIGN] = "4c: a volume triangle's sign (PRMODE's context)",
+    [FIELD_FLAT_PACKET] = "5a: a 2D packet not read (not PACKED, a register not the 2D's, too many vertices)",
+    [FIELD_FLAT_PRIM] = "5a: a 2D packet's PRIM",
+    [FIELD_FLAT_COUNT] = "5a: a 2D packet's vertex count",
+    [FIELD_FLAT_PLACE] = "5a: a 2D vertex's place (XYZ's x y)",
+    [FIELD_FLAT_DEPTH] = "5a: a 2D vertex's depth (XYZ's z)",
+    [FIELD_FLAT_COLOUR] = "5a: a 2D vertex's colour (RGBAQ)",
+    [FIELD_FLAT_UV] = "5a: a 2D vertex's texture place (UV or ST)",
+    [FIELD_FLAT_DRAWS] = "5a: a 2D vertex drawing or not (ADC)",
 };
 
 static int on = -1; /* -1: not read yet */
@@ -221,6 +238,13 @@ static uint64_t shadow_drawn, shadow_subtracting; /* triangles the maths draw; v
 static uint64_t shadow_edge_on; /* triangles VU1 drew or not unlike the maths, edge-on to the light */
 static uint64_t shadow_slivers; /* volume triangles signed unlike the maths, no wider than the tolerance */
 
+/* (5a) the 2D record met last, until its run */
+static const PortDrawFlat *flat;
+static uint32_t flat_serial_met;
+static uint64_t flat_types[8];          /* the 2D's PRIM types (point .. sprite) */
+static uint64_t flats_textured, flats_from_file, flats_animated; /* TME; the record naming a file's, an animation's */
+static uint64_t flats_fogged, flats_context2; /* FGE; CTXT */
+
 /* a triangle drawn by one and not the other: unlike, unless edge-on */
 static int shadow_drawn_unlike(float facing) {
     if (fabsf(facing) < SHADOW_EDGE_ON) {
@@ -238,7 +262,8 @@ static struct {
 static unsigned send_count;
 
 static void write_exit_report(void) {
-    if (tally.records == 0 && tally.unrecorded == 0 && tally.particles == 0 && tally.shadows == 0) {
+    if (tally.records == 0 && tally.unrecorded == 0 && tally.particles == 0 && tally.shadows == 0 &&
+        tally.flats == 0 && tally.flats_unrecorded == 0) {
         fprintf(stderr, "draw record check: no records met\n");
         return;
     }
@@ -278,6 +303,21 @@ static void write_exit_report(void) {
                 "textured (TME), %llu by texels (FST)\n", (unsigned long long)particles_shown,
                 (unsigned long long)particles_drawn, (unsigned long long)particles_fogged,
                 (unsigned long long)particles_textured, (unsigned long long)particles_fst);
+    }
+    if (tally.flats != 0 || tally.flats_unrecorded != 0 || tally.flats_unrun != 0) {
+        fprintf(stderr,
+                "draw record check: 5a: %llu 2D runs checked, %llu unlike their record, %llu runs with no record, %llu "
+                "records not run; PRIM types (point .. sprite): %llu %llu %llu %llu %llu %llu %llu %llu; %llu textured "
+                "(%llu naming a file's texture, %llu an animation's), %llu fogged, %llu in context 2\n",
+                (unsigned long long)tally.flats, (unsigned long long)tally.flat_mismatches,
+                (unsigned long long)tally.flats_unrecorded, (unsigned long long)tally.flats_unrun,
+                (unsigned long long)flat_types[0], (unsigned long long)flat_types[1],
+                (unsigned long long)flat_types[2], (unsigned long long)flat_types[3],
+                (unsigned long long)flat_types[4], (unsigned long long)flat_types[5],
+                (unsigned long long)flat_types[6], (unsigned long long)flat_types[7],
+                (unsigned long long)flats_textured, (unsigned long long)flats_from_file,
+                (unsigned long long)flats_animated, (unsigned long long)flats_fogged,
+                (unsigned long long)flats_context2);
     }
     if (tally.shadows != 0 || tally.shadows_unrecorded != 0 || tally.shadows_unrun != 0) {
         fprintf(stderr,
@@ -892,6 +932,189 @@ void port_draw_check_shadow(const uint8_t *data, PortDrawShadowKick kick) {
     tally.shadow_misplaced += shadow_packet_unlike(data, kick.packet_at, &m) ? 1u : 0u;
 }
 
+/* ---- Step 5a: the 2D --------------------------------------------------------------------------------------------- */
+#define GIF_PRIM 0x0u
+#define GIF_RGBAQ 0x1u
+#define GIF_ST 0x2u
+#define GIF_UV 0x3u
+#define GIF_XYZF2 0x4u
+#define GIF_XYZ2 0x5u
+#define GIF_AD 0xEu
+#define GIF_TAGS_MOST 16u /* a 2D packet has one; more is not a packet of the three's */
+#define FLAT_TME 0x10u
+#define FLAT_FGE 0x20u
+#define FLAT_CTXT 0x200u
+#define XYZ_ADC 0x8000u
+
+static void flat_mismatch(Field field, uint32_t vertex, double vu, double record) {
+    field_mismatches[field]++;
+    if (field_mismatches[field] <= SHOWN_EACH) {
+        fprintf(stderr,
+                "draw record check: frame %llu, 2D record %u vertex %u: %s unlike VU1's: VU1 %.7g, record %.7g\n",
+                (unsigned long long)frames, flat_serial_met, vertex, field_names[field], vu, record);
+        shown_mismatches++;
+    }
+}
+
+/* a vertex's place as XYZF2 (F: its Z is the word's bits 4 to 27) or XYZ2 takes it, and whether it draws */
+static void flat_place(PortDrawFlatVertex *v, const uint8_t *data, uint32_t q, int has_f) {
+    v->x = (float)(word_at(data, q, 0) & 0xFFFFu) / 16.0f;
+    v->y = (float)(word_at(data, q, 1) & 0xFFFFu) / 16.0f;
+    v->z = has_f ? (word_at(data, q, 2) >> 4) & 0xFFFFFFu : word_at(data, q, 2);
+    v->draws = (word_at(data, q, 3) & XYZ_ADC) == 0;
+}
+
+/* one PACKED register's qword into the vertex under way (a place adds the vertex); 0 when it is not the 2D's */
+static int flat_register(PortDrawFlat *out, PortDrawFlatVertex *v, uint32_t reg, const uint8_t *data, uint32_t q) {
+    switch (reg) {
+    case GIF_AD:
+        if ((word_at(data, q, 2) & 0xFFu) == GIF_PRIM) {
+            out->prim = word_at(data, q, 0) & 0x7FFu;
+            return 1;
+        }
+        if ((word_at(data, q, 2) & 0xFFu) == GIF_RGBAQ) {
+            v->colour = word_at(data, q, 0);
+            return 1;
+        }
+        return 0;
+    case GIF_RGBAQ:
+        v->colour = (word_at(data, q, 0) & 0xFFu) | (word_at(data, q, 1) & 0xFFu) << 8 |
+                    (word_at(data, q, 2) & 0xFFu) << 16 | (word_at(data, q, 3) & 0xFFu) << 24;
+        return 1;
+    case GIF_ST:
+        v->u = as_float(word_at(data, q, 0));
+        v->v = as_float(word_at(data, q, 1));
+        return 1;
+    case GIF_UV:
+        v->u = (float)(word_at(data, q, 0) & 0x3FFFu) / 16.0f;
+        v->v = (float)(word_at(data, q, 1) & 0x3FFFu) / 16.0f;
+        return 1;
+    case GIF_XYZF2:
+    case GIF_XYZ2:
+        if (out->vertex_count == PORT_DRAW_FLAT_VERTICES) {
+            return 0;
+        }
+        flat_place(v, data, q, reg == GIF_XYZF2);
+        out->vertices[out->vertex_count++] = *v;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* the packet VU1 kicks at TOP (PACKED GIF tags to the one with EOP) in a 2D record's terms; 0 when it is not one the
+   three build */
+static int read_flat_packet(const uint8_t *data, uint32_t top, PortDrawFlat *out) {
+    PortDrawFlatVertex v;
+    uint32_t q = top;
+
+    memset(out, 0, sizeof(*out));
+    memset(&v, 0, sizeof(v));
+    for (uint32_t tags = 0; tags < GIF_TAGS_MOST; tags++) {
+        uint64_t tag, regs;
+        uint32_t nloop, nreg;
+
+        memcpy(&tag, qword_at(data, q), 8);
+        memcpy(&regs, qword_at(data, q) + 8, 8);
+        q++;
+        nloop = (uint32_t)(tag & 0x7FFF);
+        nreg = (uint32_t)(tag >> 60) == 0 ? 16u : (uint32_t)(tag >> 60);
+        if ((tag >> 46) & 1) {
+            out->prim = (uint32_t)(tag >> 47) & 0x7FFu;
+        }
+        if (((tag >> 58) & 3) != 0) {
+            return 0; /* (not PACKED) */
+        }
+        for (uint32_t l = 0; l < nloop; l++) {
+            for (uint32_t r = 0; r < nreg; r++, q++) {
+                if (!flat_register(out, &v, (uint32_t)(regs >> (4 * r)) & 0xFu, data, q)) {
+                    return 0;
+                }
+            }
+        }
+        if ((tag >> 15) & 1) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* the packet's vertices against the record's: each field as the GS takes it */
+static int flat_unlike(const PortDrawFlat *vu, const PortDrawFlat *record) {
+    if (vu->prim != record->prim) {
+        flat_mismatch(FIELD_FLAT_PRIM, 0, vu->prim, record->prim);
+        return 1;
+    }
+    if (vu->vertex_count != record->vertex_count) {
+        flat_mismatch(FIELD_FLAT_COUNT, 0, vu->vertex_count, record->vertex_count);
+        return 1;
+    }
+    for (uint32_t i = 0; i < vu->vertex_count; i++) {
+        const PortDrawFlatVertex *a = &vu->vertices[i], *b = &record->vertices[i];
+
+        if (a->x != b->x || a->y != b->y) {
+            flat_mismatch(FIELD_FLAT_PLACE, i, a->x != b->x ? a->x : a->y, a->x != b->x ? b->x : b->y);
+            return 1;
+        }
+        if (a->z != b->z) {
+            flat_mismatch(FIELD_FLAT_DEPTH, i, a->z, b->z);
+            return 1;
+        }
+        if (a->colour != b->colour) {
+            flat_mismatch(FIELD_FLAT_COLOUR, i, a->colour, b->colour);
+            return 1;
+        }
+        if ((vu->prim & FLAT_TME) && (a->u != b->u || a->v != b->v)) {
+            flat_mismatch(FIELD_FLAT_UV, i, a->u != b->u ? a->u : a->v, a->u != b->u ? b->u : b->v);
+            return 1;
+        }
+        if (a->draws != b->draws) {
+            flat_mismatch(FIELD_FLAT_DRAWS, i, a->draws, b->draws);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* a 2D record met with no run since: not run */
+static void close_flat(void) {
+    if (flat != NULL) {
+        tally.flats_unrun++;
+    }
+    flat = NULL;
+}
+
+/* a 2D record's MARK: the 0x786 run after it is its */
+static void flat_met(const DrawStateKept *met) {
+    close_flat();
+    flat = draw_record_flat(met);
+    flat_serial_met = met->flat;
+}
+
+/* a 0x786 run: its packet against the record met before it */
+static void flat_run(const uint8_t *data, uint32_t top) {
+    static PortDrawFlat read; /* (the game's thread alone) */
+
+    if (flat == NULL) {
+        tally.flats_unrecorded++;
+        return;
+    }
+    tally.flats++;
+    if (!read_flat_packet(data, top, &read)) {
+        flat_mismatch(FIELD_FLAT_PACKET, 0, 0, 0);
+        tally.flat_mismatches++;
+    } else if (flat_unlike(&read, flat)) {
+        tally.flat_mismatches++;
+    }
+    flat_types[flat->prim & 7]++;
+    flats_textured += (flat->prim & FLAT_TME) != 0;
+    flats_from_file += (flat->prim & FLAT_TME) && flat->texture.table_sent != NULL;
+    flats_animated += (flat->prim & FLAT_TME) && flat->texture.animation != 0;
+    flats_fogged += (flat->prim & FLAT_FGE) != 0;
+    flats_context2 += (flat->prim & FLAT_CTXT) != 0;
+    flat = NULL;
+}
+
 /* ---- The taps -------------------------------------------------------------------------------------------------- */
 /* a camera's or a fog's MARK: VU1's from here on */
 static void state_met(uint32_t mark) {
@@ -904,6 +1127,10 @@ static void state_met(uint32_t mark) {
     }
     if (met != NULL && met->kind == DRAW_STATE_SHADOW) {
         shadow_met(met);
+        return;
+    }
+    if (met != NULL && met->kind == DRAW_STATE_FLAT) {
+        flat_met(met);
         return;
     }
     if (met == NULL || met->kind == DRAW_STATE_CAMERA) {
@@ -963,6 +1190,11 @@ void port_draw_check_run(uint32_t pc, const uint8_t *data, uint32_t top) {
     }
     if (pc == ENTRY_BILLBOARDS) {
         particle_run(data, top);
+        send_count = 0;
+        return;
+    }
+    if (pc == ENTRY_FLAT) {
+        flat_run(data, top);
         send_count = 0;
         return;
     }
@@ -1167,6 +1399,7 @@ void draw_record_check_frame(void) {
     close_current();
     close_billboards();
     close_shadow();
+    close_flat();
     port_model_vertices_frame(NULL, NULL);
     frames++;
     if (shown_mismatches != reported_mismatches) {
@@ -1198,6 +1431,10 @@ void draw_record_check_start(void) {
     shadow_ran = 0;
     memset(&shadow_run, 0, sizeof(shadow_run));
     shadow_drawn = shadow_subtracting = shadow_edge_on = shadow_slivers = 0;
+    flat = NULL;
+    flat_serial_met = 0;
+    memset(flat_types, 0, sizeof(flat_types));
+    flats_textured = flats_from_file = flats_animated = flats_fogged = flats_context2 = 0;
 }
 
 PortDrawCheckTally port_draw_check_tally(void) {

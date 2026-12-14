@@ -1,7 +1,8 @@
 /* The draw records (port/platform/draw_record.c) and their check against VU1 (draw_record_check.c): a VU1 memory
    image filled as the game's packets fill it passes; each field changed is found; the camera and point lights are
    read when the frame is sent, not when they were handed over; runs without a record and record batches not run are
-   counted; a MARK finds its record after the serial wraps past 15 bits. */
+   counted; a MARK finds its record after the serial wraps past 15 bits. The billboards (4a), the shadows (4c) and the
+   2D packets (5a) likewise. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -482,6 +483,148 @@ static void check_shadows(void) {
     CHECK(port_draw_check_tally().shadows_unrun == before.shadows_unrun + 1);
 }
 
+/* (5a) A 2D packet at TOP as Ui_FlushSprites builds it: one quad, its colour by A+D, then UV and XYZF2 for each
+   corner (the first two not drawing); and its record */
+static void fill_ui_quad(PortDrawFlat *flat) {
+    static const float corner[4][2] = {{1728, 1824}, {1728, 1840}, {1760, 1824}, {1760, 1840}};
+    uint64_t tag[2] = {1u | 0x8000u | 1ull << 46 | 0x15Cull << 47 | 9ull << 60, 0x3434343E | 4ull << 32};
+
+    memset(flat, 0, sizeof(*flat));
+    flat->prim = 0x15C;
+    flat->vertex_count = 4;
+    put(TOP, tag, sizeof(tag));
+    put_word(TOP + 1, 0, 0x80406020u);
+    put_word(TOP + 1, 1, 0);
+    put_word(TOP + 1, 2, 1); /* (RGBAQ) */
+    put_word(TOP + 1, 3, 0);
+    for (uint32_t k = 0; k < 4; k++) {
+        PortDrawFlatVertex *v = &flat->vertices[k];
+
+        v->x = corner[k][0] + 0.5f;
+        v->y = corner[k][1] + 0.25f;
+        v->z = 1;
+        v->colour = 0x80406020u;
+        v->u = (float)(k * 16 + 8) / 16.0f;
+        v->v = (float)(k * 8 + 8) / 16.0f;
+        v->draws = k >= 2;
+        put_word(TOP + 2 + 2 * k, 0, k * 16 + 8);
+        put_word(TOP + 2 + 2 * k, 1, k * 8 + 8);
+        put_word(TOP + 2 + 2 * k, 2, 0);
+        put_word(TOP + 2 + 2 * k, 3, 0);
+        put_word(TOP + 3 + 2 * k, 0, (uint32_t)(v->x * 16.0f));
+        put_word(TOP + 3 + 2 * k, 1, (uint32_t)(v->y * 16.0f));
+        put_word(TOP + 3 + 2 * k, 2, 0x10);
+        put_word(TOP + 3 + 2 * k, 3, k < 2 ? 0xFFFFFFFFu : 0);
+    }
+}
+
+/* ... as Draw_Prim builds an untextured triangle: RGBAQ (packed) and XYZ2 for each corner */
+static void fill_prim_triangle(PortDrawFlat *flat) {
+    uint64_t tag[2] = {1u | 0x8000u | 1ull << 46 | 0x43ull << 47 | 6ull << 60, 0x515151};
+
+    memset(flat, 0, sizeof(*flat));
+    flat->prim = 0x43;
+    flat->vertex_count = 3;
+    put(TOP, tag, sizeof(tag));
+    for (uint32_t k = 0; k < 3; k++) {
+        PortDrawFlatVertex *v = &flat->vertices[k];
+
+        v->x = 1728.0f + 640.0f * (float)(k & 1);
+        v->y = 1824.0f + 448.0f * (float)(k >> 1);
+        v->colour = 0x40000000u | k;
+        v->draws = k == 2;
+        put_word(TOP + 1 + 2 * k, 0, k);
+        put_word(TOP + 1 + 2 * k, 1, 0);
+        put_word(TOP + 1 + 2 * k, 2, 0);
+        put_word(TOP + 1 + 2 * k, 3, 0x40);
+        put_word(TOP + 2 + 2 * k, 0, (uint32_t)(v->x * 16.0f));
+        put_word(TOP + 2 + 2 * k, 1, (uint32_t)(v->y * 16.0f));
+        put_word(TOP + 2 + 2 * k, 2, 0);
+        put_word(TOP + 2 + 2 * k, 3, k < 2 ? 0x8000u : 0);
+    }
+}
+
+/* the record made, the frame sent, the chain run to its 0x786 run */
+static void run_flat(const PortDrawFlat *flat) {
+    uint32_t mark = port_draw_flat(flat);
+
+    CHECK((mark & 0xFF00C000u) == 0x07008000u); /* (a kind of chain state) */
+    port_draw_frame_sent();
+    port_draw_check_mark(mark & 0xFFFF);
+    port_draw_check_run(0x786, vu, TOP);
+}
+
+static void check_flats(void) {
+    static PortDrawFlat flat;
+    PortDrawCheckTally before = port_draw_check_tally(), t;
+
+    /* alike: the quad and the triangle */
+    fill_ui_quad(&flat);
+    run_flat(&flat);
+    fill_prim_triangle(&flat);
+    run_flat(&flat);
+    t = port_draw_check_tally();
+    CHECK(t.flats == before.flats + 2 && t.flat_mismatches == before.flat_mismatches);
+    CHECK(t.flats_unrecorded == before.flats_unrecorded && t.flats_unrun == before.flats_unrun);
+
+    /* a corner a sixteenth off, its depth, a colour, a texel, whether it draws, the PRIM and the count: each found */
+    fill_ui_quad(&flat);
+    flat.vertices[1].x += 1.0f / 16.0f;
+    run_flat(&flat);
+    fill_ui_quad(&flat);
+    flat.vertices[3].z = 2;
+    run_flat(&flat);
+    fill_ui_quad(&flat);
+    flat.vertices[0].colour ^= 1;
+    run_flat(&flat);
+    fill_ui_quad(&flat);
+    flat.vertices[2].v += 1.0f / 16.0f;
+    run_flat(&flat);
+    fill_ui_quad(&flat);
+    flat.vertices[0].draws = 1;
+    run_flat(&flat);
+    fill_ui_quad(&flat);
+    flat.prim = 0x14C;
+    run_flat(&flat);
+    fill_ui_quad(&flat);
+    flat.vertex_count = 3;
+    run_flat(&flat);
+    CHECK(port_draw_check_tally().flat_mismatches == before.flat_mismatches + 7);
+
+    /* an untextured packet's texture places are not compared */
+    fill_prim_triangle(&flat);
+    flat.vertices[0].u = 5.0f;
+    run_flat(&flat);
+    CHECK(port_draw_check_tally().flat_mismatches == before.flat_mismatches + 7);
+
+    /* a packet not PACKED is not one of the 2D's */
+    fill_prim_triangle(&flat);
+    put_word(TOP, 1, (uint32_t)((1ull << 14 | 0x43ull << 15 | 6ull << 28) | 1u << 26)); /* (FLG REGLIST) */
+    run_flat(&flat);
+    CHECK(port_draw_check_tally().flat_mismatches == before.flat_mismatches + 8);
+
+    /* a run with no record, and a record never run */
+    port_draw_check_run(0x786, vu, TOP);
+    CHECK(port_draw_check_tally().flats_unrecorded == before.flats_unrecorded + 1);
+    {
+        uint32_t mark = port_draw_flat(&flat);
+
+        port_draw_frame_sent();
+        port_draw_check_mark(mark & 0xFFFF);
+        port_draw_frame_sent();
+    }
+    CHECK(port_draw_check_tally().flats_unrun == before.flats_unrun + 1);
+
+    /* a record's vertices past the most are not kept */
+    flat.vertex_count = PORT_DRAW_FLAT_VERTICES + 5;
+    {
+        uint32_t mark = port_draw_flat(&flat);
+        const PortDrawFlat *kept = draw_record_flat(draw_record_state(mark & 0xFFFF));
+
+        CHECK(kept != NULL && kept->vertex_count == PORT_DRAW_FLAT_VERTICES);
+    }
+}
+
 int main(void) {
     PortDrawRecord r = make_record();
     PortDrawBatch b = make_batch();
@@ -614,6 +757,7 @@ int main(void) {
 
     check_billboards();
     check_shadows();
+    check_flats();
 
     /* past 32768 records, a MARK still finds its own (and not one 4096 before, whose slot it took) */
     draw_record_reset();

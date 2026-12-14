@@ -24,6 +24,7 @@ typedef enum DrawStateKind {
                               (draw_record_billboards) */
     DRAW_STATE_SHADOW,     /* (4c) a kagg record's triangles: the shadow run after it is its own (draw_record_shadow) */
     DRAW_STATE_SHADOW_STRETCH, /* (4d) where the game's shadows' stretch was: its colour (shadow_colour) */
+    DRAW_STATE_FLAT,           /* (5a) a 2D packet: the 0x786 run after it is its own (draw_record_flat) */
 } DrawStateKind;
 
 /* As the frame's chain sends it: what the game sends by reference read when the frame was sent */
@@ -42,6 +43,7 @@ typedef struct DrawStateKept {
     uint32_t billboards; /* (DRAW_STATE_BILLBOARDS) the draw's serial (draw_record_billboards) */
     uint32_t shadow;     /* (DRAW_STATE_SHADOW) the kagg record's serial (draw_record_shadow) */
     uint32_t shadow_colour; /* (DRAW_STATE_SHADOW_STRETCH) PortDrawShadowStretch.colour */
+    uint32_t flat;          /* (DRAW_STATE_FLAT) the 2D record's serial (draw_record_flat) */
 } DrawStateKept;
 
 /* A kagg record and its triangles, copied when the frame was sent (draw_record_shadow_triangle) */
@@ -103,6 +105,8 @@ const PortDrawParticle *draw_record_particle_at(const DrawBillboardsKept *kept, 
 const DrawShadowKept *draw_record_shadow(const DrawStateKept *kept);
 /* Its triangle n as the frame sent it, NULL when no longer kept, not copied or not read yet */
 const PortDrawShadowTriangle *draw_record_shadow_triangle(const DrawShadowKept *kept, uint32_t n);
+/* The 2D record a flat's state names, NULL when no longer kept */
+const PortDrawFlat *draw_record_flat(const DrawStateKept *kept);
 /* The point lights a record took, NULL when no longer kept */
 const DrawPointLightsKept *draw_record_point_lights(const DrawRecordKept *kept);
 /* Records made so far */
