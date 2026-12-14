@@ -176,9 +176,55 @@ void port_draw_model(const PortDrawRecord *record);
     write, fog; the GS's arithmetic goes for the model batches (truncation, dither, 16-bit). **Done 2026-12-13**
     (below).
   - 3d. Depth: D32F. **Tried 2026-12-13, kept D16** (below): the game's surfaces rely on equal depths.
-  - Left for later: the textures the game draws into VRAM (`TexAnim`'s, `TEX_KIND_RESIDENT`: the scrolling ones) and
-    the light map's (`LightTex_Bind`, made on the CPU), drawn from GS memory until their own step; the effects'
-    textures with slice 4.
+  - 3e. The light map's texture and pass from the record, not GS memory and context 2's registers (below).
+  - 3f. The animated textures (`TexAnim`'s) drawn by the renderer into a texture of its own, not into VRAM (below).
+  - The effects' textures (`Sfx_*`, the glows, particles) move with slice 4, which draws the effects themselves.
+
+### 3e-3f: the textures still read from GS memory (planned 2026-12-14)
+
+After 3c, two kinds of model texture still come from GS memory, so those batches keep the GS path's filter and
+arithmetic. They are 0.3-4% of the textured batches in areas 12, 61, 70, 71, 90, 91 and 92 (3a's count), none
+elsewhere. Slice 7 can't remove the PS2 path until both have moved. The effects' textures are a third kind and go
+with slice 4.
+
+**3e. Light maps** (`LightTex_Bind`, `fx.c`; the 0x094 batches' second pass):
+
+- What the game does: for a material whose light texture is named `TXFN####`, `LightTex_Bind` hashes the lights and
+  colour into a key and looks the key up in this frame's cache (up to 64 a frame). When it's missing, it builds a
+  16x16 PSMCT32 texture on the CPU (`LightTex_Build`: the lights' directions and colours over a sphere of normals)
+  and sends it to one fixed place in VRAM (`light_tex_vram`). Every bind sends it there again.
+- Native: the batch's record carries the texture by its key and a pointer to its 256 texels (already plain RGBA,
+  no decode). The renderer copies them into a small image the first time it meets a key, keeps the image by its
+  bytes as 3a keeps the file textures, and drops it after 600 unused frames. The light-mapped pass samples that
+  image. Its blend and tests come from the record too (what `Mdl_BindMaterial` sets for context 2), so this pass
+  also leaves the registers and the GS arithmetic, as 3c did for the lit pass.
+- Checked: `STA_SCENE_TEXTURE_CHECK` extended to the light map's pass (GS memory at the draw against the record's
+  texels), `STA_SCENE_MATERIAL_CHECK` to context 2's registers, then pictures of areas 12, 61, 70 and 91 against
+  3c. Expect the 3c difference only: a level or two brighter.
+
+**3f. Animated textures** (`TexAnim_*`, `texture_anim.c`):
+
+- What the game does: up to 4 animations live at once, each with up to 8 layers. Each frame `TexAnim_DrawAll`
+  takes a VRAM texture (`Tex_Resident`) and draws every layer into it as sprites (`TexAnim_DrawFrame`). Each layer
+  has its own file texture, colour, GS blend (ALPHA and PABE; layer 0 replaces, the rest blend), a scroll that
+  `TexAnim_Update` moves each tick (`TexAnim_SetScroll` lets map scripts change it), and an optional wave: a 4x4
+  grid of sprites whose texture coordinates swing by sin². Models then bind the result as a `TEX_KIND_RESIDENT`
+  texture (`Mdl_BindMaterial` clears `mat->texture` for it, so 3a's record can't name it).
+- Native: `TexAnim_DrawAll` hands the port a list per animation instead of sprite packets: its size, and each
+  layer's file texture (decoded by 3a's path), colour, blend, and the sprite rectangles with their texture
+  coordinates as the game worked them out (wave included). The game keeps all the maths, so scripts and timing
+  behave as before. The renderer draws the layers into a texture of its own at the start of the frame, before any
+  model samples it: a small pass, one per animation, with the layers' blends as Vulkan blend factors. Then it makes
+  that texture's mip levels (`scn_levels.comp`). A batch that binds the animation names it by its id (a new kind of
+  texture in `PortDrawBatch.texture`), not by a VRAM address.
+- Pictures between: the animation is drawn once per game frame, as on the PS2. Moving the scroll in pictures between
+  would mean drawing it again at each between picture. Not planned unless the owner sees a stutter.
+- Checked: a new check, `STA_SCENE_TEXANIM_CHECK`, compares the renderer's drawn texture with the GS's VRAM copy
+  after `TexAnim_DrawAll` (within a few levels: the GS rounds its blend). Then pictures of areas 12, 61, 70, 71, 90,
+  91 and 92 against 3e.
+
+After 3f, no model batch reads GS memory. The census's "bytes read from GS memory" in the world pass then counts only
+the effects, which slice 4 moves.
 
 ### 4. Effects and shadow volumes
 
