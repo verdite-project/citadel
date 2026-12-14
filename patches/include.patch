@@ -114,6 +114,18 @@ index 42ff9bd91d73cd688a69be7ea962de9b4908200c..582024f0672c3dd831297dd4665fbfe9
      s32 data_offset; /* the text or the image, from the entry */
      u32 start; /* the time the entry appears at */
      u8 pad_18[8];
+diff --git a/include/game/effect.h b/include/game/effect.h
+index 9b3c9afe08733da3d553fad833889ea96cbfcd5a..0c04123fd0d872f78c1153d180f6d67e33cab3c8 100644
+--- a/include/game/effect.h
++++ b/include/game/effect.h
+@@ -49,6 +49,7 @@ typedef struct LightTexCache {
+ 
+ extern const f32 fx_seek_range[2];
+ extern LightTexCache light_tex_cache;
++extern LightTex *light_tex_bound; /* PC: the draw records' (model.c): the light map bound last */
+ extern MdlPool sfx_mdl_pool;
+ extern MemPool sfx_pool;
+ extern Vec sfx_world_offset;
 diff --git a/include/game/gfx.h b/include/game/gfx.h
 index 9d4acf3327d3509343091f6c29ac52300d82ed26..41622ba2036dadbff0fdcb634b11a61c01e49aa1 100644
 --- a/include/game/gfx.h

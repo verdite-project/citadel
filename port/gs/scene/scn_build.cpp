@@ -611,7 +611,8 @@ struct Builder::State {
     Sampled last_sampled;
 
     // STA_SCENE_MATERIAL_CHECK: a model batch's pixels as the game chose them against the GS's registers where it
-    // draws (TEST, ALPHA, PABE, TEX0's TFX and TCC; ZBUF's ZMSK is the frame's), field by field
+    // draws (TEST, ALPHA, PABE, TEX0's TFX and TCC), field by field. The depth write compared as drawn: ZBUF's ZMSK
+    // is the frame's, but it masks the game's choice too (the light map's pass says "not written" by context 2's)
     void check_model_pixels(const GsPrim &p, const PortDrawPixels &want) {
         uint64_t test = p.ctx.test;
         bool ate = field(test, 0, 1) != 0;
@@ -640,6 +641,9 @@ struct Builder::State {
         gs.texture_function = tme ? static_cast<uint8_t>(field(p.ctx.tex0, 35, 2)) : 0;
         gs.texture_alpha = tme ? static_cast<uint8_t>(field(p.ctx.tex0, 34, 1)) : 0;
         PortDrawPixels w = want;
+        if (field(p.ctx.zbuf, 32, 1) != 0) {
+            gs.depth_write = w.depth_write = 0;
+        }
         if (!abe) {
             std::fill(std::begin(w.blend), std::end(w.blend), 0);
             w.blend_fix = 0;

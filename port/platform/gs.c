@@ -111,6 +111,10 @@ static void close_renderers(void) {
         port_log("--draw native: %llu textures decoded from their files; %llu textured batches drawn with one, %llu "
                  "with the GS's",
                  (unsigned long long)t.textures, (unsigned long long)t.textured, (unsigned long long)t.textured_by_gs);
+        port_log("--draw native: %llu light maps taken from the game's; %llu light-mapped passes drawn with one, %llu "
+                 "with the GS's",
+                 (unsigned long long)t.light_maps, (unsigned long long)t.light_mapped,
+                 (unsigned long long)t.light_mapped_by_gs);
         PortModelTexturesTally tt = port_model_textures_tally();
         port_log("--draw native: textures found again %llu times, hashed %llu times (%.1f MB), %llu not decodable, %llu "
                  "kept",

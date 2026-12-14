@@ -2,7 +2,8 @@
    chain's camera and fog where its first batch is met, and handed over once; each batch handed over with its
    conversion (the first time), pass, PRIM and material; the light map's batch as two passes; a batch MARK with no
    record counted lost; conversions dropped told to the renderer. A textured batch's texture decoded from its file and
-   handed over once, named by the batch's passes but the light map's, and dropped told likewise. */
+   handed over once, named by the batch's passes but the light map's, and dropped told likewise. The light map's pass
+   (3e): its light map decoded and named, drawn by the record's pixels; without one, the GS's texture and registers. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -94,10 +95,12 @@ static int same_words(const void *a, const void *b, size_t bytes) {
 }
 
 /* ---- A texture's table, as the game's files hold it (port/include/port/model_textures.h): a 4 x 4 PSMCT32
-   texture's one level, its texels 0x80000000 + i ------------------------------------------------------------------ */
-static uint8_t texture_table[16 + 16 * 8 + 64];
+   texture's one level, its texels first + i ------------------------------------------------------------------------ */
+#define TEXTURE_TABLE_BYTES (16 + 16 * 8 + 64)
+static uint8_t texture_table[TEXTURE_TABLE_BYTES];
+static uint8_t light_map_table[TEXTURE_TABLE_BYTES];
 
-static PortDrawTexture make_texture(void) {
+static PortDrawTexture make_texture(uint8_t *table, uint32_t first) {
     static const uint32_t chain[8][4] = {
         {0x6000000Bu, 0, 0, 0},           {0, 0, 0, 0x5100000Au},   {4, 0x10000000u, 0xE, 0},
         {0xFFFFFFFFu, 0xFFFFFFFFu, 0x3F, 0}, {0, 0, 0x51, 0}, {4, 4, 0x52, 0}, {0, 0, 0x53, 0},
@@ -105,14 +108,14 @@ static PortDrawTexture make_texture(void) {
     };
     PortDrawTexture t;
 
-    memcpy(texture_table + 16, chain, sizeof(chain));
+    memcpy(table + 16, chain, sizeof(chain));
     for (uint32_t i = 0; i < 16; i++) {
-        uint32_t texel = 0x80000000u + i;
+        uint32_t texel = first + i;
 
-        memcpy(texture_table + 16 + sizeof(chain) + 4 * i, &texel, 4);
+        memcpy(table + 16 + sizeof(chain) + (size_t)4 * i, &texel, 4);
     }
     memset(&t, 0, sizeof(t));
-    t.table_sent = texture_table;
+    t.table_sent = table;
     t.level_offset[0] = 16;
     t.tex0 = (uint64_t)2 << 26 | (uint64_t)2 << 30; /* PSMCT32, 4 x 4 */
     return t;
@@ -161,7 +164,7 @@ int main(void) {
     b.vertices_sent = s.block;
     b.pass = PORT_PASS_CLIPPED;
     b.prim = PORT_PRIM_GOURAUD | PORT_PRIM_TEXTURED | PORT_PRIM_FOG;
-    b.texture = make_texture();
+    b.texture = make_texture(texture_table, 0x80000000u);
 
     /* off: no MARK for a batch (VU1 draws it) */
     CHECK(!port_draw_native_on());
@@ -209,8 +212,24 @@ int main(void) {
     CHECK(given.setups == 1 && given.batches == 2 && given.vertices == 0); /* (converted already) */
     CHECK(given.batch[0].pass == PORT_MODEL_LIT && given.batch[1].pass == PORT_MODEL_LIGHT_MAPPED);
     CHECK(given.batch[1].prim == 0x25C);
-    /* (the lit pass samples the batch's texture; the light-mapped one the light map, the GS's) */
+    /* (the lit pass samples the batch's texture; with no light map in the record, the light-mapped one the GS's, by
+       its registers) */
     CHECK(given.textures == 0 && given.batch[0].texture != 0 && given.batch[1].texture == 0);
+    CHECK(given.batch[0].has_pixels && !given.batch[1].has_pixels);
+    /* with the light map: decoded, handed over once, named by the light-mapped pass, drawn by the record's pixels */
+    memset(&given, 0, sizeof(given));
+    b.light_map = make_texture(light_map_table, 0x80102030u);
+    b.light_map_pixels.depth_test = 1;
+    b.light_map_pixels.blend[1] = PORT_BLEND_NONE;
+    b.light_map_pixels.blend[3] = PORT_BLEND_DESTINATION;
+    build(&s, b, 1);
+    run(1);
+    CHECK(given.batches == 2 && given.textures == 1 && given.texel0 == 0x80102030u);
+    CHECK(given.batch[1].texture == given.texture_serial && given.batch[0].texture != given.texture_serial);
+    CHECK(given.batch[1].has_pixels && memcmp(&given.batch[1].pixels, &b.light_map_pixels, sizeof(b.light_map_pixels)) == 0);
+    t = port_draw_native_tally();
+    CHECK(t.light_maps == 1 && t.light_mapped == 1 && t.light_mapped_by_gs == 1);
+    memset(&b.light_map, 0, sizeof(b.light_map));
     memset(&given, 0, sizeof(given));
     b.pass = PORT_PASS_INSIDE;
     build(&s, b, 1);
@@ -238,7 +257,7 @@ int main(void) {
         port_draw_frame_sent();
     }
     CHECK(given.dropped == 1);
-    CHECK(given.textures_dropped == 1);
+    CHECK(given.textures_dropped == 2); /* (the batch's texture and the light map) */
 
     port_model_vertices_clear();
     port_model_textures_clear();

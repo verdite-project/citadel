@@ -2,7 +2,8 @@
    4-bit and 32-bit textures with their palettes as the GS's CLUT takes them (an 8-bit palette's CSM1 swap), a
    texture's levels, chains and formats it does not decode, and the decodes kept by their bytes: found again in a
    frame by where they are, in the next by their hash (another place with the same bytes the same decode, a byte
-   changed another), dropped when unused. */
+   changed another), dropped when unused. A light map as the game's light texture cache holds it (3e): decoded the
+   same way, dropped sooner. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -263,12 +264,71 @@ static void test_kept(void) {
     port_model_textures_clear();
 }
 
+/* A light map's packet as LightTex_InitPacket and LightTex_Bind lay it out (effect.h's LightTex from its DMA tag): a
+   RET tag of 0x4B qwords with DIRECTHL 0x4B, an A+D packet of five (TEXFLUSH, BITBLTBUF, TRXPOS, TRXREG 16 x 16,
+   TRXDIR), IMAGE 0x40, the 256 texels, then the bind's A+D of three (TEXFLUSH, TEX0_2, TEX1_2) with EOP */
+static uint8_t light_tex[0x20 + 16 * 0x4C];
+
+static PortDrawTexture light_map_of(uint32_t first) {
+    static const uint32_t head[8][4] = {
+        {0x6000004Bu, 0, 0, 0x5100004Bu}, {5, 0x10000000u, 0xE, 0}, {0xFFFFFFFFu, 0xFFFFFFFFu, 0x3F, 0},
+        {0, 0x00012340u, 0x50, 0},        {0, 0, 0x51, 0},           {16, 16, 0x52, 0},
+        {0, 0, 0x53, 0},                  {0x40, 0x08000000u, 0, 0},
+    };
+    static const uint32_t bind[4][4] = {
+        {0x8003u, 0x10000000u, 0xE, 0}, {0xFFFFFFFFu, 0xFFFFFFFFu, 0x3F, 0}, {0x10006340u, 5, 0x07, 0}, {0x60, 0, 0x15, 0},
+    };
+    PortDrawTexture t;
+
+    memcpy(light_tex + 0x20, head, sizeof(head));
+    for (uint32_t i = 0; i < 256; i++) {
+        put_word(light_tex + 0x20 + sizeof(head) + (size_t)4 * i, first + i);
+    }
+    memcpy(light_tex + 0x20 + sizeof(head) + 1024, bind, sizeof(bind));
+    memset(&t, 0, sizeof(t));
+    t.table_sent = light_tex;
+    t.level_offset[0] = 0x20;
+    t.image_psm = PSMCT32;
+    t.tex0 = 0x0000000510006340ull; /* (TBP 0x2340, TBW 1, PSMCT32, 16 x 16, TCC, modulate) */
+    t.tex1 = 0x60;
+    return t;
+}
+
+static void test_light_map(void) {
+    port_model_textures_clear();
+    dropped_count = 0;
+    PortDrawTexture light_map = light_map_of(0x80000000u);
+    PortModelTexture lit = port_light_map_texture(&light_map);
+    CHECK(lit.serial != 0 && lit.decoded_now && lit.width == 16 && lit.height == 16 && lit.levels == 1);
+    CHECK(lit.texels != NULL && lit.texels[0] == 0x80000000u && lit.texels[255] == 0x800000FFu);
+
+    /* a file's texture beside it */
+    uint8_t index[16] = {0};
+    PortDrawTexture file = texture_of(PSMT8, 2, 2, add_chain(4, 4, index, 16), add_palette(256));
+    CHECK(port_model_texture(&file).decoded_now);
+
+    /* both unused: the light map dropped once PORT_LIGHT_MAPS_KEPT_FRAMES have passed (at the next look, at most a
+       minute later), the file's texture kept */
+    for (int f = 0; f < PORT_LIGHT_MAPS_KEPT_FRAMES + 61; f++) {
+        port_model_textures_frame(dropped, NULL);
+    }
+    CHECK(dropped_count == 1 && dropped_serial == lit.serial);
+    CHECK(port_model_textures_tally().kept == 1);
+
+    /* the camera turned: the game made it anew, other bytes in the same place: another decode */
+    light_map = light_map_of(0x80010000u);
+    PortModelTexture turned = port_light_map_texture(&light_map);
+    CHECK(turned.decoded_now && turned.serial != lit.serial && turned.texels[0] == 0x80010000u);
+    port_model_textures_clear();
+}
+
 int main(void) {
     test_8bit();
     test_4bit();
     test_32bit_levels();
     test_not_decoded();
     test_kept();
+    test_light_map();
     if (failures != 0) {
         fprintf(stderr, "model_textures_test: %d failures\n", failures);
         return 1;

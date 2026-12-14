@@ -8,7 +8,8 @@
    record and the chain's camera and fog, and handed to the renderer with each of its batches after it: the batch's
    vertices (converted once, port/include/port/model_vertices.h, and handed over the first time), its pass, material
    and PRIM. The light map's batches (VU1 0x094) are two: the lit pass, then the light-mapped one, with the PRIM of
-   the game's light map GIF tags (texture_anim.c's mdl_light_tex_giftags).
+   the game's light map GIF tags (texture_anim.c's mdl_light_tex_giftags), the light map from the game's cache and
+   its pixels from the record (3e).
 
    One thread: the game's (the DMA controller and VIF1 run on it). */
 #include <string.h>
@@ -118,7 +119,20 @@ static uint64_t batch_texture(const PortDrawBatch *b) {
     return t.serial;
 }
 
-/* one of a batch's passes; pixels NULL: drawn as the GS's registers say (the light map's) */
+/* the light-mapped pass's texture (3e), handed to the renderer the first time; its serial, or 0: the GS's */
+static uint64_t light_map_texture(const PortDrawBatch *b) {
+    PortModelTexture t = port_light_map_texture(&b->light_map);
+
+    if (t.decoded_now) {
+        port_gs_model_texture(t.serial, t.texels, t.width, t.height, t.levels);
+        tally.light_maps++;
+    }
+    tally.light_mapped += t.serial != 0;
+    tally.light_mapped_by_gs += t.serial == 0;
+    return t.serial;
+}
+
+/* one of a batch's passes; pixels NULL: drawn as the GS's registers say */
 static void send_pass(uint64_t serial, uint64_t prim, uint64_t texture, PortModelPass pass,
                       const PortModelMaterial *material, const PortDrawPixels *pixels) {
     PortGsModelBatch batch;
@@ -170,7 +184,9 @@ static void batch_met(uint32_t mark) {
         break;
     case PORT_PASS_LIGHT_MAP:
         send_pass(vertices.serial, prim, texture, PORT_MODEL_LIT, &material, &kept->batch.pixels);
-        send_pass(vertices.serial, LIGHT_MAP_PRIM, 0, PORT_MODEL_LIGHT_MAPPED, &material, NULL); /* (the light map's) */
+        texture = light_map_texture(&kept->batch);
+        send_pass(vertices.serial, LIGHT_MAP_PRIM, texture, PORT_MODEL_LIGHT_MAPPED, &material,
+                  texture != 0 ? &kept->batch.light_map_pixels : NULL);
         break;
     }
     tally.batches++;

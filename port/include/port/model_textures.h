@@ -48,12 +48,19 @@ typedef struct PortModelTexture {
 /* The batch's texture: decoded now, or as it was the first time its bytes were met */
 PortModelTexture port_model_texture(const PortDrawTexture *texture);
 
+/* A light map (PortDrawBatch.light_map, 3e): as port_model_texture, the same decode and keeping, but dropped after
+   PORT_LIGHT_MAPS_KEPT_FRAMES unused: LightTex_Build lights it in the view's space, so the game makes one anew
+   whenever the camera turns, and most are never met again */
+#define PORT_LIGHT_MAPS_KEPT_FRAMES 30
+PortModelTexture port_light_map_texture(const PortDrawTexture *light_map);
+
 /* The decode itself, kept nowhere: the texture's levels into texels (at most max_texels), its sizes into width,
    height and levels. Returns the texels written, or 0 when it is not one this decodes. No state; any thread. */
 uint32_t port_model_texture_read(const PortDrawTexture *texture, uint32_t *texels, uint32_t max_texels,
                                  uint32_t *width, uint32_t *height, uint32_t *levels);
 
-/* A frame is done: decodes unused for PORT_MODEL_TEXTURES_KEPT_FRAMES frames are dropped, dropped(serial, ctx)
+/* A frame is done: decodes unused for PORT_MODEL_TEXTURES_KEPT_FRAMES frames (a light map's
+   PORT_LIGHT_MAPS_KEPT_FRAMES) are dropped, dropped(serial, ctx)
    called for each (NULL: none told); the textures met this frame are hashed again when next met */
 #define PORT_MODEL_TEXTURES_KEPT_FRAMES 600
 typedef void (*PortModelTextureDropped)(uint64_t serial, void *ctx);

@@ -397,11 +397,13 @@ Developers' tools:
 - `--draw native` logs at exit the records and batches drawn from the records, those without a record or not
   convertible, and the model store's use (conversions kept, its most, any refused for room); the textures decoded
   from their files (native renderer step 3a), the textured batches drawn with one and with the GS's, and their
-  hashing.
+  hashing; the light maps taken from the game's cache (3e) and the light-mapped passes drawn with one and with the
+  GS's.
 - `STA_SCENE_MATERIAL_CHECK=1` (step 3c): each model batch's pixels as the game chose them (`PortDrawPixels`)
-  against the GS's registers where it draws; the counts alike and unlike (the first few logged) at exit.
-- `STA_SCENE_TEXTURE_CHECK=1` (step 3a): each model batch's texture from its file against GS memory's where it
-  draws (TEX0 there), texel by texel once a vblank; the counts alike, unlike (the first few logged) and not compared
+  against the GS's registers where it draws (the light map's pass against context 2's, 3e); the counts alike and
+  unlike (the first few logged) at exit.
+- `STA_SCENE_TEXTURE_CHECK=1` (step 3a): each model batch's texture from its file (and each light map, 3e) against
+  GS memory's where it draws (TEX0 there), texel by texel once a vblank; the counts alike, unlike (the first few logged) and not compared
   at exit.
 - `STA_SCENE_MODEL_CHECK=1` (the native renderer's step 2b): at the start, the draw records' maths in the shader
   (`scn_model.glsl`) against the C's (`port/platform/model_maths.c`) on 20,000 made-up batches in every mode, on the

@@ -176,7 +176,8 @@ void port_draw_model(const PortDrawRecord *record);
     write, fog; the GS's arithmetic goes for the model batches (truncation, dither, 16-bit). **Done 2026-12-13**
     (below).
   - 3d. Depth: D32F. **Tried 2026-12-13, kept D16** (below): the game's surfaces rely on equal depths.
-  - 3e. The light map's texture and pass from the record, not GS memory and context 2's registers (below).
+  - 3e. The light map's texture and pass from the record, not GS memory and context 2's registers. **Done
+    2026-12-14** (below).
   - 3f. The animated textures (`TexAnim`'s) drawn by the renderer into a texture of its own, not into VRAM (below).
   - The effects' textures (`Sfx_*`, the glows, particles) move with slice 4, which draws the effects themselves.
 
@@ -568,6 +569,43 @@ The game's Z buffer is 16-bit (ZBUF 0x3A000118: PSMZ16S), drawn today into D16. 
 So the 16-bit Z buffers stay D16, as the plan's fallback said; 24- and 32-bit ones were D32F already. Float depth
 would need the depth in the shader (`gl_FragDepth`, losing the early test) or each draw's ties made explicit; not
 worth it for nothing seen to fight at 16 bits.
+
+### 3e's results (2026-12-14)
+
+The light-mapped pass (VU1 0x094's second) samples its light map from the game's light texture cache and draws by
+the record's pixels, not GS memory and context 2's registers:
+
+- **The light map is a texture 3a already decodes.** `LightTex`'s packet (`LightTex_InitPacket`) is the same kind of
+  chain as a file texture's level: a RET tag, VIF DIRECTHL, an A+D packet (TRXPOS 0, TRXREG 16 x 16) and an IMAGE
+  of the 256 texels, already PSMCT32. So the batch's record carries it as a `PortDrawTexture`
+  (`PortDrawBatch.light_map`: the `LightTex` as the table, its DMA tag as level 0; `light_tex_bound` when the
+  record is made, now declared in `effect.h`), and `port_light_map_texture` decodes and keeps it as
+  `port_model_texture` does, by its bytes. No new decode.
+- **Kept 30 frames, not 600** (`PORT_LIGHT_MAPS_KEPT_FRAMES`): `LightTex_Build` lights the map in the view's space,
+  so the game makes it anew whenever the camera turns, and those are not met again. (Few in practice: the walk
+  made 4, each area's start 1.) The cache is a global, never moved by the pools, and double-buffered by
+  `gs_dbuff_index`, so the texels are still the frame's when it is sent.
+- **Its pixels** (`PortDrawBatch.light_map_pixels`, `Mdl_RecordLightMap` in `model.patch`): context 2 as
+  `Gfx_ResetBlendState` leaves it, ALPHA_2 0x48 (the light map added by its alpha), TEST_2 0x50000 (depth greater or
+  equal, no alpha test); TEX0_2's function (modulate, its alpha); PABE as the first pass's. The depth is written: the
+  plan had "not written" from `Gfx_ResetBlendState`'s ZBUF_2, but the frame's set-up rewrites ZBUF_2 without the
+  mask (`screen_fx_draw.c`), so the GS writes the first pass's depth again. The material check found it.
+- `STA_SCENE_MATERIAL_CHECK` now compares the depth write as drawn: ZBUF's ZMSK masks both the game's choice and
+  TEST's.
+
+Checked:
+
+- `STA_SCENE_MATERIAL_CHECK=1` and `STA_SCENE_TEXTURE_CHECK=1` over the walk and areas 12, 61, 70, 71, 90, 91 and 92:
+  2,666,242 model passes alike the registers (136,290 of them light-mapped), none unlike; every light map alike GS
+  memory's, none unlike.
+- Pictures against 3d (the walk every 37th vblank from 5000; the seven areas every 13th of their first 550): the
+  areas byte for byte (their light maps are dim: at most 9 to 54 of 255); the walk's 12 pictures with a light map in
+  view within 6 levels, the 3c difference (float, not the GS's steps).
+- Tests: `model_textures` (a light map's packet as `LightTex_InitPacket` lays it out decoded; dropped after 30
+  frames unused while a file's texture is kept; made anew with other bytes, another decode), `draw_native` (the
+  light map handed over once and named by the light-mapped pass with the record's pixels; without one, the GS's).
+- ASan + UBSan: the tests, and area 91 (111,384 light-mapped passes): nothing from these changes (the script
+  interpreter's misaligned reads, reported before, are the only reports).
 
 ## What each slice saves (to measure, not promised)
 

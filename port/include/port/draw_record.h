@@ -161,8 +161,9 @@ typedef enum PortDrawPass {
 /* The texture a batch is drawn with (docs/plans/native-renderer.md, slice 3): one of a TTIX table's entries in a
    loaded file, the texture Mdl_BindMaterial bound (Tex_Bind), as Tex_Upload would send it to VRAM. Each of its
    levels and its palette is a DMA chain in the file (a CALL's target) of GIF packets that send the image to the GS.
-   A texture drawn into VRAM (TexAnim's, TEX_KIND_RESIDENT), the light map's (LightTex_Bind) or none: table_sent NULL,
-   and the renderer takes the GS's. */
+   A texture drawn into VRAM (TexAnim's, TEX_KIND_RESIDENT) or none: table_sent NULL, and the renderer takes the GS's.
+   A light map (PortDrawBatch.light_map, 3e) is one too: LightTex_Bind's 16x16 texels sent by the same kind of chain,
+   from the game's light texture cache (table_sent the LightTex, level_offset[0] its DMA tag's). */
 #define PORT_DRAW_TEXTURE_LEVELS 7
 typedef struct PortDrawTexture {
     const uint8_t *table_sent;  /* the TTIX table where the DMA controller reads it this frame (as vertices_sent) */
@@ -211,6 +212,11 @@ typedef struct PortDrawBatch {
                                   drawing_effects), whose third is port_draw_effect_colour's and fourth unused */
     PortDrawTexture texture;   /* (PORT_PRIM_TEXTURED) */
     PortDrawPixels pixels;
+    /* (PORT_PASS_LIGHT_MAP, 3e) the second pass: the light map LightTex_Bind bound for the batch, and how its pixels
+       are drawn (context 2 as Gfx_ResetBlendState leaves it: added by the light map's alpha, the depth tested and
+       written, the first pass's again; PABE as the first pass's) */
+    PortDrawTexture light_map;
+    PortDrawPixels light_map_pixels;
 } PortDrawBatch;
 
 /* 1 when the game makes records (STA_SCENE_RECORD_CHECK, or --draw native) */
@@ -249,6 +255,9 @@ typedef struct PortDrawNativeTally {
     uint64_t textures;          /* (slice 3) textures decoded from their files, handed to the renderer */
     uint64_t textured;          /* textured batches drawn with one of those */
     uint64_t textured_by_gs;    /* ... with the GS's (TEX0 where drawn: drawn into VRAM, or not decoded) */
+    uint64_t light_maps;        /* (3e) light maps taken from the game's cache, handed to the renderer */
+    uint64_t light_mapped;      /* light-mapped passes drawn with one, by the record's pixels */
+    uint64_t light_mapped_by_gs; /* ... with the GS's texture and registers (not decoded) */
 } PortDrawNativeTally;
 PortDrawNativeTally port_draw_native_tally(void);
 

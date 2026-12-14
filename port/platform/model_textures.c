@@ -258,6 +258,7 @@ uint32_t port_model_texture_read(const PortDrawTexture *texture, uint32_t *texel
 
 typedef struct Decode {
     uint64_t key, serial, last_used;
+    uint32_t kept_frames; /* unused this long, it is dropped */
 } Decode;
 
 /* a texture met this frame, by where it is */
@@ -362,7 +363,7 @@ static void met_note(const PortDrawTexture *t, uint64_t serial) {
     met_count++;
 }
 
-PortModelTexture port_model_texture(const PortDrawTexture *texture) {
+static PortModelTexture texture_kept(const PortDrawTexture *texture, uint32_t kept_frames) {
     static uint32_t texels[PORT_MODEL_TEXTURE_MOST_TEXELS]; /* (the game's thread alone) */
     PortModelTexture out;
     Format f = format_of(texture->tex0);
@@ -395,20 +396,31 @@ PortModelTexture port_model_texture(const PortDrawTexture *texture) {
         out.serial = d->serial;
         return out;
     }
-    if (key == 0 || port_model_texture_read(texture, texels, PORT_MODEL_TEXTURE_MOST_TEXELS, &out.width,
-                                            &out.height, &out.levels) == 0 ||
-        (d = keep(key)) == NULL) {
+    d = key != 0 && port_model_texture_read(texture, texels, PORT_MODEL_TEXTURE_MOST_TEXELS, &out.width, &out.height,
+                                            &out.levels) != 0
+            ? keep(key)
+            : NULL;
+    if (d == NULL) {
         tally.not_decoded++;
         met_note(texture, 0);
         return out;
     }
     tally.decoded++;
+    d->kept_frames = kept_frames;
     d->last_used = frame;
     met_note(texture, d->serial);
     out.serial = d->serial;
     out.decoded_now = 1;
     out.texels = texels;
     return out;
+}
+
+PortModelTexture port_model_texture(const PortDrawTexture *texture) {
+    return texture_kept(texture, PORT_MODEL_TEXTURES_KEPT_FRAMES);
+}
+
+PortModelTexture port_light_map_texture(const PortDrawTexture *light_map) {
+    return texture_kept(light_map, PORT_LIGHT_MAPS_KEPT_FRAMES);
 }
 
 void port_model_textures_frame(PortModelTextureDropped dropped, void *ctx) {
@@ -420,7 +432,7 @@ void port_model_textures_frame(PortModelTextureDropped dropped, void *ctx) {
         return;
     }
     for (size_t i = 0; i < kept_count; i++) {
-        if (frame - kept[i].last_used > PORT_MODEL_TEXTURES_KEPT_FRAMES) {
+        if (frame - kept[i].last_used > kept[i].kept_frames) {
             if (dropped != NULL) {
                 dropped(kept[i].serial, ctx);
             }
