@@ -210,9 +210,9 @@ passed the default spatial and temporal thresholds for the boatman and areas 11,
 native glow enabled and original filtering, the ferryman and area 70 exceeded the geometry-only
 threshold. The brighter glow needs review in motion.
 
-Keep `--draw ps2` as the default until the remaining differences have been reviewed. The area 43
-turn at 5,301 needs specific attention. These measurements use the original fog inputs for
-comparison. The native fog correction described below changes that view. Original packets there contain projected depths over
+The owner reviewed the area 43 turn in side-by-side captures and in game on `f6b2ad9` and
+preferred the corrected native lighting. The following measurements use the original fog inputs
+for comparison. Original packets there contain projected depths over
 16 million and non-finite texture coordinates. At pixel (280, 100) the valid wall projects to
 depth 3,736 and the glow to 5,594, closer to the camera. Replacing native billboards with the
 original VU1 billboards still leaves the glow visible. The coverage trace cannot determine which
@@ -220,8 +220,8 @@ fragment passes the final GS depth and alpha tests. The reference briefly goes d
 pixels. The preceding sample at 5,281 differed by 5.67%. In area 83, matching the reference's
 per-vertex colour conversion in comparison mode brought the peak from 0.92% to 0.58%. The
 30 Hz geometry run of `tools/motion_compare.py --every 10` stayed below 0.7% on the walk,
-both menu cases and 27 of the 28 area starts. Area 43 was the exception. Check these views, the close walls, water, flash, HUD transitions and instant mouse turns
-on a visible display before retiring anything.
+both menu cases and 27 of the 28 area starts. Area 43 was the exception. For further playtesting,
+check close walls, water, flash, HUD transitions and instant mouse turns on a visible display.
 
 ### Fog and high-refresh checks, 21 December 2026
 

@@ -5,10 +5,11 @@ from VU1's output and the GS's packets, and drawn with the GPU's own maths. Writ
 renderer still emulates and how Holyland went further (`docs/plans/` there: `renderer-scene-not-gs.md`,
 `scene-renderer-design.md`).
 
-## Implementation status, 20 December 2026
+## Implementation status, 21 December 2026
 
-The experimental pipeline is available with `--renderer scene --draw native`. The default remains
-`--draw ps2` until visual review. The previous results below document the design and the checks at each stage.
+The owner playtested `f6b2ad9` with `--renderer scene --draw native` and approved the corrected
+lighting in area 43 after comparing captures and playing it in game. The default remains
+`--draw ps2` in this build. The results below document the design and the checks at each stage.
 See [Native model and effect records](../NATIVE_RECORDS.md) for the current controls and limitations.
 
 | Slice | Working on the native path | Still pending |
@@ -16,10 +17,10 @@ See [Native model and effect records](../NATIVE_RECORDS.md) for the current cont
 | 2c | Ordered model records and immutable GPU geometry. | Retain original tags for unsupported records, comparison and pending DMA. |
 | 2d | Stable identities, camera and bone interpolation, view-relative objects and mouse lead. | Check rapid turns and input latency on a visible display. |
 | 3 | Game materials, palettes, animation, light maps, mipmaps, image table and D32F. Clipped corners receive lighting before screen interpolation. A frame with zero fog weight keeps the last valid blend. | Review filtering and glow. Shared atlas uploads remain for compatibility. |
-| 4 | Instanced billboards and explicit shadow volumes with native pass boundaries. | Review close particles and the corrected lighting in areas 43 and 63. |
+| 4 | Instanced billboards and explicit shadow volumes with native pass boundaries. | Review close particles and the corrected lighting in area 63. |
 | 5 | Anchored float UI, glyphs, HUD and identity-based motion. | Some menu materials still depend on inherited state. |
 | 6 | Native movie frames, clears, history, flash, letterbox, fade, colour filter, radial blur, echo and water warp. | Check the layers in motion and retain optional scanout emulation. |
-| 7 | The 31-case native census found zero GIF primitives, GS reads and VU1 runs in its measured ranges, including interpolation. Native saves rebuild pending draws and motion. | Review the remaining visual differences and complete owner playtesting before removing the compatibility path and the GS save image. |
+| 7 | The 31-case native census found zero GIF primitives, GS reads and VU1 runs in its measured ranges, including interpolation. Native saves rebuild pending draws and motion. The owner playtested the build. | Retire the legacy scene path and GS save image in a separate change, preserving the reference renderer and compatibility with older saves. |
 
 Reproduce the coverage run with `python tools/native_census.py --out out/native-census --strict`.
 The [validation notes](../NATIVE_RECORDS.md#integrated-windows-checks-20-december-2026) give the
