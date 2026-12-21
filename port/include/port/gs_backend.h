@@ -114,7 +114,8 @@ typedef struct PortGsModel {
     uint32_t layer;       /* layer table index, 0 to 5 */
     int view_fixed;
     const PortModelState *state;
-    const PortModelTexture *texture; /* NULL to use the GS texture, including generated textures and light maps */
+    const PortModelTexture *texture;
+    PortDrawMaterial surface;
 } PortGsModel;
 
 /* One active Sfx_DrawBillboard particle. Position is in the world, size is before projection,
@@ -131,10 +132,18 @@ typedef struct PortGsBillboard {
     int view_fixed;
     uint32_t layer;
     const PortModelTexture *texture;
+    PortDrawMaterial surface;
 } PortGsBillboard;
 
 /* A KAGG record, decoded and copied by value. count is the number of triangles. */
 #define PORT_SHADOW_TRIANGLES 64
+enum { PORT_GS_SHADOW_VOLUME, PORT_GS_SHADOW_BEGIN, PORT_GS_SHADOW_END };
+
+typedef struct PortGsShadowPass {
+    uint32_t phase, width, height, depth_base, depth_width_64, depth_psm;
+    uint32_t rgba; /* the stretch's source colour, in GS units */
+} PortGsShadowPass;
+
 typedef struct PortGsShadowVertex {
     float position[3];
     uint32_t bone;
@@ -146,6 +155,7 @@ typedef struct PortGsShadow {
     PortDrawMatrix bones[PORT_DRAW_BONES], clip, screen;
     float extrusion[3], scale[2];
     PortGsShadowVertex vertices[PORT_SHADOW_TRIANGLES * 3];
+    PortGsShadowPass pass;
 } PortGsShadow;
 
 typedef struct PortGsUiVertex {
@@ -157,12 +167,30 @@ typedef struct PortGsUiVertex {
 typedef struct PortGsUiQuad {
     PortGsUiVertex v[4];
     uint32_t triangles; /* bit 0: vertices 0,1,2; bit 1: vertices 1,2,3 */
+    uint64_t identity; /* a game UI item across frames; 0 moves at the game's rate */
 } PortGsUiQuad;
+
+/* A screen pass addresses one of the two game frames. Positions and UVs
+   are logical 640x448 pixels. No GS texture or sampler is involved. */
+typedef enum PortLayerKind {
+    PORT_LAYER_NONE, PORT_LAYER_PREPARE, PORT_LAYER_BLUR, PORT_LAYER_WATER,
+    PORT_LAYER_ECHO, PORT_LAYER_FILTER, PORT_LAYER_CLEAR, PORT_LAYER_DEPTH,
+    PORT_LAYER_HISTORY, PORT_LAYER_FLASH, PORT_LAYER_LETTERBOX, PORT_LAYER_BRIGHTEN, PORT_LAYER_MOVIE
+} PortLayerKind;
+typedef struct PortScreenLayer {
+    PortLayerKind kind;
+    uint32_t target, source, tint;
+    float radius_x, radius_y;
+    uint32_t inset;
+} PortScreenLayer;
 
 typedef struct PortGsUi {
     const PortGsUiQuad *quads; /* valid for the duration of the call */
     uint32_t count, prim, layer;
     const PortModelTexture *texture; /* NULL for the current GS texture or untextured draws */
+    PortDrawMaterial surface;
+    PortScreenLayer screen;
+    const uint8_t *movie; /* 640x448 RGBA8, valid for the call */
 } PortGsUi;
 
 /* When a vblank's picture comes out of vsync. */

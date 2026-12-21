@@ -68,9 +68,38 @@ ShadowWatch::Part ShadowWatch::see(const GsPrim &p) {
     return Part::none;
 }
 
+void ShadowWatch::begin(const PortGsShadowPass &pass, const GsPrim &state) {
+    DepthCopy copy;
+    copy.valid = pass.width != 0 && pass.height != 0;
+    copy.target_base = field(state.ctx.frame, 0, 9) * 32;
+    copy.depth_base = pass.depth_base;
+    copy.depth_width_64 = pass.depth_width_64;
+    copy.depth_psm = pass.depth_psm;
+    copy.x0 = 1728.0f - state.xyoffset[0] / 16.0f;
+    copy.y0 = 1824.0f - state.xyoffset[1] / 16.0f;
+    copy.x1 = copy.x0 + static_cast<float>(pass.width);
+    copy.y1 = copy.y0 + static_cast<float>(pass.height);
+    copy.u1 = 640.0f;
+    copy.v1 = 448.0f;
+    copy_ = copy;
+    explicit_pass_ = copy.valid;
+    count_base_ = 0;
+    volumes_.clear();
+    prisms_.clear();
+}
+
+bool ShadowWatch::end(const PortGsShadowPass &pass, const GsPrim &state) {
+    if (!explicit_pass_) {
+        return false;
+    }
+    finish(state, pass.rgba, 128);
+    return true;
+}
+
 // A sprite reading a depth buffer as its texture into a buffer of another place: the frame's depth copied down
 bool ShadowWatch::depth_copy(const GsPrim &p) {
-    if (p.type != GS_SPRITE || (p.flags & (GS_PRIM_TME | GS_PRIM_FST)) != (GS_PRIM_TME | GS_PRIM_FST)) {
+    if (explicit_pass_ || p.type != GS_SPRITE ||
+        (p.flags & (GS_PRIM_TME | GS_PRIM_FST)) != (GS_PRIM_TME | GS_PRIM_FST)) {
         return false;
     }
     const uint64_t tex0 = p.ctx.tex0;
@@ -258,7 +287,8 @@ bool ShadowWatch::volume(const GsPrim &p) {
 
 // The count buffer, a 16-bit texture, darkening another buffer by its stored alpha bit
 bool ShadowWatch::stretch(const GsPrim &p) {
-    if (count_base_ == 0 || p.type != GS_SPRITE || (p.flags & (GS_PRIM_TME | GS_PRIM_ABE)) != (GS_PRIM_TME | GS_PRIM_ABE)) {
+    if (explicit_pass_ || count_base_ == 0 || p.type != GS_SPRITE ||
+        (p.flags & (GS_PRIM_TME | GS_PRIM_ABE)) != (GS_PRIM_TME | GS_PRIM_ABE)) {
         return false;
     }
     const uint64_t tex0 = p.ctx.tex0;
@@ -278,6 +308,11 @@ bool ShadowWatch::stretch(const GsPrim &p) {
     if (field(tex0, 35, 2) != 0 || field(tex0, 34, 1) == 0 || ta0 != 0 || aem != 0) {
         return false;
     }
+    finish(p, rgba, ta1);
+    return true;
+}
+
+void ShadowWatch::finish(const GsPrim &p, uint32_t rgba, uint32_t ta1) {
     const uint32_t as = (ta1 * (rgba >> 24)) >> 7;
     for (int i = 0; i < 3; i++) {
         found_.tint[i] = static_cast<float>(std::min((248u * field(rgba, i * 8, 8)) >> 7, 255u)) / 255.0f;
@@ -293,10 +328,10 @@ bool ShadowWatch::stretch(const GsPrim &p) {
     found_.offset[0] = static_cast<float>(p.xyoffset[0]) / 16.0f;
     found_.offset[1] = static_cast<float>(p.xyoffset[1]) / 16.0f;
     copy_ = DepthCopy();
+    explicit_pass_ = false;
     count_base_ = 0;
     volumes_.clear();
     prisms_.clear();
-    return true;
 }
 
 void ShadowHistory::capture(const Scene &scene) {

@@ -171,6 +171,12 @@ ModelPlaced model_place(uint s, vec4 material[3], uint pass, ModelVertex vertex,
     float fog = min(max((f.y - fog_w) * f.z, f.w), f.x);
     uint fixed_fog = model_fog_fixed(fog);
     float gs_fog = float((fixed_fog >> 3) & 0xFFu);
+#ifdef SCN_MODEL_DRAW
+    // Visibility still uses the game's carry. In the visible ramp keep the
+    // fraction for fog and the light map, including between game frames.
+    if ((pc.flags & DRAW_MODEL_MATERIAL) != 0u && fog >= 0.0 && fog < 524287.96875)
+        gs_fog = min(mod(fog * 512.0, 256.0), 255.0);
+#endif
 
     vec4 a = model_setups[s].ambient, d = model_setups[s].default_light;
     vec4 rgba;

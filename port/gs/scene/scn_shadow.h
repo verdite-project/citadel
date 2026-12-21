@@ -11,13 +11,12 @@
 // At 256x256 against a copied 16-bit depth the shadow is blocky, and where a volume meets the body that casts it the
 // count is decided by a level of Z either way: blotches over the characters.
 //
-// ShadowWatch sees the primitives go by and keeps the volumes, placed on the frame by the depth copy's sprite. At the
-// stretch the builder draws the shadow itself (Step::Kind::shadow): the volumes counted at the frame's own size against
-// its own depth, a volume counted only where it is clearly in front (ShadowPass::bias_z), and the frame darkened
-// where the count says shadow, its edge softened. The game's own parts 1 and 2 still draw (they are small); its
-// stretch does not.
+// Native draws bracket the volumes explicitly, bypassing the copy, mask and
+// stretch. For old packets ShadowWatch infers those boundaries from sprites.
+// Both feed Step::Kind::shadow at frame resolution, with ShadowPass::bias_z
+// avoiding self-shadowing and a softened edge on the darkened region.
 //
-// One thread: the game's (the builder's).
+// Owned by the scene builder on the rendering thread.
 #pragma once
 
 #include <cstdint>
@@ -61,6 +60,8 @@ public:
     // A primitive, before the builder draws it: which part of the game's shadow it is. At a stretch whose volumes
     // were seen, found() holds the shadow (until the next primitive is seen).
     Part see(const GsPrim &p);
+    void begin(const PortGsShadowPass &pass, const GsPrim &state);
+    bool end(const PortGsShadowPass &pass, const GsPrim &state);
     void volume(const PortGsShadow &shadow, const GsPrim &state);
     const ShadowFound &found() const { return found_; }
 
@@ -76,8 +77,10 @@ private:
     bool depth_copy(const GsPrim &p);
     bool volume(const GsPrim &p);
     bool stretch(const GsPrim &p);
+    void finish(const GsPrim &p, uint32_t rgba, uint32_t ta1);
 
     DepthCopy copy_;
+    bool explicit_pass_ = false;
     uint32_t count_base_ = 0;    // the volumes' buffer
     std::vector<Vertex> volumes_;
     std::vector<ShadowPrism> prisms_;

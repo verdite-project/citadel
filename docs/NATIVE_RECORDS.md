@@ -12,7 +12,7 @@ camera and fog from the chain, and checks every batch before skipping any setup 
 record, unsupported layout or failed conversion leaves the entire mesh on VU1. Unrelated programs
 keep their own packets and double-buffer order.
 
-Each MSCAL submits the corresponding batch after the preceding GS material writes. A light map
+Each MSCAL submits its batch in the game's order. A light map
 gets a second draw in context 2. Both draws share the setup, including the mesh's bones. The batch
 index is the original strip number before culling. Layer 5's front slots are fixed to the view.
 Model and particle identities are allocation serials kept in game memory. Pool compaction and
@@ -22,15 +22,30 @@ In comparison, GS recording and VU1 checking modes, VU1 runs alongside the nativ
 for those batches go only to the reference or recording. A state load discards host record references.
 Pending DMA can use its saved packets until the next complete frame.
 
-## File textures
+## Materials and file textures
+
+The game supplies blend factors, alpha and depth tests, depth writes, fog, wrapping, sampling and
+colour modulation. The game also supplies per-pixel blending for texture animation. Use
+`STA_MATERIAL_CHECK=1` to compare effective draw state against the original registers. This check
+retains the uploads. UI also checks inherited state during normal play and uses the compatible
+material when a menu changes state outside the sprite queue.
 
 [model_texture.c](../port/platform/model_texture.c) decodes level zero from TTIX entries for RGBA32,
 PSMT8 and PSMT4 with 32-bit CSM1 palettes. It validates the transfer dimensions and bounds, preserves
 game alpha, and accounts for the palette's index order. The CPU cache follows the game's texture
 slots. Installing another entry invalidates the slot, and already queued draws keep the old image.
 The renderer keys its copies by image content. The game still uploads textures for the packet path
-and shared consumers. Generated textures, including animated render targets and the second light-map
-pass, use the scene's GS texture state. So do unsupported transfers and 16-bit palettes that depend on TEXA.
+and shared consumers. The native path also decodes RGB-only 16-bit palettes, copies the game's
+16x16 light maps and composes animated textures from the game's scrolled and waved rectangles.
+Unsupported transfers and alpha-bearing 16-bit palettes that depend on TEXA retain the GS path.
+
+Native models use a table of 128 sampled images on devices supporting dynamically indexed sampler
+arrays with sufficient per-stage limits. The table is immutable for each recorded picture. Slot
+fences protect its descriptors. A draw that does not fit, or a device with lower limits, uses
+per-draw descriptors. `STA_MODEL_TABLE_FALLBACK=1` forces that path. All 18 paired captures from
+areas 22, 70 and 91 matched exactly. The highest occupancy in the 31-case tour was 35 entries.
+A shared HUD atlas can still upload its palette. The renderer checks the source block versions
+before reading the packed palette directly from the transfer cache.
 
 ## Particles and shadow volumes
 
@@ -42,9 +57,11 @@ the remaining fields so VU1 read the wrong visibility bit. The full host record 
 64 bytes on x64, and copying the last frame includes the model handle.
 
 A shadow mesh uses the same setup MARK. Each KAGG packet contains one V4-16 block of triangle
-corners and bone indices. The scene projects the extruded prisms in float and uses the existing
-depth-copy and mask-stretch draws to place the shadow pass. `STA_SHADOW_RECORD_FALLBACK=1` restores
-VU1 extrusion with scene shadows. `STA_SHADOWS=ps2` selects the original packet mask as well.
+corners and bone indices. A complete frame uses explicit begin and end records, bypasses the
+depth copy and mask packets, and counts the extruded prisms against the native depth attachment.
+The original boundaries remain available with `STA_SHADOW_PASS_FALLBACK=1`. Across areas 10, 11,
+41 and the area 61 menu, all 28 paired images were identical. `STA_SHADOW_RECORD_FALLBACK=1`
+restores VU1 extrusion and `STA_SHADOWS=ps2` also selects the original packet mask.
 
 ## Running the experimental renderer
 
@@ -82,8 +99,11 @@ its input. Recording and comparison still have the original packet stream.
 
 The history surface keeps its logical 320x224 address and receives twice the density on each axis.
 The copy and flash use the full image, with separate records for the brightness fade and letterbox
-bars. Other effects can still use legacy framebuffer sampling. The screen and UI records are disabled
-for dual rendering so the reference receives all original packets.
+bars. Radial blur and glow sample one full-resolution image for every ring, including the tint and
+optional softening. The water pass uses the game's 10x7 grid, interpolated offsets and letterbox
+bounds. Echo and colour filter draws remain in layer order. An in-place layer takes a single
+snapshot. Movie frames go straight to transient RGBA textures. Native clears replace the two
+environment sprites and ten depth strips. Dual rendering retains the original packets.
 
 ## Isolating differences
 
@@ -112,61 +132,84 @@ for dual rendering so the reference receives all original packets.
 - `ctest --test-dir out/windows-clang -R "draw_record|draw_layers|model_texture|scn_core"`
   exercises the callbacks, fallback, layer tracking, texture decode and shadow projection.
 
-On the Japanese disc, a direct comparison against the scene's GS decoder matched all 121,920,528
-texels in 3,697 supported TTIX images. Eight 16-bit palettes and one empty indexed image used
-fallback. A model-only check across the 28 area starts at 5,600 vblanks each recorded 5,827,181
-file draws and 160,431 fallback draws, with no image mismatches. That count predates the billboard
-and shadow handoffs. Coverage is limited to those images and scripts.
+## Integrated Windows checks, 20 December 2026
 
-The shadow check compared native projection with VU1 extrusion on 17 area starts. From vblank
-4,800 through 5,322 the native run replaced all 74,826 shadow program calls. Of 238 captures,
-223 matched exactly. At worst 0.0293% of the pixels differed by more than three levels in a channel.
-The number of completed shadow passes differed by one in each of areas 42, 63 and 81, whose sampled
-pictures matched. In area 91, saving at vblank 5,000 and loading in a fresh process reproduced all
-11 captures at 20-vblank intervals through 5,220, with either extrusion path.
+The native census uses the Japanese disc, a fixed clock, isolated profiles and the scripted inputs
+from [motion_compare.py](../tools/motion_compare.py). It covers the walk including the movies, 28
+area starts and two pause menus. Each area starts counting at vblank 4,800 except 52 and 64, where
+the player can die before then. Those two start at 4,460. The walk starts at 500.
 
-## Integrated Windows checks
+Run `python tools/native_census.py --out out/native-census --strict` with `STA_DISC` set. The report
+contains each run's log, frames and census, with one summary row per case. Use this ordinary native
+run separately from the VU1, reference and texture checks, which deliberately enable original
+transfers. The renderer reports the byte coverage of GS blocks read, including fills, texture
+decodes, cache checks and CPU staging. Palette counts use entry size. Native frame snapshots are
+counted separately. The census excludes save serialization.
 
-The RTX 5080 run used the Japanese disc at 1x, the scripted walk through vblank 7,600, all
-28 area starts through vblank 5,320 and the two menu cases through vblank 5,700. Inputs came
-from `tools/motion_compare.py`, with the scene renderer alone, a fixed clock, 60 Hz and
-`STA_MODEL_TEXTURE_CHECK=1`. Totals include startup on each run. Use `tools/draw_census.py --draw native`
-for a shorter coverage check that omits startup from its per-frame means.
+| Across the 31 cases at 60 Hz | Count |
+|---|---:|
+| Model batches | 3,686,138 |
+| Active particles | 344,864 |
+| Shadow batches | 85,618 |
+| Explicit shadow passes | 8,927 |
+| 2D batches | 135,404 |
+| Screen passes | 75,257 |
+| Texture transfer bytes skipped | 8,831,359,424 |
+| GIF primitives received, VU1 runs, GS bytes read | 0 each |
 
-| Draw type | Result across the 31 cases |
-|---|---|
-| Model batches | 6,152,246 from records |
-| Active billboards | 580,918 from records |
-| Shadow batches | 160,265 from records |
-| 2D | 2,539,083 batches from records and 606,700 packets forwarded from VIF unpack memory |
-| Screen passes | 16,243 from records |
-| Sampled images | 28,106,589 draws from file images, 191,788 via the GS texture path |
-| VU1 | No program calls in the sampled runs. The census counted 144,583 empty setups skipped. |
+These are draw and read counts. The game still constructs fallback DMA and sends register writes
+and some shared uploads. The renderer retains the reference path, menu state checks and GS storage
+for pending DMA and old save semantics. These counters cannot certify visual parity.
 
-The image check compared new cache entries against the existing decoder and reported zero
-differences. The fallback counter includes render targets and screen passes. Static texture
-uploads are still issued for other consumers. A zero VU1 count does not imply zero GIF packets
-or GS memory traffic.
+### Performance and presentation
 
-The Japanese and English launchers both ran through vblank 5,480 at 2560x1440, with SMAA,
-16x anisotropy and 240 Hz requested. Headless checks cannot establish presentation at 240 Hz.
-The separate fixed-size tests included 1365x769 and 3840x2160. The save-state check at vblank
-5,000 matched 12 of 20 captures exactly on reload, and all 20 were within three channel levels.
-Dense sampling can still show transients immediately after a load.
+The following local measurements used an RTX 5080 and a hidden SDL Vulkan window on a 240 Hz
+desktop. `STA_HIDDEN_WINDOW=1` exercises presentation and the extra phases between vblanks.
+`STA_PROFILE_OUT=FILE` records the CPU and GPU zones. Start from an area 70 state saved at 4,800
+for the same executable and draw mode. Load with `--state-load 0 --frames 5204 --widescreen=16:9`
+and the area's scripted turns. Leave fast and headless modes off. Keep the data directory isolated.
 
-### Visual issues still under review
+| Native at 2560x1440 | Pictures taken by window | Extra pictures made / offered | Median lateness | 90th percentile |
+|---|---:|---:|---:|---:|
+| 60 Hz | 401 | n/a | 0.17 ms | 0.51 ms |
+| 120 Hz | 799 | 399 / 404 | 0.27 ms | 0.48 ms |
+| 144 Hz | 963 | 561 / 567 | 0.28 ms | 0.51 ms |
+| 240 Hz | 1,600 | 1,199 / 1,212 | 0.30 ms | 1.48 ms |
 
-With the original material arithmetic, the walk turn peaked at 0.130% of pixels differing by
-more than eight channel levels over 32 consecutive pictures at 60 Hz. The area 10 turn exceeded
-the 0.7% target on three pictures, peaking at 2.336% at vblank 4,844. Restoring the VU1 billboard
-path reduced the peak over vblanks 4,838 to 4,847 to 0.103%. The native path moves the particles
-with the camera between game frames.
+At the same `--scale 4` widescreen raster (3840x1792), the median GPU work recorded for a vblank
+at 60 Hz was 1.56 ms with native draws and 6.53 ms with PS2 draws. The median render-thread work
+was 2.44 ms and 5.88 ms respectively. These timings omit the first 16 profiler frames after loading.
+At 240 Hz the window took 1,585 native pictures and 703 PS2 pictures in the same stretch. The
+presentation counts include startup. This short run measures one machine, without visible scanout
+or a human moving the mouse.
 
-Close-wall lighting still differs from paraLLEl-GS. With the geometry path isolated at 30 Hz,
-area 70 reached 48.02% at vblank 5,161 and area 91 reached 27.09% at 5,021. Changing to linear
-screen-space interpolation of vertex colours and fog introduced larger errors in other views.
-Keep both reference paths available while investigating near-plane lighting, the remaining
-feedback effects and the transition from saved DMA to a fresh frame.
+### Visual review
+
+The clipped-polygon shader interpolates light and fog in screen space after clipping the model
+in homogeneous coordinates. UVs remain perspective-correct. With the original filtering, the area
+70 wall at 5,161 dropped from 48.02% to 0.00% of pixels differing from paraLLEl-GS by more than
+eight channel levels. In area 91 at 5,021 the result fell from 27.09% to 0.10%. Devices without
+geometry-shader support keep hardware clipping with perspective interpolation for these models.
+
+For a geometry-only comparison set `STA_NATIVE_MATERIALS=0`, `STA_TEXTURE_UPLOAD_FALLBACK=1`
+and `STA_SCREEN_RECORD_FALLBACK=1`. The diagnostic path reproduces wrapped billboard corners
+and the original per-vertex and particle colour conversion. When VU1 also runs it reads the point
+lights at the same instant as the reference. Normal rendering uses frame-stable light records, unwrapped particle
+positions, floating-point shading, D32F and the native screen layers.
+
+With those layers isolated, 32-frame 30 Hz runs of `tools/native_motion.py` with 32-pixel tiles
+passed the default spatial and temporal thresholds for the boatman and areas 11, 70 and 91. With
+native glow enabled and original filtering, the ferryman and area 70 exceeded the geometry-only
+threshold. The brighter glow needs review in motion.
+
+Keep `--draw ps2` as the default until the remaining differences have been reviewed. The area 43
+turn at 5,301 needs specific attention. Original packets there contain projected depths over
+16 million and non-finite texture coordinates. On the reference they hide a large orange glow.
+The native model clipper leaves the glow visible. At 5,301 the difference reached 47.57% of
+pixels. The preceding sample at 5,281 differed by 5.67%. In area 83, matching the reference's
+per-vertex colour conversion in comparison mode brought the peak from 0.92% to 0.58%. Check
+these views, the close walls, water, flash, HUD transitions and instant mouse turns
+on a visible display before retiring anything.
 
 ### Area 22 ferryman
 
@@ -177,8 +220,8 @@ in the fragment shader makes the covering disappear and reveals geometry behind 
 Leave nonnegative fractional alpha intact. `STA_SCENE_MODEL_CHECK=1` includes signed
 alpha and byte-boundary probes.
 
-To reproduce the view from a new game without a saved boat position, set
-`STA_NATIVE_MATERIALS=0` and run the following comparison with `STA_DISC` set.
+To reproduce the view from a new game without a saved boat position, use the
+geometry comparison settings above and run the following with `STA_DISC` set.
 
 ```text
 python tools/native_motion.py --cases boatman --frame-rate 30 --tile 32 --out out/ferry-check
@@ -186,3 +229,36 @@ python tools/native_motion.py --cases boatman --frame-rate 30 --tile 32 --out ou
 
 The case boards at the initial dock and captures 32 consecutive frames during dialogue.
 The tile check catches an error confined to the lower face even when most of the frame matches.
+
+## Texture and state validation after material migration
+
+On the Japanese disc, all 122,067,984 texels in 3,705 nonempty TTIX images matched the GS decoder.
+The empty `A_NULL` placeholder uses one transparent texel. With `STA_MATERIAL_CHECK=1` and
+`STA_MODEL_TEXTURE_CHECK=1`, 28 starts through vblank 5,322 at 30 Hz produced 4,710,462 model draws,
+106,410 light-map draws and 513,313 particles with no material mismatches or fallbacks in those
+categories. The image check excludes animated composites and the empty placeholder.
+
+`STA_TEXTURE_UPLOAD_FALLBACK=1` retains all transfers. Toggling it left 56 captures across areas
+10, 22, 80 and 91 identical. After vblank 4,800, areas 22 and 70 retained two shared HUD uploads
+per game frame (51,200 bytes). The census reports queued, skipped and transferred bytes separately.
+
+Loading an area 91 state saved at vblank 5,000, both cold and from a running area 10 session,
+produced identical images in 14 samples from 5,003 to 5,220. The pending game frame used its
+original packets. Against uninterrupted play, samples 5,006 and 5,007 differed by up to 40
+channel levels. The same transient occurred with all uploads retained. Later samples differed
+by at most one level.
+
+### UI material and motion coverage
+
+HUD sprites and glyphs submit their file atlas and the game's blend, filter and depth choices directly.
+The menu renderer uses the compatibility material for inherited sampler or test state that differs
+from its record. The area 61 menu run used that material on 610 of 851,454 triangles including
+startup, while reading no GS texture data during the measured menu sequence. Shared atlas uploads stay available
+to those draws. Layout elements and animated side arrows carry stable draw identities. The renderer
+interpolates matching corners and holds the current pose across ambiguous identities, texture changes
+and large position jumps.
+
+With `STA_MATERIAL_CHECK=1`, loading state 4,799 and playing through vblank 5,334 yielded 13,250
+to 13,300 direct UI triangles in each of areas 10, 61 and 91, with zero material mismatches.
+The first pending frame used its original packets. The area 61 menu run interpolated 908 UI instances
+at the 60 FPS setting.

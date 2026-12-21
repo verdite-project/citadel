@@ -12,7 +12,7 @@ layout(push_constant) uniform DrawConstants {
     float depth_scale;
     uint texa;        // TA0 0-7, TA1 8-15, AEM 16
     float scale_y;    // and down
-    uint pad1;
+    uint image_index;
 } pc;
 
 const uint DRAW_TEXTURE = 1u << 0, DRAW_UV = 1u << 1, DRAW_FOG = 1u << 2, DRAW_TCC = 1u << 3, DRAW_FBA = 1u << 4,
@@ -20,4 +20,4 @@ const uint DRAW_TEXTURE = 1u << 0, DRAW_UV = 1u << 1, DRAW_FOG = 1u << 2, DRAW_T
            DRAW_REPEAT_U = 1u << 9, DRAW_REPEAT_V = 1u << 10, DRAW_TEX_ALPHA24 = 1u << 11,
            DRAW_TEX_ALPHA16 = 1u << 12, DRAW_LINEAR = 1u << 13, DRAW_CLAMP_U = 1u << 14, DRAW_CLAMP_V = 1u << 15,
            DRAW_BLEND_DOWN = 1u << 16, DRAW_BLEND_UP = 1u << 17, DRAW_FILTER_UNIT = 1u << 18,
-           DRAW_GRAZING = 1u << 19, DRAW_MODEL_MATERIAL = 1u << 20;
+           DRAW_GRAZING = 1u << 19, DRAW_MODEL_MATERIAL = 1u << 20, DRAW_SCREEN_LAYER = 1u << 21, DRAW_SCREEN_CLEAR = 1u << 22, DRAW_PABE = 1u << 23;

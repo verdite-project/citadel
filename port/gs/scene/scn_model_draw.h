@@ -31,6 +31,7 @@ struct ModelPose {
 struct ModelImage {
     uint64_t key;
     uint32_t width, height;
+    PortModelTextureKind kind = PORT_TEXTURE_FILE;
     std::vector<uint32_t> rgba;
 };
 
@@ -41,6 +42,9 @@ struct UiPacket {
     uint32_t prim;
     std::shared_ptr<const ModelImage> image;
     uint64_t tex0;
+    PortDrawMaterial surface{};
+    PortScreenLayer screen{};
+    std::vector<uint32_t> movie;
 };
 
 struct ModelPacket {
@@ -51,6 +55,7 @@ struct ModelPacket {
     uint32_t prim;
     std::shared_ptr<const ModelImage> image;
     uint64_t tex0;
+    PortDrawMaterial surface{};
 };
 
 // std430 layout of scn_model.vert's ModelDraw. Vertex and target offsets are
@@ -103,6 +108,7 @@ class ModelPackets {
             if (!entry.image) {
                 auto image = std::make_shared<ModelImage>();
                 image->key = source.key;
+                image->kind = source.kind;
                 image->width = source.width;
                 image->height = source.height;
                 image->rgba.assign(source.rgba, source.rgba + source.width * source.height);
@@ -118,6 +124,12 @@ public:
     UiPacket capture(const PortGsUi &ui) {
         UiPacket packet{};
         packet.prim = ui.prim;
+        packet.surface = ui.surface;
+        packet.screen = ui.screen;
+        if (ui.screen.kind == PORT_LAYER_MOVIE && ui.movie) {
+            packet.movie.resize(640 * 448);
+            std::memcpy(packet.movie.data(), ui.movie, packet.movie.size() * 4);
+        }
         packet.quads.assign(ui.quads, ui.quads + ui.count);
         bind_image(packet, ui.texture);
         return packet;
@@ -144,7 +156,7 @@ public:
         std::memcpy(motion.record.bones[0][3], b.position, sizeof(b.position));
         PortModelState state{&motion.record, motion.camera, &motion.view, &motion.fog, &motion.waves, nullptr};
         pose->setup = port_model_setup(&state);
-        ModelPacket packet{pose, quad_, {}, model_billboard, b.prim, {}, 0};
+        ModelPacket packet{pose, quad_, {}, model_billboard, b.prim, {}, 0, b.surface};
         auto &rows = packet.material.rows;
         for (int i = 0; i < 4; ++i) {
             rows[0][i] = static_cast<float>((b.rgba >> (8 * i)) & 255);
@@ -185,15 +197,21 @@ public:
             }
         }
         e.last = frame_;
-        ModelPacket packet{pose_, e.geometry, m.material, m.pass, m.prim, {}, 0};
+        ModelPacket packet{pose_, e.geometry, m.material, m.pass, m.prim, {}, 0, m.surface};
         bind_image(packet, m.texture);
         return packet;
     }
 
     void vblank() {
         pose_.reset();
-        if (++frame_ % 120 == 0) {
-            std::erase_if(images_, [this](const auto &p) { return frame_ - p.second.last > 600; });
+        if (++frame_ % 8 == 0) {
+            std::erase_if(images_, [this](const auto &p) {
+                const auto kind = p.second.image->kind;
+                const bool generated = kind == PORT_TEXTURE_ANIMATED || kind == PORT_TEXTURE_LIGHT_MAP;
+                return frame_ - p.second.last > (generated ? 8u : 600u);
+            });
+        }
+        if (frame_ % 120 == 0) {
             std::erase_if(store_, [this](const auto &p) { return frame_ - p.second.last > PORT_MODEL_VERTICES_KEPT_FRAMES; });
         }
     }

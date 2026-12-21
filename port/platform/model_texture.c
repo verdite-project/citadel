@@ -18,7 +18,8 @@ typedef struct Image {
     uint32_t pixels[];
 } Image;
 
-static Image *slots[SLOTS], *retired;
+static Image *slots[SLOTS], *retired, *animation, *light_maps;
+static uint32_t animation_slot;
 static uint64_t frame;
 
 static uint32_t word(const uint8_t *data) {
@@ -75,17 +76,30 @@ static Image *decode(const uint8_t *table, size_t bytes, uint32_t index, uint64_
     if (width > 1024 || height > 1024 || (psm != 0 && bits == 32) || ((word(entry + 44) >> 24) & 63u) != psm) {
         return NULL;
     }
+    /* The effect named A_NULL is a one-pixel placeholder. The file deliberately supplies neither
+       image data nor palette. Its particles modulate by zero. Give it an explicit transparent texel. */
+    if (width == 1 && height == 1 && bits == 4 && !word(entry + 36) && !memcmp(entry, "A_NULL\0", 8)) {
+        Image *empty = calloc(1, sizeof(*empty) + sizeof(uint32_t));
+        if (empty) {
+            empty->texture = (PortModelTexture){0, tex0, 1, 1, empty->pixels, PORT_TEXTURE_EMPTY};
+            empty->texture.key = image_key(empty);
+        }
+        return empty;
+    }
     const uint8_t *src = pixels(table, size, word(entry + 8), width, height, bits);
     if (!src) {
         return NULL;
     }
     const uint8_t *palette = NULL;
     if (bits != 32) {
-        /* CPSM32, CSM1, CSA zero. In particular, a 16-bit CLUT needs the GS TEXA state. */
-        if (((tex0 >> 51) & 0x3FFu) || ((word(entry + 52) >> 24) & 63u)) {
+        /* The game's RGB555 palettes use TCC=RGB and never sample TEXA. Keep alpha-bearing
+           16-bit palettes on the compatibility path. */
+        uint32_t cpsm = (uint32_t)(tex0 >> 51) & 15u;
+        if (((tex0 >> 55) & 63u) || ((word(entry + 52) >> 24) & 63u) != cpsm ||
+            (cpsm != 0 && (cpsm != 2 || ((tex0 >> 34) & 1u)))) {
             return NULL;
         }
-        palette = pixels(table, size, word(entry + 36), bits == 8 ? 16 : 8, bits == 8 ? 16 : 2, 32);
+        palette = pixels(table, size, word(entry + 36), bits == 8 ? 16 : 8, bits == 8 ? 16 : 2, cpsm ? 16 : 32);
         if (!palette) {
             return NULL;
         }
@@ -95,7 +109,7 @@ static Image *decode(const uint8_t *table, size_t bytes, uint32_t index, uint64_
     if (!out) {
         return NULL;
     }
-    out->texture = (PortModelTexture){0, tex0, width, height, out->pixels};
+    out->texture = (PortModelTexture){0, tex0, width, height, out->pixels, PORT_TEXTURE_FILE};
     if (bits == 32) {
         memcpy(out->pixels, src, n * sizeof(*out->pixels));
     } else {
@@ -103,7 +117,14 @@ static Image *decode(const uint8_t *table, size_t bytes, uint32_t index, uint64_
         for (uint32_t i = 0; i < (1u << bits); i++) {
             /* CSM1 lays indices 8..15 below 0..7, 16..23 beside them. A 4-bit CLUT has just two rows. */
             uint32_t at = bits == 4 ? i : (i & ~24u) | ((i & 8u) << 1) | ((i & 16u) >> 1);
-            colours[i] = word(palette + at * 4);
+            if (((tex0 >> 51) & 15u) == 2) {
+                uint16_t c;
+                memcpy(&c, palette + at * 2, sizeof(c));
+                colours[i] = 0x80000000u | ((c & 31u) << 3) | ((c & 992u) << 6) | ((c & 31744u) << 9);
+                out->texture.kind = PORT_TEXTURE_PALETTE16;
+            } else {
+                colours[i] = word(palette + at * 4);
+            }
         }
         for (size_t i = 0; i < n; i++) {
             uint32_t ci = bits == 8 ? src[i] : (src[i / 2] >> (4 * (i & 1))) & 15u;
@@ -139,18 +160,136 @@ void port_model_texture_replace(uint32_t slot) {
     }
 }
 
-void port_model_texture_frame(void) {
-    frame++;
-    Image **link = &retired;
+const PortModelTexture *port_model_texture_resident(uint32_t slot) {
+    Image *p = slot < SLOTS ? slots[slot] : NULL;
+    return p && p->frame == frame && p->texture.kind == PORT_TEXTURE_ANIMATED ? &p->texture : NULL;
+}
+
+/* Copy the 16x16 image out of the game's double-buffered light cache. */
+const PortModelTexture *port_model_light_map(const uint32_t *rgba) {
+    if (!rgba) {
+        return NULL;
+    }
+    for (Image *p = light_maps; p; p = p->next) {
+        if (!memcmp(p->pixels, rgba, 256 * sizeof(*rgba))) {
+            p->frame = frame;
+            return &p->texture;
+        }
+    }
+    Image *p = malloc(sizeof(*p) + 256 * sizeof(*rgba));
+    if (!p) {
+        return NULL;
+    }
+    memcpy(p->pixels, rgba, 256 * sizeof(*rgba));
+    p->texture = (PortModelTexture){0, 0x510004000ull, 16, 16, p->pixels, PORT_TEXTURE_LIGHT_MAP};
+    p->texture.key = image_key(p);
+    p->frame = frame;
+    p->next = light_maps;
+    light_maps = p;
+    return &p->texture;
+}
+
+void port_texture_animation_begin(uint32_t slot, uint64_t tex0, uint32_t width, uint32_t height) {
+    free(animation);
+    animation = NULL;
+    port_model_texture_replace(slot);
+    if (slot >= SLOTS || !width || !height || width > 1024 || height > 1024) {
+        return;
+    }
+    animation_slot = slot;
+    animation = calloc(1, sizeof(*animation) + width * height * sizeof(uint32_t));
+    if (animation) {
+        animation->texture = (PortModelTexture){0, tex0, width, height, animation->pixels, PORT_TEXTURE_ANIMATED};
+        animation->frame = frame;
+    }
+}
+
+static int component(uint32_t rgba, int lane) {
+    return (rgba >> (8 * lane)) & 255u;
+}
+
+static uint32_t saturate(int v) {
+    return v < 0 ? 0 : v > 255 ? 255 : (uint32_t)v;
+}
+
+/* TexAnim_DrawFrame emits one rectangle, or a 4x4 grid for a wave. The game supplies
+   each scroll and wave offset, already applied to the rectangle's source coordinates. */
+void port_texture_animation_rect(const PortTextureLayer *layer, int x0, int y0, int x1, int y1,
+                                 int u0, int v0, int u1, int v1) {
+    if (!animation) {
+        return;
+    }
+    const PortModelTexture *src = layer->source;
+    if (!src || !src->rgba || !src->width || !src->height || x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0 ||
+        (uint32_t)x1 > animation->texture.width || (uint32_t)y1 > animation->texture.height ||
+        layer->a > 2 || layer->b > 2 || layer->c > 2 || layer->d > 2 || ((src->tex0 >> 35) & 3u)) {
+        free(animation);
+        animation = NULL;
+        return;
+    }
+    const uint32_t mx = src->width - 1, my = src->height - 1;
+    const int offset = layer->linear ? 8 : 0;
+    const int tcc = (int)(src->tex0 >> 34) & 1;
+    const int du = (u1 & 0x3FFF) - (u0 & 0x3FFF), dv = (v1 & 0x3FFF) - (v0 & 0x3FFF);
+    for (int y = y0; y < y1; y++) {
+        int v = (v0 & 0x3FFF) - offset + (y - y0) * dv / (y1 - y0);
+        uint32_t row = ((uint32_t)(v >> 4) & my) * src->width;
+        uint32_t next = ((uint32_t)((v >> 4) + 1) & my) * src->width;
+        for (int x = x0; x < x1; x++) {
+            int u = (u0 & 0x3FFF) - offset + (x - x0) * du / (x1 - x0);
+            uint32_t col = (uint32_t)(u >> 4) & mx, right = (col + 1) & mx;
+            int fx = u & 15, fy = v & 15;
+            uint32_t *dst = &animation->pixels[(size_t)y * animation->texture.width + x];
+            uint32_t colour = 0;
+            for (int lane = 3; lane >= 0; lane--) {
+                int texel = component(src->rgba[row + col], lane);
+                if (layer->linear) {
+                    int a = texel * (16 - fx) + component(src->rgba[row + right], lane) * fx;
+                    int b = component(src->rgba[next + col], lane) * (16 - fx) + component(src->rgba[next + right], lane) * fx;
+                    texel = (a * (16 - fy) + b * fy) / 256;
+                }
+                int f = component(layer->colour, lane);
+                if (lane != 3 || tcc) {
+                    f = (int)saturate(texel * f / 128);
+                }
+                if (lane != 3 && layer->blend && (!layer->pabe || (colour >> 31))) {
+                    int values[] = {f, component(*dst, lane), 0};
+                    int factor[] = {component(colour, 3), component(*dst, 3), layer->fix};
+                    f = values[layer->d] + (((values[layer->a] - values[layer->b]) * factor[layer->c]) >> 7);
+                }
+                colour |= saturate(f) << (8 * lane);
+            }
+            *dst = colour;
+        }
+    }
+}
+
+int port_texture_animation_end(void) {
+    if (!animation) {
+        return 0;
+    }
+    animation->texture.key = image_key(animation);
+    slots[animation_slot] = animation;
+    animation = NULL;
+    return 1;
+}
+
+static void release_old(Image **link, int all) {
     while (*link) {
         Image *old = *link;
-        if (frame - old->frame > 2) {
+        if (all || frame - old->frame > 2) {
             *link = old->next;
             free(old);
         } else {
             link = &old->next;
         }
     }
+}
+
+void port_model_texture_frame(void) {
+    frame++;
+    release_old(&retired, 0);
+    release_old(&light_maps, 0);
     if (frame % 60 == 0) {
         for (uint32_t i = 0; i < SLOTS; i++) {
             if (slots[i] && frame - slots[i]->frame > 600) {
@@ -166,10 +305,9 @@ void port_model_texture_clear(void) {
         free(slots[i]);
         slots[i] = NULL;
     }
-    while (retired) {
-        Image *old = retired;
-        retired = old->next;
-        free(old);
-    }
+    release_old(&retired, 1);
+    release_old(&light_maps, 1);
+    free(animation);
+    animation = NULL;
     frame = 0;
 }

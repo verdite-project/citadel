@@ -53,6 +53,7 @@ extern "C" {
 #include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/gs_backend.h"
+#include "port/draw_census.h"
 #include "port/model_maths.h"
 #include "port/model_samples.h"
 #include "port/model_vertices.h"
@@ -86,6 +87,8 @@ extern "C" {
 #include "scn_filter_check_comp_spv.h"
 #include "scn_model_check_comp_spv.h"
 #include "scn_model_vert_spv.h"
+#include "scn_model_geom_spv.h"
+#include "scn_model_frag_spv.h"
 #include "scn_fxaa_comp_spv.h"
 #include "scn_levels_comp_spv.h"
 #include "scn_screen_crt_comp_spv.h"
@@ -108,6 +111,7 @@ constexpr int slot_count = 3;
 constexpr VkDeviceSize arena_align = 256;
 constexpr int between_slot_count = 8; // pictures between in flight or waiting to be shown (3 a vblank at most)
 constexpr uint32_t sets_per_slot = 4096;
+constexpr uint32_t table_size = 128; // scn_model.frag
 constexpr VkFormat colour_format = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr uint32_t mask_words = block_count / 32;
 // Each slot's picture image is square, picture_side_for(the scale) on a side: 2048 up to 3x (a picture is less on
@@ -238,7 +242,7 @@ struct PipelineKeyHash {
         h = h * 31 + static_cast<size_t>(p.blend.op);
         h = h * 31 + (p.depth_test ? 1 : 0) + (p.depth_write ? 2 : 0) + p.depth_compare * 4u;
         h = h * 31 + p.colour_mask;
-        h = h * 31 + (p.mesh ? 1 : 0) + (p.model ? 2 : 0);
+        h = h * 31 + (p.mesh ? 1 : 0) + (p.model ? 2 : 0) + (p.clip_lighting ? 4 : 0) + (p.indexed ? 8 : 0);
         return h;
     }
 };
@@ -248,7 +252,8 @@ struct PipelineKeyEq {
         const PipelineKey &x = a.first, &y = b.first;
         return a.second == b.second && x.blend.enable == y.blend.enable && x.blend.dest == y.blend.dest &&
                x.blend.op == y.blend.op && x.depth_test == y.depth_test && x.depth_write == y.depth_write &&
-               x.depth_compare == y.depth_compare && x.colour_mask == y.colour_mask && x.mesh == y.mesh && x.model == y.model;
+               x.depth_compare == y.depth_compare && x.colour_mask == y.colour_mask && x.mesh == y.mesh &&
+               x.model == y.model && x.clip_lighting == y.clip_lighting && x.indexed == y.indexed;
     }
 };
 
@@ -285,7 +290,10 @@ struct VkState {
     Buffer model_buffer; // immutable, append-only vertex and morph streams
     VkDeviceSize model_used = 0;
     uint64_t model_generation = 0, model_uploads = 0, model_batches = 0, billboards = 0;
-    VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout set_layout = VK_NULL_HANDLE, table_layout = VK_NULL_HANDLE;
+    VkShaderModule model_frag = VK_NULL_HANDLE;
+    bool image_table = false;
+    uint32_t peak_table = 0;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkSampler samplers[8] = {}; // linear 4, clamp U 2, clamp V 1
     VkPipeline fill_colour = VK_NULL_HANDLE, fill_d16 = VK_NULL_HANDLE, fill_d32 = VK_NULL_HANDLE;
@@ -320,7 +328,8 @@ struct VkState {
     Image screen_lines;
     uint64_t screen_pictures = 0;
     uint32_t push_bytes = 128; // (the pipelines' push constants: the GPU's most, up to 256)
-    VkShaderModule model_vert = VK_NULL_HANDLE;
+    VkShaderModule model_vert = VK_NULL_HANDLE, model_geom = VK_NULL_HANDLE;
+    bool clip_lighting = false;
     VkShaderModule draw_vert = VK_NULL_HANDLE, mesh_vert = VK_NULL_HANDLE, draw_frag = VK_NULL_HANDLE;
     std::unordered_map<std::pair<PipelineKey, VkFormat>, VkPipeline, PipelineKeyHash, PipelineKeyEq> draw_pipelines;
     Image dummy; // a 1x1 texture for draws that sample none
@@ -339,6 +348,8 @@ struct VkState {
     GsFront *front = nullptr;
     std::vector<uint8_t> mesh_strip; // (mesh_now's: the strip with its triangles marked)
     std::unique_ptr<Builder> builder;
+    BuildStats counted{};
+    PortCensusTally traffic[PORT_CENSUS_COUNT]{};
     Scene scene;
     Scanout scanout;
     GsGpuTime *gpu_time = nullptr;
@@ -350,6 +361,8 @@ struct VkState {
     uint64_t frame_vblank = 0;   // the vblank it came at; 0: none kept
     uint64_t frame_serial = 0;   // a number of its own for each frame kept
     uint64_t frame_interval = 0; // vblanks from the frame before's to it; 0: no frame before
+    FrameUi before_ui;
+    uint64_t ui_moved = 0;
     std::vector<ModelMotion> models_before;
     FrameMeshes before;          // the frame before's batches
     // the frame before's shadow volumes (each ShadowPass's vertices), moved toward the frame's in a picture between as
@@ -543,6 +556,14 @@ bool pick_device() {
             if (score > best_score) {
                 best_score = score;
                 g->physical = devices[i];
+                const auto &limits = props.limits;
+                g->image_table = g->native_materials && !std::getenv("STA_MODEL_TABLE_FALLBACK") &&
+                    features.shaderSampledImageArrayDynamicIndexing &&
+                    limits.maxPerStageDescriptorSamplers >= table_size + 3 &&
+                    limits.maxPerStageDescriptorSampledImages >= table_size + 3 &&
+                    limits.maxDescriptorSetSamplers >= table_size + 3 &&
+                    limits.maxDescriptorSetSampledImages >= table_size + 3 &&
+                    limits.maxPerStageResources >= table_size + 11;
                 g->family = f;
                 g->timestamp_bits = families[f].timestampValidBits;
                 g->timestamp_ns = static_cast<double>(props.limits.timestampPeriod);
@@ -592,6 +613,7 @@ bool create_device() {
     queue.pQueuePriorities = &priority;
     f13.dynamicRendering = VK_TRUE;
     f13.shaderDemoteToHelperInvocation = VK_TRUE; // (discard, as glslang makes it for Vulkan 1.3)
+    f2.features.shaderSampledImageArrayDynamicIndexing = g->image_table;
     f2.features.dualSrcBlend = VK_TRUE;
     f2.features.fragmentStoresAndAtomics = VK_TRUE; // (the fill's shader sees the GS's memory as writable)
     f2.features.depthClamp = VK_TRUE;
@@ -599,6 +621,8 @@ bool create_device() {
     {
         VkPhysicalDeviceFeatures offered;
         vkGetPhysicalDeviceFeatures(g->physical, &offered);
+        f2.features.geometryShader = offered.geometryShader;
+        g->clip_lighting = offered.geometryShader != 0;
         f2.features.samplerAnisotropy = offered.samplerAnisotropy; // (anisotropic filtering, where the GPU has it)
     }
     f2.pNext = &f13;
@@ -895,8 +919,19 @@ bool create_layout() {
                "vkCreateDescriptorSetLayout")) {
         return false;
     }
-    pl.setLayoutCount = 1;
-    pl.pSetLayouts = &g->set_layout;
+    if (g->image_table) {
+        VkDescriptorSetLayoutBinding images{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, table_size,
+                                            VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        info.bindingCount = 1;
+        info.pBindings = &images;
+        if (!check(vt().vkCreateDescriptorSetLayout(g->device, &info, nullptr, &g->table_layout),
+                   "model texture layout")) {
+            return false;
+        }
+    }
+    VkDescriptorSetLayout layouts[] = {g->set_layout, g->table_layout};
+    pl.setLayoutCount = g->table_layout ? 2 : 1;
+    pl.pSetLayouts = layouts;
     pl.pushConstantRangeCount = 1;
     pl.pPushConstantRanges = &push;
     return check(vt().vkCreatePipelineLayout(g->device, &pl, nullptr, &g->layout), "vkCreatePipelineLayout");
@@ -920,7 +955,8 @@ VkPipeline compute_pipeline(const uint32_t *code, size_t bytes) {
 // A graphics pipeline: the draws' (key) or a fill's (fill: no vertices, the colour or depth written whole)
 VkPipeline graphics_pipeline(VkShaderModule vert, VkShaderModule frag, const PipelineKey &key, VkFormat depth_format,
                              bool has_colour, bool vertices) {
-    VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
+    VkPipelineShaderStageCreateInfo stages[3] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
+                                                 {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                                  {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
     VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
     VkVertexInputAttributeDescription attrs[3] = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0},
@@ -989,6 +1025,12 @@ VkPipeline graphics_pipeline(VkShaderModule vert, VkShaderModule frag, const Pip
     rendering.depthAttachmentFormat = depth_format;
     info.pNext = &rendering;
     info.stageCount = 2;
+    if (key.clip_lighting && g->model_geom) {
+        stages[2].stage = VK_SHADER_STAGE_GEOMETRY_BIT;
+        stages[2].module = g->model_geom;
+        stages[2].pName = "main";
+        ++info.stageCount;
+    }
     info.pStages = stages;
     info.pVertexInputState = &vi;
     info.pInputAssemblyState = &ia;
@@ -1013,7 +1055,8 @@ VkPipeline draw_pipeline(const PipelineKey &key, VkFormat depth_format) {
     }
     double begun = port_wall_seconds();
     VkShaderModule vert = key.model ? g->model_vert : key.mesh ? g->mesh_vert : g->draw_vert;
-    VkPipeline p = graphics_pipeline(vert, g->draw_frag, key, depth_format, true, !key.model);
+    VkPipeline p = graphics_pipeline(vert, key.indexed ? g->model_frag : g->draw_frag, key, depth_format,
+                                     true, !key.model);
     double ms = (port_wall_seconds() - begun) * 1e3;
     g->pipelines_made.count++;
     g->pipelines_made.total_ms += ms;
@@ -1130,6 +1173,14 @@ bool create_pipelines() {
     PipelineKey colour_fill, depth_fill;
 
     g->draw_vert = module(scn_draw_vert_spv, sizeof(scn_draw_vert_spv));
+    if (g->table_layout) {
+        g->model_frag = module(scn_model_frag_spv, sizeof(scn_model_frag_spv));
+        if (!g->model_frag) return false;
+    }
+    if (g->clip_lighting) {
+        g->model_geom = module(scn_model_geom_spv, sizeof(scn_model_geom_spv));
+        if (!g->model_geom) return false;
+    }
     g->model_vert = module(scn_model_vert_spv, sizeof(scn_model_vert_spv));
     g->mesh_vert = module(scn_mesh_vert_spv, sizeof(scn_mesh_vert_spv));
     g->draw_frag = module(scn_draw_frag_spv, sizeof(scn_draw_frag_spv));
@@ -1694,6 +1745,7 @@ void destroy_stand_ins(StandIns &s) {
 // ---- Recording a scene --------------------------------------------------------------------------
 // The levels a texture's image is made with: all of them while anisotropic filtering is on (make_levels), else 1
 uint32_t texture_levels(const TextureMake &t) {
+    if (t.video) return 1;
     return (g->native_materials && !t.rgba.empty()) || grazing_taps() > PORT_ANISO_OFF
                ? levels_down_to_one(t.width, t.height) : 1;
 }
@@ -1820,6 +1872,80 @@ struct Recorder {
         bound_set = VK_NULL_HANDLE;
     }
 
+    // One table of image/sampler pairs per recorded picture. All entries
+    // are populated before binding and live until this slot's fence. The
+    // index is uniform across a draw, so descriptor indexing extensions,
+    // partially bound sets and update-after-bind are unnecessary.
+    std::vector<uint32_t> model_slots;
+    VkDescriptorSet model_set = VK_NULL_HANDLE;
+
+    void bind_model_images(const Scene &s) {
+        if (!g->table_layout || !draws_bytes || s.model_draws.empty()) return;
+        const auto *linear = grazing_samplers(grazing_taps());
+        std::array<VkDescriptorImageInfo, table_size> images;
+        images.fill({g->samplers[0], g->dummy.view, VK_IMAGE_LAYOUT_GENERAL});
+        std::unordered_map<uint64_t, uint32_t> slots;
+        model_slots.assign(s.model_draws.size(), no_texture);
+        for (const Draw &d : s.draws) {
+            if (!d.pipeline.model) continue;
+            if (d.source == TextureSource::none) {
+                model_slots[d.model_index] = 0;
+                continue;
+            }
+            if (d.source != TextureSource::texture) continue;
+            uint32_t wrap = (d.clamp_u ? 2u : 0u) | (d.clamp_v ? 1u : 0u);
+            uint32_t sampler = wrap | (d.filter == Filter::linear ? 4u : 0u);
+            uint64_t key = (uint64_t(d.texture) << 4) | sampler | (d.grazing ? 8u : 0u);
+            auto it = slots.find(key);
+            if (it == slots.end()) {
+                if (slots.size() >= table_size) continue; // keep the per-draw binding
+                const Image *im = texture(d.texture);
+                if (!im || !im->view) continue;
+                uint32_t index = static_cast<uint32_t>(slots.size());
+                VkSampler chosen = d.grazing && linear ? (*linear)[wrap] : g->samplers[sampler];
+                images[index] = {chosen, im->view, VK_IMAGE_LAYOUT_GENERAL};
+                it = slots.emplace(key, index).first;
+            }
+            model_slots[d.model_index] = it->second;
+        }
+        if (slots.empty()) {
+            model_slots.clear();
+            return;
+        }
+        VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        alloc.descriptorPool = rec().sets;
+        alloc.descriptorSetCount = 1;
+        alloc.pSetLayouts = &g->table_layout;
+        VkDescriptorSet table;
+        if (!check(vt().vkAllocateDescriptorSets(g->device, &alloc, &table), "model image table")) {
+            model_slots.clear();
+            return;
+        }
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = table;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.descriptorCount = table_size;
+        write.pImageInfo = images.data();
+        vt().vkUpdateDescriptorSets(g->device, 1, &write, 0, nullptr);
+
+        SetWrites buffers;
+        model_buffers(buffers);
+        model_set = make_set(buffers);
+        if (!model_set) {
+            model_slots.clear();
+            return;
+        }
+        vt().vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, g->layout, 1, 1, &table, 0, nullptr);
+        g->peak_table = std::max(g->peak_table, static_cast<uint32_t>(slots.size()));
+    }
+
+    void model_buffers(SetWrites &w) {
+        w.buffer(0, arena.buffer->buffer, setups_at, setups_bytes);
+        w.buffer(1, g->model_buffer.buffer, 0, g->model_buffer.size);
+        w.buffer(2, g->model_buffer.buffer, 0, g->model_buffer.size);
+        w.buffer(3, arena.buffer->buffer, draws_at, draws_bytes);
+    }
+
     VkDescriptorSet texture_set(const Draw &d, const std::array<VkSampler, 4> *grazing) {
         VkImageView view = g->dummy.view;
         if (d.source == TextureSource::texture) {
@@ -1843,10 +1969,7 @@ struct Recorder {
         SetWrites w;
         w.sampled(6, view, chosen);
         if (d.pipeline.model) {
-            w.buffer(0, arena.buffer->buffer, setups_at, setups_bytes);
-            w.buffer(1, g->model_buffer.buffer, 0, g->model_buffer.size);
-            w.buffer(2, g->model_buffer.buffer, 0, g->model_buffer.size);
-            w.buffer(3, arena.buffer->buffer, draws_at, draws_bytes);
+            model_buffers(w);
         } else if (matrices_bytes != 0) {
             w.buffer(0, arena.buffer->buffer, matrices_at, matrices_bytes); // (the meshes': scn_mesh.vert)
         }
@@ -1875,7 +1998,10 @@ struct Recorder {
             begin_pass(d.colour, surface(depth) != nullptr ? depth : no_surface);
         }
         VkFormat depth_format = pass_depth != no_surface ? surface(pass_depth)->image.format : VK_FORMAT_UNDEFINED;
-        VkPipeline p = draw_pipeline(d.pipeline, depth_format);
+        PipelineKey key = d.pipeline;
+        uint32_t index = key.model && !model_slots.empty() ? model_slots[d.model_index] : no_texture;
+        key.indexed = index != no_texture;
+        VkPipeline p = draw_pipeline(key, depth_format);
         if (!p) {
             return;
         }
@@ -1887,7 +2013,7 @@ struct Recorder {
         const std::array<VkSampler, 4> *grazing =
             d.grazing && (grazing_taps() > PORT_ANISO_OFF || (g->native_materials && d.pipeline.model))
                 ? grazing_samplers(grazing_taps()) : nullptr;
-        VkDescriptorSet set = texture_set(d, grazing);
+        VkDescriptorSet set = key.indexed ? model_set : texture_set(d, grazing);
         if (!set) {
             return;
         }
@@ -1908,6 +2034,7 @@ struct Recorder {
         }
         vt().vkCmdSetScissor(cmd(), 0, 1, &sc);
         DrawConstants constants = d.constants;
+        if (key.indexed) constants.image_index = index;
         if (g->render_width != 0 || g->native_history) {
             constants.scale_x = static_cast<float>(target.width) / constants.target_size[0];
             constants.scale_y = static_cast<float>(target.height) / constants.target_size[1];
@@ -2261,7 +2388,7 @@ struct Recorder {
         barrier();
     }
 
-    void feedback_copy(const Scene &s, const Step &step) {
+    void copy_region(const Scene &s, const Step &step) {
         SurfaceImages *found = surface(step.surface);
         if (found == nullptr) {
             return;
@@ -2866,6 +2993,7 @@ void arm_step_times() {
 
 // The scene's steps (put_scene first)
 void record_steps(Recorder &r, const Scene &s) {
+    r.bind_model_images(s);
     // STA_SCENE_STEPS=N (developers): each scene's first N steps only, to see what a step does to the picture
     static const char *steps_env = std::getenv("STA_SCENE_STEPS");
     size_t step_count = steps_env != nullptr ? std::min<size_t>(s.steps.size(), std::strtoull(steps_env, nullptr, 10))
@@ -2900,7 +3028,8 @@ void record_steps(Recorder &r, const Scene &s) {
         case Step::Kind::fill: r.fill(s, step); break;
         case Step::Kind::local_copy: r.local_copy(s, step); break;
         case Step::Kind::texture_decode: r.texture_decode(s, step); break;
-        case Step::Kind::feedback_copy: r.feedback_copy(s, step); break;
+        case Step::Kind::screen_copy:
+        case Step::Kind::feedback_copy: r.copy_region(s, step); break;
         case Step::Kind::shadow: r.shadow(s, step); break;
         case Step::Kind::draw: break;
         }
@@ -2924,7 +3053,7 @@ void print_step_times(const Scene &s, Slot &slot, bool between) {
         return;
     }
     static const char *const kinds[] = {"draw", "blocks_to_gpu", "gpu_upload", "spill", "fill", "local_copy",
-                                        "texture_decode", "feedback_copy", "shadow"};
+                                        "texture_decode", "feedback_copy", "shadow", "screen_copy"};
     const uint64_t mask = g->timestamp_bits >= 64 ? ~0ull : (1ull << g->timestamp_bits) - 1;
     std::vector<std::pair<double, size_t>> by_cost;
     double by_kind[std::size(kinds)] = {}, all = 0;
@@ -3121,7 +3250,7 @@ void drop(const Drops &drops) {
 // STA_SCENE_TRACE=V (developers): vblank V's scene's steps on stderr
 void trace(const Scene &s, const Scanout &scan) {
     static const char *const kinds[] = {"draw", "blocks_to_gpu", "gpu_upload", "spill", "fill", "local_copy",
-                                        "texture_decode", "feedback_copy", "shadow"};
+                                        "texture_decode", "feedback_copy", "shadow", "screen_copy"};
     static const char *const sources[] = {"-", "texture", "surface", "copy"};
     for (const auto &[id, si] : g->surfaces) {
         const SurfaceDesc &d = si.desc;
@@ -3197,7 +3326,7 @@ bool create_slot(Slot &slot) {
     VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sets_per_slot * 6},
-                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets_per_slot * 3},
+                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets_per_slot * 3 + table_size * 4},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets_per_slot}};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
 
@@ -3457,7 +3586,8 @@ int scene_open(PortGsPacing pacing, uint32_t scale_x, uint32_t scale_y) {
         return 0;
     }
     g->front = gs_front_create(&back);
-    g->builder = std::make_unique<Builder>(g->scale_x, g->scale_y);
+    g->counted = {};
+    g->builder = std::make_unique<Builder>(g->scale_x, g->scale_y, g->native_history);
     if (g->front == nullptr) {
         scene_close();
         return 0;
@@ -3905,7 +4035,7 @@ void scene_close() {
                 vt().vkDestroyPipeline(g->device, p, nullptr);
             }
         }
-        for (VkShaderModule m : {g->draw_vert, g->mesh_vert, g->model_vert, g->draw_frag}) {
+        for (VkShaderModule m : {g->draw_vert, g->mesh_vert, g->model_vert, g->model_geom, g->model_frag, g->draw_frag}) {
             if (m != VK_NULL_HANDLE) {
                 vt().vkDestroyShaderModule(g->device, m, nullptr);
             }
@@ -3918,17 +4048,35 @@ void scene_close() {
         if (g->layout != VK_NULL_HANDLE) {
             vt().vkDestroyPipelineLayout(g->device, g->layout, nullptr);
         }
+        if (g->table_layout) {
+            vt().vkDestroyDescriptorSetLayout(g->device, g->table_layout, nullptr);
+            std::fprintf(stderr, "[port] scene renderer: model image table peak %u/%u\n", g->peak_table, table_size);
+        }
         if (g->set_layout != VK_NULL_HANDLE) {
             vt().vkDestroyDescriptorSetLayout(g->device, g->set_layout, nullptr);
         }
         destroy_buffer(g->vram);
         destroy_buffer(g->tables);
+        for (int k = PORT_CENSUS_GIF_PRIMITIVES; k < PORT_CENSUS_COUNT; ++k) {
+            port_census_rendered(static_cast<PortCensusCount>(k), g->traffic[k]);
+        }
+        if (g->ui_moved) {
+            std::fprintf(stderr, "[port] scene renderer: %llu UI instances interpolated\n",
+                         static_cast<unsigned long long>(g->ui_moved));
+        }
         if (g->billboards) {
             std::fprintf(stderr, "[port] scene renderer: %llu native billboard records\n",
                          static_cast<unsigned long long>(g->billboards));
         }
         if (g->model_batches && g->builder) {
             const auto &b = g->builder->stats();
+            constexpr const char *sources[] = {"model", "light map", "particle", "UI"};
+            for (size_t k = 0; k != 4; ++k) {
+                std::fprintf(stderr, "[port] %s materials: %llu native, %llu fallback, %llu mismatches\n", sources[k],
+                             static_cast<unsigned long long>(b.materials[k]),
+                             static_cast<unsigned long long>(b.material_fallback[k]),
+                             static_cast<unsigned long long>(b.material_mismatches[k]));
+            }
             std::fprintf(stderr, "[port] native textures: %llu file draws (%llu images), %llu fallback draws, "
                                  "%llu mismatches; materials %s, depth %s\n",
                          static_cast<unsigned long long>(b.model_textures),
@@ -3989,6 +4137,7 @@ void release_frame() {
     g->frame_lead.valid = 0;
     g->before_lead.valid = 0;
     g->models_before.clear();
+    g->before_ui = {};
     g->before.instances.clear();
     g->before.matrices.clear();
     g->prisms_before.clear();
@@ -4021,10 +4170,14 @@ bool placed_between(const Scene &frame, float t, std::vector<Vertex> &out) {
     const bool moving = t > 0.0f && t < 1.0f && !g->shadows_before.empty();
     const bool shadows = !frame.shadows.empty() && (moving || g->between_turn);
     const bool world = !frame.world_points.empty() && g->between_turn;
-    if (!shadows && !world) {
+    const bool ui = !frame.ui_instances.empty() && !g->before_ui.instances.empty() && t >= 0.0f && t < 1.0f;
+    if (!shadows && !world && !ui) {
         return false;
     }
     out = frame.vertices;
+    if (ui) {
+        g->ui_moved += apply_ui_motion(g->before_ui, frame.ui_instances, out, t);
+    }
     if (world) {
         for (const ScreenPoints &w : frame.world_points) {
             std::span<Vertex> points(out.data() + w.first_vertex, w.vertex_count);
@@ -4075,6 +4228,7 @@ void keep_frame(uint64_t vblank) {
     g->frame_lead = g->scene_lead;
     if (g->frame_vblank != 0) {
         g->models_before.swap(g->frame.model_motion);
+        g->before_ui = keep_ui_motion(g->frame.ui_instances, g->frame.vertices);
         g->before.instances = g->frame.mesh_instances;
         g->before.matrices = g->frame.mesh_matrices;
         g->prisms_before.capture(g->frame);
@@ -4082,6 +4236,7 @@ void keep_frame(uint64_t vblank) {
         g->frame_interval = vblank - g->frame_vblank;
     } else {
         g->models_before.clear();
+        g->before_ui = {};
         g->before.instances.clear();
         g->before.matrices.clear();
         g->prisms_before.clear();
@@ -4101,7 +4256,7 @@ void keep_frame(uint64_t vblank) {
 // it to move from
 float between_time(uint64_t vblank, float phase) {
     if (g->frame_rate < 60 || g->frame_vblank == 0 || g->frame_interval < 2 || g->frame_interval > 4 ||
-        (g->before.instances.empty() && g->models_before.empty()) || vblank < g->frame_vblank) {
+        (g->before.instances.empty() && g->models_before.empty() && g->before_ui.instances.empty()) || vblank < g->frame_vblank) {
         return -1.0f;
     }
     float since = static_cast<float>(vblank - g->frame_vblank) + phase;
@@ -4120,13 +4275,16 @@ uint32_t frame_target() {
     }
     bool drawn = std::any_of(g->frame.draws.begin(), g->frame.draws.end(),
                              [&](const Draw &d) { return (d.pipeline.mesh || d.pipeline.model) && d.colour == target; });
-    return drawn ? target : no_surface;
+    const bool ui_frame = !g->frame.ui_instances.empty() && !g->before_ui.instances.empty() &&
+        std::any_of(g->frame.draws.begin(), g->frame.draws.end(), [&](const Draw &d) { return d.colour == target; });
+    return drawn || ui_frame ? target : no_surface;
 }
 
 struct PictureMotion {
     std::vector<MeshMatrices> meshes;
     std::vector<PortModelSetup> models;
-    bool empty() const { return meshes.empty() && models.empty(); }
+    bool ui = false;
+    bool empty() const { return !ui && meshes.empty() && models.empty(); }
 };
 
 // The kept frame drawn again with its meshes placed by `matrices`, everything it writes into stand-ins, and the
@@ -4266,6 +4424,7 @@ PictureMotion moved_matrices(float t, uint32_t &target, double shown_s) {
     }
     BetweenCount count;
     PictureMotion moved;
+    moved.ui = !g->frame.ui_instances.empty() && !g->before_ui.instances.empty();
     moved.meshes = matrices_between(frame_before_seen_from_frame(), g->frame, t, count);
     lead_matrices(moved.meshes, g->before_lead, g->frame_lead, t, shown_s);
     if (!g->frame.model_setups.empty()) {
@@ -4365,7 +4524,7 @@ size_t message_bytes(const Message &m) {
         return p->bytes.size();
     }
     if (const auto *ui = std::get_if<UiPacket>(&m)) {
-        return sizeof(UiPacket) + ui->quads.size() * sizeof(PortGsUiQuad);
+        return sizeof(UiPacket) + ui->quads.size() * sizeof(PortGsUiQuad) + ui->movie.size() * 4;
     }
     if (std::holds_alternative<ShadowPacket>(m)) {
         return sizeof(PortGsShadow);
@@ -4821,6 +4980,30 @@ void wait_to_turn(const VblankPicture &v) {
 void vsync_now(VblankPicture &v) {
     g->frame_rate = v.frame_rate;
     g->builder->vblank(v.privileged.data(), g->scene, g->scanout);
+    // The game thread owns the census. Accumulate privately until we join.
+    static const char *census = std::getenv("STA_DRAW_CENSUS");
+    if (census) {
+        static const char *from = std::getenv("STA_DRAW_CENSUS_FROM");
+        static const uint64_t start = from ? std::strtoull(from, nullptr, 10) : 0;
+        const auto &now = g->builder->stats();
+        const auto &prev = g->counted;
+        auto count = [&](PortCensusCount k, uint64_t n) {
+            if (g->vblanks >= start) {
+                g->traffic[k].total += n;
+                g->traffic[k].most = std::max(g->traffic[k].most, n);
+            }
+            return n;
+        };
+        count(PORT_CENSUS_GIF_PRIMITIVES, now.gif_primitives - prev.gif_primitives);
+        count(PORT_CENSUS_SCENE_SCREEN_COPIES, now.screen_copies - prev.screen_copies);
+        uint64_t reads = count(PORT_CENSUS_GS_TEXTURE_BYTES, now.texture_bytes - prev.texture_bytes);
+        reads += count(PORT_CENSUS_GS_CLUT_BYTES, now.palette_bytes - prev.palette_bytes);
+        reads += count(PORT_CENSUS_GS_FILL_BYTES, now.fill_bytes - prev.fill_bytes);
+        reads += count(PORT_CENSUS_GS_TRANSFER_BYTES, now.transfer_bytes - prev.transfer_bytes);
+        reads += count(PORT_CENSUS_GS_LOCAL_BYTES, now.local_bytes - prev.local_bytes);
+        count(PORT_CENSUS_GS_READ_BYTES, reads);
+        g->counted = now;
+    }
     // (the next vblank's draws: the rate as this vblank has it)
     g->builder->set_pictures_between(g->frame_rate >= 60);
     if (const char *t = std::getenv("STA_SCENE_TRACE"); t != nullptr && std::strtoull(t, nullptr, 10) == g->vblanks) {
@@ -4833,7 +5016,7 @@ void vsync_now(VblankPicture &v) {
     uint64_t vblank = ++g->vblanks;
     g->scene_lead = v.lead;
     note_shown(g->scanout);
-    bool game_frame = g->frame_rate >= 60 && has_mesh_draw(g->scene);
+    bool game_frame = g->frame_rate >= 60 && (has_mesh_draw(g->scene) || !g->scene.ui_instances.empty());
     bool nothing = sends_nothing(g->scene);
     if (!game_frame && !nothing) {
         release_frame();
@@ -5131,7 +5314,8 @@ bool load_state_now(PortStateIo *io) {
     g->last_own.valid = false;
     g->last_own_slot = -1;
     g->given = -1;
-    g->builder = std::make_unique<Builder>(g->scale_x, g->scale_y);
+    g->counted = {};
+    g->builder = std::make_unique<Builder>(g->scale_x, g->scale_y, g->native_history);
     bool ok = g->builder->state(io, {});
     gs_front_state(g->front, io);
     return ok;
@@ -5286,10 +5470,14 @@ void process(Message &m) {
         case PacketKind::gif: break;
         }
         port_host_float_end(mode);
-    } else if (const auto *ui = std::get_if<UiPacket>(&m)) {
+    } else if (auto *ui = std::get_if<UiPacket>(&m)) {
         GsPrim state;
-        gs_front_model_state(g->front, ui->prim, &state);
-        g->builder->ui(*ui, state);
+        if (ui->screen.kind != PORT_LAYER_NONE) {
+            g->builder->screen_layer(*ui);
+        } else {
+            gs_front_model_state(g->front, ui->prim, &state);
+            g->builder->ui(*ui, state);
+        }
     } else if (const auto *shadow = std::get_if<ShadowPacket>(&m)) {
         GsPrim state;
         gs_front_model_state(g->front, GS_TRIANGLE_STRIP, &state);

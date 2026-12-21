@@ -1,22 +1,32 @@
 diff --git a/src/game/effect/fx.c b/src/game/effect/fx.c
-index d2fd25ee75df3f16ec9a927f9b45179758765a8c..df83696e2074eaf8cee42fc39d33b489db7616d3 100644
+index d2fd25ee75df3f16ec9a927f9b45179758765a8c..4f0e3a03f0ae4ef30e2b3a52464ab6ddf3b02eb1 100644
 --- a/src/game/effect/fx.c
 +++ b/src/game/effect/fx.c
-@@ -190,7 +190,7 @@ s32 LightTex_Bind(u32 params, MdlLights *lights, Vec *color_in) {
+@@ -1,6 +1,7 @@
+ #include "game/texture.h"
+ #include "game/math.h"
+ #include "game/effect.h"
++#include "port/draw_record.h"
+ #include "game/gfx.h"
+ #include "sdk/math.h"
+ #include "game/core.h"
+@@ -190,7 +191,8 @@ s32 LightTex_Bind(u32 params, MdlLights *lights, Vec *color_in) {
              pkt = GsPkt_Alloc(1);
              tag.q = 0;
              tag.w[0] = 0x50000000;
 -            tag.w[1] = (uptr)tex->dma_tag;
 +            tag.w[1] = EE_WORD(tex->dma_tag);
++            tag.w[2] = port_draw_native_on() ? PORT_LIGHT_MAP_MARK : 0;
              *pkt = tag;
              light_tex_calls++;
          }
-@@ -217,7 +217,7 @@ s32 LightTex_Bind(u32 params, MdlLights *lights, Vec *color_in) {
+@@ -217,7 +219,8 @@ s32 LightTex_Bind(u32 params, MdlLights *lights, Vec *color_in) {
          pkt = GsPkt_Alloc(1);
          tag.q = 0;
          tag.w[0] = 0x50000000;
 -        tag.w[1] = (uptr)tex->dma_tag;
 +        tag.w[1] = EE_WORD(tex->dma_tag);
++        tag.w[2] = port_draw_native_on() ? PORT_LIGHT_MAP_MARK : 0;
          *pkt = tag;
          light_tex_calls++;
      }
@@ -88,7 +98,7 @@ index a881449fe65d3e6383e0e3ac61d6b16dc0a12cf9..53486f23d8c6646902f720a907f3d573
  
      sceVu0CopyMatrix((Mtx *)inst, &mtx_identity);
 diff --git a/src/game/effect/sfx_draw.c b/src/game/effect/sfx_draw.c
-index 8ee0f7e8655012c795c6887a26a9ade56acc338c..f250807cf0c4bba66eb46347aaff39caa90f517b 100644
+index 8ee0f7e8655012c795c6887a26a9ade56acc338c..7a5c0c902ac704204ae28f0b07e2c67b3c5b1101 100644
 --- a/src/game/effect/sfx_draw.c
 +++ b/src/game/effect/sfx_draw.c
 @@ -4,6 +4,15 @@
@@ -107,7 +117,25 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..f250807cf0c4bba66eb46347aaff39ca
  
  static inline void Fx_LinkSwapped(u16 left, u16 right) {
      fx_links[left].next = fx_links[right].next;
-@@ -185,6 +194,7 @@ body: {
+@@ -74,6 +83,17 @@ static inline MdlFrame *Sfx_PrimFrameInline(FxPrim *prim) {
+     return 0;
+ }
+ 
++static void Sfx_ResetDrawState(void) {
++    /* Later mesh effects inherit the depth mask set here. The layers can reorder the effects. */
++    if (port_draw_native_on()) {
++        Qword *tag = GsPkt_Alloc(1);
++        tag->q = 0;
++        tag->w[0] = 0x10000000;
++        tag->w[2] = port_draw_effect_reset();
++    }
++    Gfx_ResetBlendState();
++}
++
+ void Sfx_DrawMesh(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDraw *draw) {
+     u16 idx;
+     s32 i;
+@@ -185,6 +205,7 @@ body: {
          tag.w[3] = 4096.0f * u2f(prim->a);
          pkt[1].q = tag.q;
          GsPkt_Commit();
@@ -115,34 +143,60 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..f250807cf0c4bba66eb46347aaff39ca
          if (prims->inst && (*(*prims->inst)->res)->motion_count) {
              Mdl_AnimateAll(*prims->inst, 0, 0.033333335f * part->frame);
          }
-@@ -242,6 +252,8 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -209,7 +230,7 @@ cond:
+         goto body;
+     }
+ 
+-    Gfx_ResetBlendState();
++    Sfx_ResetDrawState();
+ }
+ 
+ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDraw *draw) {
+@@ -242,7 +263,12 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
      s32 raised;
      s32 ofs;
  
 +    port_census_add(PORT_CENSUS_BILLBOARDS, 1); /* PC: the draw census */
 +
      if (draw->type == 1 && node->tex) {
++        if (port_draw_billboards_on() && port_game_texture(node->tex)) {
++            port_draw_texture_native((u32)(node->tex - tex_slots));
++        }
          Tex_Bind(node->tex);
          GsPkt_CloseChain();
-@@ -326,6 +338,17 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+     }
+@@ -326,6 +352,30 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
  
              tag.q = 0;
              tag.w[0] = 0x10000001;
 +            if (port_draw_billboards_on()) {
 +                u64 identity;
 +                Texture *tex = draw->type == FX_DRAW_TEXTURED_SPRITE ? node->tex : NULL;
-+                const PortModelTexture *texture = NULL;
-+                if (tex && tex->kind == TEX_KIND_FILE && tex->offset >= 0 && (u32)tex->offset < tex->file->size) {
-+                    texture = port_model_texture((u32)(tex - tex_slots), tex->file->addr + tex->offset,
-+                            tex->file->size - tex->offset, tex->index, tex->tex0_word);
++                const PortModelTexture *texture = port_game_texture(tex);
++                PortDrawMaterial surface = {0};
++                surface.valid = !tex || texture != NULL;
++                surface.alpha_a = alpha_a;
++                surface.alpha_b = alpha_b;
++                surface.alpha_c = alpha_c;
++                surface.alpha_d = alpha_d;
++                surface.alpha_fix = alpha_fix;
++                surface.pabe = pabe;
++                surface.depth_test = ztst;
++                /* Sfx_DrawBillboard's failed alpha test writes only the frame buffer. */
++                surface.depth_write = 0;
++                if (tex) {
++                    surface.texture_alpha = tex->tex0.TCC;
++                    surface.texture_function = tex->tex0.TFX;
++                    surface.linear = tex->tex1.MMAG;
 +                }
 +                memcpy(&identity, part->pad_115, sizeof(identity));
 +                tag.w[2] = port_draw_billboard(prim, identity, raised ? 200.0f : 0.0f, texture);
++                port_draw_billboard_material(tag.w[2], &surface);
 +            }
              tag.w[3] = 0x6C018000;
              q[0] = tag;
              f = 0.0f;
-@@ -345,7 +368,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -345,7 +395,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
              q[3] = tag;
              tag.q = 0;
              tag.w[0] = 0x30000003;
@@ -151,6 +205,13 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..f250807cf0c4bba66eb46347aaff39ca
              tag.w[3] = 0x6C03C002;
              q[4] = tag;
              tag.q = 0;
+@@ -357,5 +407,5 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+         GsPkt_CloseChain();
+     }
+ 
+-    Gfx_ResetBlendState();
++    Sfx_ResetDrawState();
+ }
 diff --git a/src/game/effect/sfx_system.c b/src/game/effect/sfx_system.c
 index 4d6928485f62d1e59954f8de9ac4f60b7416edde..556c362995f4b5d4b62bc8ecba81c1d6ac851b58 100644
 --- a/src/game/effect/sfx_system.c

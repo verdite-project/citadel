@@ -96,6 +96,12 @@ static void free_queue(void) {
     }
 }
 
+static SDL_WindowFlags test_window_flags(void) {
+    // Exercise the swapchain and the extra presentation phases in unattended
+    // timing tests. A hidden window cannot measure scanout or input latency.
+    return getenv("STA_HIDDEN_WINDOW") ? SDL_WINDOW_HIDDEN : 0;
+}
+
 /* The window with SDL's Vulkan renderer on the renderer's device: 1 when made, else nothing is left made */
 static int open_on_device(const PortGsDevice *gpu) {
     VkInstance instance = (VkInstance)gpu->instance;
@@ -103,7 +109,8 @@ static int open_on_device(const PortGsDevice *gpu) {
     VkSurfaceKHR surface = 0;
     SDL_PropertiesID props;
 
-    window = SDL_CreateWindow("Citadel", WINDOW_WIDTH, WINDOW_HEIGHT, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
+    window = SDL_CreateWindow("Citadel", WINDOW_WIDTH, WINDOW_HEIGHT,
+                              SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN | test_window_flags());
     if (window == NULL) {
         port_log("window: no Vulkan window: %s", SDL_GetError());
         return 0;
@@ -316,8 +323,8 @@ int port_window_open(const PortGsDevice *gpu) {
         if (gpu != NULL) {
             port_log("window: pictures read back to the CPU instead");
         }
-        if (!SDL_CreateWindowAndRenderer("Citadel", WINDOW_WIDTH, WINDOW_HEIGHT, SDL_WINDOW_RESIZABLE, &window,
-                                         &renderer)) {
+        if (!SDL_CreateWindowAndRenderer("Citadel", WINDOW_WIDTH, WINDOW_HEIGHT,
+                                         SDL_WINDOW_RESIZABLE | test_window_flags(), &window, &renderer)) {
             port_log("window: no window: %s", SDL_GetError());
             SDL_Quit();
             return 0;

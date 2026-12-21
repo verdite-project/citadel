@@ -6,12 +6,14 @@
 #include <stdint.h>
 
 #include "port/draw_record.h"
+#include "port/model_vertices.h"
 
 #define DRAW_MARK_STATE 0x8000u /* a MARK's bit 15: a piece of the chain's state, else a record */
 
 /* A piece of VU1's state the chain sets, where its MARK is: what follows in the chain has it */
 typedef enum DrawStateKind {
     DRAW_STATE_CAMERA, /* matrices (VU1 0x00-0x0F), and the view (0x10-0x13) if has_view */
+    DRAW_STATE_EFFECT_RESET, /* Gfx_ResetBlendState after an effect masks depth writes */
     DRAW_STATE_FOG,    /* VU1 0x59 */
 } DrawStateKind;
 
@@ -24,6 +26,7 @@ typedef struct DrawStateKept {
     PortDrawMatrix matrices[4];
     PortDrawMatrix view;
     PortDrawFog fog;
+    uint32_t fog_rgb;
     const PortDrawMatrix *matrices_at; /* the game's, until read (NULL: a copy) */
     const PortDrawMatrix *view_at;
     const PortDrawFog *fog_at;
@@ -53,6 +56,7 @@ typedef struct DrawRecordKept {
 /* A batch with the effect colour set when it was made */
 typedef struct DrawBatchKept {
     PortDrawBatch batch;
+    PortModelBatchVertices vertices;
     int32_t effect_colour[4];
 } DrawBatchKept;
 

@@ -92,8 +92,15 @@ static int recording_now(void) {
     return 1;
 }
 
+/* MARKs identify short spans of the original DMA chain. The tag address
+   and serial must both agree, and each span can be consumed only once.
+   A restored or stale chain always falls through to its saved packets. */
+static PortScreenBatch screen_batches[32];
+static uint32_t screen_serial;
+
 static void close_renderers(void) {
     port_ui_set_renderer(NULL);
+    memset(screen_batches, 0, sizeof(screen_batches));
     port_draw_set_shadow_renderer(NULL);
     port_draw_set_billboard_renderer(NULL);
     port_draw_set_renderer(NULL, 0);
@@ -354,6 +361,9 @@ void port_gs_gif(int path, const void *data, size_t bytes) {
     if (bytes == 0) {
         return;
     }
+    if (path == 1 && kicks == PORT_GS_KICKS_2D && port_ui_on()) {
+        port_ui_trace_packet(data, bytes, port_draw_layers_current());
+    }
     data = squeezed(path, data, bytes);
     port_census_add(census_of(path), bytes / 16);
     if (renderer != NULL && renderer->take_picture != NULL) {
@@ -485,58 +495,113 @@ static void draw_billboard(const PortGsBillboard *billboard) {
     renderer->billboard(&placed);
 }
 
+PortScreenBatch *port_screen_begin(uint32_t *tag, PortLayerKind kind, uint32_t target) {
+    uint32_t serial = screen_serial++;
+    PortScreenBatch *batch = &screen_batches[serial % 32];
+    batch->layer = (PortScreenLayer){kind, target, target};
+    batch->count = 0;
+    batch->tag = tag;
+    batch->mark = tag[2] = PORT_SCREEN_LAYER_MARK | (serial & 0xffffu);
+    return batch;
+}
+
+int port_screen_submit(const uint32_t *tag) {
+    PortScreenBatch *batch = &screen_batches[tag[2] % 32];
+    if (!port_screen_passes_on() || batch->tag != tag || batch->mark != tag[2] || !tag[1] ||
+        batch->count > PORT_SCREEN_QUADS) {
+        return 0;
+    }
+    batch->tag = NULL;
+    if (batch->count) {
+        PortGsUi draw = {batch->quads, batch->count, 0, port_draw_layers_current(), NULL};
+        draw.screen = batch->layer;
+        renderer->ui(&draw);
+        port_census_add(PORT_CENSUS_SCREEN_PASSES, 1);
+    }
+    return 1;
+}
+
+void port_screen_clear(uint32_t target, uint32_t colour, uint32_t depth) {
+    PortGsUiQuad quad = {0};
+    PortGsUi draw = {&quad, 1, 0, 0, NULL};
+    draw.screen = (PortScreenLayer){PORT_LAYER_CLEAR, target};
+    quad.v[0].rgba = colour;
+    quad.v[0].z = (float)depth;
+    renderer->ui(&draw);
+    port_census_add(PORT_CENSUS_SCREEN_PASSES, 1);
+}
+
 int port_screen_passes_on(void) {
     return port_ui_on() && !getenv("STA_SCREEN_RECORD_FALLBACK");
 }
 
-/* The game's colour/depth targets, scissor and blend have been set in the chain. A full-screen
-   operation covers the whole viewport at any aspect ratio, independent of HUD anchors. */
+/* Coordinates in logical frame pixels, independent of the HUD anchors. */
 static PortGsUiQuad screen_rect(float x0, float y0, float x1, float y1, uint32_t rgba) {
     PortGsUiQuad quad = {0};
-
     quad.triangles = 3;
     for (unsigned i = 0; i < 4; ++i) {
-        quad.v[i].x = 1728.0f + ((i & 2) ? x1 : x0);
-        quad.v[i].y = 1824.0f + ((i & 1) ? y1 : y0);
+        quad.v[i].x = (i & 2) ? x1 : x0;
+        quad.v[i].y = (i & 1) ? y1 : y0;
+        quad.v[i].u = (i & 2) ? 640.0f : 0.0f;
+        quad.v[i].v = (i & 1) ? 448.0f : 0.0f;
         quad.v[i].rgba = rgba;
     }
     return quad;
 }
 
-int port_gs_screen_pass(uint32_t mark, uint32_t qwords) {
-    PortGsUiQuad quads[2];
-    PortGsUi draw = {quads, 1, 0x104, port_draw_layers_current(), NULL};
+int port_screen_movie(const uint8_t *pixels, int width, int height) {
+    if (!port_screen_passes_on() || width != 640 || height != 448) return 0;
+    PortGsUiQuad quad = screen_rect(0, 0, 640, 448, pixels ? 0x80808080u : 0);
+    PortGsUi draw = {&quad, 1, 0, 0, NULL};
+    draw.screen.kind = PORT_LAYER_MOVIE;
+    draw.movie = pixels;
+    renderer->ui(&draw);
+    if (!pixels) {
+        // The movie player clears both contiguous display buffers.
+        draw.screen.target = 0x1180;
+        renderer->ui(&draw);
+    }
+    port_census_add(PORT_CENSUS_SCREEN_PASSES, pixels ? 1 : 2);
+    return 1;
+}
 
-    if (!port_screen_passes_on()) {
+int port_gs_screen_pass(uint32_t mark, uint32_t qwords, uint32_t frame) {
+    const uint32_t history = 0x15Eu * 32;
+    uint32_t target = frame & 0xffffu;
+    PortGsUiQuad quads[2];
+    PortGsUi draw = {quads, 1, 0, port_draw_layers_current(), NULL};
+
+    if (!port_screen_passes_on() || (target != 0 && target != 0x1180)) {
         return 0;
     }
+    draw.screen.target = draw.screen.source = target;
     if (mark == PORT_PASS_HISTORY && qwords == 8) {
-        /* Keep the image for the game's freeze frame at the working resolution.
-           The surface has a 320 x 224 logical viewport with twice the pixel density. */
+        draw.screen.kind = PORT_LAYER_HISTORY;
+        draw.screen.target = history;
         quads[0] = screen_rect(0, 0, 320, 224, 0x80808080u);
-        for (unsigned i = 0; i < 4; ++i) {
-            quads[0].v[i].u = (i & 2) ? 640.0f : 0.0f;
-            quads[0].v[i].v = (i & 1) ? 448.0f : 0.0f;
-        }
-        draw.prim |= 0x10;
     } else if (mark == PORT_PASS_FLASH && qwords == 5) {
-        /* The preceding distort pass made the image. Its decal ignores the source colour. */
-        quads[0] = screen_rect(0, 0, 640, 448, 5);
+        draw.screen.kind = PORT_LAYER_FLASH;
+        draw.screen.source = history;
+        draw.screen.inset = frame >> 16;
+        quads[0] = screen_rect(0, 0, 640, 448, 0x80808080u);
         for (unsigned i = 0; i < 4; ++i) {
-            quads[0].v[i].u = (i & 2) ? 320.0f : 0.0f;
-            quads[0].v[i].v = (i & 1) ? 224.0f : 0.0f;
+            quads[0].v[i].u *= 0.5f;
+            quads[0].v[i].v *= 0.5f;
         }
-        draw.prim |= 0x10;
     } else if (mark == PORT_PASS_LETTERBOX && qwords == 6) {
+        draw.screen.kind = PORT_LAYER_LETTERBOX;
         quads[0] = screen_rect(0, 0, 640, 44, 0);
         quads[1] = screen_rect(0, 404, 640, 448, 0);
         draw.count = 2;
     } else if ((mark & ~255u) == PORT_PASS_FADE && qwords == 31) {
-        /* One continuous fade instead of the ten 64-pixel strips. */
-        uint32_t level = mark & 255u;
-        uint32_t alpha = level > 128 ? level - 128 : 128 - level;
-        quads[0] = screen_rect(0, 0, 640, 448, alpha << 24);
-        draw.prim |= 0x40;
+        const uint32_t level = mark & 255u;
+        if (level > 128) {
+            draw.screen.kind = PORT_LAYER_BRIGHTEN;
+            quads[0] = screen_rect(0, 0, 640, 448, 0x80000000u | level * 0x010101u);
+        } else {
+            draw.screen.kind = PORT_LAYER_FILTER;
+            quads[0] = screen_rect(0, 0, 640, 448, (128 - level) << 24);
+        }
     } else {
         return 0;
     }
@@ -547,22 +612,25 @@ int port_gs_screen_pass(uint32_t mark, uint32_t qwords) {
 
 static int draw_ui(const PortGsUi *ui) {
     const uint32_t context = (ui->prim >> 9) & 1u;
+    const uint32_t layer = port_draw_layers_current();
+    const int presentation = squeeze_ready && squeeze.draw_offset_x[context] == SQUEEZE_FRAME_OFFSET_X &&
+                             squeeze.drawn_width[context] == 640;
+    const int animation = squeeze_ready && !presentation && layer == 0 && (ui->prim & 7u) == 3u;
     PortGsUi placed = *ui;
     PortGsUiQuad adjusted[PORT_UI_MAX_QUADS];
     uint32_t i;
 
-    if (!squeeze_ready || squeeze.draw_offset_x[context] != SQUEEZE_FRAME_OFFSET_X ||
-        squeeze.drawn_width[context] != 640 || ui->count > PORT_UI_MAX_QUADS) {
-        return 0;
+    if ((!presentation && !animation) || ui->count > PORT_UI_MAX_QUADS) {
+        return PORT_UI_TARGET;
     }
-    if (ui->prim & 0x10u) {
+    if (presentation && (ui->prim & 0x10u)) {
         for (i = 0; i < GS_SQUEEZE_DRAWN; ++i) {
             if (squeeze.drawn_tbp[i] == squeeze.tbp[context] + 1) {
-                return 0; /* a sampled framebuffer, with the original packet layout */
+                return PORT_UI_FEEDBACK; /* a sampled framebuffer, with the original packet layout */
             }
         }
     }
-    if (port_widescreen()) {
+    if (presentation && port_widescreen()) {
         memcpy(adjusted, ui->quads, ui->count * sizeof(adjusted[0]));
         port_ui_widescreen(adjusted, ui->count, ui->prim, port_picture_shape(), squeeze.mark,
                            (float)port_widescreen_hud_inset() / 16.0f);
@@ -571,10 +639,16 @@ static int draw_ui(const PortGsUi *ui) {
     if (renderer->take_picture != NULL) {
         show_due(port_wall_seconds());
     }
-    placed.layer = port_draw_layers_current();
+    placed.layer = layer;
     renderer->ui(&placed);
     port_census_add(PORT_CENSUS_UI_BATCHES, 1);
     port_census_add(PORT_CENSUS_UI_QUADS, placed.count);
+    if (animation) {
+        port_census_add(PORT_CENSUS_UI_OFFSCREEN, 1);
+    }
+    if (placed.surface.valid) {
+        port_census_add(PORT_CENSUS_UI_DIRECT_MATERIAL, 1);
+    }
     return 1;
 }
 
@@ -895,6 +969,7 @@ void port_gs_state(PortStateIo *io) {
         /* Pending DMA from a state has its ordinary packets, but none of this run's record references. */
         port_draw_forget();
         port_ui_forget();
+        memset(screen_batches, 0, sizeof(screen_batches));
     }
     renderer->state(io);
 }

@@ -151,6 +151,8 @@ static struct {
     PortModelPass pass;
     PortModelSetup setup;
     PortModelMaterial material;
+    PortDrawMaterial surface;
+    const PortModelTexture *texture;
 } received[4];
 static size_t received_count;
 
@@ -171,6 +173,8 @@ static void take_draw(const PortGsModel *m) {
     received[n].pass = m->pass;
     received[n].setup = *m->setup;
     received[n].material = m->material;
+    received[n].surface = m->surface;
+    received[n].texture = m->texture;
     received[n].count = m->vertices.count;
 }
 
@@ -294,6 +298,85 @@ static void test_draws(void) {
     CHECK(!port_draw_skip_run(0));
     port_draw_set_renderer(NULL, 0);
     port_model_vertices_clear();
+}
+
+static void test_materials(void) {
+    PortModelSample sample = port_model_sample(92);
+    PortDrawBatch batch = sample.batch;
+    uint32_t pixels[256] = {0x80ABCDEFu};
+    const PortModelTexture *light = port_model_light_map(pixels);
+    uint32_t mark, cm, fm, reset;
+
+    received_count = 0;
+    port_draw_set_renderer(take_draw, 0);
+    port_census_start();
+    port_draw_texture_begin();
+    cm = port_draw_camera(sample.camera, &sample.view);
+    fm = port_draw_fog(&sample.fog);
+    port_draw_fog_colour(fm, 0x563412);
+    sample.record.point_light_count = 0;
+    sample.record.flags |= PORT_DRAW_EFFECT;
+    mark = port_draw_model(&sample.record);
+    batch.vertices_sent = sample.block;
+    batch.pass = PORT_PASS_LIGHT_MAP;
+    batch.prim = PORT_PRIM_TEXTURED | PORT_PRIM_FOG;
+    batch.surface = (PortDrawMaterial){.valid = 1, .fog = 1, .textured = 1, .alpha_test = 1, .alpha_ref = 42,
+                                       .depth_test = 2, .depth_write = 1, .linear = 1};
+    batch.texture = light;
+    batch.light_map = light;
+    port_draw_batch(&batch);
+    reset = port_draw_effect_reset();
+    port_draw_texture_native(4);
+    port_draw_texture_bind(4);
+    port_draw_texture_upload(4, 1024);
+    port_draw_texture_native(5);
+    port_draw_texture_bind(5);
+    port_draw_texture_bind(5); /* also needed by packets */
+    port_draw_animation_source(8);
+    port_draw_texture_bind(8);
+    port_draw_animation_target(9, 1);
+    port_draw_texture_reset();
+    port_draw_frame_sent();
+    CHECK(port_draw_skip_texture(PORT_TEXTURE_MARK | 4));
+    CHECK(!port_draw_skip_texture(PORT_TEXTURE_MARK | 5));
+    CHECK(!port_draw_skip_texture(PORT_TEXTURE_MARK | 6));
+    CHECK(port_draw_skip_texture(PORT_ANIMATION_MARK | 9));
+    CHECK(port_draw_skip_texture(PORT_LIGHT_MAP_MARK));
+    port_draw_mark(cm);
+    port_draw_mark(fm);
+    port_draw_mark(reset); /* precedes this draw in chain order */
+    port_draw_mark(mark);
+    CHECK(port_draw_skip_run(0));
+    CHECK(port_draw_skip_run(0x094));
+    CHECK(received_count == 2);
+    CHECK(received[0].surface.valid && received[0].surface.fog_rgb == 0x563412);
+    CHECK(received[0].surface.alpha_ref == 42 && !received[0].surface.depth_write);
+    CHECK(received[1].surface.context == 1 && received[1].texture == light);
+    CHECK(received[1].surface.blend && received[1].surface.alpha_b == 2);
+    port_census_frame(1);
+    CHECK(port_census_tally(PORT_CENSUS_MATERIAL_NATIVE).total == 2);
+    CHECK(port_census_tally(PORT_CENSUS_SKIPPED_BYTES).total == 2048);
+    port_draw_forget(); /* restoring a state with pending packets */
+    CHECK(!port_draw_skip_texture(PORT_TEXTURE_MARK | 4));
+    CHECK(!port_draw_skip_texture(PORT_ANIMATION_MARK | 9));
+    CHECK(!port_draw_skip_texture(PORT_LIGHT_MAP_MARK));
+    port_draw_texture_begin();
+    port_draw_animation_source(8);
+    port_draw_texture_bind(8);
+    port_draw_texture_bind(8);
+    port_draw_animation_target(9, 1);
+    port_draw_texture_reset();
+    port_draw_frame_sent();
+    CHECK(!port_draw_skip_texture(PORT_ANIMATION_MARK | 9));
+    port_draw_set_renderer(take_draw, 1);
+    port_draw_texture_begin();
+    port_draw_texture_native(4);
+    port_draw_texture_bind(4);
+    port_draw_texture_reset();
+    port_draw_frame_sent();
+    CHECK(!port_draw_skip_texture(PORT_TEXTURE_MARK | 4));
+    port_draw_set_renderer(NULL, 0);
+    port_draw_forget();
 }
 
 static PortGsShadow volume;
@@ -447,6 +530,7 @@ int main(void) {
     test_draws();
     test_particles();
     test_shadow();
+    test_materials();
     draw_record_check_start();
     CHECK(port_draw_records_on());
     for (int i = 0; i < 64; i++) {

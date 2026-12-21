@@ -13,6 +13,7 @@
 #include "scn_blend.h"
 #include "scn_memory.h"
 #include "scn_model_draw.h"
+#include "scn_ui_motion.h"
 
 namespace scn {
 
@@ -84,6 +85,9 @@ enum : uint32_t {
     DRAW_BLEND_UP = 1u << 17,   // ... subtracts it (reverse subtract): it raised
     DRAW_FILTER_UNIT = 1u << 18, // (the drawer's) linear by the GPU's filter, where it was found exact (scn_filter.glsl)
     DRAW_GRAZING = 1u << 19,     // (the drawer's) anisotropic: the GPU's own filter along the footprint, at its level
+    DRAW_PABE = 1u << 23, // blend only fragments with alpha bit 7 set
+    DRAW_SCREEN_CLEAR = 1u << 22,
+    DRAW_SCREEN_LAYER = 1u << 21, // sample a full-resolution frame, with optional softening and tint
     DRAW_MODEL_MATERIAL = 1u << 20, // floating-point material and lighting for native models
 };
 
@@ -100,7 +104,7 @@ struct DrawConstants {
     float depth_scale;    // 1 / the depth format's largest Z
     uint32_t texa;        // TA0 (bits 0-7), TA1 (8-15), AEM (16)
     float scale_y;        // and down
-    uint32_t pad;
+    uint32_t image_index;
     bool operator==(const DrawConstants &) const = default;
 };
 static_assert(sizeof(DrawConstants) == 64);
@@ -111,6 +115,8 @@ struct PipelineKey {
     bool depth_test = false, depth_write = false;
     uint8_t depth_compare = 0; // ZTST: 0 never, 1 always, 2 greater or equal, 3 greater
     uint8_t colour_mask = 0xF; // R G B A
+    bool indexed = false;       // model image table (scn_model.frag)
+    bool clip_lighting = false; // light newly clipped edges before screen-space interpolation
     bool model = false;        // a model draw record (scn_model.vert), no GS vertex buffer
     bool mesh = false;         // the vertices are a mesh's, placed by the GPU (scn_mesh.vert)
     bool operator==(const PipelineKey &) const = default;
@@ -151,6 +157,7 @@ struct Draw {
 // A texture's texels from the CPU (RGBA8, width * height), or decoded on the GPU from its copy of the GS's memory
 struct TextureMake {
     uint32_t texture = no_texture;
+    bool video = false;
     uint32_t width = 0, height = 0;
     std::vector<uint32_t> rgba;   // empty: decoded on the GPU (format, clut)
     std::vector<uint32_t> mips; // optional precomputed levels, packed after level zero on upload
@@ -171,6 +178,7 @@ struct Step {
         feedback_copy,  // feedback_rects[index] of surface `surface` copied for the draws after that read it as they
                         // draw into it
         shadow,         // shadows[index]: the game's shadow drawn the PC's way (scn_shadow.h)
+        screen_copy,    // take one full-resolution snapshot for an in-place screen effect
     };
     Kind kind;
     uint32_t index = 0;
@@ -230,6 +238,7 @@ struct Scene {
     std::vector<Vertex> vertices;
     std::vector<PortModelSetup> model_setups;
     std::vector<ModelMotion> model_motion;
+    std::vector<UiInstance> ui_instances;
     std::vector<ModelDraw> model_draws;
     std::vector<std::shared_ptr<const ModelGeometry>> model_geometry; // one per model_draw
     uint64_t model_serial = 0;
@@ -254,6 +263,7 @@ struct Scene {
         vertices.clear();
         model_setups.clear();
         model_motion.clear();
+        ui_instances.clear();
         model_draws.clear();
         model_geometry.clear();
         mesh_matrices.clear();

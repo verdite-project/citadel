@@ -10,6 +10,7 @@
 #include "port/draw_record.h"
 #include "port/draw_census.h"
 #include "port/gs_backend.h"
+#include "port/shadow_pass.h"
 #include "port/ui_record.h"
 
 #define RECORDS 4096u /* powers of two that divide 32768: a MARK's 15 bits name one slot */
@@ -26,6 +27,7 @@ typedef struct {
     uint64_t identity, serial, frame;
     float bias;
     const PortModelTexture *texture;
+    PortDrawMaterial surface;
 } Billboard;
 
 typedef struct {
@@ -60,15 +62,25 @@ static struct {
 } state;
 
 static void (*render)(const PortGsModel *);
-static int also_vu1;
+static int also_vu1, compare_lighting;
 static int reference_only;
 static uint64_t records_sent;
+typedef struct DrawShadowPlan {
+    uint64_t first, end, frame;
+    PortGsShadowPass pass;
+    int ready;
+} DrawShadowPlan;
+
+static DrawShadowPlan before_shadow, sent_shadow;
+static int shadow_pass_active, shadow_pass_fallback;
 static struct {
     PortDrawMatrix camera[4], view;
     PortDrawFog fog;
-    int has_camera, has_view, has_fog;
+    uint32_t fog_rgb;
+    int has_camera, has_view, has_fog, effect_reset;
     const Billboard *particle;
     const DrawRecordKept *record;
+    PortDrawPointLight reference_lights[PORT_DRAW_POINT_LIGHTS];
     PortModelState inputs;
     PortModelSetup setup;
     uint32_t next;
@@ -78,10 +90,13 @@ static struct {
 void port_draw_set_renderer(void (*draw)(const PortGsModel *), int need_packets) {
     render = draw;
     also_vu1 = need_packets || port_draw_check_on();
+    const char *materials = getenv("STA_NATIVE_MATERIALS");
+    compare_lighting = also_vu1 && materials && strcmp(materials, "0") == 0;
 }
 
 void port_draw_set_shadow_renderer(void (*draw)(const PortGsShadow *)) {
     draw_shadow = draw;
+    shadow_pass_fallback = draw && getenv("STA_SHADOW_PASS_FALLBACK") != NULL;
 }
 
 void port_draw_set_billboard_renderer(void (*draw)(const PortGsBillboard *)) {
@@ -97,8 +112,15 @@ uint32_t port_draw_billboard(const void *sprite, uint64_t identity, float depth_
         return 0;
     }
     uint64_t serial = particle_serial++;
-    particles[serial % PARTICLES] = (Billboard){sprite, identity, serial, frames_sent, depth_bias, texture};
+    particles[serial % PARTICLES] = (Billboard){sprite, identity, serial, frames_sent, depth_bias, texture, {0}};
     return BILLBOARD_MARK | (uint32_t)(serial & 0xFFFFu);
+}
+
+void port_draw_billboard_material(uint32_t mark, const PortDrawMaterial *surface) {
+    Billboard *p = &particles[mark % PARTICLES];
+    if ((mark & 0xFFFF0000u) == BILLBOARD_MARK && (p->serial & 0xFFFFu) == (mark & 0xFFFFu)) {
+        p->surface = *surface;
+    }
 }
 
 int port_draw_native_on(void) {
@@ -154,6 +176,16 @@ uint32_t port_draw_fog_at(const PortDrawFog *fog) {
         kept->fog_at = fog;
     }
     return state_mark(kept);
+}
+
+uint32_t port_draw_effect_reset(void) {
+    return state_mark(new_state(DRAW_STATE_EFFECT_RESET));
+}
+
+void port_draw_fog_colour(uint32_t mark, uint32_t rgb) {
+    if (mark && draw_record_state(mark)) {
+        states[(mark & MARK_BITS) % STATES].fog_rgb = rgb & 0xFFFFFFu;
+    }
 }
 
 void port_draw_waves(const PortDrawWaves *waves) {
@@ -215,16 +247,190 @@ static void read_references(void) {
     }
 }
 
+/* File uploads use the queue's existing jump as an optional bypass. The frame that owns it
+   has to be fully recorded, and the game's allocator must have dropped every file block before
+   DMA (Vram_Reset). In particular an untyped bind anywhere keeps the slot's original upload. */
+enum { FILE_SLOTS = 256, NATIVE = 1, SHARED = 2, ANIMATION_INPUT = 4, ANIMATION_OUTPUT = 8 };
+
+typedef struct {
+    uint8_t usage[FILE_SLOTS];
+    uint32_t bytes[FILE_SLOTS], uploads[FILE_SLOTS];
+    uint32_t expected;
+    int consumer;
+    int reset, active, animations;
+    uint64_t first_record, first_particle, first_state;
+} TexturePlan;
+
+static TexturePlan building, sent;
+
+void port_draw_texture_begin(void) {
+    const char *materials = getenv("STA_NATIVE_MATERIALS");
+    building = (TexturePlan){0};
+    building.first_record = record_serial;
+    building.first_state = state_serial;
+    building.first_particle = particle_serial;
+    building.animations = 1;
+    building.active = render && !also_vu1 && (!materials || strcmp(materials, "0") != 0) &&
+                      !getenv("STA_TEXTURE_UPLOAD_FALLBACK") && !getenv("STA_MODEL_TEXTURE_FALLBACK") &&
+                      !getenv("STA_MODEL_TEXTURE_CHECK") && !getenv("STA_MATERIAL_CHECK");
+}
+
+void port_draw_texture_native(uint32_t slot) {
+    building.expected = slot;
+    building.consumer = NATIVE;
+}
+
+void port_draw_animation_source(uint32_t slot) {
+    building.expected = slot;
+    building.consumer = ANIMATION_INPUT;
+}
+
+void port_draw_animation_target(uint32_t slot, int ready) {
+    if (slot < FILE_SLOTS && ready) {
+        building.usage[slot] |= ANIMATION_OUTPUT;
+    } else {
+        building.animations = 0;
+    }
+}
+
+void port_draw_texture_bind(uint32_t slot) {
+    if (slot < FILE_SLOTS) {
+        building.usage[slot] |= building.consumer && slot == building.expected ? building.consumer : SHARED;
+    }
+    building.consumer = 0;
+}
+
+void port_draw_texture_reset(void) {
+    building.reset = 1;
+}
+
+static void count_transfers(uint32_t count, uint32_t bytes, int skipped) {
+    port_census_add(PORT_CENSUS_QUEUED_UPLOADS, count);
+    port_census_add(PORT_CENSUS_QUEUED_BYTES, bytes);
+    port_census_add(skipped ? PORT_CENSUS_SKIPPED_UPLOADS : PORT_CENSUS_TEXTURE_UPLOADS, count);
+    port_census_add(skipped ? PORT_CENSUS_SKIPPED_BYTES : PORT_CENSUS_TEXTURE_BYTES, bytes);
+}
+
+void port_draw_texture_upload(uint32_t slot, uint32_t bytes) {
+    if (building.active && slot < FILE_SLOTS) {
+        building.bytes[slot] += bytes;
+        building.uploads[slot]++;
+    } else {
+        count_transfers(1, bytes, 0);
+    }
+}
+
+static int direct_slot(uint32_t slot) {
+    const int users = sent.usage[slot];
+    return sent.active && (users == NATIVE ||
+            (sent.animations && (users & ANIMATION_INPUT) && !(users & SHARED)));
+}
+
+int port_draw_skip_texture(uint32_t mark) {
+    uint32_t slot = mark & 0xFFFFu;
+    if (mark == PORT_LIGHT_MAP_MARK) {
+        count_transfers(1, 16 * 16 * 4, sent.active);
+        return sent.active;
+    }
+    if (!sent.active) {
+        return 0;
+    }
+    if (slot >= FILE_SLOTS) {
+        return 0;
+    }
+    if ((mark & 0xFFFF0000u) == PORT_ANIMATION_MARK) {
+        if (sent.animations && (sent.usage[slot] & ANIMATION_OUTPUT)) {
+            port_census_add(PORT_CENSUS_SKIPPED_ANIMATIONS, 1);
+            return 1;
+        }
+        return 0;
+    }
+    if ((mark & 0xFFFF0000u) != PORT_TEXTURE_MARK || !direct_slot(slot)) {
+        return 0;
+    }
+    port_census_add(PORT_CENSUS_SKIPPED_BINDS, 1);
+    return 1;
+}
+
+/* Resolve the complete frame before bypassing any of its transfers. A material may occur
+   in another layer or be shared with a consumer that only understands the original packets. */
+static void plan_transfers(void) {
+    sent = building;
+    building = (TexturePlan){0};
+    if (!sent.active || !sent.reset || record_serial - sent.first_record > RECORDS ||
+        particle_serial - sent.first_particle > PARTICLES || state_serial - sent.first_state > STATES) {
+        sent.active = 0;
+        return;
+    }
+    for (uint32_t i = 0; i < FILE_SLOTS; i++) {
+        if ((sent.usage[i] & SHARED) && (sent.usage[i] & (ANIMATION_INPUT | ANIMATION_OUTPUT))) {
+            sent.animations = 0;
+        }
+    }
+    for (uint64_t i = sent.first_particle; i < particle_serial; i++) {
+        const Billboard *p = &particles[i % PARTICLES];
+        uint16_t flags;
+        memcpy(&flags, (const uint8_t *)p->sprite + 44, sizeof(flags));
+        if (!p->surface.valid || ((flags & 0x10u) && !p->texture)) {
+            sent.active = 0;
+            return;
+        }
+    }
+    for (uint64_t i = sent.first_record; i < record_serial; i++) {
+        const DrawRecordKept *k = &records[i % RECORDS];
+        const PortDrawRecord *r = &k->record;
+        const DrawPointLightsKept *lights = draw_record_point_lights(k);
+        if (!k->batch_count) {
+            continue;
+        }
+        if (!r->bone_count || r->bone_count > PORT_DRAW_BONES || r->morph_count >= PORT_DRAW_MORPH_WEIGHTS ||
+            (r->point_light_count && (!lights || !lights->read || r->point_light_count > lights->count)) ||
+            batch_serial - k->first_batch > BATCHES) {
+            sent.active = 0;
+            return;
+        }
+        for (uint32_t n = 0; n < k->batch_count; n++) {
+            DrawBatchKept *item = &batches[(k->first_batch + n) % BATCHES];
+            const PortDrawBatch *b = &item->batch;
+            if (!b->surface.valid || (b->surface.textured && !b->texture) ||
+                (b->material_rows != 4 && b->material_rows != 2 && b->material_rows != 0) ||
+                (b->pass == PORT_PASS_LIGHT_MAP && !b->light_map) ||
+                !b->vertices_sent || !b->vertex_qwords || b->vertex_count < 3) {
+                sent.active = 0;
+                return;
+            }
+            item->vertices = port_model_vertices(b->vertices_sent, b->vertex_qwords, b->vertex_count, r->vertex_format,
+                                                (PortModelMorphLayout){r->morph_count, r->morph_mode});
+            if (!item->vertices.vertices) {
+                sent.active = 0;
+                return;
+            }
+        }
+    }
+}
+
 void port_draw_frame_sent(void) {
     port_ui_frame_sent();
+    sent_shadow = before_shadow;
+    before_shadow = (DrawShadowPlan){0};
+    shadow_pass_active = 0;
     if (!port_draw_records_on()) {
         return;
     }
     read_references();
+    chain.effect_reset = 0;
     records_sent = record_serial;
     frames_sent++;
     port_model_vertices_frame();
     port_model_texture_frame();
+    plan_transfers();
+    if (port_census_on()) {
+        for (uint32_t i = 0; i < FILE_SLOTS; i++) {
+            if (sent.uploads[i]) {
+                count_transfers(sent.uploads[i], sent.bytes[i], direct_slot(i));
+            }
+        }
+    }
     if (port_draw_check_on()) {
         draw_record_check_frame();
     }
@@ -278,6 +484,7 @@ void port_draw_batch(const PortDrawBatch *batch) {
     kept = &records[(record_serial - 1) % RECORDS];
     slot = &batches[batch_serial % BATCHES];
     slot->batch = *batch;
+    slot->vertices = (PortModelBatchVertices){0};
     memcpy(slot->effect_colour, state.effect_colour, sizeof(slot->effect_colour));
     batch_serial++;
     kept->batch_count++;
@@ -350,8 +557,11 @@ void port_draw_mark(uint32_t code) {
 
         if (!s || !s->read) {
             chain.has_camera = chain.has_view = chain.has_fog = 0;
+        } else if (s->kind == DRAW_STATE_EFFECT_RESET) {
+            chain.effect_reset = 1;
         } else if (s->kind == DRAW_STATE_FOG) {
             chain.fog = s->fog;
+            chain.fog_rgb = s->fog_rgb;
             chain.has_fog = 1;
         } else {
             memcpy(chain.camera, s->matrices, sizeof(chain.camera));
@@ -402,11 +612,81 @@ static int shadow_ready(const DrawRecordKept *k) {
     return 1;
 }
 
+uint32_t port_shadow_pass_begin(uint32_t width, uint32_t height, uint32_t depth_base, uint32_t depth_width_64,
+                                uint32_t depth_psm) {
+    if (!draw_shadow || also_vu1 || shadow_pass_fallback || before_shadow.pass.phase != PORT_GS_SHADOW_VOLUME) {
+        return 0;
+    }
+    before_shadow.first = record_serial;
+    before_shadow.frame = frames_sent;
+    before_shadow.pass = (PortGsShadowPass){PORT_GS_SHADOW_BEGIN, width, height, depth_base, depth_width_64, depth_psm, 0};
+    return PORT_SHADOW_BEGIN;
+}
+
+uint32_t port_shadow_pass_end(const float colour[4]) {
+    uint32_t rgba = 0;
+
+    if (before_shadow.pass.phase != PORT_GS_SHADOW_BEGIN || before_shadow.ready) {
+        return 0;
+    }
+    for (uint32_t c = 0; c < 4; ++c) {
+        if (!(colour[c] >= 0.0f && colour[c] <= 1.0f)) {
+            return 0;
+        }
+        rgba |= (uint32_t)(colour[c] * (c == 3 ? 128.0f : 255.0f)) << (8 * c);
+    }
+    before_shadow.end = record_serial;
+    before_shadow.pass.rgba = rgba;
+    before_shadow.ready = 1;
+    return PORT_SHADOW_END;
+}
+
+static int shadow_plan_ready(void) {
+    if (!draw_shadow || also_vu1 || shadow_pass_fallback || !sent_shadow.ready || !chain.has_camera ||
+        frames_sent - sent_shadow.frame != 1 || sent_shadow.end > records_sent ||
+        record_serial - sent_shadow.first > RECORDS) {
+        return 0;
+    }
+    for (uint64_t i = sent_shadow.first; i < sent_shadow.end; ++i) {
+        const DrawRecordKept *k = &records[i % RECORDS];
+        if (k->serial != i || (k->shadow_count && !shadow_ready(k))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int port_shadow_pass_skip(uint32_t mark, uint32_t qwords) {
+    if (mark == PORT_SHADOW_MASK) {
+        if (shadow_pass_active && (qwords == 3 || qwords == 4)) {
+            port_census_add(PORT_CENSUS_SHADOW_MASK_SKIPPED, 1);
+            return 1;
+        }
+        return 0;
+    }
+    if (mark == PORT_SHADOW_BEGIN && qwords == 8) {
+        shadow_pass_active = shadow_plan_ready();
+    } else if (mark != PORT_SHADOW_END || qwords != 9) {
+        return 0;
+    }
+    if (!shadow_pass_active) {
+        return 0;
+    }
+    PortGsShadow boundary = {0};
+    boundary.pass = sent_shadow.pass;
+    if (mark == PORT_SHADOW_END) {
+        boundary.pass.phase = PORT_GS_SHADOW_END;
+        shadow_pass_active = 0;
+        sent_shadow.ready = 0;
+        port_census_add(PORT_CENSUS_SHADOW_PASSES, 1);
+    }
+    draw_shadow(&boundary);
+    port_census_add(PORT_CENSUS_SHADOW_MASK_SKIPPED, 1);
+    return 1;
+}
+
 /* Preflight the entire mesh before bypassing setup. The conversion cache owns the bytes
    until at least the next frame. */
-static PortModelBatchVertices *converted;
-static uint32_t capacity;
-
 static int prepare(const DrawRecordKept *k) {
     const PortDrawRecord *r = &k->record;
     const DrawPointLightsKept *lights = draw_record_point_lights(k);
@@ -423,15 +703,6 @@ static int prepare(const DrawRecordKept *k) {
         (r->point_light_count && (!lights || !lights->read || r->point_light_count > lights->count))) {
         return 0;
     }
-    if (k->batch_count > capacity) {
-        PortModelBatchVertices *grown = realloc(converted, k->batch_count * sizeof(*converted));
-
-        if (!grown) {
-            return 0;
-        }
-        converted = grown;
-        capacity = k->batch_count;
-    }
     for (uint32_t i = 0; i < k->batch_count; i++) {
         const DrawBatchKept *kept = draw_record_batch(k, i);
         const PortDrawBatch *b = kept ? &kept->batch : NULL;
@@ -442,12 +713,24 @@ static int prepare(const DrawRecordKept *k) {
             (b->material_rows != 4 && b->material_rows != 2 && b->material_rows != 0)) {
             return 0;
         }
-        converted[i] = port_model_vertices(b->vertices_sent, b->vertex_qwords, b->vertex_count, r->vertex_format, morph);
-        if (!converted[i].vertices) {
+        if (!kept->vertices.vertices) {
+            batches[(k->first_batch + i) % BATCHES].vertices =
+                port_model_vertices(b->vertices_sent, b->vertex_qwords, b->vertex_count, r->vertex_format, morph);
+        }
+        if (!kept->vertices.vertices) {
             return 0;
         }
     }
     chain.inputs = (PortModelState){r, chain.camera, &chain.view, &chain.fog, &k->waves, lights ? lights->lights : NULL};
+    /* VU1 sees the live double-buffered Glow table at DMA time. Match that
+       input for the vertex comparison. Native motion keeps the frame's own
+       lights, frozen when the game handed over the frame. */
+    if (compare_lighting && r->point_light_count && lights) {
+        for (uint32_t i = 0; i < r->point_light_count; ++i) {
+            chain.reference_lights[i] = *lights->at[i];
+        }
+        chain.inputs.point_lights = chain.reference_lights;
+    }
     chain.setup = port_model_setup(&chain.inputs);
     return 1;
 }
@@ -487,6 +770,18 @@ int port_draw_skip_vertices(const void *data, uint32_t qwords) {
     return 0;
 }
 
+static void count_material(const PortDrawMaterial *m, const PortModelTexture *texture) {
+    port_census_add(m->valid ? PORT_CENSUS_MATERIAL_NATIVE : PORT_CENSUS_MATERIAL_FALLBACK, 1);
+    if (texture) {
+        switch (texture->kind) {
+        case PORT_TEXTURE_LIGHT_MAP: port_census_add(PORT_CENSUS_LIGHT_TEXTURE, 1); break;
+        case PORT_TEXTURE_ANIMATED: port_census_add(PORT_CENSUS_ANIMATED_TEXTURE, 1); break;
+        case PORT_TEXTURE_PALETTE16: port_census_add(PORT_CENSUS_PALETTE_TEXTURE, 1); break;
+        default: break;
+        }
+    }
+}
+
 /* FX particles have their own generation identifier. Keep offscreen particles so pictures between can
    move them back into view. Only the game's disabled bit prevents submission here. */
 static int draw_billboard(void) {
@@ -516,6 +811,15 @@ static int draw_billboard(void) {
         draw.prim = 4u | (flags & 0x7F8u);
         draw.flip_uv = !!(flags & 0x1000);
         draw.texture = (draw.prim & 0x10) ? p->texture : NULL;
+        draw.surface = p->surface;
+        draw.surface.gouraud = !!(flags & 8);
+        draw.surface.textured = !!(flags & 16);
+        draw.surface.fog = !!(flags & 32);
+        draw.surface.blend = !!(flags & 64);
+        draw.surface.uv = !!(flags & 256);
+        draw.surface.fog_rgb = chain.fog_rgb;
+        draw.surface.valid &= !draw.surface.textured || draw.texture != NULL;
+        count_material(&draw.surface, draw.texture);
         draw.depth_bias = p->bias;
         draw.layer = 0;
         draw.view_fixed = 0;
@@ -612,7 +916,8 @@ int port_draw_skip_run(uint32_t pc) {
     kept = draw_record_batch(k, chain.next);
     b = &kept->batch;
     draw.setup = &chain.setup;
-    draw.vertices = converted[chain.next++];
+    draw.vertices = kept->vertices;
+    chain.next++;
     draw.material = port_model_material(b, kept->effect_colour);
     draw.pass = b->pass == PORT_PASS_INSIDE ? PORT_MODEL_INSIDE : PORT_MODEL_LIT;
     draw.prim = 4u | (b->prim << 3); /* Gfx_InitGifTagTables: strip, context 1 */
@@ -625,10 +930,21 @@ int port_draw_skip_run(uint32_t pc) {
         draw.texture = b->texture;
         port_census_add(draw.texture ? PORT_CENSUS_MODEL_TEXTURE : PORT_CENSUS_MODEL_TEXTURE_FALLBACK, 1);
     }
+    draw.surface = b->surface;
+    if ((k->record.flags & PORT_DRAW_EFFECT) && chain.effect_reset) {
+        draw.surface.depth_write = 0;
+    }
+    draw.surface.fog_rgb = chain.fog_rgb;
+    count_material(&draw.surface, draw.texture);
     render(&draw);
     if (b->pass == PORT_PASS_LIGHT_MAP) {
         port_census_add(PORT_CENSUS_RECORD_LIGHT_MAP, 1);
-        draw.texture = NULL;
+        draw.texture = b->light_map;
+        /* The game's second context (GsPkt_ResetFrame) adds the light texture by source alpha. */
+        draw.surface = (PortDrawMaterial){.valid = draw.texture != NULL, .textured = 1, .gouraud = 1,
+            .blend = 1, .alpha_b = 2, .alpha_d = 1, .depth_test = 2, .depth_write = 1, .linear = 1,
+            .texture_alpha = 1, .context = 1};
+        count_material(&draw.surface, draw.texture);
         draw.pass = PORT_MODEL_LIGHT_MAPPED;
         draw.prim = 0x25C; /* mdl_light_tex_giftags: textured, blended, context 2 */
         render(&draw);
@@ -657,9 +973,6 @@ void port_draw_chain_end(void) {
 void port_draw_forget(void) {
     draw_record_reset();
     port_model_texture_clear();
-    free(converted);
-    converted = NULL;
-    capacity = 0;
 }
 
 void draw_record_reset(void) {
@@ -667,9 +980,12 @@ void draw_record_reset(void) {
     memset(states, 0, sizeof(states));
     memset(point_light_sets, 0, sizeof(point_light_sets));
     memset(&chain, 0, sizeof(chain));
+    building = sent = (TexturePlan){0};
     memset(particles, 0, sizeof(particles));
     shadow_serial = particle_serial = frames_sent = 0;
     reference_only = 0;
+    before_shadow = sent_shadow = (DrawShadowPlan){0};
+    shadow_pass_active = 0;
     records_sent = record_serial = 0;
     batch_serial = 0;
     state_serial = 0;

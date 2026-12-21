@@ -1,6 +1,8 @@
 #include "port/ui_record.h"
 
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define RECORDS 256u
@@ -15,6 +17,7 @@ typedef struct UiRecord {
     uint64_t serial;
     uint32_t count, prim, bytes;
     const PortModelTexture *texture;
+    PortDrawMaterial surface;
     PortGsUiQuad quads[PORT_UI_MAX_QUADS];
     uint8_t packet[MOST_QWORDS * 16u];
 } UiRecord;
@@ -22,12 +25,69 @@ typedef struct UiRecord {
 static UiRecord records[RECORDS];
 static PortGsUiQuad queued[SPRITES];
 static uint32_t queued_mask;
-static uint64_t serial, last_sent, first_sent;
+static uint64_t serial, last_sent, first_sent, last_reset;
+static uint64_t sprite_identity;
+static PortUiBlend sprite_blend;
+static int sprite_depth_write = 1;
+static PortUiOutcome outcome;
+static int marked;
 static const UiRecord *pending;
 static int (*render)(const PortGsUi *);
 
 int port_ui_on(void) {
     return render != NULL;
+}
+
+void port_ui_sprite_identity(uint64_t id) {
+    sprite_identity = id;
+}
+
+PortUiBlend port_ui_set_blend(PortUiBlend blend) {
+    PortUiBlend previous = sprite_blend;
+    sprite_blend = blend;
+    return previous;
+}
+
+void port_ui_select_blend(PortUiBlend blend) {
+    if (sprite_blend != PORT_UI_BLEND_COMPAT) {
+        sprite_blend = blend;
+    }
+}
+
+int port_ui_set_depth_write(int write) {
+    int previous = sprite_depth_write;
+    sprite_depth_write = write != 0;
+    return previous;
+}
+
+static PortDrawMaterial sprite_material(uint32_t prim, const PortModelTexture *texture, uint64_t tex1) {
+    PortDrawMaterial surface = {0};
+    uint8_t textured = (prim & 0x10u) != 0;
+
+    if (sprite_blend == PORT_UI_BLEND_COMPAT || (textured && !texture)) {
+        return surface;
+    }
+    surface.valid = 1;
+    surface.gouraud = (prim & 8u) != 0;
+    surface.textured = textured;
+    surface.blend = (prim & 0x40u) != 0;
+    surface.uv = (prim & 0x100u) != 0;
+    surface.context = (uint8_t)((prim >> 9) & 1u);
+    surface.depth_test = 1;
+    surface.depth_write = (uint8_t)sprite_depth_write;
+    surface.alpha_a = sprite_blend == PORT_UI_BLEND_SHADE ? 2 : 0;
+    surface.alpha_b = sprite_blend == PORT_UI_BLEND_ADDITIVE ? 2 : 1;
+    surface.alpha_d = 1;
+    if (texture) {
+        uint32_t lod = (uint32_t)(tex1 >> 32) & 0xfffu;
+        uint32_t minify_filter = (uint32_t)(tex1 >> 6) & 7u;
+        int minify = (tex1 & 1u) && lod > 0 && lod < 0x800u;
+        surface.linear = minify ? (minify_filter == 1 || minify_filter >= 4) : (tex1 & 0x20u) != 0;
+        surface.clamp_u = surface.clamp_v = 1;
+        surface.texture_alpha = (uint8_t)((texture->tex0 >> 34) & 1u);
+        surface.texture_function = (uint8_t)((texture->tex0 >> 35) & 3u);
+    }
+    return surface;
 }
 
 void port_ui_quad(uint32_t index, const float xy[4][2], const float uv[4], uint32_t rgba, int rotated) {
@@ -39,6 +99,7 @@ void port_ui_quad(uint32_t index, const float xy[4][2], const float uv[4], uint3
         return;
     }
     queued_mask &= ~(1u << index);
+    queued[index].identity = sprite_identity;
     for (i = 0; i < 4; ++i) {
         PortGsUiVertex *dst = &queued[index].v[i];
         dst->x = xy[i][0] + UI_X0;
@@ -79,6 +140,7 @@ static UiRecord *keep(const PortGsUiQuad *quads, uint32_t count, uint32_t prim, 
     record->prim = prim;
     record->bytes = bytes;
     record->texture = texture;
+    record->surface = (PortDrawMaterial){0};
     memcpy(record->quads, quads, count * sizeof(quads[0]));
     return record;
 }
@@ -87,8 +149,25 @@ static uint32_t mark_for(const UiRecord *record) {
     return 0x07000000u | (PORT_UI_MARK_NUM << 16) | (uint32_t)(record->serial & 0xFFFFu);
 }
 
+/* Ui_DrawSprite's far-edge half-texel inset can reach -0.5 when a gauge empties. Read the masked
+   14-bit value from the game's packed UV for wrapped components. In-range coordinates stay float. */
+static float sprite_texel(float texel, const uint8_t *packed) {
+    uint32_t encoded;
+
+    if (texel >= 0.0f && texel < 1024.0f) {
+        return texel;
+    }
+    memcpy(&encoded, packed, sizeof(encoded));
+    return (float)(encoded & 0x3FFFu) / 16.0f;
+}
+
 uint32_t port_ui_flush(uint32_t count, uint32_t prim, const PortModelTexture *texture, const void *tag,
                        const void *packed_quads) {
+    return port_ui_flush_material(count, prim, texture, 0, tag, packed_quads);
+}
+
+uint32_t port_ui_flush_material(uint32_t count, uint32_t prim, const PortModelTexture *texture, uint64_t tex1,
+                                const void *tag, const void *packed_quads) {
     uint32_t mask = queued_mask;
     UiRecord *record;
 
@@ -96,10 +175,23 @@ uint32_t port_ui_flush(uint32_t count, uint32_t prim, const PortModelTexture *te
     if (count == 0 || count > SPRITES || mask != (1u << count) - 1) {
         return 0;
     }
+    if (prim & 0x10u) {
+        const uint8_t *packed = packed_quads;
+        for (uint32_t i = 0; i < count; ++i) {
+            for (uint32_t k = 0; k < 4; ++k) {
+                /* Each sprite has one RGBAQ write, then a UV and an XYZF2 per corner. */
+                const uint8_t *uv = packed + i * PACKED_QUAD_BYTES + (1 + 2 * k) * 16;
+                PortGsUiVertex *v = &queued[i].v[k];
+                v->u = sprite_texel(v->u, uv);
+                v->v = sprite_texel(v->v, uv + sizeof(uint32_t));
+            }
+        }
+    }
     record = keep(queued, count, prim, texture, 16 + count * PACKED_QUAD_BYTES);
     if (!record) {
         return 0;
     }
+    record->surface = sprite_material(prim, texture, tex1);
     memcpy(record->packet, tag, 16);
     memcpy(record->packet + 16, packed_quads, count * PACKED_QUAD_BYTES);
     return mark_for(record);
@@ -124,16 +216,76 @@ void port_ui_frame_sent(void) {
     first_sent = last_sent;
     last_sent = serial;
     pending = NULL;
+    marked = 0;
 }
 
 void port_ui_mark(uint32_t mark) {
     const UiRecord *record = &records[mark % RECORDS];
-    pending = render && (record->serial & 0xFFFFu) == mark && record->serial >= first_sent &&
-              record->serial < last_sent ? record : NULL;
+    /* Movie_Play can resubmit the previous layer's clear after the movie.
+       Its two untextured flat triangles have no borrowed state. Only allow
+       such records across sends, still checking every unpacked byte below. */
+    int reusable = record->prim == 0x43 && record->count == 1 && !record->texture &&
+                   record->quads[0].triangles == 1 && !record->quads[0].identity;
+    pending = render && (record->serial & 0xFFFFu) == mark && record->serial < last_sent &&
+              record->serial >= (reusable ? last_reset : first_sent) ? record : NULL;
+    marked = 1;
 }
 
 void port_ui_cancel(void) {
     pending = NULL;
+    marked = 0;
+}
+
+PortUiOutcome port_ui_outcome(void) {
+    return outcome;
+}
+
+/* STA_NATIVE_UI_TRACE=1 reports the first GIF tag of packets left to the compatibility path. */
+typedef struct UiTrace {
+    uint64_t tag, regs, count;
+    uint32_t layer, reason;
+    size_t bytes;
+} UiTrace;
+
+static UiTrace trace[256];
+static size_t trace_count;
+static uint64_t trace_other;
+
+static void report_ui_trace(void) {
+    for (size_t i = 0; i < trace_count; ++i) {
+        const UiTrace *p = &trace[i];
+        fprintf(stderr, "[port] UI packet: %llu occurrences, reason %u, layer %u, %zu bytes, tag %016llx %016llx\n",
+                (unsigned long long)p->count, p->reason, p->layer, p->bytes,
+                (unsigned long long)p->tag, (unsigned long long)p->regs);
+    }
+    if (trace_other) {
+        fprintf(stderr, "[port] UI packet: %llu more occurrences with other GIF tags\n", (unsigned long long)trace_other);
+    }
+}
+
+void port_ui_trace_packet(const void *data, size_t bytes, uint32_t layer) {
+    static int enabled = -1;
+    uint64_t tag[2];
+
+    if (enabled < 0) {
+        enabled = getenv("STA_NATIVE_UI_TRACE") != NULL && atexit(report_ui_trace) == 0;
+    }
+    if (!enabled || bytes < sizeof(tag)) {
+        return;
+    }
+    memcpy(tag, data, sizeof(tag));
+    for (size_t i = 0; i < trace_count; ++i) {
+        UiTrace *p = &trace[i];
+        if (p->tag == tag[0] && p->regs == tag[1] && p->bytes == bytes && p->layer == layer && p->reason == outcome) {
+            ++p->count;
+            return;
+        }
+    }
+    if (trace_count < sizeof(trace) / sizeof(trace[0])) {
+        trace[trace_count++] = (UiTrace){tag[0], tag[1], 1, layer, outcome, bytes};
+    } else {
+        ++trace_other;
+    }
 }
 
 int port_ui_skip_run(uint32_t pc, const uint8_t *data, uint32_t top) {
@@ -141,7 +293,8 @@ int port_ui_skip_run(uint32_t pc, const uint8_t *data, uint32_t top) {
     uint32_t bytes, first;
     PortGsUi draw;
 
-    pending = NULL;
+    outcome = marked ? PORT_UI_EXPIRED : PORT_UI_UNRECORDED;
+    port_ui_cancel();
     if (pc != 0x786 || !record || !render) {
         return 0;
     }
@@ -153,10 +306,13 @@ int port_ui_skip_run(uint32_t pc, const uint8_t *data, uint32_t top) {
     }
     if (memcmp(record->packet, data + 16 * top, first) != 0 ||
         memcmp(record->packet + first, data, bytes - first) != 0) {
+        outcome = PORT_UI_UNPACK;
         return 0;
     }
-    draw = (PortGsUi){record->quads, record->count, record->prim, 0, record->texture};
-    return render(&draw);
+    draw = (PortGsUi){.quads = record->quads, .count = record->count, .prim = record->prim,
+                       .texture = record->texture, .surface = record->surface};
+    outcome = (PortUiOutcome)render(&draw);
+    return outcome == PORT_UI_RECORDED;
 }
 
 void port_ui_set_renderer(int (*draw)(const PortGsUi *)) {
@@ -166,8 +322,11 @@ void port_ui_set_renderer(int (*draw)(const PortGsUi *)) {
 
 void port_ui_forget(void) {
     queued_mask = 0;
-    first_sent = last_sent = serial;
-    pending = NULL;
+    last_reset = first_sent = last_sent = serial;
+    sprite_identity = 0;
+    sprite_blend = PORT_UI_BLEND_COMPAT;
+    sprite_depth_write = 1;
+    port_ui_cancel();
 }
 
 static void clamp_row(PortGsUiVertex *corner, const PortGsUiVertex *other) {

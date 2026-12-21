@@ -109,9 +109,79 @@ void check_format(uint32_t psm) {
     CHECK(!port_model_texture(4, table.data(), table.size(), 0, tex0));
     port_model_texture_clear();
 }
+void generated_images() {
+    uint32_t pixels[256]{};
+    pixels[0] = 0x80123456u;
+    const auto *light = port_model_light_map(pixels);
+    CHECK(light && light->kind == PORT_TEXTURE_LIGHT_MAP && light->width == 16);
+    CHECK(port_model_light_map(pixels) == light);
+    pixels[0] = 0x80776655u;
+    const auto *next = port_model_light_map(pixels);
+    CHECK(next && light && light->key != next->key && light->rgba[0] == 0x80123456u);
+
+    // Scroll by one texel, then blend the left two pixels of another layer at 50%.
+    uint32_t source[] = {0x80102030u, 0x80405060u, 0x80708090u, 0x80A0B0C0u};
+    PortModelTexture tex{0, 1ull << 34, 4, 1, source, PORT_TEXTURE_FILE};
+    PortTextureLayer layer{&tex, 0x80808080u, 0, 0, 1, 2, 1, 64, 0, 0};
+    port_texture_animation_begin(3, tex.tex0, 4, 1);
+    port_texture_animation_rect(&layer, 0, 0, 4, 1, 16, 0, 80, 16);
+    layer.blend = 1;
+    port_texture_animation_rect(&layer, 0, 0, 2, 1, 0, 0, 32, 16);
+    CHECK(port_texture_animation_end());
+    const auto *animated = port_model_texture_resident(3);
+    CHECK(animated && animated->kind == PORT_TEXTURE_ANIMATED);
+    CHECK(animated && animated->rgba[0] == 0x80283848u && animated->rgba[3] == source[0]);
+    port_model_texture_frame();
+    CHECK(!port_model_texture_resident(3));
+    layer.blend = 0;
+    layer.linear = 1;
+    port_texture_animation_begin(3, tex.tex0, 4, 1);
+    port_texture_animation_rect(&layer, 0, 0, 4, 1, 8, 8, 72, 24);
+    CHECK(port_texture_animation_end());
+    const auto *fresh = port_model_texture_resident(3);
+    CHECK(fresh && std::equal(source, source + 4, fresh->rgba));
+    CHECK(fresh && animated && fresh->key != animated->key && animated->rgba[3] == source[0]);
+    // A state load invalidates both scratch caches, even if the slot and source addresses recur.
+    port_model_texture_clear();
+    CHECK(!port_model_texture_resident(3));
+    pixels[0] = 0x80010203u;
+    CHECK(port_model_light_map(pixels)->rgba[0] == pixels[0]);
+    port_texture_animation_begin(3, tex.tex0, 4, 1);
+    layer.source = nullptr;
+    port_texture_animation_rect(&layer, 0, 0, 4, 1, 8, 8, 72, 24);
+    CHECK(!port_texture_animation_end() && !port_model_texture_resident(3));
+    port_model_texture_clear();
+}
+
+void special_palettes() {
+    Bytes table(96);
+    put(table, 0, 0x58495454);
+    put(table, 8, 1);
+    put(table, 16 + 44, 0x14u << 24);
+    put(table, 16 + 52, 2u << 24);
+    put(table, 16 + 8, transfer(table, 8, 8, 4));
+    auto palette = transfer(table, 8, 2, 16);
+    put(table, 16 + 36, palette);
+    put(table, palette + 128, 0x00007C1F);
+    put(table, 4, static_cast<uint32_t>(table.size()));
+    uint64_t tex0 = 0x14ull << 20 | 3ull << 26 | 3ull << 30 | 2ull << 51;
+    CHECK(!port_model_texture(0, table.data(), table.size(), 0, tex0 | (1ull << 34)));
+    const auto *tex = port_model_texture(0, table.data(), table.size(), 0, tex0);
+    CHECK(tex && tex->kind == PORT_TEXTURE_PALETTE16 && tex->rgba[0] == 0x80F800F8u);
+    port_model_texture_clear();
+    put(table, 16 + 36, 0);
+    put(table, 16 + 52, 0);
+    CHECK(!port_model_texture(0, table.data(), table.size(), 0, 0x14ull << 20));
+    std::memcpy(table.data() + 16, "A_NULL", 7);
+    const auto *empty = port_model_texture(0, table.data(), table.size(), 0, 0x14ull << 20);
+    CHECK(empty && empty->kind == PORT_TEXTURE_EMPTY && empty->rgba[0] == 0);
+    port_model_texture_clear();
+}
 } // namespace
 
 int main() {
+    generated_images();
+    special_palettes();
     check_format(0);
     check_format(0x13);
     check_format(0x14);

@@ -11,6 +11,7 @@
 // attributes interpolated in the triangle's own space (S T Q before the divide: scn_draw.frag's "whole" path).
 #extension GL_GOOGLE_include_directive : require
 #include "scn_constants.glsl"
+#define SCN_MODEL_DRAW
 #include "scn_model.glsl"
 
 // The draws: gl_InstanceIndex (the draw's firstInstance) picks one
@@ -33,6 +34,8 @@ layout(location = 3) smooth out vec4 v_whole_rgba;
 layout(location = 4) smooth out vec3 v_whole_stq;
 layout(location = 5) smooth out float v_whole_fog;
 layout(location = 6) flat out uint v_whole;
+layout(location = 7) flat out vec4 fog_range;
+layout(location = 8) flat out uint float_fog;
 
 out gl_PerVertex {
     vec4 gl_Position;
@@ -41,6 +44,8 @@ out gl_PerVertex {
 
 void main() {
     ModelDraw d = model_draws[gl_InstanceIndex];
+    fog_range = model_setups[d.setup].fog;
+    float_fog = pc.flags & DRAW_MODEL_MATERIAL;
     uint local = uint(gl_VertexIndex);
     uint closing = local / 3u + 2u;          // the triangle's last vertex in the strip
     uint index = closing - 2u + local % 3u;  // this corner's
@@ -53,7 +58,14 @@ void main() {
         float cosine = clamp(shape.z, -1.0, 1.0);
         float sine = sqrt(max(0.0, 1.0 - cosine * cosine));
         vec2 delta = mat2(cosine, -sine, sine, cosine) * side;
-        vec2 window = center.xy + delta - (d.offset - 0.5 / vec2(pc.scale_x, pc.scale_y)) * center.w;
+        vec2 pixel = center.xy + delta;
+        // The reference truncates XY to 12.4 and wraps at 4096. Reproduce
+        // that discontinuity only for geometry comparisons. On the native
+        // path a large particle continues smoothly through the viewport.
+        if ((pc.flags & DRAW_MODEL_MATERIAL) == 0u && center.w > 0.0) {
+            pixel = mod(trunc(pixel * (16.0 / center.w)), 65536.0) * (center.w / 16.0);
+        }
+        vec2 window = pixel - (d.offset - 0.5 / vec2(pc.scale_x, pc.scale_y)) * center.w;
         gl_Position = vec4(window * (2.0 / pc.target_size) - center.w,
                            (center.z + shape.w * center.w) * pc.depth_scale, center.w);
         for (int i = 0; i < 6; ++i) {
@@ -61,7 +73,13 @@ void main() {
         }
         gl_ClipDistance[6] = any(greaterThan(abs(clip.xyz), vec3(abs(clip.w)))) ? -1.0 : 1.0;
         v_whole = 1u;
-        v_whole_rgba = v_rgba = d.material[0];
+        vec4 colour = d.material[0];
+        // VU1 0x56B copies RGBA through a float addition. It flushes
+        // subnormal packed colours to zero. Keep that quirk confined to
+        // the comparison path, alongside the wrapped screen positions.
+        if ((pc.flags & DRAW_MODEL_MATERIAL) == 0u && colour.b < 128.0 &&
+            (uint(colour.a) & 127u) == 0u) colour = vec4(0.0);
+        v_whole_rgba = v_rgba = colour;
         v_whole_stq = v_stq = vec3(mix(d.material[1].xy, d.material[1].zw, corner), 1.0);
         v_whole_fog = v_fog = 255.0;
         return;
@@ -102,10 +120,15 @@ void main() {
 
     // Convert before interpolation so a negative corner cannot cut a hole in the strip.
     p.colour.a = model_draw_alpha(p.colour.a);
+    // Compare the same per-corner inputs as the packed reference. Retain
+    // fractional lighting in the normal floating-point material path.
+    if ((pc.flags & DRAW_MODEL_MATERIAL) == 0u) {
+        p.colour = trunc(p.colour);
+    }
     v_rgba = p.colour;
     v_stq = p.stq; // unused, the fragment shader selects the smooth attributes
     v_fog = p.fog;
-    v_whole = 1u;
+    v_whole = clip_test ? 1u : 2u;
     v_whole_rgba = p.colour;
     v_whole_stq = p.stq;
     v_whole_fog = p.fog;

@@ -17,6 +17,7 @@
 #include "port/host.h"
 #include "port/savestate.h"
 #include "port/platform.h"
+#include "port/shadow_pass.h"
 #include "port/ui_record.h"
 
 #define VU1_QWORDS 1024
@@ -240,7 +241,15 @@ static void start_vu1(int cont) {
         if (pc == 0x786 && port_ui_on() && !port_draw_check_on()) {
             /* 0x786 only forwards the complete packet at TOP. Preserve the GIF fallback for
                framebuffer textures and unsupported UI, with the usual 2D widescreen rules. */
+            static const PortCensusCount reasons[] = {
+                [PORT_UI_UNRECORDED] = PORT_CENSUS_UI_NO_MARK,
+                [PORT_UI_EXPIRED] = PORT_CENSUS_UI_EXPIRED,
+                [PORT_UI_UNPACK] = PORT_CENSUS_UI_UNPACK,
+                [PORT_UI_TARGET] = PORT_CENSUS_UI_TARGET,
+                [PORT_UI_FEEDBACK] = PORT_CENSUS_UI_FEEDBACK,
+            };
             port_census_add(PORT_CENSUS_UI_PACKETS, 1);
+            port_census_add(reasons[port_ui_outcome()], 1);
             port_gs_kicks_from(PORT_GS_KICKS_2D);
             port_gif_path1_kick(vif.top);
             port_gs_kicks_from(PORT_GS_KICKS_OTHER);
@@ -299,7 +308,9 @@ static int begin(uint32_t code) {
             port_ui_mark(imm);
         } else {
             port_ui_cancel();
-            port_draw_mark(code);
+            if ((code & 0xFFFF0000u) != PORT_SHADOW_MARK) {
+                port_draw_mark(code);
+            }
         }
         return 0;
     case 0x10: /* FLUSHE */

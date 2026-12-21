@@ -48,6 +48,13 @@ int main(void) {
     CHECK(port_census_tally(PORT_CENSUS_COUNT).total == 0);
     CHECK(strcmp(port_census_name(PORT_CENSUS_COUNT), "?") == 0);
 
+    port_census_rendered(PORT_CENSUS_GS_READ_BYTES, (PortCensusTally){256, 256});
+    port_census_rendered(PORT_CENSUS_GS_READ_BYTES, (PortCensusTally){768, 512});
+    t = port_census_tally(PORT_CENSUS_GS_READ_BYTES);
+    CHECK(t.total == 1024 && t.most == 512);
+    port_census_rendered(PORT_CENSUS_MODEL_MESHES, (PortCensusTally){999, 999});
+    CHECK(port_census_tally(PORT_CENSUS_MODEL_MESHES).total == 9);
+
     /* every count has a name */
     for (int n = 0; n < PORT_CENSUS_COUNT; n++) {
         CHECK(port_census_name((PortCensusCount)n) != NULL && port_census_name((PortCensusCount)n)[0] != '\0');

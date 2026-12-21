@@ -94,6 +94,7 @@ typedef enum PortScreenSt {
 
 /* PortDrawRecord.flags */
 #define PORT_DRAW_MAP_PART 0x2u /* a rigid area part drawn by Mdl_DrawBoneMesh */
+#define PORT_DRAW_EFFECT 0x2u /* effect meshes inherit the depth mask selected by earlier effect draws */
 #define PORT_DRAW_CLIP_TEST 0x1u /* the batches drawn by the clip test's transform (VU1 40.w bit 2 or 3) */
 
 /* The lights Mdl_UploadLights sends (MdlLights; VU1 0x2B-0x34) */
@@ -142,6 +143,21 @@ typedef enum PortDrawPass {
 #define PORT_PRIM_BLEND 0x8u
 #define PORT_PRIM_ANTIALIAS 0x10u
 
+/* The material chosen by Mdl_SetTestMode/Mdl_BindMaterial or Sfx_DrawBillboard, before packing.
+   valid=0 asks for the compatibility state. A/B/D select source (0), destination (1) or zero (2).
+   C selects source alpha (0), destination alpha (1) or alpha_fix (2), where 128 is one.
+   alpha_test means alpha > alpha_ref. A failed test discards. The game's always-fail FB_ONLY
+   mode is represented directly as alpha_test=0 and depth_write=0. depth_test is 1 always,
+   2 greater or equal, 3 greater. Context 0 is the normal target and 1 is the light map.
+   texture_function is 0 modulate, 1 decal, 2 highlight, 3 highlight2. UV is in texels. */
+typedef struct PortDrawMaterial {
+    uint32_t fog_rgb;
+    uint8_t valid, textured, gouraud, fog, blend, pabe;
+    uint8_t alpha_a, alpha_b, alpha_c, alpha_d, alpha_fix;
+    uint8_t alpha_test, alpha_ref, depth_test, depth_write;
+    uint8_t linear, clamp_u, clamp_v, texture_alpha, texture_function, uv, context;
+} PortDrawMaterial;
+
 typedef struct PortDrawBatch {
     const void *file;          /* the model file (its MemPoolBlock: the same while the file is loaded, though the pool
                                   may move the file's bytes) */
@@ -153,6 +169,8 @@ typedef struct PortDrawBatch {
     uint32_t vertex_count;
     uint32_t index;            /* in the mesh before culling */
     const struct PortModelTexture *texture; /* static file texture if available */
+    PortDrawMaterial surface;
+    const struct PortModelTexture *light_map;
     PortDrawPass pass;
     uint32_t prim;             /* PORT_PRIM_* */
     int32_t material[4][4];    /* the material's colours as VU1 has them (0x54-0x57: MdlMaterial's first 32 bytes,
@@ -189,6 +207,25 @@ struct PortGsShadow;
 void port_draw_set_shadow_renderer(void (*draw)(const struct PortGsShadow *));
 void port_draw_shadow(const void *vertices_sent, uint32_t qwords, uint32_t count, const float dir[4],
                       uint32_t width, uint32_t height);
+/* Additional material state, attached before the game emits the corresponding packet. */
+void port_draw_fog_colour(uint32_t mark, uint32_t rgb);
+uint32_t port_draw_effect_reset(void);
+void port_draw_billboard_material(uint32_t mark, const PortDrawMaterial *surface);
+
+/* A native consumer opts in immediately before Tex_Bind. Other consumers keep that slot shared.
+   The original transfer packet remains in the chain for checks, state restores and fallback. */
+#define PORT_TEXTURE_MARK 0x07050000u
+#define PORT_LIGHT_MAP_MARK (PORT_TEXTURE_MARK | 0x100u)
+#define PORT_ANIMATION_MARK 0x07060000u
+void port_draw_texture_begin(void);
+void port_draw_texture_native(uint32_t slot);
+void port_draw_texture_bind(uint32_t slot);
+void port_draw_texture_reset(void);
+void port_draw_animation_source(uint32_t slot);
+void port_draw_animation_target(uint32_t slot, int ready);
+void port_draw_texture_upload(uint32_t slot, uint32_t bytes);
+int port_draw_skip_texture(uint32_t mark);
+
 void port_draw_mark(uint32_t code);
 int port_draw_skip_upload(uint32_t code, uint32_t qwords);
 int port_draw_skip_vertices(const void *data, uint32_t qwords);

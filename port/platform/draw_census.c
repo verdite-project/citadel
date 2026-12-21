@@ -6,6 +6,17 @@
 #include <string.h>
 
 static const char *const names[PORT_CENSUS_COUNT] = {
+    [PORT_CENSUS_MATERIAL_NATIVE] = "native model and particle materials",
+    [PORT_CENSUS_MATERIAL_FALLBACK] = "model and particle materials needing GS state",
+    [PORT_CENSUS_LIGHT_TEXTURE] = "native light map draws",
+    [PORT_CENSUS_ANIMATED_TEXTURE] = "native animated texture draws",
+    [PORT_CENSUS_PALETTE_TEXTURE] = "native 16-bit palette draws",
+    [PORT_CENSUS_QUEUED_UPLOADS] = "texture uploads queued",
+    [PORT_CENSUS_QUEUED_BYTES] = "texture bytes queued",
+    [PORT_CENSUS_SKIPPED_BINDS] = "redundant texture binds skipped",
+    [PORT_CENSUS_SKIPPED_UPLOADS] = "redundant texture uploads skipped",
+    [PORT_CENSUS_SKIPPED_BYTES] = "texture bytes skipped",
+    [PORT_CENSUS_SKIPPED_ANIMATIONS] = "redundant animation passes skipped",
     [PORT_CENSUS_MODEL_MESHES] = "model meshes drawn (draw records)",
     [PORT_CENSUS_BILLBOARDS] = "billboard draws",
     [PORT_CENSUS_TEXTURE_UPLOADS] = "texture uploads",
@@ -44,6 +55,23 @@ static const char *const names[PORT_CENSUS_COUNT] = {
     [PORT_CENSUS_GIF_OTHER] = "GIF qwords PATH1 other",
     [PORT_CENSUS_GIF_PATH2] = "GIF qwords PATH2",
     [PORT_CENSUS_GIF_PATH3] = "GIF qwords PATH3",
+    [PORT_CENSUS_GIF_PRIMITIVES] = "GIF primitives received by scene",
+    [PORT_CENSUS_GS_TEXTURE_BYTES] = "GS bytes for texture decode and cache checks",
+    [PORT_CENSUS_GS_CLUT_BYTES] = "GS bytes for palette loads",
+    [PORT_CENSUS_GS_FILL_BYTES] = "GS bytes for target fills",
+    [PORT_CENSUS_GS_TRANSFER_BYTES] = "GS bytes copied from CPU to GPU",
+    [PORT_CENSUS_GS_LOCAL_BYTES] = "GS bytes for local copies",
+    [PORT_CENSUS_GS_READ_BYTES] = "total GS bytes read by scene",
+    [PORT_CENSUS_SCENE_SCREEN_COPIES] = "native frame snapshots",
+    [PORT_CENSUS_UI_NO_MARK] = "UI fallback without a draw record",
+    [PORT_CENSUS_UI_EXPIRED] = "UI fallback from unmatched MARK",
+    [PORT_CENSUS_UI_UNPACK] = "UI fallback from different unpacked data",
+    [PORT_CENSUS_UI_TARGET] = "UI fallback to a non-presentation target",
+    [PORT_CENSUS_UI_FEEDBACK] = "UI fallback sampling a GS surface",
+    [PORT_CENSUS_UI_OFFSCREEN] = "recorded triangles for texture animation surfaces",
+    [PORT_CENSUS_UI_DIRECT_MATERIAL] = "2D batches supplying material records",
+    [PORT_CENSUS_SHADOW_PASSES] = "explicit shadow passes",
+    [PORT_CENSUS_SHADOW_MASK_SKIPPED] = "shadow depth copy and mask packets bypassed",
 };
 
 static int state; /* 0: not read yet, 1: off, 2: on */
@@ -134,6 +162,13 @@ const char *port_census_name(PortCensusCount what) {
 
 PortCensusTally port_census_tally(PortCensusCount what) {
     return what >= 0 && what < PORT_CENSUS_COUNT ? tallies[what] : (PortCensusTally){0, 0};
+}
+
+void port_census_rendered(PortCensusCount what, PortCensusTally tally) {
+    if (what >= PORT_CENSUS_GIF_PRIMITIVES && what < PORT_CENSUS_COUNT) {
+        tallies[what].total += tally.total;
+        if (tally.most > tallies[what].most) tallies[what].most = tally.most;
+    }
 }
 
 uint64_t port_census_frames(void) {

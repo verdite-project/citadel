@@ -5,9 +5,9 @@
 
    The counts are what the native renderer's slices replace: model meshes the game draws (slice 2's draw records), the
    VU1 runs by program, the GIF packets by what kicked them, the textures uploaded (slice 3), the effects' billboards
-   (slice 4). The scene renderer's own books (spills, fills, decodes, feedback copies) are in its exit log.
-
-   One thread: the game's (the DMA controller and VU1 run on it). */
+   (slice 4). Scene byte counts use block coverage and exact palette sizes.
+   The game owns the tallies. The renderer accumulates privately and merges
+   its counters on shutdown after its thread has stopped. */
 #ifndef PORT_DRAW_CENSUS_H
 #define PORT_DRAW_CENSUS_H
 
@@ -19,6 +19,17 @@ extern "C" {
 
 typedef enum {
     /* the game (patches/game) */
+    PORT_CENSUS_MATERIAL_NATIVE,
+    PORT_CENSUS_MATERIAL_FALLBACK,
+    PORT_CENSUS_LIGHT_TEXTURE,
+    PORT_CENSUS_ANIMATED_TEXTURE,
+    PORT_CENSUS_PALETTE_TEXTURE,
+    PORT_CENSUS_QUEUED_UPLOADS,
+    PORT_CENSUS_QUEUED_BYTES,
+    PORT_CENSUS_SKIPPED_BINDS,
+    PORT_CENSUS_SKIPPED_UPLOADS,
+    PORT_CENSUS_SKIPPED_BYTES,
+    PORT_CENSUS_SKIPPED_ANIMATIONS,
     PORT_CENSUS_MODEL_MESHES,    /* a model's mesh past the game's culling, its bones sent (a draw record each) */
     PORT_CENSUS_BILLBOARDS,      /* Sfx_DrawBillboard's calls */
     PORT_CENSUS_TEXTURE_UPLOADS, /* Tex_Upload's transfers */
@@ -61,6 +72,23 @@ typedef enum {
     PORT_CENSUS_GIF_OTHER,     /* PATH1, the rest (the overlay, set-up) */
     PORT_CENSUS_GIF_PATH2,
     PORT_CENSUS_GIF_PATH3,     /* uploads, screen passes, clears */
+    PORT_CENSUS_UI_NO_MARK,
+    PORT_CENSUS_UI_EXPIRED,
+    PORT_CENSUS_UI_UNPACK,
+    PORT_CENSUS_UI_TARGET,
+    PORT_CENSUS_UI_FEEDBACK,
+    PORT_CENSUS_UI_OFFSCREEN,
+    PORT_CENSUS_UI_DIRECT_MATERIAL,
+    PORT_CENSUS_SHADOW_PASSES,
+    PORT_CENSUS_SHADOW_MASK_SKIPPED,
+    PORT_CENSUS_GIF_PRIMITIVES,
+    PORT_CENSUS_GS_TEXTURE_BYTES,
+    PORT_CENSUS_GS_CLUT_BYTES,
+    PORT_CENSUS_GS_FILL_BYTES,
+    PORT_CENSUS_GS_TRANSFER_BYTES,
+    PORT_CENSUS_GS_LOCAL_BYTES,
+    PORT_CENSUS_GS_READ_BYTES,
+    PORT_CENSUS_SCENE_SCREEN_COPIES,
     PORT_CENSUS_COUNT
 } PortCensusCount;
 
@@ -79,6 +107,9 @@ typedef struct {
 } PortCensusTally;
 PortCensusTally port_census_tally(PortCensusCount what);
 uint64_t port_census_frames(void);
+/* After the renderer thread has stopped. These metrics cover each rendered
+   vblank, and the report divides totals by the same game-frame count. */
+void port_census_rendered(PortCensusCount what, PortCensusTally tally);
 /* Turns counting on without the variable and clears the counts (the tests) */
 void port_census_start(void);
 

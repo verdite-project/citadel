@@ -20,6 +20,7 @@
 #include "port/draw_layers.h"
 #include "port/draw_record.h"
 #include "port/screen_pass.h"
+#include "port/shadow_pass.h"
 #include "port/host.h"
 #include "port/savestate.h"
 #include "port/platform.h"
@@ -171,15 +172,33 @@ static uint32_t run_chain(int channel, int value) {
             port_draw_layers_tag(tadr);
         }
         if (channel == 1 && (value & CHCR_TTE)) {
-            /* A model's tag can start with its MARK or the previous batch's MSCAL. Let that run
-               before deciding whether the V4-32 upload in its second word is still needed. */
-            if (id == TAG_CNT && (tag[2] & 0xFFFF0000u) == PORT_SCREEN_MARK &&
+            /* The native texture plan may bypass a file bind (NEXT), a light map (CALL), or an
+               animation (CNT with the end marker's address). A restored chain runs as originally built. */
+            if (!tag_qwc && !tag[3] && ((id == TAG_NEXT && (tag[2] & 0xFFFF0000u) == PORT_TEXTURE_MARK) ||
+                (id == TAG_CALL && tag[2] == PORT_LIGHT_MAP_MARK) ||
+                (id == TAG_CNT && (tag[2] & 0xFFFF0000u) == PORT_ANIMATION_MARK))) {
+                if (port_draw_skip_texture(tag[2])) {
+                    tadr = id == TAG_CNT ? address : tadr + 16;
+                    continue;
+                }
+            } else if (id == TAG_CNT && !tag_qwc && !tag[3] &&
+                       (tag[2] & 0xFFFF0000u) == PORT_SCREEN_LAYER_MARK && port_screen_submit(tag)) {
+                tadr = address;
+                continue;
+            } else if (id == TAG_CNT && (tag[2] & 0xFFFF0000u) == PORT_SCREEN_MARK &&
                 tag[3] == (0x50000000u | tag_qwc)) {
-                skip_upload = port_gs_screen_pass(tag[2], tag_qwc);
+                skip_upload = port_gs_screen_pass(tag[2], tag_qwc, tag[1]);
+                if (!skip_upload) {
+                    port_vif1_feed(tag + 3, 1);
+                }
+            } else if (id == TAG_CNT && (tag[2] & 0xFFFF0000u) == PORT_SHADOW_MARK &&
+                       tag[3] == (0x50000000u | tag_qwc)) {
+                skip_upload = port_shadow_pass_skip(tag[2], tag_qwc);
                 if (!skip_upload) {
                     port_vif1_feed(tag + 3, 1);
                 }
             } else if ((id == TAG_REF || id == TAG_CNT) && tag[3] >> 24 == 0x6C && port_draw_records_on()) {
+                /* A model's tag can start with its MARK or the previous batch's MSCAL. */
                 port_vif1_feed(tag + 2, 1);
                 skip_upload = port_draw_skip_upload(tag[3], tag_qwc);
                 if (!skip_upload) {

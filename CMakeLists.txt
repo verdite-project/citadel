@@ -387,7 +387,7 @@ set(scene_shader_headers)
 foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_shadow_count.vert scn_shadow_count.frag scn_shadow_apply.frag scn_spill.comp scn_decode.comp scn_scan.comp scn_fxaa.comp
                scn_smaa_edges.comp scn_smaa_weights.comp scn_smaa_blend.comp scn_levels.comp scn_filter_check.comp
                scn_screen_scanlines.comp scn_screen_crt.comp scn_screen_crt_curved.comp scn_screen_hyllian_lines.comp
-               scn_screen_hyllian.comp scn_screen_retro.comp scn_model.vert scn_model_check.comp)
+               scn_screen_hyllian.comp scn_screen_retro.comp scn_model.vert scn_model.geom scn_model.frag scn_model_check.comp)
     string(REPLACE "." "_" name ${shader})
     set(header ${CMAKE_BINARY_DIR}/scene_shaders/${name}_spv.h)
     add_custom_command(OUTPUT ${header}
@@ -397,7 +397,7 @@ foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.
                 ${scene_shader_dir}/scn_smaa.glsl ${CMAKE_SOURCE_DIR}/third_party/smaa/SMAA.hlsl
                 ${scene_shader_dir}/screen.glsl ${scene_shader_dir}/screen_main.glsl
                 ${scene_shader_dir}/screen_crt_lottes.glsl ${scene_shader_dir}/screen_hyllian.glsl
-                ${scene_shader_dir}/scn_model.glsl
+                ${scene_shader_dir}/scn_model.glsl ${scene_shader_dir}/scn_surface.glsl
                 ${native_shader_dir}/common.glsl
         COMMENT "scene renderer: ${shader}")
     list(APPEND scene_shader_headers ${header})
@@ -416,7 +416,7 @@ add_library(sta_mouse_lead STATIC port/platform/mouse_lead.c)
 target_include_directories(sta_mouse_lead PUBLIC port/include)
 target_link_libraries(sta_mouse_lead PUBLIC m Threads::Threads)
 add_library(sta_scene_core STATIC port/gs/scene/scn_memory.cpp port/gs/scene/scn_blocks.cpp
-    port/gs/scene/scn_model_motion.cpp port/gs/scene/scn_model_mips.cpp
+    port/gs/scene/scn_model_motion.cpp port/gs/scene/scn_model_mips.cpp port/gs/scene/scn_ui_motion.cpp
     port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/scene/scn_shadow.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c
     port/platform/screen_shader.c)
 target_include_directories(sta_scene_core PUBLIC port/gs/scene port/gs/native port/include)
@@ -837,6 +837,11 @@ target_link_libraries(model_motion_test PRIVATE sta_scene_core)
 set_target_properties(model_motion_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 add_test(NAME model_motion COMMAND model_motion_test)
 
+add_executable(ui_motion_test tests/ui_motion_test.cpp)
+target_link_libraries(ui_motion_test PRIVATE sta_scene_core)
+set_target_properties(ui_motion_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME ui_motion COMMAND ui_motion_test)
+
 add_executable(scn_core_test tests/scn_core_test.cpp)
 target_link_libraries(scn_core_test PRIVATE sta_scene_core)
 set_target_properties(scn_core_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
@@ -858,7 +863,7 @@ if(Python3_FOUND AND STA_CLANG_QUERY AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 
 # gs_replay (tools/gs_replay.c): a --record-gs recording played into a renderer without the game
-add_executable(gs_replay tools/gs_replay.c port/platform/png.c port/platform/host_time.c)
+add_executable(gs_replay tools/gs_replay.c port/platform/draw_census.c port/platform/png.c port/platform/host_time.c)
 target_include_directories(gs_replay PRIVATE port/include)
 target_link_libraries(gs_replay PRIVATE sta_scene sta_native sta_gs sta_gs_stream sta_profile m)
 if(WIN32)
