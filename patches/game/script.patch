@@ -1,8 +1,24 @@
 diff --git a/src/game/script/map_command.c b/src/game/script/map_command.c
-index b14f4138dc4ee412a6aee7c60969810eb19d04b1..07adc25b148098c60b61802c395caf82f2ec1dc9 100644
+index b14f4138dc4ee412a6aee7c60969810eb19d04b1..b38a0e5cf6c94dbfef6f2323d4aea67b2aad20ef 100644
 --- a/src/game/script/map_command.c
 +++ b/src/game/script/map_command.c
-@@ -848,7 +848,7 @@ void MapCmd_PlaySeOnObject(ScriptCmd *cmd) {
+@@ -1,4 +1,5 @@
+ #include "game/item_id.h"
++#include "port/language.h"
+ #include "game/input_port.h"
+ #include "game/input.h"
+ #include "game/map.h"
+@@ -36,7 +37,8 @@ u8 *Map_FindMessage(s32 area_id, s32 msg_id) {
+                 entry = table->entries;
+                 for (j = 0; j < table->count; j++, entry++) {
+                     if (entry->id == msg_id) {
+-                        return (u8 *)table + entry->offset;
++                        return (u8 *)port_area_text(area_id, msg_id,
++                                (const char *)table + entry->offset);
+                     }
+                 }
+             }
+@@ -848,7 +850,7 @@ void MapCmd_PlaySeOnObject(ScriptCmd *cmd) {
                  if (frame) {
                      out = Script_GetArgPtr(cmd, 2);
                      *out = Snd_PlaySeAtHandle(cmd->args[0].v.i, cmd->args[1].v.i, area_slot,
@@ -11,7 +27,7 @@ index b14f4138dc4ee412a6aee7c60969810eb19d04b1..07adc25b148098c60b61802c395caf82
                      channel = *out;
                      radius.x = cmd->args[5].v.f;
                      radius.z = cmd->args[6].v.f;
-@@ -913,7 +913,7 @@ void MapCmd_PlaySeOnObjectB(ScriptCmd *cmd) {
+@@ -913,7 +915,7 @@ void MapCmd_PlaySeOnObjectB(ScriptCmd *cmd) {
      }
  
      channel = Snd_PlaySeAtHandle(cmd->args[0].v.i, cmd->args[1].v.i, area_slot,
@@ -20,7 +36,7 @@ index b14f4138dc4ee412a6aee7c60969810eb19d04b1..07adc25b148098c60b61802c395caf82
      radius.a = cmd->args[4].v.f;
      radius.b = cmd->args[5].v.f;
      if (cmd->args[4].v.f != -1.0f) {
-@@ -1439,11 +1439,11 @@ void MapCmd_PushPlayer(ScriptCmd *cmd) {
+@@ -1439,11 +1441,11 @@ void MapCmd_PushPlayer(ScriptCmd *cmd) {
  }
  
  void MapCmd_RemoveItem(ScriptCmd *cmd) {
@@ -34,7 +50,7 @@ index b14f4138dc4ee412a6aee7c60969810eb19d04b1..07adc25b148098c60b61802c395caf82
  }
  
  void MapCmd_GetPlayerRotation(ScriptCmd *cmd) {
-@@ -2287,6 +2287,23 @@ void MapCmd_SetSfxScale(ScriptCmd *cmd) {
+@@ -2287,6 +2289,23 @@ void MapCmd_SetSfxScale(ScriptCmd *cmd) {
      }
  }
  
@@ -58,7 +74,7 @@ index b14f4138dc4ee412a6aee7c60969810eb19d04b1..07adc25b148098c60b61802c395caf82
  void MapCmd_GetSfxScale(ScriptCmd *cmd) {
      s32 id = cmd->args[0].v.i;
      s32 key = cmd->args[1].v.i;
-@@ -2324,10 +2341,18 @@ ScriptOpFn map_cmd_table[] = { MapCmd_ShowMapMessage, MapCmd_ShowMessage, MapCmd
+@@ -2324,10 +2343,18 @@ ScriptOpFn map_cmd_table[] = { MapCmd_ShowMapMessage, MapCmd_ShowMessage, MapCmd
      MapCmd_LerpLight, MapCmd_SetPartLight, MapCmd_GetEnemyPosition, MapCmd_GetEnemyRotation,
      MapCmd_GetBgColor, MapCmd_SetBgColor, MapCmd_AdjustBusy, MapCmd_GetTimer, MapCmd_SetFog,
      MapCmd_GetFog, MapCmd_LerpFog, MapCmd_PlaySeOnObjectB, MapCmd_PlaySeAtXYZ,

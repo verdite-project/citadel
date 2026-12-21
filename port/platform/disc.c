@@ -46,6 +46,29 @@ static void add_file(void *context, const char *path, uint32_t lsn, uint32_t siz
     file->size = size;
 }
 
+/* The 0.3 disc already carries English captions in the video. Identify its creature
+   table by name hash and first entry, independent of the ISO/CHD path or disc layout. */
+static int has_english_patch(void) {
+    unsigned char sector[DISC_IMAGE_SECTOR_SIZE];
+    uint32_t lsn, bytes, offset;
+    if (!port_disc_find("TARGET/STAZ.STZ", &lsn, &bytes) || bytes < sizeof(sector) ||
+        !port_disc_read(lsn, 1, sector) || memcmp(sector, "STAZ", 4) != 0) {
+        return 0;
+    }
+    /* dbchar.txm is entry 15 of the original STAZ directory. */
+    const unsigned char *entry = sector + 16 + 15 * 32;
+    if (memcmp(entry, "STZ0", 4) != 0 || memcmp(entry + 20, "\xdd\x5e\xfe\x03", 4) != 0) {
+        return 0;
+    }
+    memcpy(&offset, entry + 24, 4);
+    if (offset >= bytes / sizeof(sector) || offset > UINT32_MAX - lsn || !port_disc_read(lsn + offset, 1, sector) ||
+        memcmp(sector, "STA ", 4) != 0) {
+        return 0;
+    }
+    memcpy(&offset, sector + 20, 4);
+    return offset <= sizeof(sector) - sizeof("Galpis") && memcmp(sector + offset, "Galpis", sizeof("Galpis")) == 0;
+}
+
 void port_disc_open(const char *path) {
     FILE *file;
     DiscImageResult result;
@@ -66,6 +89,7 @@ void port_disc_open(const char *path) {
     if (listed != ISO9660_OK) {
         PORT_FATAL("%s: not a readable ISO 9660 disc", path);
     }
+    port_options.english_disc = has_english_patch();
     port_log("disc: %s (%s), %zu files, %u sectors", path, disc_image_format(image), file_count, disc_sectors);
 }
 

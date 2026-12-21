@@ -48,6 +48,7 @@ typedef struct {
     PortVolumes volumes;   /* "audio": {"volume", "mute", "music", "effects", "area_music", "menu_sounds"}
                               (port/include/port/volume.h; Holyland's "volume" and "mute"): live */
     int draw_native; /* "draw": "native" for model records, "ps2" for VU1 */
+    int english; /* "language": "ja" (original) or "en" */
 } PortSettings;
 
 /* settings.json's text as settings: each value that is there and of its kind and range taken, the rest from

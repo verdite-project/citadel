@@ -81,8 +81,19 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | Sound | Master Volume, Mute; Volumes: Music and Movies, Area Music, Sound Effects, Menu Sounds | below, "Sound" |
 | Controls | Controller: Invert Right Stick X / Y, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis | `docs/CONTROLS.md` |
 | Key Bindings | Control Preset, Reset to Defaults; each action's four slots, under Movement, Combat, Actions, Menus: The Controller's Buttons, Menus: The Sticks, The Port's Own | `docs/CONTROLS.md` |
-| Gameplay | Game Speed; Quick Save: Quick Save Slot, Quick Save, Quick Load, Earlier Save, Load Earlier Save; Menu: Pause While Open | `docs/PACING.md` |
+| Gameplay | Game Language, Game Speed, Quick Save Slot, Quick Save, Quick Load, Earlier Save, Load Earlier Save, Pause While Open | `docs/PACING.md` |
 | Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |
+
+**Game Language** switches between Japanese and Mord of Swoonlight's English translation.
+On the original disc, the next text lookup or movie frame uses the chosen language. A message already
+copied into a dialogue box stays there until the next message. The PC settings interface stays in English.
+The choice is saved as `"language"` in `settings.json` with values `"ja"` or `"en"`. A previously patched
+0.3 disc has English subtitles baked into its movies, so the row is locked to English on that disc.
+
+The English catalogue lives in `port/platform/english.inc`. It uses the game's IDs for items, creatures,
+locations and help. Map messages use the script key of area times 1,000 plus the local ID. The opening
+and prologue use display-order cue numbers in `port/movie/subtitles.cpp`. To check the live toggle on
+a machine with SDL and Vulkan, run `python tools/language_switch_test.py --disc PATH` with the original disc.
 
 Every row changes the game at once and sets what the command line and the developer menu set (`port_options`, the
 window's and the renderer's setters), so `settings.json` keeps it as it keeps theirs. A row that cannot apply is
@@ -125,8 +136,8 @@ subject the player walks to the end, in the menu's own window (`body.setup`).
   as it was when it opened (Esc on the Welcome does the same).
 - **The pages** (`port/ui/setup_pages.cpp`, a table): Welcome (the cards), Controls (Input Device, which only chooses
   the rows shown: the controller's Invert Right Stick X and Y, the keyboard's Mouse Look, Mouse Sensitivity, Invert Y
-  Axis), Display (Frame Rate, Widescreen, HUD Placement, Field of View, Anti-Aliasing), Finish. Their rows are the
-  menu's own, found by section id and label (`find_setting_row`), so a row behaves and is saved as in the menu and
+  Axis), Display and Language (Frame Rate, Widescreen, HUD Placement, Field of View, Anti-Aliasing, Game Language),
+  Finish. Their rows are the menu's own, found by section id and label (`find_setting_row`), so a row behaves and is saved as in the menu and
   each change shows at once behind. The player menu logs `ui: setup: ...` at load for a table naming a row that is
   not there or a value its row cannot hold.
 - **The cards** set their preset's values and the settings everyone gets, then go to the next page. Current Settings
@@ -187,7 +198,7 @@ controller were used.
 - No mods page (Citadel has no mods). The hint is a page of its own (Holyland's is the menu's document with
   `body.closed`).
 - The setup: no Gameplay, Quick Slots or Emulator Saves pages (King's Field IV's options; Citadel imports no
-  emulator saves), no Language row, no SMAA T2x.
+  emulator saves), no SMAA T2x.
   The sidebar has no section keys to draw as pictures (Holyland's shows L1 / R1 there).
 - Key Bindings: every action is shown (Holyland shows those in use), the help stays in its column (Holyland's page
   has no help column and the intro under the title), a button with no picture (the guide, a paddle) says "Pad button 12" and the like, and a
