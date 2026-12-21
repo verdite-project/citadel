@@ -19,7 +19,7 @@ See [Native model and effect records](../NATIVE_RECORDS.md) for the current cont
 | 4 | Instanced billboards and explicit shadow volumes with native pass boundaries. | Review close particles and the area 43 turn at 5,301. |
 | 5 | Anchored float UI, glyphs, HUD and identity-based motion. | Some menu materials still depend on inherited state. |
 | 6 | Native movie frames, clears, history, flash, letterbox, fade, colour filter, radial blur, echo and water warp. | Check the layers in motion and retain optional scanout emulation. |
-| 7 | The 31-case native census found zero GIF primitives, GS-memory reads and VU1 runs in its measured ranges. | Visual review, owner playtesting and save migration still gate retirement. |
+| 7 | The 31-case native census found zero GIF primitives, GS reads and VU1 runs in its measured ranges, including interpolation. Native saves rebuild pending draws and motion. | Review area 43 and complete owner playtesting before removing the compatibility path and the GS save image. |
 
 Reproduce the coverage run with `python tools/native_census.py --out out/native-census --strict`.
 The [validation notes](../NATIVE_RECORDS.md#integrated-windows-checks-20-december-2026) give the

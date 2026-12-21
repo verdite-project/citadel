@@ -94,7 +94,7 @@ typedef enum PortScreenSt {
 
 /* PortDrawRecord.flags */
 #define PORT_DRAW_MAP_PART 0x2u /* a rigid area part drawn by Mdl_DrawBoneMesh */
-#define PORT_DRAW_EFFECT 0x2u /* effect meshes inherit the depth mask selected by earlier effect draws */
+#define PORT_DRAW_EFFECT 0x4u /* effect meshes inherit the depth mask selected by earlier effect draws */
 #define PORT_DRAW_CLIP_TEST 0x1u /* the batches drawn by the clip test's transform (VU1 40.w bit 2 or 3) */
 
 /* The lights Mdl_UploadLights sends (MdlLights; VU1 0x2B-0x34) */

@@ -29,9 +29,13 @@ COUNTS = {
     "texture_fallback": "model batches needing GS texture",
     "gif_primitives": "GIF primitives received by scene",
     "gs_bytes": "total GS bytes read by scene",
+    "gs_replay_bytes": "GS bytes copied for interpolated pictures",
+    "ui_compat": "UI triangles using compatibility materials",
+    "ui_mismatches": "UI material mismatches",
+    "world_fallback": "world draws using compatibility materials",
     "bytes_skipped": "texture bytes skipped",
 }
-GATES = [k for k in COUNTS if k.endswith("_fallback")] + ["gif_primitives", "gs_bytes", "vu_runs"]
+GATES = [k for k in COUNTS if k.endswith("_fallback")] + ["gif_primitives", "gs_bytes", "ui_mismatches", "vu_runs"]
 
 
 def run_case(args, item):
@@ -87,6 +91,8 @@ def main():
             writer.writerow(row)
             f.flush()
             active = [f"{k}={row[k]}" for k in GATES if row[k]]
+            if row["ui_compat"] and row["case"].startswith("area_"):
+                active.append(f"ui_compat={row['ui_compat']}")
             print(row["case"], row["models"], "batches", *active, flush=True)
             if active or not row["models"]:
                 failed.append(row["case"])

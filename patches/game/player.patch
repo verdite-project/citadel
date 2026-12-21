@@ -116,7 +116,14 @@ diff --git a/src/game/player/player.c b/src/game/player/player.c
 index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..769b11e9abd36603d5a0e879e985edadb4ce394b 100644
 --- a/src/game/player/player.c
 +++ b/src/game/player/player.c
-@@ -15,6 +15,8 @@
+@@ -1,5 +1,6 @@
+ #include "game/input_port.h"
+ #include "game/gfx.h"
++#include "port/ui_record.h"
+ #include "game/input.h"
+ #include "game/item.h"
+ #include "game/player.h"
+@@ -15,6 +16,8 @@
  #include "game/item_id.h"
  #include "game/file_hash.h"
  #include "game/math.h"
@@ -125,7 +132,66 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..769b11e9abd36603d5a0e879e985edad
  
  PlayerData player_data_storage;
  Vec player_climb_normal;
-@@ -323,7 +325,11 @@ void Player_DrawArms(Actor *actor) {
+@@ -201,6 +204,7 @@
+                  u2f(alpha) * sinf(TWO_PI * (f32)(time % (u8)period) / u2f(period)));
+     GsPkt_BeginAD();
+     GsPkt_SetReg(0x42, 0x44);
++    port_ui_select_blend(PORT_UI_BLEND_ALPHA);
+     GsPkt_Flush();
+     Hud_DrawQuad(-320, -224.0f + hud_letterbox, 320, 224.0f - hud_letterbox,
+             a << 24 | b << 16 | g << 8 | r, 1, 0);
+@@ -227,6 +231,10 @@
+     GsPkt_SetReg(0x41, gs_dbuff.draw0.scissor1);
+     GsPkt_Flush();
+     hud_letterbox = (Option_GetScreenRatio() == 2) ? 0x2C : 0;
++    /* Overlays inherit the framebuffer-only screen pass. Each HUD
++       draw supplies its own blend and, when textured, its file sampler. */
++    PortUiBlend overlay_blend = port_ui_set_blend(PORT_UI_BLEND_ALPHA);
++    int overlay_write = port_ui_set_depth_write(0);
+     Hud_DrawSplatter();
+     if (ctl->ranged_kind == 1) {
+         ctl2 = Player_GetCtlInline();
+@@ -235,6 +243,7 @@
+                 game_settings.draw_crosshair) {
+             GsPkt_BeginAD();
+             GsPkt_SetReg(0x42, 0x48);
++            port_ui_select_blend(PORT_UI_BLEND_ADDITIVE);
+             GsPkt_Flush();
+             Hud_DrawQuad(-8, -8, 8, 8, -0x8000, 1, ctl2->crosshair_tex);
+         }
+@@ -244,6 +253,7 @@
+             color = (u32)(128.0f * (-1.0f * (ctl2->scope_zoom / -0.17453293f))) << 24;
+             GsPkt_BeginAD();
+             GsPkt_SetReg(0x42, 0x44);
++            port_ui_select_blend(PORT_UI_BLEND_ALPHA);
+             GsPkt_Flush();
+             Hud_DrawQuad(-0x140, -0xE0, 0x140, 0xE0, color, 1, ctl2->scope_tex);
+         }
+@@ -260,6 +270,7 @@
+ 
+         GsPkt_BeginAD();
+         GsPkt_SetReg(0x42, 0x48);
++        port_ui_select_blend(PORT_UI_BLEND_ADDITIVE);
+         GsPkt_Flush();
+         Hud_DrawQuad(-0x140, -224.0f + (f32)hud_letterbox, 0x140, 224.0f - (f32)hud_letterbox,
+                 (alpha << 24) | 0x80, 1, 0);
+@@ -271,12 +282,15 @@
+         color = alphas.c[i - 1] << 24;
+         GsPkt_BeginAD();
+         GsPkt_SetReg(0x42, 0x44);
++        port_ui_select_blend(PORT_UI_BLEND_ALPHA);
+         GsPkt_Flush();
+         Hud_DrawQuad(-0x140, -224.0f + (f32)hud_letterbox, 0x140, 224.0f - (f32)hud_letterbox,
+                 color, 1, 0);
+     }
+ 
+     Hud_DrawStatusTint(ctl->worst_status, ctl->worst_status_level, ctl->status_time);
++    port_ui_set_depth_write(overlay_write);
++    port_ui_set_blend(overlay_blend);
+ }
+ 
+ void Player_DrawArms(Actor *actor) {
+@@ -323,7 +337,11 @@
      Fog_ApplyDefault();
      for (i = 0; i < actor->mesh_count; i++) {
          def_idx = actor->bone_draw_parts[i];
@@ -137,7 +203,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..769b11e9abd36603d5a0e879e985edad
          if ((u32)i <= 1 || i == 15 || i == 29) {
              continue;
          }
-@@ -998,6 +1004,17 @@ void PlayerProc_Update(Actor *actor, f32 dt) {
+@@ -998,6 +1016,17 @@
          }
  
          Player_UpdatePitch(actor, &input);
@@ -155,7 +221,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..769b11e9abd36603d5a0e879e985edad
          Player_UpdateWeaponInput(actor, &input);
      } else {
          sceVu0CopyVector(&ctl->velocity, &vec_zero);
-@@ -2659,6 +2676,12 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
+@@ -2659,6 +2688,12 @@
          (c) = 1.0f;              \
      else if (bt & PAD_R2)        \
      (d) = 1.0f
@@ -168,7 +234,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..769b11e9abd36603d5a0e879e985edad
      switch (control_type % CONTROL_TYPE_COUNT) {
      case CONTROL_TYPE_1:
          input->axis[PLAYER_AXIS_FORWARD] = 7.0f * input_ports[0].pressure[2];
-@@ -2760,6 +2783,7 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
+@@ -2760,6 +2795,7 @@
  
      input->pressed = input_ports[0].pressed;
      input->held = input_ports[0].buttons;
@@ -176,7 +242,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..769b11e9abd36603d5a0e879e985edad
      if (PlayerData_GetStatusLevel(STATUS_PARALYZE)) {
          memset(input->axis, 0, sizeof(input->axis));
          mask = PAD_TRIANGLE | PAD_SQUARE;
-@@ -3724,7 +3748,11 @@ void Player_OnHitEnemy(Actor *target, u32 damage, s32 part, u8 flag) {
+@@ -3724,7 +3760,11 @@
              wear = 8;
          }
  
@@ -188,7 +254,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..769b11e9abd36603d5a0e879e985edad
          Equip_WearWeaponOnHit(wear, (*part_def)->material);
          Player_PlayHitEnemySe(ctl->attack_kind, (*part_def)->material);
      }
-@@ -4328,6 +4356,21 @@ void Camera_Update(Mtx *view) {
+@@ -4328,6 +4368,21 @@
      }
  }
  
@@ -210,7 +276,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..769b11e9abd36603d5a0e879e985edad
  void Player_Push(Vec *impulse) {
      ActorBody *body;
      ActorCtl *ctl;
-@@ -4669,6 +4712,33 @@ void Player_Destroy(void) {
+@@ -4669,6 +4724,33 @@
      Player_ReleaseHeldItem();
  }
  
@@ -244,7 +310,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..769b11e9abd36603d5a0e879e985edad
  void Player_InitActor(Actor *actor, f32 dt) {
      ActorCtl *ctl;
      s32 size;
-@@ -4677,10 +4747,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
+@@ -4677,10 +4759,22 @@
      player_actor = actor;
      Enemy_UpdateModelMatrix(actor);
      actor->animate = PlayerProc_Animate;

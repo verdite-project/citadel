@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "draw_state.h"
 #include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/debug_at.h"
@@ -953,6 +954,53 @@ const char *port_gs_state_busy(void) {
     return NULL;
 }
 
+/* The scene renderer may be switched between draw modes on a restart.
+   Consume the same bytes either way. A missing resource leaves the original
+   chain available for this one frame, with upload bypass disabled. */
+static void pending_frame(PortStateIo *io, PendingDrawState *snapshot) {
+    uint8_t native = port_draw_native_on() != 0;
+    PORT_STATE(io, native);
+    if (!native) return;
+
+    if (!port_draw_pending(snapshot) || !port_ui_pending(snapshot)) {
+        PORT_FATAL("could not transfer the pending native frame");
+    }
+    port_draw_layers_state(io);
+    PORT_STATE(io, screen_serial);
+    for (size_t i = 0; i < sizeof(screen_batches) / sizeof(screen_batches[0]); ++i) {
+        PortScreenBatch *batch = &screen_batches[i];
+        PORT_STATE(io, batch->tag); /* points into the fixed-address game packet buffer */
+        if (batch->tag) {
+            PORT_STATE(io, batch->layer);
+            PORT_STATE(io, batch->mark);
+            PORT_STATE(io, batch->count);
+            if (batch->count > PORT_SCREEN_QUADS) PORT_FATAL("invalid saved screen layer");
+            port_state_bytes(io, batch->quads, sizeof(batch->quads[0]) * batch->count);
+        }
+    }
+    /* Restore layout and target tracking. A squeeze run and its pointers
+       into scratch storage live only for the duration of a single GIF call. */
+    PORT_STATE(io, squeeze_ready);
+    if (squeeze_ready) {
+        if (io->loading) gs_squeeze_init(&squeeze, SQUEEZE_FRAME_OFFSET_X, 640, 0);
+        PORT_STATE(io, squeeze.mark);
+        PORT_STATE(io, squeeze.draw_offset_x);
+        PORT_STATE(io, squeeze.tbp);
+        PORT_STATE(io, squeeze.drawn_width);
+        PORT_STATE(io, squeeze.drawn_tbp);
+        PORT_STATE(io, squeeze.drawn_next);
+        for (int i = 0; i < 4; ++i) {
+            port_state_bytes(io, &squeeze.paths[i], offsetof(GsSqueezePath, uv));
+        }
+    }
+    if (io->loading && (!port_draw_native_on() || snapshot->missing)) {
+        if (port_draw_native_on()) port_log("state: pending texture unavailable, using saved packets");
+        port_draw_forget();
+        port_ui_forget();
+        memset(screen_batches, 0, sizeof(screen_batches));
+    }
+}
+
 /* The renderer's name, then its own state: a state loads only into the renderer that saved it */
 void port_gs_state(PortStateIo *io) {
     char name[16] = {0};
@@ -966,12 +1014,28 @@ void port_gs_state(PortStateIo *io) {
     PORT_STATE(io, vblanks); /* (the vsyncs counted: the dumps' and the recording's vblank numbers) */
     if (io->loading) {
         memset(&timed, 0, sizeof(timed)); /* (no picture of the run left waiting) */
-        /* Pending DMA from a state has its ordinary packets, but none of this run's record references. */
+        /* Never retain the previous session's transient allocations. */
+        squeeze_ready = 0;
         port_draw_forget();
         port_ui_forget();
         memset(screen_batches, 0, sizeof(screen_batches));
     }
+    io->scene_assets = NULL;
+    PendingDrawState snapshot = {.io = io, .file_slot = port_game_texture_slot, .image = port_pending_image};
+    PortSceneAssets assets = {0};
+    PortModelBatchVertices *blocks = NULL;
+    if (renderer->model) pending_frame(io, &snapshot);
+    if (io->loading && port_draw_native_on() && !snapshot.missing && port_gs_frame_rate() >= 60) {
+        blocks = port_draw_restore_blocks(&assets.block_count);
+        assets.blocks = blocks;
+        assets.images = snapshot.images;
+        assets.image_count = snapshot.count;
+        io->scene_assets = &assets;
+    }
     renderer->state(io);
+    io->scene_assets = NULL;
+    free(blocks);
+    free(snapshot.images);
 }
 
 const char *port_gs_renderer_name(void) {

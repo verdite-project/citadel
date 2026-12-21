@@ -32,6 +32,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <type_traits>
 #include <variant>
 #include <cmath>
 #include <cstdio>
@@ -349,6 +350,8 @@ struct VkState {
     std::vector<uint8_t> mesh_strip; // (mesh_now's: the strip with its triangles marked)
     std::unique_ptr<Builder> builder;
     BuildStats counted{};
+    bool count_traffic = false;
+    uint64_t replay_bytes = 0, vblank_reads = 0;
     PortCensusTally traffic[PORT_CENSUS_COUNT]{};
     Scene scene;
     Scanout scanout;
@@ -358,6 +361,9 @@ struct VkState {
     // Pictures between game frames (scn_between.h)
     int frame_rate = 30; // (as set_frame_rate last asked, at the vblank)
     Scene frame;                 // the last game frame's scene (one with mesh draws), kept to be drawn again
+    uint64_t resume_vblank = 0; // previous game pose restored from a save, never drawn on its own
+    MouseLeadFrame resume_lead{};
+    bool replaying_load = false;
     uint64_t frame_vblank = 0;   // the vblank it came at; 0: none kept
     uint64_t frame_serial = 0;   // a number of its own for each frame kept
     uint64_t frame_interval = 0; // vblanks from the frame before's to it; 0: no frame before
@@ -1660,20 +1666,20 @@ std::vector<VkBufferCopy> vram_writes(const Scene &scene, bool &all) {
     return regions;
 }
 
-// A stand-in for each surface the frame's steps write (draws' targets, fills), as the frame left it, and for the GPU's
-// copy of GS memory; false when one could not be made
-bool make_stand_ins(StandIns &s, const Scene &frame) {
-    std::vector<uint32_t> written;
-    for (const Step &step : frame.steps) {
-        if (step.kind == Step::Kind::draw) {
-            written.push_back(frame.draws[step.index].colour);
-            written.push_back(frame.draws[step.index].depth);
-        } else if (step.kind == Step::Kind::fill) {
-            written.push_back(step.surface);
-        } else if (step.kind == Step::Kind::shadow) {
-            written.push_back(frame.shadows[step.index].colour);
-        }
-    }
+// A native frame only needs colour and depth attachments. Allocate and
+// prime the 4 MB scratch buffer only when a replayed step can touch it.
+void note_replay_copy(uint64_t bytes) {
+    if (!g->count_traffic) return;
+    g->replay_bytes += bytes;
+    auto &scratch = g->traffic[PORT_CENSUS_GS_REPLAY_BYTES];
+    scratch.total += bytes;
+    scratch.most = std::max(scratch.most, g->replay_bytes);
+    auto &reads = g->traffic[PORT_CENSUS_GS_READ_BYTES];
+    reads.total += bytes;
+    reads.most = std::max(reads.most, g->vblank_reads + g->replay_bytes);
+}
+
+bool make_vram_stand_in(StandIns &s, const Scene &frame, bool whole_always) {
     if (s.vram.buffer == VK_NULL_HANDLE) {
         s.vram_of = 0; // (a new buffer holds nothing yet)
         if (!create_buffer(s.vram, GS_VRAM_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -1685,7 +1691,6 @@ bool make_stand_ins(StandIns &s, const Scene &frame) {
     // the GPU's copy of GS memory as the frame left it: whole for the frame's first picture between, after it only
     // what the one before wrote (4 MB a picture between, most of it not written)
     // (STA_SCENE_STANDIN_WHOLE=1, developers': whole every time, to compare)
-    static const bool whole_always = std::getenv("STA_SCENE_STANDIN_WHOLE") != nullptr;
     bool again = s.vram_of == g->frame_serial && !whole_always;
     if (again && !s.vram_written_known) { // (found at the frame's second picture between: the same for each after)
         s.vram_written = vram_writes(frame, s.vram_written_all);
@@ -1693,17 +1698,42 @@ bool make_stand_ins(StandIns &s, const Scene &frame) {
     }
     if (again && !s.vram_written_all) {
         if (!s.vram_written.empty()) {
+            if (g->count_traffic) {
+                for (const auto &region : s.vram_written) note_replay_copy(region.size);
+            }
             vt().vkCmdCopyBuffer(cmd(), g->vram.buffer, s.vram.buffer, static_cast<uint32_t>(s.vram_written.size()),
                                  s.vram_written.data());
         }
     } else {
         VkBufferCopy whole{0, 0, GS_VRAM_BYTES};
+        note_replay_copy(whole.size);
         vt().vkCmdCopyBuffer(cmd(), g->vram.buffer, s.vram.buffer, 1, &whole);
     }
     if (s.vram_of != g->frame_serial) {
         s.vram_of = g->frame_serial;
         s.vram_written_known = false;
     }
+    return true;
+}
+
+// A stand-in for each surface the frame's steps write (draws' targets, fills), as the frame left it, and for the GPU's
+// copy of GS memory; false when one could not be made
+bool make_stand_ins(StandIns &s, const Scene &frame) {
+    static const bool whole_always = std::getenv("STA_SCENE_STANDIN_WHOLE") != nullptr;
+    bool needs_vram = whole_always;
+    std::vector<uint32_t> written;
+    for (const Step &step : frame.steps) {
+        needs_vram |= step.uses_gs_memory();
+        if (step.kind == Step::Kind::draw) {
+            written.push_back(frame.draws[step.index].colour);
+            written.push_back(frame.draws[step.index].depth);
+        } else if (step.kind == Step::Kind::fill) {
+            written.push_back(step.surface);
+        } else if (step.kind == Step::Kind::shadow) {
+            written.push_back(frame.shadows[step.index].colour);
+        }
+    }
+    if (needs_vram && !make_vram_stand_in(s, frame, whole_always)) return false;
     for (uint32_t id : written) {
         auto live = g->surfaces.find(id);
         if (live == g->surfaces.end() || s.surfaces.count(id) != 0) {
@@ -4167,7 +4197,7 @@ bool turn_taken_out();
 // between_turn); the world's triangles VU1 placed (Scene::world_points) turned by it too, from where the frame has
 // them (they are not found again in the frame before)
 bool placed_between(const Scene &frame, float t, std::vector<Vertex> &out) {
-    const bool moving = t > 0.0f && t < 1.0f && !g->shadows_before.empty();
+    const bool moving = t > 0.0f && t < 1.0f && (!g->shadows_before.empty() || !g->prisms_before.empty());
     const bool shadows = !frame.shadows.empty() && (moving || g->between_turn);
     const bool world = !frame.world_points.empty() && g->between_turn;
     const bool ui = !frame.ui_instances.empty() && !g->before_ui.instances.empty() && t >= 0.0f && t < 1.0f;
@@ -4224,6 +4254,13 @@ bool placed_between(const Scene &frame, float t, std::vector<Vertex> &out) {
 // frame before's. What the scene drops waits until it is let go of.
 void keep_frame(uint64_t vblank) {
     drop(g->frame_drops);
+    g->replaying_load = false;
+    const bool resume = g->resume_vblank && vblank - g->resume_vblank <= 4;
+    if (resume) {
+        g->frame_vblank = g->resume_vblank;
+        g->frame_lead = g->resume_lead;
+    }
+    g->resume_vblank = 0;
     g->before_lead = g->frame_vblank != 0 ? g->frame_lead : MouseLeadFrame{};
     g->frame_lead = g->scene_lead;
     if (g->frame_vblank != 0) {
@@ -4246,6 +4283,15 @@ void keep_frame(uint64_t vblank) {
     g->frame_drops = Drops();
     g->frame_drops.add(g->scene);
     std::swap(g->scene, g->frame);
+    if (resume && g->shown_before == no_surface && g->shown != no_surface) {
+        // The alternate buffer can be brand new after a load. It is made
+        // by record_scene_unshown before the moved picture is recorded.
+        for (const auto &[id, desc] : g->frame.surfaces_made) {
+            if (!desc.depth && desc.width == 640 && (desc.base == 0 || desc.base == 0x1180) && id != g->shown) {
+                g->shown_before = id;
+            }
+        }
+    }
     g->frame_vblank = vblank;
     g->frame_serial++;
 }
@@ -4270,7 +4316,10 @@ float between_time(uint64_t vblank, float phase) {
 // into by the frame's meshes; no_surface when there is none such
 uint32_t frame_target() {
     uint32_t target = g->shown_before;
-    if (target == no_surface || target == g->shown || g->surfaces.count(target) == 0) {
+    if (target == no_surface || target == g->shown) return no_surface;
+    if (!g->replaying_load && !g->surfaces.count(target) &&
+        std::none_of(g->frame.surfaces_made.begin(), g->frame.surfaces_made.end(),
+                     [target](const auto &pair) { return pair.first == target; })) {
         return no_surface;
     }
     bool drawn = std::any_of(g->frame.draws.begin(), g->frame.draws.end(),
@@ -4985,6 +5034,8 @@ void vsync_now(VblankPicture &v) {
     if (census) {
         static const char *from = std::getenv("STA_DRAW_CENSUS_FROM");
         static const uint64_t start = from ? std::strtoull(from, nullptr, 10) : 0;
+        g->count_traffic = g->vblanks >= start;
+        g->replay_bytes = 0;
         const auto &now = g->builder->stats();
         const auto &prev = g->counted;
         auto count = [&](PortCensusCount k, uint64_t n) {
@@ -4995,13 +5046,18 @@ void vsync_now(VblankPicture &v) {
             return n;
         };
         count(PORT_CENSUS_GIF_PRIMITIVES, now.gif_primitives - prev.gif_primitives);
+        count(PORT_CENSUS_SCENE_UI_COMPAT, now.material_fallback[3] - prev.material_fallback[3]);
+        count(PORT_CENSUS_SCENE_UI_MISMATCH, now.material_mismatches[3] - prev.material_mismatches[3]);
+        uint64_t compatibility = 0;
+        for (size_t i = 0; i < 3; ++i) compatibility += now.material_fallback[i] - prev.material_fallback[i];
+        count(PORT_CENSUS_SCENE_WORLD_COMPAT, compatibility);
         count(PORT_CENSUS_SCENE_SCREEN_COPIES, now.screen_copies - prev.screen_copies);
         uint64_t reads = count(PORT_CENSUS_GS_TEXTURE_BYTES, now.texture_bytes - prev.texture_bytes);
         reads += count(PORT_CENSUS_GS_CLUT_BYTES, now.palette_bytes - prev.palette_bytes);
         reads += count(PORT_CENSUS_GS_FILL_BYTES, now.fill_bytes - prev.fill_bytes);
         reads += count(PORT_CENSUS_GS_TRANSFER_BYTES, now.transfer_bytes - prev.transfer_bytes);
         reads += count(PORT_CENSUS_GS_LOCAL_BYTES, now.local_bytes - prev.local_bytes);
-        count(PORT_CENSUS_GS_READ_BYTES, reads);
+        g->vblank_reads = count(PORT_CENSUS_GS_READ_BYTES, reads);
         g->counted = now;
     }
     // (the next vblank's draws: the rate as this vblank has it)
@@ -5018,13 +5074,18 @@ void vsync_now(VblankPicture &v) {
     note_shown(g->scanout);
     bool game_frame = g->frame_rate >= 60 && (has_mesh_draw(g->scene) || !g->scene.ui_instances.empty());
     bool nothing = sends_nothing(g->scene);
-    if (!game_frame && !nothing) {
+    // A newly loaded frame first has its assets uploaded. Those steps
+    // are not a camera cut. Keep the restored history until the next draw.
+    const bool replay = g->replaying_load && !game_frame && g->scene.draws.empty() &&
+                        vblank - g->frame_vblank < g->frame_interval;
+    if (!replay && !game_frame && !nothing) {
+        g->replaying_load = false;
         release_frame();
     }
     if (game_frame) {
         keep_frame(vblank); // (its picture, as every other, a picture between from the frame before: make_own)
     }
-    float t = game_frame || nothing ? between_time(vblank, v.phase) : -1.0f;
+    float t = game_frame || nothing || replay ? between_time(vblank, v.phase) : -1.0f;
     if (std::getenv("STA_SCENE_BETWEEN_LOG") != nullptr && t < 0.0f) {
         std::fprintf(stderr, "[port] no between at vblank %llu: %s, kept frame %llu, interval %llu, batches before %zu\n",
                      static_cast<unsigned long long>(vblank), nothing ? "nothing sent" : "a scene that is no frame",
@@ -5228,13 +5289,99 @@ void mesh_now(const PortGsMesh *mesh) {
 }
 
 // ---- Save states (port/include/port/savestate.h; the renderer's thread) -----------------------------------------
-// A state holds the GS as the builder keeps it (its memory with every block's newest content, the CLUT, a transfer
-// under way) and the front end's registers; no surface, texture or picture: a state loaded starts from the GS's memory
-// alone, the CPU's copy in sync with every block, as Holyland's renderers do.
+// The compatibility image and the front end's registers are common to both draw modes.
+// Native motion history refers back to game assets. Vulkan handles are never saved.
 
 [[noreturn]] void state_failed(const char *what) {
     std::fprintf(stderr, "[port] scene renderer: save state: %s\n", what);
     std::abort();
+}
+
+// A load can fall between two sends. Preserve the previous game pose for
+// the next interpolation, without retaining any surface, texture or GPU
+// offset. Slot numbers and presentation timestamps belong to the new run.
+template <typename T>
+bool motion_values(PortStateIo *io, std::vector<T> &values) {
+    static_assert(std::is_trivially_copyable_v<T>);
+    uint32_t count = static_cast<uint32_t>(values.size());
+    PORT_STATE(io, count);
+    if (count > (64u << 20) / sizeof(T)) return false;
+    if (io->loading) values.resize(count);
+    if (count) port_state_bytes(io, values.data(), count * sizeof(T));
+    return true;
+}
+
+bool motion_state(PortStateIo *io) {
+    PORT_STATE(io, g->vblanks);
+    Scene &frame = g->frame;
+    uint64_t when = g->frame_vblank ? g->frame_vblank : g->resume_vblank;
+    if (!port_options.draw_native || g->vblanks - when > 4) when = 0;
+    PORT_STATE(io, when);
+    if (io->loading) {
+        frame.clear();
+        g->resume_vblank = 0;
+        g->replaying_load = false;
+    }
+    if (!when) return true;
+    auto &lead = g->frame_vblank ? g->frame_lead : g->resume_lead;
+    PORT_STATE(io, lead);
+    if (!motion_values(io, frame.model_motion) || !motion_values(io, frame.ui_instances) ||
+        !motion_values(io, frame.vertices)) return false;
+    uint32_t passes = static_cast<uint32_t>(frame.shadows.size());
+    PORT_STATE(io, passes);
+    if (passes > 4096) return false;
+    if (io->loading) frame.shadows.resize(passes);
+    for (auto &shadow : frame.shadows) {
+        PORT_STATE(io, shadow.colour);
+        PORT_STATE(io, shadow.depth);
+        PORT_STATE(io, shadow.first_vertex);
+        PORT_STATE(io, shadow.vertex_count);
+        PORT_STATE(io, shadow.scissor);
+        PORT_STATE(io, shadow.offset);
+        PORT_STATE(io, shadow.darken);
+        PORT_STATE(io, shadow.tint);
+        PORT_STATE(io, shadow.bias_z);
+        PORT_STATE(io, shadow.bias_ref);
+        PORT_STATE(io, shadow.depth_scale);
+        if (!motion_values(io, shadow.prisms) || shadow.first_vertex > frame.vertices.size() ||
+            shadow.vertex_count > frame.vertices.size() - shadow.first_vertex) return false;
+        for (const auto &prism : shadow.prisms) {
+            if (prism.first > shadow.vertex_count || ShadowPrism::vertices > shadow.vertex_count - prism.first)
+                return false;
+        }
+    }
+    if (io->loading && port_options.draw_native) g->resume_vblank = when;
+    // If another interpolated field is due before the next packet chain,
+    // the pose alone is insufficient. Keep the native command order and
+    // the two interpolation endpoints. Never replay compatibility traffic.
+    uint8_t replay = g->frame_vblank && g->vblanks + 1 - when < g->frame_interval &&
+                     frame.mesh_instances.empty() && frame.world_points.empty() &&
+                     std::none_of(frame.steps.begin(), frame.steps.end(),
+                                  [](const Step &step) { return step.uses_gs_memory(); });
+    PORT_STATE(io, replay);
+    if (!replay) return true;
+    uint64_t interval = g->frame_interval;
+    uint32_t shown = g->shown, before = g->shown_before;
+    PORT_STATE(io, interval);
+    PORT_STATE(io, shown);
+    PORT_STATE(io, before);
+    PORT_STATE(io, g->before_lead);
+    if (!motion_values(io, g->models_before) || !motion_values(io, g->before_ui.instances) ||
+        !motion_values(io, g->before_ui.vertices) || !g->prisms_before.state(io) ||
+        !motion_values(io, frame.steps) || !motion_values(io, frame.draws) ||
+        !motion_values(io, frame.feedback_rects) || !motion_values(io, frame.model_draws)) return false;
+    bool ready = g->builder->frame_resources(io, frame);
+    if (io->loading && ready) {
+        g->frame_vblank = when;
+        g->frame_lead = lead;
+        g->frame_interval = interval;
+        g->frame_serial++;
+        g->shown = shown;
+        g->shown_before = before;
+        g->resume_vblank = 0;
+        g->replaying_load = true;
+    }
+    return true;
 }
 
 // Saving: the vblank's work so far recorded, with what only surfaces hold spilled into the GPU's copy of the GS's
@@ -5278,6 +5425,7 @@ bool save_state_now(PortStateIo *io) {
         ok = g->builder->state(io, std::span<const uint8_t>(static_cast<const uint8_t *>(gpu_copy.mapped),
                                                             GS_VRAM_BYTES));
         gs_front_state(g->front, io);
+        if (ok) ok = motion_state(io);
     }
     destroy_buffer(gpu_copy);
     return ok;
@@ -5318,7 +5466,7 @@ bool load_state_now(PortStateIo *io) {
     g->builder = std::make_unique<Builder>(g->scale_x, g->scale_y, g->native_history);
     bool ok = g->builder->state(io, {});
     gs_front_state(g->front, io);
-    return ok;
+    return ok && motion_state(io);
 }
 
 // A save state's stream kept in memory (rescale_now's): written, then read back from the start
@@ -5728,7 +5876,7 @@ int scene_take_picture(double now_s, PortGsImage *image, double *next_s) {
 // (the game's thread, every EE thread parked) The renderer's part of a save state, done on its thread in turn
 void scene_state(PortStateIo *io) {
     if (io->loading) {
-        // Record serials restart on load. Queued packets retain their own shared objects.
+        // A restored serial may name another pose. Queued packets retain their own objects.
         th->models = ModelPackets{};
     }
     Reply reply;

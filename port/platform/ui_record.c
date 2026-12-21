@@ -1,4 +1,5 @@
 #include "port/ui_record.h"
+#include "draw_state.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -29,6 +30,7 @@ static uint64_t serial, last_sent, first_sent, last_reset;
 static uint64_t sprite_identity;
 static PortUiBlend sprite_blend;
 static int sprite_depth_write = 1;
+static int sprite_clamp = 1;
 static PortUiOutcome outcome;
 static int marked;
 static const UiRecord *pending;
@@ -60,6 +62,12 @@ int port_ui_set_depth_write(int write) {
     return previous;
 }
 
+int port_ui_set_clamp(int clamp) {
+    int previous = sprite_clamp;
+    sprite_clamp = clamp != 0;
+    return previous;
+}
+
 static PortDrawMaterial sprite_material(uint32_t prim, const PortModelTexture *texture, uint64_t tex1) {
     PortDrawMaterial surface = {0};
     uint8_t textured = (prim & 0x10u) != 0;
@@ -83,7 +91,7 @@ static PortDrawMaterial sprite_material(uint32_t prim, const PortModelTexture *t
         uint32_t minify_filter = (uint32_t)(tex1 >> 6) & 7u;
         int minify = (tex1 & 1u) && lod > 0 && lod < 0x800u;
         surface.linear = minify ? (minify_filter == 1 || minify_filter >= 4) : (tex1 & 0x20u) != 0;
-        surface.clamp_u = surface.clamp_v = 1;
+        surface.clamp_u = surface.clamp_v = (uint8_t)sprite_clamp;
         surface.texture_alpha = (uint8_t)((texture->tex0 >> 34) & 1u);
         surface.texture_function = (uint8_t)((texture->tex0 >> 35) & 3u);
     }
@@ -212,6 +220,15 @@ uint32_t port_ui_batch(const PortGsUiQuad *quads, uint32_t count, uint32_t prim,
     return mark_for(record);
 }
 
+uint32_t port_ui_batch_material(const PortGsUiQuad *quads, uint32_t count, uint32_t prim,
+                                const PortModelTexture *texture, uint64_t tex1, const void *packet, uint32_t qwords) {
+    uint32_t mark = port_ui_batch(quads, count, prim, texture, packet, qwords);
+    if (mark) {
+        records[mark % RECORDS].surface = sprite_material(prim, texture, tex1);
+    }
+    return mark;
+}
+
 void port_ui_frame_sent(void) {
     first_sent = last_sent;
     last_sent = serial;
@@ -326,6 +343,7 @@ void port_ui_forget(void) {
     sprite_identity = 0;
     sprite_blend = PORT_UI_BLEND_COMPAT;
     sprite_depth_write = 1;
+    sprite_clamp = 1;
     port_ui_cancel();
 }
 
@@ -391,4 +409,40 @@ void port_ui_widescreen(PortGsUiQuad *quads, uint32_t count, uint32_t prim, Port
             }
         }
     }
+}
+
+/* The layer may have been built but not yet submitted at the vblank.
+   Keep the packet comparison bytes as well as the floating-point corners.
+   Older texture handles may already have expired. */
+int port_ui_pending(PendingDrawState *s) {
+    PortStateIo *io = s->io;
+    PORT_STATE(io, serial);
+    PORT_STATE(io, first_sent);
+    PORT_STATE(io, last_sent);
+    PORT_STATE(io, last_reset);
+    PORT_STATE(io, queued);
+    PORT_STATE(io, queued_mask);
+    PORT_STATE(io, sprite_identity);
+    PORT_STATE(io, sprite_blend);
+    PORT_STATE(io, sprite_depth_write);
+    PORT_STATE(io, sprite_clamp);
+    if (io->loading) memset(records, 0, sizeof(records));
+    uint64_t start = serial > RECORDS ? serial - RECORDS : 0;
+    if (start < last_reset) start = last_reset;
+    for (uint64_t i = start; i < serial; ++i) {
+        UiRecord *r = &records[i % RECORDS];
+        uint8_t keep = i >= first_sent || (r->prim == 0x43 && !r->texture && r->count == 1);
+        PORT_STATE(io, keep);
+        if (!keep) continue;
+        if (io->loading) r->serial = i;
+        PORT_STATE(io, r->count);
+        PORT_STATE(io, r->prim);
+        PORT_STATE(io, r->bytes);
+        if (r->count > PORT_UI_MAX_QUADS || r->bytes > sizeof(r->packet)) return 0;
+        PORT_STATE(io, r->surface);
+        port_state_bytes(io, r->quads, r->count * sizeof(r->quads[0]));
+        port_state_bytes(io, r->packet, r->bytes);
+        if (!s->image(s, &r->texture)) return 0;
+    }
+    return 1;
 }

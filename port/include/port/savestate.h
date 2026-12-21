@@ -57,10 +57,19 @@ void port_state_host(void);
 /* Each part of the PC's PS2 writes its state into a state, or reads it back, through one function that does both:
    port_state_bytes copies `size` bytes at `data` into the state when saving, and from it when loading. A part lists
    its variables in the same order either way. */
+/* During synchronous scene restoration, the game can resolve the previous
+   frame's inputs by content. This table itself never enters the file. */
+typedef struct PortSceneAssets {
+    const struct PortModelTexture *const *images;
+    size_t image_count;
+    const struct PortModelBatchVertices *blocks;
+    size_t block_count;
+} PortSceneAssets;
 typedef struct PortStateIo PortStateIo;
 struct PortStateIo {
     void (*bytes)(PortStateIo *io, void *data, size_t size);
     int loading;
+    const PortSceneAssets *scene_assets;
 };
 
 static inline void port_state_bytes(PortStateIo *io, void *data, size_t size) {

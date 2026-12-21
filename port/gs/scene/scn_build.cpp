@@ -611,6 +611,21 @@ struct Builder::State {
 
     Sampled last_sampled;
 
+    void add_image(uint32_t id, uint32_t width, uint32_t height, std::span<const uint32_t> rgba,
+                   uint32_t alpha, const TextureFormat &format) {
+        TextureMake make;
+        make.texture = id;
+        make.width = width;
+        make.height = height;
+        make.format = format;
+        make.rgba.assign(rgba.begin(), rgba.end());
+        if (alpha && std::any_of(rgba.begin(), rgba.end(), [alpha](uint32_t c) { return (c >> 24) < alpha; })) {
+            make.mips = model_cutout_mips(make.rgba, width, height, static_cast<uint8_t>(alpha));
+        }
+        scene.textures.push_back(std::move(make));
+        stats.model_images++;
+    }
+
     // TTIX data has already been decoded on the game side. A palette change produces a
     // fresh content key. Unsupported sources stay with the surface tracker.
     template<class Packet>
@@ -653,18 +668,7 @@ struct Builder::State {
                 }
             }
             entry.id = next_texture_id++;
-            TextureMake make;
-            make.texture = entry.id;
-            make.width = image.width;
-            make.height = image.height;
-            make.format = f;
-            make.rgba = image.rgba;
-            if (alpha && std::any_of(image.rgba.begin(), image.rgba.end(),
-                                     [alpha](uint32_t c) { return (c >> 24) < alpha; })) {
-                make.mips = model_cutout_mips(image.rgba, image.width, image.height, static_cast<uint8_t>(alpha));
-            }
-            scene.textures.push_back(std::move(make));
-            stats.model_images++;
+            add_image(entry.id, image.width, image.height, image.rgba, alpha, f);
         }
         entry.used = vblank;
         stats.model_textures++;
@@ -1879,6 +1883,109 @@ void Builder::load_clut(uint64_t tex0, uint64_t texclut) {
     std::span<const uint16_t> clut = s.mem.clut();
     s.clut_hash = hash_bytes(std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(clut.data()), clut.size() * 2),
                              0xC1u);
+}
+
+// An interpolated picture may be due immediately after loading. Keep only identities for the
+// inputs to the last picture. Reuse the restored game's converted blocks
+// and texture slots, rebuilding GPU resources in the next ordinary scene.
+bool Builder::frame_resources(PortStateIo *io, Scene &frame) {
+    State &s = *s_;
+    const auto *assets = io->loading ? io->scene_assets : nullptr;
+    bool ready = !io->loading || assets;
+    std::unordered_map<uint64_t, const PortModelBatchVertices *> blocks;
+    std::unordered_map<uint64_t, std::shared_ptr<ModelGeometry>> converted;
+    std::unordered_map<uint64_t, const PortModelTexture *> textures;
+    if (io->loading && assets) {
+        for (size_t i = 0; i < assets->block_count; ++i) {
+            const auto &v = assets->blocks[i];
+            auto [entry, inserted] = blocks.emplace(v.key, &v);
+            // Identical packed bytes can have different morph layouts.
+            // Never guess which converted stream an old draw meant.
+            if (!inserted && entry->second && entry->second->vertices != v.vertices) entry->second = nullptr;
+        }
+        for (size_t i = 0; i < assets->image_count; ++i) {
+            const auto *t = assets->images[i];
+            if (t) textures.emplace(t->key, t);
+        }
+    }
+    for (size_t i = 0; i < frame.model_draws.size(); ++i) {
+        uint64_t key = io->loading ? 0 : frame.model_geometry[i]->key;
+        PORT_STATE(io, key);
+        if (!io->loading || !ready) continue;
+        auto &geometry = converted[key];
+        if (!geometry) {
+            geometry = std::make_shared<ModelGeometry>();
+            geometry->key = key;
+            if (frame.model_draws[i].pass == model_billboard) {
+                geometry->vertices.resize(4);
+            } else if (auto found = blocks.find(key); found != blocks.end() && found->second) {
+                const auto &v = *found->second;
+                geometry->vertices.assign(v.vertices, v.vertices + v.count);
+                if (v.target_count) {
+                    geometry->targets.resize(v.target_count);
+                    std::memcpy(geometry->targets.data(), v.morph_targets, v.target_count * sizeof(*v.morph_targets));
+                }
+            } else {
+                ready = false;
+                continue;
+            }
+        }
+        frame.model_geometry.push_back(geometry);
+    }
+
+    // Derive the set of required images from draw order on both sides.
+    // The numbered GPU handles are local to this fresh builder.
+    std::unordered_map<uint32_t, TextureKey> by_id;
+    if (!io->loading) {
+        for (const auto &[key, image] : s.file_images) by_id.emplace(image.id, key);
+    }
+    std::unordered_map<uint32_t, TextureKey> needed;
+    for (const auto &d : frame.draws) {
+        if (d.source != TextureSource::texture || needed.contains(d.texture)) continue;
+        TextureKey key{};
+        if (!io->loading && by_id.contains(d.texture)) key = by_id.at(d.texture);
+        PORT_STATE(io, key);
+        needed.emplace(d.texture, key);
+        if (io->loading && !textures.contains(key.tex0)) ready = false;
+    }
+    uint32_t count = 0;
+    if (!io->loading) {
+        for (const auto &surface : s.surfaces) count += surface.id != no_surface;
+    }
+    PORT_STATE(io, count);
+    if (count > surfaces_most) return false;
+    if (!io->loading) {
+        for (auto &surface : s.surfaces) {
+            if (surface.id == no_surface) continue;
+            PORT_STATE(io, surface.id);
+            PORT_STATE(io, surface.desc);
+        }
+        return true;
+    }
+    std::vector<Surface> surfaces(count);
+    for (auto &surface : surfaces) {
+        PORT_STATE(io, surface.id);
+        PORT_STATE(io, surface.desc);
+    }
+    if (!ready) return false;
+    s.surfaces = std::move(surfaces);
+    for (auto &surface : s.surfaces) {
+        s.next_surface_id = std::max(s.next_surface_id, surface.id + 1);
+        s.scene.surfaces_made.emplace_back(surface.id, surface.desc);
+    }
+    for (const auto &[id, key] : needed) {
+        const auto &t = *textures.at(key.tex0);
+        const bool generated = t.kind == PORT_TEXTURE_ANIMATED || t.kind == PORT_TEXTURE_LIGHT_MAP;
+        s.file_images.emplace(key, State::FileImage{id, s.vblank, generated ? 8 : texture_keep_vblanks});
+        s.next_texture_id = std::max(s.next_texture_id, id + 1);
+        s.add_image(id, t.width, t.height, {t.rgba, size_t(t.width) * t.height}, static_cast<uint32_t>(key.texa), {});
+    }
+    for (const auto &motion : frame.model_motion) {
+        PortModelState inputs{&motion.record, motion.camera, &motion.view, &motion.fog, &motion.waves,
+                              motion.point_lights};
+        frame.model_setups.push_back(port_model_setup(&inputs));
+    }
+    return true;
 }
 
 void Builder::spill_for_state(Scene &out) {

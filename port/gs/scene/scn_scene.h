@@ -183,6 +183,11 @@ struct Step {
     Kind kind;
     uint32_t index = 0;
     uint32_t surface = no_surface;
+
+    bool uses_gs_memory() const {
+        return kind != Kind::draw && kind != Kind::screen_copy && kind != Kind::shadow &&
+               kind != Kind::feedback_copy;
+    }
 };
 
 // The game's shadow drawn the PC's way (scn_shadow.h): its volumes counted at the frame's size against the frame's

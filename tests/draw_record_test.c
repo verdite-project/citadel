@@ -7,6 +7,8 @@
 #include <string.h>
 
 #include "draw_record_internal.h"
+#include "draw_state.h"
+#include "port/ui_record.h"
 #include "port/draw_record.h"
 #include "port/gs_backend.h"
 #include "port/draw_census.h"
@@ -511,6 +513,100 @@ static void test_particles(void) {
     port_draw_forget();
 }
 
+typedef struct {
+    PortStateIo io;
+    size_t at;
+    unsigned char data[65536];
+} TestState;
+
+static void state_bytes(PortStateIo *io, void *p, size_t bytes) {
+    TestState *s = (TestState *)io;
+    if (bytes > sizeof(s->data) - s->at) abort();
+    if (io->loading) memcpy(p, s->data + s->at, bytes);
+    else memcpy(s->data + s->at, p, bytes);
+    s->at += bytes;
+}
+
+static int restored_ui(const PortGsUi *ui) {
+    CHECK(ui->count == 1 && ui->texture == received[0].texture);
+    CHECK(ui->quads[0].identity == 101 && ui->quads[0].v[1].rgba == 0x88776543);
+    return PORT_UI_RECORDED;
+}
+
+/* Freeze a frame after building it, while the camera is still an EE
+   reference and the material and HUD share a transient texture. */
+static void test_pending(void) {
+    static TestState buffer;
+    PortModelSample sample = port_model_sample(92);
+    PortDrawBatch batch = sample.batch;
+    uint32_t pixels[256] = {0x80321145};
+    uint32_t packet[8] = {1, 2, 3, 4};
+    PortGsUiQuad quad = {.triangles = 3, .identity = 101};
+    quad.v[1].rgba = 0x88776543;
+    port_draw_forget();
+    port_draw_set_renderer(take_draw, 0);
+    port_ui_set_renderer(restored_ui);
+    port_draw_texture_begin();
+    uint32_t camera_mark = port_draw_camera(sample.camera, &sample.view);
+    uint32_t saved_fog_mark = port_draw_fog_at(&sample.fog);
+    sample.record.identity = 1234;
+    sample.record.point_light_count = 0;
+    sample.record.flags = PORT_DRAW_MAP_PART;
+    uint32_t mark = port_draw_model(&sample.record);
+    uint32_t reset = port_draw_effect_reset();
+    batch.vertices_sent = sample.block;
+    batch.prim = PORT_PRIM_TEXTURED;
+    batch.pass = PORT_PASS_LIGHT_MAP;
+    batch.surface = (PortDrawMaterial){.valid = 1, .textured = 1, .depth_write = 1, .depth_test = 2};
+    batch.texture = batch.light_map = port_model_light_map(pixels);
+    port_draw_batch(&batch);
+    uint32_t ui = port_ui_batch(&quad, 1, 0x15c, batch.texture, packet, 2);
+    port_draw_texture_native(4);
+    port_draw_texture_bind(4);
+    port_draw_texture_reset();
+    buffer.io.bytes = state_bytes;
+    PendingDrawState save = {.io = &buffer.io, .image = port_pending_image};
+    CHECK(port_draw_pending(&save) && port_ui_pending(&save));
+    CHECK(save.count == 1);
+    size_t bytes = buffer.at;
+    free(save.images);
+
+    /* A different session can reuse every serial and texture address. */
+    port_draw_forget();
+    port_ui_forget();
+    port_model_vertices_clear();
+    pixels[0] = 0xFFFFFFFFu;
+    port_model_light_map(pixels);
+    port_draw_model(&sample.record);
+    port_draw_frame_sent();
+    port_draw_forget();
+    port_ui_forget();
+    buffer.io.loading = 1;
+    buffer.at = 0;
+    PendingDrawState load = {.io = &buffer.io, .image = port_pending_image};
+    CHECK(port_draw_pending(&load) && port_ui_pending(&load));
+    CHECK(load.count == 1 && !load.missing && buffer.at == bytes);
+    free(load.images);
+    received_count = 0;
+    port_draw_frame_sent();
+    CHECK(port_draw_skip_texture(PORT_TEXTURE_MARK | 4));
+    port_draw_mark(camera_mark);
+    port_draw_mark(saved_fog_mark);
+    port_draw_mark(reset);
+    port_draw_mark(mark);
+    CHECK(port_draw_skip_run(0) && port_draw_skip_run(0x094));
+    CHECK(received_count == 2 && received[0].identity == 1234);
+    CHECK(received[0].surface.depth_write); /* a map part is not an effect */
+    CHECK(received[0].texture && received[0].texture->rgba[0] == 0x80321145u);
+    CHECK(received[1].texture == received[0].texture);
+    port_ui_mark(ui & 0xffffu);
+    CHECK(port_ui_skip_run(0x786, (const uint8_t *)packet, 0));
+    port_ui_set_renderer(NULL);
+    port_draw_set_renderer(NULL, 0);
+    port_draw_forget();
+    port_model_vertices_clear();
+}
+
 int main(void) {
     PortDrawRecord r = make_record();
     PortDrawBatch b = make_batch();
@@ -531,6 +627,7 @@ int main(void) {
     test_particles();
     test_shadow();
     test_materials();
+    test_pending();
     draw_record_check_start();
     CHECK(port_draw_records_on());
     for (int i = 0; i < 64; i++) {

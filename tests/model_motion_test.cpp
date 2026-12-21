@@ -280,6 +280,12 @@ void test_layered_map_faces() {
         CHECK(std::memcmp(out[0].screen, out[1].screen, sizeof(out[0].screen)) == 0);
         CHECK(std::memcmp(out[0].clip, out[1].clip, sizeof(out[0].clip)) == 0);
     }
+    // Single-bone effect meshes also carry a depth-mask flag. It must
+    // never opt them into the rigid map's translation correction.
+    PortDrawRecord fx = rock->motion.record;
+    fx.flags = PORT_DRAW_CLIP_TEST | PORT_DRAW_EFFECT;
+    fx.bones[0][3][0] = x;
+    CHECK(!align_map_origin(fx) && fx.bones[0][3][0] == x);
     auto actor = capture(1, x, z, 0, false);
     CHECK(actor->motion.record.bones[0][3][0] == x && actor->motion.record.bones[0][3][2] == z);
     auto raised = capture(52, origin + 1.0f / 16.0f, origin - 2, 0, true);

@@ -9,6 +9,10 @@ each differing picture is.
 
     tools/state_test.py --disc ISO [--exe EXE | --build DIR] [--renderer gs|scene] [--draw native|ps2] [--save-at 5000]
                         [--until 6000] [--every 50] [--work out/state_test] [--near N]
+                        [--area N] [--frame-rate N] [--check-pending]
+
+--check-pending compares the first 14 pictures delivered after loading in the native scene renderer
+and checks its draw census for a one-frame fallback. Try both odd and even save vblanks.
 
 A new run folder under --work holds the data folder, the memory card, both runs' pictures, and their logs (saved.log,
 loaded.log). It is removed when every picture passes, unless --keep."""
@@ -40,12 +44,22 @@ def executable(args):
 
 def run(args, work, extra, dump, expected):
     env = dict(os.environ, STA_DATA_DIR=str(work / "data"))
+    times = vblanks(args)
+    if args.check_pending:
+        # Prime the readback ring, including when the saved vblank repeated a picture.
+        times = [args.save_at - 2, args.save_at, args.save_at + 1, args.save_at + 2] + times
+        env["STA_DRAW_CENSUS"] = str(dump.with_suffix(".tsv"))
+        env["STA_DRAW_CENSUS_FROM"] = str(args.save_at)
     command = [str(args.exe), "--disc", str(args.disc), "--saves", str(work / "saves"), "--clock", sta_runs.CLOCK,
                "--headless", "--fast", "--renderer", args.renderer, "--frames", str(args.until + 1),
-               "--dump-frames", str(dump), "--dump-at", ",".join(str(v) for v in vblanks(args))]
+               "--dump-frames", str(dump), "--dump-at", ",".join(str(v) for v in times)]
+    if args.area is not None:
+        command += ["--start-area", str(args.area)]
+    if args.frame_rate is not None:
+        command += ["--frame-rate", str(args.frame_rate)]
     if args.draw is not None:
         command += ["--draw", args.draw]
-    command += extra + sta_runs.presses(sta_runs.WALK)
+    command += extra + sta_runs.presses(sta_runs.WALK if args.area is None else sta_runs.NEW_GAME)
     dump.mkdir()
     log = dump.with_suffix(".log")
     command_text = subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command)
@@ -65,6 +79,18 @@ def run(args, work, extra, dump, expected):
     if result.returncode == 0 and not any(expected in line for line in lines):
         print(f"  expected {expected!r} (see {log})")
         return 1
+    if result.returncode == 0 and args.check_pending:
+        with dump.with_suffix(".tsv").open(encoding="utf-8") as stream:
+            rows = (line.split("\t") for line in stream if not line.startswith("#"))
+            counts = {row[0]: int(row[1]) for row in rows}
+        gates = ["model batches falling back to VU1", "shadow volumes falling back to VU1",
+                 "billboards falling back to VU1", "2D packet fallback batches", "GIF primitives received by scene",
+                 "model batches needing GS texture", "model and particle materials needing GS state",
+                 "world draws using compatibility materials", "UI material mismatches"]
+        failures = {key: counts[key] for key in gates if counts[key]}
+        if failures or not counts["model batches drawn from records"]:
+            print(f"  expected a native game frame without packet fallback, got {failures}")
+            return 1
     return result.returncode
 
 
@@ -82,7 +108,12 @@ def distance(a, b):
 
 
 def vblanks(args):
-    return range(args.save_at + args.every, args.until + 1, args.every)
+    times = range(args.save_at + args.every, args.until + 1, args.every)
+    if not args.check_pending:
+        return times
+    # Scene pictures reach the headless caller two vblanks after recording.
+    return sorted(set(range(args.save_at + 3, args.save_at + 17)).union(
+        v for v in times if v >= args.save_at + 3))
 
 
 def main():
@@ -96,6 +127,9 @@ def main():
     parser.add_argument("--save-at", type=int, default=5000)
     parser.add_argument("--until", type=int, default=6000)
     parser.add_argument("--every", type=int, default=50)
+    parser.add_argument("--area", type=int, choices=sta_runs.AREAS)
+    parser.add_argument("--frame-rate", type=int)
+    parser.add_argument("--check-pending", action="store_true")
     parser.add_argument("--work", default="out/state_test")
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--keep", action="store_true")
@@ -108,10 +142,15 @@ def main():
         parser.error("--timeout must be positive and --near must be in 0..255")
     if args.draw is not None and args.renderer != "scene":
         parser.error("--draw requires --renderer scene")
+    if args.check_pending and (args.draw != "native" or args.save_at < 3 or args.until < args.save_at + 16):
+        parser.error("--check-pending requires native draws and at least 16 vblanks after saving")
     args.exe = executable(args)
     args.disc = Path(args.disc).resolve(strict=True)
-    root = Path(args.work).resolve()
+    root = Path(args.work)
     root.mkdir(parents=True, exist_ok=True)
+    # Resolve an existing directory. A missing intermediate component can
+    # produce a Windows extended-length prefix incompatible with SDK paths.
+    root = root.resolve(strict=True)
     work = Path(tempfile.mkdtemp(prefix="run-", dir=root))
     print(f"capturing in {work}")
     render = f"{args.renderer}, draw {args.draw}" if args.draw is not None else args.renderer

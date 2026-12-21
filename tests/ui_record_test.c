@@ -117,6 +117,32 @@ int main(void) {
     CHECK(surface.clamp_u && surface.clamp_v);
     CHECK(surface.depth_test == 1 && surface.depth_write == 1 && !surface.alpha_test);
 
+    /* Direct HUD triangles use the same sampler as the queued sprites
+       but the screen overlay never writes depth. State is snapshotted. */
+    CHECK(port_ui_set_depth_write(0) == 1);
+    mark = port_ui_batch_material(&quad, 1, 0x15c, image, 0x20, packet, sizeof(packet) / 16);
+    CHECK(mark != 0 && port_ui_set_depth_write(1) == 0);
+    port_ui_select_blend(PORT_UI_BLEND_ALPHA);
+    port_ui_frame_sent();
+    port_ui_mark(mark & 0xffffu);
+    CHECK(port_ui_skip_run(0x786, vu, top));
+    CHECK(surface.valid && surface.textured && surface.linear && surface.alpha_b == 2);
+    CHECK(!surface.depth_write && surface.depth_test == 1);
+
+    /* The startup logo repeats on both axes. A later batch and a new session clamp again. */
+    CHECK(port_ui_set_clamp(0) == 1);
+    port_ui_quad(0, xy, uv, rgba, 0);
+    mark = port_ui_flush_material(1, 0x15c, image, 0x20, tag, data);
+    CHECK(port_ui_set_clamp(1) == 0);
+    port_ui_frame_sent();
+    port_ui_mark(mark & 0xffffu);
+    CHECK(port_ui_skip_run(0x786, vu, top));
+    CHECK(surface.valid && !surface.clamp_u && !surface.clamp_v);
+    port_ui_set_clamp(0);
+    port_ui_forget();
+    CHECK(port_ui_set_clamp(1) == 1);
+    port_ui_set_blend(PORT_UI_BLEND_ALPHA);
+
     const float empty_bar[4][2] = {{16, 8}, {16, 24}, {16, 8}, {16, 24}};
     const float empty_uv[4] = {0, 0.125f, 0, 16};
     const uint32_t packed_end = 0xFFFFFFF8u;
@@ -129,6 +155,7 @@ int main(void) {
     port_ui_frame_sent();
     port_ui_mark(mark & 0xffffu);
     CHECK(port_ui_skip_run(0x786, vu, top));
+    CHECK(surface.clamp_u && surface.clamp_v);
     CHECK(quad.v[0].u == 0.5f && quad.v[2].u == 1023.5f && quad.v[3].u == 1023.5f);
     CHECK(quad.v[0].v == 0.625f && quad.v[2].x == quad.v[0].x);
     /* A movie transition may replay a complete, untextured clear after

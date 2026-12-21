@@ -2,6 +2,7 @@
    the linear image and CLUT in two transfer records. Only the original tightly packed layouts are accepted.
    The texture table and the file can move between building the draw and running its chain. Keep only RGBA. */
 #include "port/model_texture.h"
+#include "draw_state.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -310,4 +311,80 @@ void port_model_texture_clear(void) {
     free(animation);
     animation = NULL;
     frame = 0;
+}
+
+/* An image is named once per state, even when hundreds of batches share
+   it. A file still installed in the game's table is decoded from restored
+   game memory. The animation system frees its slots before sending the
+   layer chain, so keep the pending composite, light map or displaced file
+   image until the same lifetime boundary as an ordinary retired image. */
+int port_pending_image(PendingDrawState *s, const PortModelTexture **ref) {
+    PortStateIo *io = s->io;
+    uint32_t index = UINT32_MAX;
+    if (!io->loading && *ref) {
+        for (index = 0; index < s->count && s->images[index] != *ref; ++index) {}
+    }
+    PORT_STATE(io, index);
+    if (index == UINT32_MAX) {
+        if (io->loading) *ref = NULL;
+        return 1;
+    }
+    if (index < s->count) {
+        if (io->loading) *ref = s->images[index];
+        return 1;
+    }
+    if (index != s->count) return 0;
+    if (s->count == s->capacity) {
+        uint32_t capacity = s->capacity ? s->capacity * 2 : 64;
+        const PortModelTexture **images = realloc(s->images, capacity * sizeof(*images));
+        if (!images) return 0;
+        s->images = images;
+        s->capacity = capacity;
+    }
+
+    uint32_t slot = SLOTS;
+    uint64_t key = io->loading ? 0 : (*ref)->key;
+    if (!io->loading && (*ref)->kind != PORT_TEXTURE_ANIMATED && (*ref)->kind != PORT_TEXTURE_LIGHT_MAP) {
+        for (uint32_t i = 0; i < SLOTS; ++i) {
+            if (slots[i] && *ref == &slots[i]->texture) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    PORT_STATE(io, key);
+    PORT_STATE(io, slot);
+    if (slot < SLOTS) {
+        if (io->loading) {
+            const PortModelTexture *t = s->file_slot ? s->file_slot(slot) : NULL;
+            *ref = t && t->key == key ? t : NULL;
+            if (!*ref) s->missing = 1;
+        }
+    } else if (slot == SLOTS) {
+        PortModelTexture t = io->loading ? (PortModelTexture){0} : **ref;
+        PORT_STATE(io, t.tex0);
+        PORT_STATE(io, t.width);
+        PORT_STATE(io, t.height);
+        PORT_STATE(io, t.kind);
+        if (!t.width || !t.height || t.width > 1024 || t.height > 1024) return 0;
+        size_t bytes = (size_t)t.width * t.height * 4;
+        if (io->loading) {
+            Image *image = malloc(sizeof(*image) + bytes);
+            if (!image) return 0;
+            image->texture = t;
+            image->texture.key = key;
+            image->texture.rgba = image->pixels;
+            image->frame = frame;
+            image->next = retired;
+            retired = image;
+            port_state_bytes(io, image->pixels, bytes);
+            *ref = &image->texture;
+        } else {
+            port_state_bytes(io, (void *)t.rgba, bytes);
+        }
+    } else {
+        return 0;
+    }
+    s->images[s->count++] = *ref;
+    return 1;
 }

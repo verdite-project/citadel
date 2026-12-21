@@ -7,6 +7,7 @@
 
 extern "C" {
 #include "gs_swizzle.h"
+#include "port/savestate.h"
 }
 
 namespace scn {
@@ -351,6 +352,27 @@ void ShadowHistory::capture(const Scene &scene) {
             }
         }
     }
+}
+
+bool ShadowHistory::state(PortStateIo *io) {
+    uint32_t count = static_cast<uint32_t>(known_.size());
+    PORT_STATE(io, count);
+    if (count > 65536) return false;
+    if (io->loading) {
+        known_.clear();
+        for (uint32_t i = 0; i < count; ++i) {
+            decltype(known_)::key_type key;
+            PORT_STATE(io, key);
+            PORT_STATE(io, known_[key]);
+        }
+    } else {
+        for (auto &[id, vertices] : known_) {
+            auto key = id;
+            PORT_STATE(io, key);
+            PORT_STATE(io, vertices);
+        }
+    }
+    return true;
 }
 
 bool ShadowHistory::previous(const ShadowPass &pass, std::span<Vertex> vertices) const {

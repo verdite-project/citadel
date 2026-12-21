@@ -1014,7 +1014,21 @@ diff --git a/src/game/ui/menu.c b/src/game/ui/menu.c
  
      GsPkt_SetLayer(5, 0);
      GsPkt_BeginAD();
-@@ -536,6 +538,7 @@
+@@ -506,10 +508,13 @@
+     Menu_DrawHelpText(menu_current, menu_event.help);
+     Ui_FlushSprites();
+     if (menu_draw_handlers[menu_current] != NULL) {
++        /* The startup logo draws before the menus enable texture clamping. */
++        int clamp = port_ui_set_clamp(menu_current != MENU_LOGO);
+         menu_draw_state[2] = 0;
+         menu_draw_state[3] = 0;
+         menu_draw_handlers[menu_current](&menu_event);
+         Ui_FlushSprites();
++        port_ui_set_clamp(clamp);
+     }
+ 
+     if (!menu_event.flags.f.skip_overlays) {
+@@ -536,6 +541,7 @@
          menu_event.flags.f.skip_overlays = 0;
      }
  
@@ -3134,21 +3148,20 @@ diff --git a/src/game/ui/shop_dialog_draw.c b/src/game/ui/shop_dialog_draw.c
 diff --git a/src/game/ui/hud_splatter.c b/src/game/ui/hud_splatter.c
 --- a/src/game/ui/hud_splatter.c
 +++ b/src/game/ui/hud_splatter.c
-@@ -5,6 +5,9 @@
+@@ -5,6 +5,8 @@
  #include "sdk/string.h"
  #include "game/texture.h"
  #include "game/player.h"
-+#include "port/model_texture.h"
 +
-+void Draw_FileSprite(SpriteRect *rect, const PortModelTexture *texture);
++void Draw_FileSprite(SpriteRect *rect, const Texture *texture);
  
  static inline ActorCtl *Hud_GetPlayerCtl(void) {
      if (player_actor == 0) {
-@@ -212,5 +215,5 @@
+@@ -212,5 +214,5 @@
          Tex_Bind(tex);
      }
  
 -    Draw_Sprite(&rect);
 -}
-+    Draw_FileSprite(&rect, tex ? port_game_texture(tex) : NULL);
++    Draw_FileSprite(&rect, tex);
 +}

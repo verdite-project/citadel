@@ -94,6 +94,8 @@ class ShadowHistory {
 public:
     void capture(const Scene &scene);
     bool previous(const ShadowPass &pass, std::span<Vertex> vertices) const;
+    bool state(PortStateIo *io);
+    bool empty() const { return known_.empty(); }
     void clear() { known_.clear(); }
 };
 

@@ -35,13 +35,28 @@ addresses and the program is linked without ASLR (`-no-pie`, `--disable-dynamicb
   as Holyland's own renderer (its `pcr_state`). Saving, the renderer's thread first draws the vblank's work so far
   and spills every block only a surface holds into the GPU's copy of the memory, reads that back and writes the
   state from it (the CPU's copy where that is newest). Loading, it lets go of every surface, texture and kept frame
-  and starts a fresh builder from the memory alone. The game goes on exactly as it did, but the pictures may not:
+  and starts a fresh builder. With native draws the builder also restores pending records and motion
+  as described below. The game goes on exactly as it did, but the pictures may not:
   depth is kept on the GPU as floats and the state holds the GS's whole numbers, so where two depths tie a pixel
   can come out the other way, and an effect that blends the frame before carries that on (a few levels in a few
   thousand pixels; within 3 in the test below). The first two pictures after a load have no dump: the renderer
   gives a picture two vblanks after its own.
 - `native`: not yet; F5 and F7 say so (the request is dropped, not kept waiting; a quick save there has no exact
   state, and loads from its save image).
+
+## Native scene draws
+
+The version 2 scene section tracks the last submitted layer chain and the next chain under construction.
+Their references to fixed game memory remain valid. Model vertex buffers and file images are rebuilt by
+content from restored game data. One transient copy per distinct generated or retired image covers
+resources released by the game before submission. The UI, camera, point lights, shadow boundaries,
+screen layers and the state of the transfer queue follow the same frame.
+
+At 60 Hz or above, a save may fall between two interpolated pictures. The renderer keeps the last
+pose, plus the earlier pose and draw order when another intermediate field is due. It checks the mesh
+and texture keys when rebinding this frame. A state contains no Vulkan handles. The GS image still
+covers the compatibility path and the first scanout. Keep exact states with the executable that made
+them. Portable quick saves are separate.
 
 ## Options and checks
 
@@ -53,3 +68,6 @@ addresses and the program is linked without ASLR (`-no-pie`, `--disable-dynamicb
   and UBSan, 2026-12-09). With `--renderer scene --near 3` it passes pictures within 3 levels and prints how far
   each differing one is (12 of 20 the same, the rest within 3; ASan and UBSan, and Vulkan's synchronization
   validation, clean, 2026-12-09).
+- `tools/state_test.py --disc ISO --draw native --check-pending --area 91 --frame-rate 60 --until 5100 --near 3`
+  checks both image differences and fallback while loading. It includes the first picture delivered at
+  vblank 5,003. Run it again with `--save-at 5001` to check a save on the other field.

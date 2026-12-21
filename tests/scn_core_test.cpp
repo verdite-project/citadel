@@ -1289,6 +1289,48 @@ static void test_model_draws() {
         CHECK(draw.pipeline.blend.dest == DestFactor::c && (draw.constants.flags & DRAW_PABE));
         CHECK(draw.constants.fogcol == 0x785634 && draw.source == TextureSource::texture);
     }
+
+    // Rebuild the last frame's bindings from a fresh copy of game memory.
+    // The saved bytes contain neither a vertex allocation nor a texture.
+    VectorIo snapshot;
+    snapshot.io.bytes = vector_bytes;
+    CHECK(native.frame_resources(&snapshot.io, scene));
+    auto original_draws = scene.draws;
+    scene.model_geometry.clear();
+    scene.model_setups.clear();
+    PortModelTexture restored_image = image;
+    restored_image.rgba = a.image->rgba.data();
+    const PortModelTexture *images[] = {&restored_image};
+    PortModelBatchVertices block = m.vertices;
+    block.vertices = a.geometry->vertices.data();
+    PortSceneAssets assets{images, 1, &block, 1};
+    snapshot.io.loading = 1;
+    snapshot.io.scene_assets = &assets;
+    Builder reload(2, 2, true);
+    CHECK(reload.frame_resources(&snapshot.io, scene));
+    CHECK(!snapshot.overrun && snapshot.at == snapshot.bytes.size());
+    CHECK(scene.model_geometry.size() == 1 && scene.model_setups.size() == 1);
+    if (!scene.model_geometry.empty()) {
+        CHECK(scene.model_geometry[0] != a.geometry);
+        CHECK(scene.model_geometry[0]->vertices[1].position[0] == 5.0f);
+        CHECK(scene.model_geometry[0]->generation == 0);
+    }
+    Scene first;
+    reload.vblank(privileged, first, scan);
+    CHECK(first.textures.size() == 1 && !first.surfaces_made.empty());
+    if (!first.textures.empty() && !original_draws.empty()) {
+        CHECK(first.textures[0].texture == original_draws.front().texture);
+        CHECK(first.textures[0].rgba == a.image->rgba);
+    }
+    // Missing geometry disallows replay but still consumes the entire record.
+    Builder changed(1, 1, true);
+    scene.model_geometry.clear();
+    scene.model_setups.clear();
+    snapshot.at = 0;
+    ++block.key;
+    CHECK(!changed.frame_resources(&snapshot.io, scene));
+    CHECK(!snapshot.overrun && snapshot.at == snapshot.bytes.size());
+    CHECK(scene.model_geometry.empty() && scene.model_setups.empty());
 }
 
 static void test_billboard_draws() {
@@ -1424,6 +1466,11 @@ static void test_screen_layers() {
     builder.screen_layer(packet);
     builder.vblank(regs, scene, scan);
     CHECK(builder.stats().screen_copies == 2 && builder.stats().gif_primitives == 0);
+    CHECK(std::none_of(scene.steps.begin(), scene.steps.end(), [](const Step &step) { return step.uses_gs_memory(); }));
+    for (auto kind : {Step::Kind::blocks_to_gpu, Step::Kind::gpu_upload, Step::Kind::spill, Step::Kind::fill,
+                      Step::Kind::local_copy, Step::Kind::texture_decode}) {
+        CHECK(Step{kind}.uses_gs_memory());
+    }
     CHECK(scene.draws.size() == 6 && scene.feedback_rects.size() == 2);
     if (scene.draws.size() != 6) return;
     const auto &d = scene.draws;

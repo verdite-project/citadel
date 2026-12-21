@@ -1,5 +1,6 @@
 /* The game's draw layers as its frame's DMA chain goes through them (port/include/port/draw_layers.h). */
 #include "port/draw_layers.h"
+#include "draw_state.h"
 
 /* gs_packet.c's layer table: GsLayer entries of two qwords, 0x220 a layer (GsPkt_SetLayer: 0x210 + slot + layer *
    0x220; GsPkt_SetLayerRange and SetLayerTop within the same span), 3264 of them (Gfx_InitLayerChain) */
@@ -44,4 +45,10 @@ uint32_t port_draw_layers_current(void) {
 
 int port_draw_layers_view_fixed(void) {
     return view_fixed;
+}
+
+void port_draw_layers_state(PortStateIo *io) {
+    PORT_STATE(io, table);
+    PORT_STATE(io, layer);
+    PORT_STATE(io, view_fixed);
 }

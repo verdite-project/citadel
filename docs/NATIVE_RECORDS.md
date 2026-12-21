@@ -19,8 +19,9 @@ Model and particle identities are allocation serials kept in game memory. Pool c
 double buffering preserve them. Reallocation gives a fresh identity.
 
 In comparison, GS recording and VU1 checking modes, VU1 runs alongside the native draws. Its kicks
-for those batches go only to the reference or recording. A state load discards host record references.
-Pending DMA can use its saved packets until the next complete frame.
+for those batches go only to the reference or recording. A state load replaces the current run's
+host references with records from the saved game. The packet chain remains available if the
+requested draw mode or the restored resources cannot support a pending draw.
 
 ## Materials and file textures
 
@@ -117,9 +118,9 @@ environment sprites and ten depth strips. Dual rendering retains the original pa
   full-resolution pictures. It reports the maximum differences over the whole picture and over individual
   tiles, including changes between successive frames. Use the material switch above to isolate motion.
   Headless captures have one sample per vblank. Checking additional display phases requires a window.
-- `tools/state_test.py --disc ISO --build out/windows-clang --renderer scene --draw native --near 3`
-  checks save and reload on the same build. Check the first few frames separately when diagnosing a
-  transient, since the usual 50-vblank sampling skips them.
+- `tools/state_test.py --disc ISO --build out/windows-clang --draw native --check-pending --area 91 --frame-rate 60 --near 3`
+  checks the first 14 delivered pictures as well as the regular samples and tests for packet fallback.
+  Also try `--save-at 5001` to exercise the other field.
 
 ## Checking a run
 
@@ -144,7 +145,10 @@ contains each run's log, frames and census, with one summary row per case. Use t
 run separately from the VU1, reference and texture checks, which deliberately enable original
 transfers. The renderer reports the byte coverage of GS blocks read, including fills, texture
 decodes, cache checks and CPU staging. Palette counts use entry size. Native frame snapshots are
-counted separately. The census excludes save serialization.
+counted separately. The census excludes save serialization. It counts GS memory copied to
+interpolation scratch space, including partial copies. Frames using only native steps skip that
+buffer entirely. With `STA_SCENE_STANDIN_WHOLE=1` the control run copied 4 MiB per extra picture.
+All 18 paired captures in areas 22, 70 and 91 matched with those copies enabled and disabled.
 
 | Across the 31 cases at 60 Hz | Count |
 |---|---:|
@@ -155,6 +159,8 @@ counted separately. The census excludes save serialization.
 | 2D batches | 135,404 |
 | Screen passes | 75,257 |
 | Texture transfer bytes skipped | 8,831,359,424 |
+| UI triangles using inherited state | 10 during the walk, zero in the area and pause-menu windows |
+| UI material mismatches and world material fallbacks | 0 each |
 | GIF primitives received, VU1 runs, GS bytes read | 0 each |
 
 These are draw and read counts. The game still constructs fallback DMA and sends register writes
@@ -171,12 +177,12 @@ and the area's scripted turns. Leave fast and headless modes off. Keep the data 
 
 | Native at 2560x1440 | Pictures taken by window | Extra pictures made / offered | Median lateness | 90th percentile |
 |---|---:|---:|---:|---:|
-| 60 Hz | 401 | n/a | 0.17 ms | 0.51 ms |
-| 120 Hz | 799 | 399 / 404 | 0.27 ms | 0.48 ms |
-| 144 Hz | 963 | 561 / 567 | 0.28 ms | 0.51 ms |
-| 240 Hz | 1,600 | 1,199 / 1,212 | 0.30 ms | 1.48 ms |
+| 60 Hz | 403 | n/a | 0.28 ms | 0.48 ms |
+| 120 Hz | 805 | 403 / 404 | 0.29 ms | 0.50 ms |
+| 144 Hz | 965 | 563 / 567 | 0.32 ms | 0.62 ms |
+| 240 Hz | 1,608 | 1,206 / 1,212 | 0.29 ms | 0.53 ms |
 
-At the same `--scale 4` widescreen raster (3840x1792), the median GPU work recorded for a vblank
+In the earlier comparison at the same `--scale 4` widescreen raster (3840x1792), the median GPU work recorded for a vblank
 at 60 Hz was 1.56 ms with native draws and 6.53 ms with PS2 draws. The median render-thread work
 was 2.44 ms and 5.88 ms respectively. These timings omit the first 16 profiler frames after loading.
 At 240 Hz the window took 1,585 native pictures and 703 PS2 pictures in the same stretch. The
@@ -204,11 +210,14 @@ threshold. The brighter glow needs review in motion.
 
 Keep `--draw ps2` as the default until the remaining differences have been reviewed. The area 43
 turn at 5,301 needs specific attention. Original packets there contain projected depths over
-16 million and non-finite texture coordinates. On the reference they hide a large orange glow.
-The native model clipper leaves the glow visible. At 5,301 the difference reached 47.57% of
+16 million and non-finite texture coordinates. At pixel (280, 100) the valid wall projects to
+depth 3,736 and the glow to 5,594, closer to the camera. Replacing native billboards with the
+original VU1 billboards still leaves the glow visible. The coverage trace cannot determine which
+fragment passes the final GS depth and alpha tests. The reference briefly goes dark here. At 5,301 the difference reached 47.57% of
 pixels. The preceding sample at 5,281 differed by 5.67%. In area 83, matching the reference's
-per-vertex colour conversion in comparison mode brought the peak from 0.92% to 0.58%. Check
-these views, the close walls, water, flash, HUD transitions and instant mouse turns
+per-vertex colour conversion in comparison mode brought the peak from 0.92% to 0.58%. The
+30 Hz geometry run of `tools/motion_compare.py --every 10` stayed below 0.7% on the walk,
+both menu cases and 27 of the 28 area starts. Area 43 was the exception. Check these views, the close walls, water, flash, HUD transitions and instant mouse turns
 on a visible display before retiring anything.
 
 ### Area 22 ferryman
@@ -242,23 +251,37 @@ categories. The image check excludes animated composites and the empty placehold
 10, 22, 80 and 91 identical. After vblank 4,800, areas 22 and 70 retained two shared HUD uploads
 per game frame (51,200 bytes). The census reports queued, skipped and transferred bytes separately.
 
-Loading an area 91 state saved at vblank 5,000, both cold and from a running area 10 session,
-produced identical images in 14 samples from 5,003 to 5,220. The pending game frame used its
-original packets. Against uninterrupted play, samples 5,006 and 5,007 differed by up to 40
-channel levels. The same transient occurred with all uploads retained. Later samples differed
-by at most one level.
+### Restoring an in-flight frame
+
+Version 2 states keep the live draw records and interpolation endpoints. File images resolve
+through the restored texture slots. Generated images and displaced textures are stored once per
+state, and converted geometry is rebuilt from the game's mesh blocks. A missing input disables
+replay of the extra picture. The existing GS compatibility image remains available during the
+transition, so a cold load can still perform surface fills. The census above is for uninterrupted
+play. Use separate data directories for different builds.
+
+At 60 Hz in areas 22, 70 and 91, a cold load of a state saved at vblank 5,000 and a load from a
+running area 10 each reproduced all 17 sampled pictures from 5,003 through 5,100. These include
+the first interpolated picture and the pending frame. The wider 12-run check compared 192 pictures.
+Of these, 191 were identical. In the remaining picture (area 10, vblank 4,923), four pixels differed
+by one level. This replaces the previous area 91 transient of up to 40 levels at 5,006 and 5,007.
+In four additional runs during menu or camera movement, all 60 captures matched exactly. The
+reference GS state test matched all four samples. The PS2 scene path differed by one level on
+24 pixels in one of six samples.
 
 ### UI material and motion coverage
 
 HUD sprites and glyphs submit their file atlas and the game's blend, filter and depth choices directly.
 The menu renderer uses the compatibility material for inherited sampler or test state that differs
-from its record. The area 61 menu run used that material on 610 of 851,454 triangles including
-startup, while reading no GS texture data during the measured menu sequence. Shared atlas uploads stay available
-to those draws. Layout elements and animated side arrows carry stable draw identities. The renderer
+from its record. The startup logo selects repeat explicitly. Damage flashes, status tints, the
+crosshair and scope use the game's overlay blend, depth and texture choices. Across nine area
+starts the overlay change left all 36 sampled frames identical. Each run reported ten UI triangles
+using inherited state including startup, with zero mismatches. Shared atlas uploads remain
+available to compatibility draws. Layout elements and animated side arrows carry stable draw identities. The renderer
 interpolates matching corners and holds the current pose across ambiguous identities, texture changes
 and large position jumps.
 
 With `STA_MATERIAL_CHECK=1`, loading state 4,799 and playing through vblank 5,334 yielded 13,250
 to 13,300 direct UI triangles in each of areas 10, 61 and 91, with zero material mismatches.
-The first pending frame used its original packets. The area 61 menu run interpolated 908 UI instances
+The area 61 menu run interpolated 908 UI instances
 at the 60 FPS setting.

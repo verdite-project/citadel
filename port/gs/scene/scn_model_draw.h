@@ -15,6 +15,7 @@
 namespace scn {
 
 struct ModelGeometry {
+    uint64_t key = 0;
     std::vector<PortModelVertex> vertices;
     std::vector<std::array<float, 4>> targets;
     // Written and read on the drawing thread only. A new GPU buffer invalidates old offsets.
@@ -190,6 +191,7 @@ public:
             e.morph_qwords != s.morph_qwords || e.geometry->vertices.size() != v.count ||
             e.geometry->targets.size() != v.target_count) {
             e = {s.vertex_format, s.morph_count, s.morph_qwords, frame_, std::make_shared<ModelGeometry>()};
+            e.geometry->key = v.key;
             e.geometry->vertices.assign(v.vertices, v.vertices + v.count);
             if (v.target_count != 0) {
                 e.geometry->targets.resize(v.target_count);

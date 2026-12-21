@@ -24,12 +24,15 @@ typedef enum PortUiBlend {
 PortUiBlend port_ui_set_blend(PortUiBlend blend);
 void port_ui_select_blend(PortUiBlend blend);
 int port_ui_set_depth_write(int write);
+int port_ui_set_clamp(int clamp);
 uint32_t port_ui_flush(uint32_t count, uint32_t prim, const PortModelTexture *texture, const void *tag,
                        const void *packed_quads);
 uint32_t port_ui_flush_material(uint32_t count, uint32_t prim, const PortModelTexture *texture, uint64_t tex1,
                                 const void *tag, const void *packed_quads);
 uint32_t port_ui_batch(const PortGsUiQuad *quads, uint32_t count, uint32_t prim, const PortModelTexture *texture,
                        const void *packet, uint32_t qwords);
+uint32_t port_ui_batch_material(const PortGsUiQuad *quads, uint32_t count, uint32_t prim,
+                                const PortModelTexture *texture, uint64_t tex1, const void *packet, uint32_t qwords);
 void port_ui_frame_sent(void);
 
 /* The game thread's VIF1 dispatch. The packet sends normally if the mark or unpacked data did not match. */

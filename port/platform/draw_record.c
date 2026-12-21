@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "draw_record_internal.h"
+#include "draw_state.h"
 #include "port/draw_record.h"
 #include "port/draw_census.h"
 #include "port/gs_backend.h"
@@ -64,7 +65,12 @@ static struct {
 static void (*render)(const PortGsModel *);
 static int also_vu1, compare_lighting;
 static int reference_only;
-static uint64_t records_sent;
+/* Positions immediately before the last send and at its end. A vblank
+   can land with that DMA pending or the next layer chain already built. */
+typedef struct DrawCursor {
+    uint64_t records, batches, shadows, states, lights, particles;
+} DrawCursor;
+static DrawCursor previous, submitted;
 typedef struct DrawShadowPlan {
     uint64_t first, end, frame;
     PortGsShadowPass pass;
@@ -263,16 +269,20 @@ typedef struct {
 
 static TexturePlan building, sent;
 
-void port_draw_texture_begin(void) {
+static int transfers_enabled(void) {
     const char *materials = getenv("STA_NATIVE_MATERIALS");
+    return render && !also_vu1 && (!materials || strcmp(materials, "0") != 0) &&
+           !getenv("STA_TEXTURE_UPLOAD_FALLBACK") && !getenv("STA_MODEL_TEXTURE_FALLBACK") &&
+           !getenv("STA_MODEL_TEXTURE_CHECK") && !getenv("STA_MATERIAL_CHECK");
+}
+
+void port_draw_texture_begin(void) {
     building = (TexturePlan){0};
     building.first_record = record_serial;
     building.first_state = state_serial;
     building.first_particle = particle_serial;
     building.animations = 1;
-    building.active = render && !also_vu1 && (!materials || strcmp(materials, "0") != 0) &&
-                      !getenv("STA_TEXTURE_UPLOAD_FALLBACK") && !getenv("STA_MODEL_TEXTURE_FALLBACK") &&
-                      !getenv("STA_MODEL_TEXTURE_CHECK") && !getenv("STA_MATERIAL_CHECK");
+    building.active = transfers_enabled();
 }
 
 void port_draw_texture_native(uint32_t slot) {
@@ -419,7 +429,8 @@ void port_draw_frame_sent(void) {
     }
     read_references();
     chain.effect_reset = 0;
-    records_sent = record_serial;
+    previous = submitted;
+    submitted = (DrawCursor){record_serial, batch_serial, shadow_serial, state_serial, point_light_serial, particle_serial};
     frames_sent++;
     port_model_vertices_frame();
     port_model_texture_frame();
@@ -643,7 +654,7 @@ uint32_t port_shadow_pass_end(const float colour[4]) {
 
 static int shadow_plan_ready(void) {
     if (!draw_shadow || also_vu1 || shadow_pass_fallback || !sent_shadow.ready || !chain.has_camera ||
-        frames_sent - sent_shadow.frame != 1 || sent_shadow.end > records_sent ||
+        frames_sent - sent_shadow.frame != 1 || sent_shadow.end > submitted.records ||
         record_serial - sent_shadow.first > RECORDS) {
         return 0;
     }
@@ -692,7 +703,7 @@ static int prepare(const DrawRecordKept *k) {
     const DrawPointLightsKept *lights = draw_record_point_lights(k);
     PortModelMorphLayout morph = {r->morph_count, r->morph_mode};
 
-    if (!chain.has_camera || k->serial >= records_sent || frames_sent - k->frame != 1 ||
+    if (!chain.has_camera || k->serial >= submitted.records || frames_sent - k->frame != 1 ||
         !r->bone_count || r->bone_count > PORT_DRAW_BONES) {
         return 0;
     }
@@ -889,7 +900,7 @@ int port_draw_skip_run(uint32_t pc) {
     }
     /* The game can upload the bones and then cull every batch. When the shadow
        recorder is also active we know there is no later overlay consuming them. */
-    if (pc == 0 && k && draw_shadow && !also_vu1 && k->serial < records_sent &&
+    if (pc == 0 && k && draw_shadow && !also_vu1 && k->serial < submitted.records &&
         frames_sent - k->frame == 1 && k->batch_count == 0 && k->shadow_count == 0) {
         port_census_add(PORT_CENSUS_EMPTY_SETUPS, 1);
         port_draw_chain_end();
@@ -986,11 +997,113 @@ void draw_record_reset(void) {
     reference_only = 0;
     before_shadow = sent_shadow = (DrawShadowPlan){0};
     shadow_pass_active = 0;
-    records_sent = record_serial = 0;
+    previous = submitted = (DrawCursor){0};
+    record_serial = 0;
     batch_serial = 0;
     state_serial = 0;
     point_light_serial = 0;
     states_read = 0;
     point_light_sets_read = 0;
     memset(&state, 0, sizeof(state));
+}
+
+static uint64_t kept_from(uint64_t first, uint64_t end, uint64_t size) {
+    return end > size && end - size > first ? end - size : first;
+}
+
+/* Vblank is never inside a DMA transfer. The in-progress frame and the
+   preceding send can still own live marks. Fixed-address EE references
+   (camera, mesh and KAGG source, particles) are valid once game RAM and
+   globals have been restored. Rebuild converted vertex blocks on demand. */
+int port_draw_pending(PendingDrawState *s) {
+    PortStateIo *io = s->io;
+    PORT_STATE(io, frames_sent);
+    PORT_STATE(io, previous);
+    PORT_STATE(io, submitted);
+    PORT_STATE(io, record_serial);
+    PORT_STATE(io, batch_serial);
+    PORT_STATE(io, shadow_serial);
+    PORT_STATE(io, state_serial);
+    PORT_STATE(io, point_light_serial);
+    PORT_STATE(io, particle_serial);
+    PORT_STATE(io, states_read);
+    PORT_STATE(io, point_light_sets_read);
+    PORT_STATE(io, state);
+    PORT_STATE(io, building);
+    PORT_STATE(io, sent);
+    PORT_STATE(io, before_shadow);
+    PORT_STATE(io, sent_shadow);
+    PORT_STATE(io, chain.camera);
+    PORT_STATE(io, chain.view);
+    PORT_STATE(io, chain.fog);
+    PORT_STATE(io, chain.fog_rgb);
+    PORT_STATE(io, chain.has_camera);
+    PORT_STATE(io, chain.has_view);
+    PORT_STATE(io, chain.has_fog);
+    PORT_STATE(io, chain.effect_reset);
+
+    for (uint64_t i = kept_from(previous.records, record_serial, RECORDS); i < record_serial; ++i) {
+        PORT_STATE(io, records[i % RECORDS]);
+    }
+    for (uint64_t i = kept_from(previous.states, state_serial, STATES); i < state_serial; ++i) {
+        PORT_STATE(io, states[i % STATES]);
+    }
+    uint64_t first = previous.lights ? previous.lights - 1 : 0;
+    for (uint64_t i = kept_from(first, point_light_serial, POINT_LIGHT_SETS); i < point_light_serial; ++i) {
+        PORT_STATE(io, point_light_sets[i % POINT_LIGHT_SETS]);
+    }
+    for (uint64_t i = kept_from(previous.shadows, shadow_serial, RECORDS); i < shadow_serial; ++i) {
+        PORT_STATE(io, shadows[i % RECORDS]);
+    }
+    for (uint64_t i = kept_from(previous.batches, batch_serial, BATCHES); i < batch_serial; ++i) {
+        DrawBatchKept *item = &batches[i % BATCHES];
+        PortDrawBatch batch = io->loading ? (PortDrawBatch){0} : item->batch;
+        batch.texture = batch.light_map = NULL;
+        PORT_STATE(io, batch);
+        PORT_STATE(io, item->effect_colour);
+        if (io->loading) {
+            item->batch = batch;
+            item->vertices = (PortModelBatchVertices){0};
+        }
+        if (!s->image(s, &item->batch.texture) || !s->image(s, &item->batch.light_map)) return 0;
+    }
+    for (uint64_t i = kept_from(previous.particles, particle_serial, PARTICLES); i < particle_serial; ++i) {
+        Billboard *item = &particles[i % PARTICLES];
+        Billboard p = io->loading ? (Billboard){0} : *item;
+        p.texture = NULL;
+        PORT_STATE(io, p);
+        if (io->loading) *item = p;
+        if (!s->image(s, &item->texture)) return 0;
+    }
+    if (io->loading) {
+        building.active &= transfers_enabled();
+        sent.active &= transfers_enabled();
+    }
+    return 1;
+}
+
+/* Resolve packed geometry only from the just-submitted frame. The renderer
+   checks each block's content key before using it for an extra picture.
+   A pool relocation or a changed batch prevents replay of that picture. */
+PortModelBatchVertices *port_draw_restore_blocks(size_t *count) {
+    *count = 0;
+    if (submitted.batches <= previous.batches || submitted.batches - previous.batches > BATCHES ||
+        submitted.records - previous.records > RECORDS) return NULL;
+    size_t capacity = (size_t)(submitted.batches - previous.batches);
+    PortModelBatchVertices *blocks = calloc(capacity, sizeof(*blocks));
+    if (!blocks) return NULL;
+    for (uint64_t i = previous.records; i < submitted.records; ++i) {
+        const DrawRecordKept *k = &records[i % RECORDS];
+        PortModelMorphLayout morph = {k->record.morph_count, k->record.morph_mode};
+        if (k->serial != i || k->batch_count > capacity - *count) break;
+        for (uint32_t n = 0; n < k->batch_count; ++n) {
+            const DrawBatchKept *item = draw_record_batch(k, n);
+            if (!item || !item->batch.vertices_sent) continue;
+            const PortDrawBatch *b = &item->batch;
+            PortModelBatchVertices v = port_model_vertices(b->vertices_sent, b->vertex_qwords, b->vertex_count,
+                                                         k->record.vertex_format, morph);
+            if (v.vertices) blocks[(*count)++] = v;
+        }
+    }
+    return blocks;
 }
