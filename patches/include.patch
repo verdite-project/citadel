@@ -138,7 +138,7 @@ index 43b9d9d80ef904983bc96f0efda769c493350604..69ce4391a7228f1d884239680458cc7e
 +       Sfx_DrawBillboard sends, so VU1 sees the sprite's position, UV, size, colour and flags. */
 +    MdlInst **inst;
  } FxPrim;
-
+ 
  /* One node of an instance's effect (FxInstance.nodes): the emitter of the same index, the list of
 diff --git a/include/game/gfx.h b/include/game/gfx.h
 index 9d4acf3327d3509343091f6c29ac52300d82ed26..41622ba2036dadbff0fdcb634b11a61c01e49aa1 100644

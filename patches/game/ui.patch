@@ -2306,16 +2306,16 @@ diff --git a/src/game/ui/font_draw.c b/src/game/ui/font_draw.c
  #include "game/ui.h"
  #include "sdk/eekernel.h"
 +#include "port/ui_record.h"
-
+ 
  /* The debug text colour from a character index on. */
  typedef struct {
 @@ -19,7 +20,7 @@
                                       0x80ffffff, 0x80ffffff, 0x80ffffff, 0x80ffffff, 0x80ffffff,
                                       0x80ffffff } };
-
+ 
 -static void Font_EmitGlyph(s32 x, s32 y, s8 ch, u8 *col, s32 **cursor);
 +static void Font_EmitGlyph(s32 x, s32 y, s8 ch, u8 *col, s32 **cursor, PortGsUiQuad *quad);
-
+ 
  ShortVec2 debug_text_pos[4096];
  FontColorRun debug_text_colors[128];
 @@ -42,8 +43,10 @@
@@ -2327,7 +2327,7 @@ diff --git a/src/game/ui/font_draw.c b/src/game/ui/font_draw.c
      u64 *out;
 +    PortGsUiQuad glyphs[PORT_UI_MAX_QUADS];
 +    int native = port_ui_on();
-
+ 
      first = 0;
      char_no = 0;
 @@ -61,6 +64,7 @@
@@ -2339,7 +2339,7 @@ diff --git a/src/game/ui/font_draw.c b/src/game/ui/font_draw.c
          q.w[0] = (end + 2) | 0x10000000;
          q.w[3] = ((end + 1) << 16) | 0x6C00C000;
 @@ -78,7 +82,12 @@
-
+ 
              char_no++;
              Font_EmitGlyph(debug_text_pos[i].x, debug_text_pos[i].y, debug_text_chars[i],
 -                    debug_text_color->color, (s32 **)&out);
@@ -2350,12 +2350,12 @@ diff --git a/src/game/ui/font_draw.c b/src/game/ui/font_draw.c
 +            tag->w[2] = port_ui_batch(glyphs, batch, (u32)(tag[1].d[0] >> 47) & 0x7FF, NULL,
 +                    tag + 1, 1 + 5 * batch);
          }
-
+ 
          q.q = 0;
 @@ -117,7 +126,7 @@
      sceGsSyncPath(0, 0);
  }
-
+ 
 -static void Font_EmitGlyph(s32 x, s32 y, s8 ch, u8 *col, s32 **cursor) {
 +static void Font_EmitGlyph(s32 x, s32 y, s8 ch, u8 *col, s32 **cursor, PortGsUiQuad *quad) {
      s32 *p = *cursor;
@@ -2375,7 +2375,7 @@ diff --git a/src/game/ui/font_draw.c b/src/game/ui/font_draw.c
 +                               {x0 + 10, y0, 1, s1, t0, rgba}, {x0 + 10, y0 + 10, 1, s1, t1, rgba}}, 3};
 +    }
  }
-
+ 
  const u8 debug_font_pixels[] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xf0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 diff --git a/src/game/ui/ui_draw.c b/src/game/ui/ui_draw.c
 --- a/src/game/ui/ui_draw.c
@@ -2385,13 +2385,13 @@ diff --git a/src/game/ui/ui_draw.c b/src/game/ui/ui_draw.c
  #include "sdk/math.h"
  #include "game/ui.h"
 +#include "port/ui_record.h"
-
+ 
  Qword ui_sprite_queue[17 * 9];
  s32 ui_sprite_count;
 @@ -38,6 +39,17 @@
              out += 2;
          }
-
+ 
 +        if (port_ui_on()) {
 +            const PortModelTexture *texture = NULL;
 +            Texture *tex = ui_sprite_tex;
@@ -2472,7 +2472,7 @@ diff --git a/src/game/ui/ui_draw.c b/src/game/ui/ui_draw.c
 +    }
      ui_sprite_count++;
  }
-
+ 
 @@ -220,46 +236,55 @@
      q.w[2] = 1;
      q.w[3] = 0;
@@ -2544,7 +2544,7 @@ diff --git a/src/game/ui/ui_draw.c b/src/game/ui/ui_draw.c
 +    }
      ui_sprite_count++;
  }
-
+ 
 diff --git a/src/game/ui/ui_gauge.c b/src/game/ui/ui_gauge.c
 index c360f09d2d53af23dbea585c8a730637a6eb5061..281f2f8b90a577a9810418a96eb992ab23c9bb6e 100644
 --- a/src/game/ui/ui_gauge.c

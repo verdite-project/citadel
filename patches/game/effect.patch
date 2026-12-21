@@ -27,7 +27,7 @@ index 210b50489f2e8a1fccdfada0801b6b148a233665..bc360aafa58771f73999b78a67616c26
 @@ -6,11 +6,6 @@
  #include "game/player.h"
  #include "game/entity.h"
-
+ 
 -/* Fx_CopyLastFramePrims copies a draw record as twelve floats (lwc1/swc1); an FxPrim copy is lq/sq. */
 -typedef struct {
 -    f32 v[12];
@@ -35,7 +35,7 @@ index 210b50489f2e8a1fccdfada0801b6b148a233665..bc360aafa58771f73999b78a67616c26
 -
  static s32 Sfx_StepInstance(FxInstance *inst, f32 dt);
  static void Sfx_ResetTree(FxInstance *inst, FxNode *node);
-
+ 
 @@ -294,8 +289,8 @@ void Fx_CopyLastFramePrims(void) {
          while (idx != 0xFFFF) {
              next = fx_links[idx].next;
@@ -45,7 +45,7 @@ index 210b50489f2e8a1fccdfada0801b6b148a233665..bc360aafa58771f73999b78a67616c26
 +                /* PC: copy the model handle after the three sprite qwords too. */
 +                fx_prims[idx][gs_dbuff_index] = fx_prims[idx][!(gs_dbuff_index != 0)];
              }
-
+ 
              idx = next;
 @@ -413,7 +408,7 @@ FxInstance *Sfx_SpawnFromStam(
      for (i = 0; i < list->child_count; i++) {
@@ -75,7 +75,7 @@ index a881449fe65d3e6383e0e3ac61d6b16dc0a12cf9..53486f23d8c6646902f720a907f3d573
      FxDraw *draw;
 -    FxPrim prim;
 +    FxPrim prim = {0}; /* PC: initialise the separate model handle and unused sprite fields */
-
+ 
      inst = Sfx_AllocInstance();
      chunk = Stam_FindChunk((StamChunk *)(file->addr + offset), sfx_tag_effect);
 @@ -117,7 +117,7 @@ FxInstance *Sfx_Create(MemPoolBlock *file, s32 offset, MdlRes ***models, s32 dis
@@ -125,7 +125,7 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..f250807cf0c4bba66eb46347aaff39ca
          Tex_Bind(node->tex);
          GsPkt_CloseChain();
 @@ -326,6 +338,17 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
-
+ 
              tag.q = 0;
              tag.w[0] = 0x10000001;
 +            if (port_draw_billboards_on()) {
@@ -184,5 +184,5 @@ index 4d6928485f62d1e59954f8de9ac4f60b7416edde..556c362995f4b5d4b62bc8ecba81c1d6
 +        memcpy(fx_particles[id].pad_115, &next_particle, sizeof(next_particle));
 +    }
      fx_particles[id].active = 1;
-
+ 
      return id;

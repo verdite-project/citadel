@@ -5,7 +5,7 @@ index 478eb17767a47e84c9ff155b00729d153ecd726f..21d1a2a64df999bdcbbfe1f6b858da83
 @@ -3,6 +3,10 @@
  #include "sdk/string.h"
  #include "sdk/eekernel.h"
-
+ 
 +/* PC: the eight spare bytes in the instance header travel with it through Pool_Compact. A new instance
 +   gets a fresh serial even if both the pool handle and the storage are immediately reused. */
 +static u64 mdl_next_identity;
@@ -210,7 +210,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..08e676ab6995c2ac52f545ad51f759e7
      norm_y = 0.48999998f;
 @@ -790,7 +898,7 @@ void Mdl_DrawWithOverlay(MdlRes *res, MdlInst *inst, MdlFrame *frame, Vec *light
              }
-
+ 
              mode.w = 0;
 -            Mdl_UploadMeshBones(geom, inst, frame, mode);
 +            Mdl_UploadMeshBones(i, geom, inst, frame, mode);
@@ -239,7 +239,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..08e676ab6995c2ac52f545ad51f759e7
 @@ -923,7 +1032,7 @@ void Mdl_DrawMeshes(MdlRes *res, MdlInst *inst, MdlFrame *frame, MdlDrawMode mod
                  ptr += 0x10;
              }
-
+ 
 -            Mdl_UploadMeshBones(geom, inst, frame, mode);
 +            Mdl_UploadMeshBones(mesh, geom, inst, frame, mode);
              if (geom->material != 0xFFFF || !inst->batch_materials) {
@@ -258,7 +258,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..08e676ab6995c2ac52f545ad51f759e7
 @@ -1056,7 +1166,7 @@ void Mdl_DrawMeshesB(MdlRes *res, MdlInst *inst, MdlFrame *frame, MdlDrawMode mo
                      ptr += 0x10;
                  }
-
+ 
 -                Mdl_UploadMeshBones(geom, inst, frame, mode);
 +                Mdl_UploadMeshBones(mesh, geom, inst, frame, mode);
                  if (geom->material != 0xFFFF || !inst->batch_materials) {
@@ -279,7 +279,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..08e676ab6995c2ac52f545ad51f759e7
 @@ -1170,7 +1281,7 @@ void Mdl_DrawMesh(
          ptr += 0x10;
      }
-
+ 
 -    Mdl_UploadMeshBones(geom, inst, frame, mode);
 +    Mdl_UploadMeshBones(mesh, geom, inst, frame, mode);
      material = geom->material;
@@ -340,7 +340,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..08e676ab6995c2ac52f545ad51f759e7
      tag.q = 0;
 @@ -1357,7 +1479,7 @@ static void Mdl_UploadBone(
  }
-
+ 
  static void Mdl_UploadMeshBones(
 -        MdlMeshHeader *geom, MdlInst *inst, MdlFrame *frame, MdlDrawMode mode) {
 +        u32 mesh, MdlMeshHeader *geom, MdlInst *inst, MdlFrame *frame, MdlDrawMode mode) {
