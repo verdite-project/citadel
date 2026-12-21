@@ -170,9 +170,23 @@ index ddf88d0ece2392db67f60d2153bd748f2199479c..96ebe06b6fec0549f4573f5f0044c80a
 +    return hit->group_counts != NULL; /* PC: was the pointer as s32 (non-zero once hit) */
  }
 diff --git a/src/game/enemy/enemy_script.c b/src/game/enemy/enemy_script.c
-index 6d1bca61cf0fe7e92ab353532d4eec58de556244..e61f4a0bd525aeff155b6c8b0a31fc270fff8f58 100644
+index 6d1bca61cf0fe7e92ab353532d4eec58de556244..6d49a05b58007dcc744949820b6e1ebc7e2799d2 100644
 --- a/src/game/enemy/enemy_script.c
 +++ b/src/game/enemy/enemy_script.c
+@@ -2120,11 +2120,11 @@ void EnemyCmd_ShowMessage(ScriptCmd *cmd) {
+ 
+     if (msg) {
+         if (mode == 0) {
+-            *out = Msg_ShowWrap(msg, 0);
++            *out = Msg_ShowWrap(msg, 0, (s32)msg_id);
+         }
+ 
+         if (mode == 1) {
+-            *out = Msg_ShowWrap(msg, -1);
++            *out = Msg_ShowWrap(msg, -1, (s32)msg_id);
+         }
+     } else {
+         *out = 3;
 @@ -2138,6 +2138,14 @@ void EnemyCmd_SetOverlayAlpha(ScriptCmd *cmd) {
      Menu_SetOverlayColor(&color);
  }

@@ -264,7 +264,7 @@ index 0000000000000000000000000000000000000000..6a9443ac4292f223c1ecf18033251068
 +    port_automap_set_player(&player);
 +}
 diff --git a/src/game/ui/databook.c b/src/game/ui/databook.c
-index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..dd6504cb2253fc80ae883643fe02be033d0e9bdf 100644
+index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..d6a8af3724e9a69da593e49e16d0ea55594733d3 100644
 --- a/src/game/ui/databook.c
 +++ b/src/game/ui/databook.c
 @@ -1,4 +1,5 @@
@@ -273,16 +273,28 @@ index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..dd6504cb2253fc80ae883643fe02be03
  #include "game/sound.h"
  #include "game/map.h"
  #include "game/input_port.h"
-@@ -39,7 +40,7 @@ static inline const char *Msg_GetTextInline(s32 id) {
+@@ -27,7 +28,7 @@ TextTable **dbmap_txm;
+ MemPool *volatile databook_pool;
+ s32 databook_tab;
  
-     for (entry = table->entries, i = 0; i < table->hdr.count; i++, entry++) {
-         if (entry->id == id) {
--            return (const char *)table + entry->text;
-+            return port_help_text(id, (const char *)table + entry->text);
-         }
-     }
+-static inline const char *Msg_GetTextInline(s32 id) {
++const char *Msg_GetDiscText(s32 id) {
+     u32 i;
+     MsgEntry *entry;
+     MsgTable *table;
+@@ -46,6 +47,11 @@ static inline const char *Msg_GetTextInline(s32 id) {
+     return NULL;
+ }
  
-@@ -62,6 +63,23 @@ static inline TextTable *DbChar_GetTableInline(void) {
++static inline const char *Msg_GetTextInline(s32 id) {
++    const char *text = Msg_GetDiscText(id);
++    return text ? port_help_text(id, text) : NULL;
++}
++
+ static inline TextTable *DbMap_GetTableInline(void) {
+     if (dbmap_txm != NULL) {
+         return *dbmap_txm;
+@@ -62,6 +68,23 @@ static inline TextTable *DbChar_GetTableInline(void) {
      return NULL;
  }
  
@@ -306,7 +318,7 @@ index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..dd6504cb2253fc80ae883643fe02be03
  static inline char *DbTable_GetNameInline(TextTable *table, s32 id) {
      TextEntry *entry;
      u32 i;
-@@ -73,7 +91,7 @@ static inline char *DbTable_GetNameInline(TextTable *table, s32 id) {
+@@ -73,7 +96,7 @@ static inline char *DbTable_GetNameInline(TextTable *table, s32 id) {
      entry = table->entries;
      for (i = 0; i < table->hdr.count; i++, entry++) {
          if (entry->id == id) {
@@ -315,7 +327,7 @@ index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..dd6504cb2253fc80ae883643fe02be03
          }
      }
  
-@@ -91,7 +109,7 @@ static inline char *DbTable_GetTextInline(TextTable *table, s32 id) {
+@@ -91,7 +114,7 @@ static inline char *DbTable_GetTextInline(TextTable *table, s32 id) {
      entry = table->entries;
      for (i = 0; i < table->hdr.count; i++, entry++) {
          if (entry->id == id) {
@@ -324,7 +336,7 @@ index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..dd6504cb2253fc80ae883643fe02be03
          }
      }
  
-@@ -135,6 +153,13 @@ static const char *Databook_GetTab(s32 tab) {
+@@ -135,6 +158,13 @@ static const char *Databook_GetTab(s32 tab) {
      return databook_tab_names[tab];
  }
  
@@ -338,7 +350,7 @@ index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..dd6504cb2253fc80ae883643fe02be03
  static void Databook_Update(MenuEvent *ev) {
      UiAnimDraw draw;
      UiAnimList list;
-@@ -153,7 +178,11 @@ static void Databook_Update(MenuEvent *ev) {
+@@ -153,7 +183,11 @@ static void Databook_Update(MenuEvent *ev) {
              draw = databook_tab_draw;
              list.keys = databook_tab_ids;
              list.count = 3;
@@ -3293,3 +3305,62 @@ diff --git a/src/game/ui/hud_splatter.c b/src/game/ui/hud_splatter.c
 -}
 +    Draw_FileSprite(&rect, tex);
 +}
+diff --git a/src/game/ui/message.c b/src/game/ui/message.c
+index b26a68a5232745960d5da4d091be800beff6cf16..901adaad8897202d662ad0c93c6501cdcd1d9f79 100644
+--- a/src/game/ui/message.c
++++ b/src/game/ui/message.c
+@@ -2,17 +2,27 @@
+ #include "sdk/string.h"
+ #include "game/input_port.h"
+ 
+-static s32 Msg_Show(const char *text, s32 time);
++#include "port/language.h"
+ 
+-s32 Msg_ShowWrap(const char *text, s32 time) {
+-    return Msg_Show(text, time);
+-}
++/* Saved with the game's globals. Keep the original line in the box even when
++   English is active, so a language change also works after a map unload or
++   a state load. Script keys include the area, help keys are below 1000. */
++static s32 dialogue_id;
+ 
+ void Msg_Draw(void) {
+     UiColor timed_col;
+     UiColor wait_col;
+     UiColor hold_col;
+ 
++    if (msg_box.state != 0) {
++        const char *line = dialogue_id < 1000 ? port_help_text(dialogue_id, msg_box.text)
++                : port_area_text(dialogue_id / 1000, dialogue_id % 1000, msg_box.text);
++        if (msg_text.text != line) {
++            msg_text.text = line;
++            msg_text.len = (u16)strlen(line);
++        }
++    }
++
+     switch (msg_box.state) {
+     case 3:
+         if (msg_box.time > 0.0f) {
+@@ -52,10 +62,11 @@ void Msg_SetPool(MemPool *pool) {
+     msg_pool = pool;
+ }
+ 
+-static s32 Msg_Show(const char *text, s32 time) {
++s32 Msg_ShowWrap(const char *original, s32 time, s32 id) {
+     switch (msg_box.state) {
+     case 0:
+-        strcpy(msg_box.text, text);
++        dialogue_id = id;
++        strcpy(msg_box.text, original);
+         TextParam_Init(&msg_text, msg_box.text, strlen(msg_box.text));
+         msg_text.width_scale = 1.0f;
+         msg_text.x = 320.0f;
+@@ -113,7 +124,7 @@ s32 Msg_Close(void) {
+ }
+ 
+ void Msg_ShowById(s32 msg_id) {
+-    Msg_Show(Msg_GetText(msg_id), 0x3C);
++    Msg_ShowWrap(Msg_GetDiscText(msg_id), 0x3C, msg_id);
+ }
+ 
+ f32 MenuDialog_GetAlpha(void) {

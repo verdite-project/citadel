@@ -686,8 +686,8 @@ void history_load() { port_quick_history_request_load(get_history_choice()); }
 const Choice languages[] = {{"Japanese", 0}, {"English", 1}};
 const SettingRow gameplay_rows[] = {
     {"Game Language",
-     "Switch game text and movie subtitles on the original Japanese disc. Reopen a page or dialogue to refresh "
-     "text already on screen.\nEnglish translation by Mord of Swoonlight.",
+     "Switch game text, dialogue and movie subtitles on the original Japanese disc.\n"
+     "English translation by Mord of Swoonlight.",
      RowKind::toggle,
      languages,
      {},

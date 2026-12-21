@@ -85,8 +85,8 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |
 
 **Game Language** switches between Japanese and Mord of Swoonlight's English translation.
-On the original disc, the next text lookup or movie frame uses the chosen language. A message already
-copied into a dialogue box stays there until the next message. The PC settings interface stays in English.
+On the original disc, the next text lookup or movie frame uses the chosen language. An open dialogue
+box updates in place, including after a state load. The PC settings interface stays in English.
 The choice is saved as `"language"` in `settings.json` with values `"ja"` or `"en"`. A previously patched
 0.3 disc has English subtitles baked into its movies, so the row is locked to English on that disc.
 

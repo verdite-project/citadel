@@ -35,6 +35,31 @@ def run(args, path, language, switch=False):
     return {n: (path / f"frame_{n:06d}.png").read_bytes() for n in FRAMES}
 
 
+def dialogue(args, root):
+    # Slot 9 is saved while the ferryman is speaking. The selected language on load
+    # must win over the one used to save, including the line already on screen.
+    script = sta_runs.NEW_GAME + ["5130:circle", "5210:circle", "5450:circle"]
+    start = ["--start-area", "22", "--place", "4880:2285,-300,-16380,0"] + sta_runs.presses(script)
+    options = ["--renderer", "scene", "--draw", "native", "--frame-rate", "60", "--dump-at", "5598"]
+
+    def frame(name, lang, extra):
+        path = root / name
+        path.mkdir()
+        log = sta_runs.run(args.exe, args.disc, 5604, options + ["--language", lang, "--dump-frames", str(path)] + extra,
+                           env={"STA_DATA_DIR": str(root)})
+        if "--state-load" in extra and "State loaded from slot 9" not in log:
+            raise SystemExit("Failed to load the ferryman state.")
+        return (path / "frame_005598.png").read_bytes()
+
+    english = frame("english", "en", start + ["--state-save-at", "5590:9"])
+    japanese = frame("japanese", "ja", start)
+    if english == japanese:
+        raise SystemExit("Missing ferryman dialogue.")
+    for lang, expected in [("ja", japanese), ("en", english)]:
+        if frame("reload-" + lang, lang, ["--state-load", "9"]) != expected:
+            raise SystemExit(f"Wrong dialogue when restoring the English state in {lang}.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--disc")
@@ -53,7 +78,8 @@ def main():
                 raise SystemExit(f"No visible language difference at {n}. Check the menu script.")
             if switched[n] != expected[n]:
                 raise SystemExit(f"Wrong picture after switching at {n}.")
-    print(f"Matched {len(FRAMES)} inventory and databook pictures through both language changes.")
+        dialogue(args, root)
+    print(f"Matched {len(FRAMES)} menu pictures through both changes and restored dialogue in both languages.")
 
 
 if __name__ == "__main__":
