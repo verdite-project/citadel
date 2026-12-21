@@ -93,6 +93,7 @@ typedef enum PortScreenSt {
 } PortScreenSt;
 
 /* PortDrawRecord.flags */
+#define PORT_DRAW_MAP_PART 0x2u /* a rigid area part drawn by Mdl_DrawBoneMesh */
 #define PORT_DRAW_CLIP_TEST 0x1u /* the batches drawn by the clip test's transform (VU1 40.w bit 2 or 3) */
 
 /* The lights Mdl_UploadLights sends (MdlLights; VU1 0x2B-0x34) */

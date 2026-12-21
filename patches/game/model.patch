@@ -65,7 +65,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..08e676ab6995c2ac52f545ad51f759e7
 +/* PC: a mesh's record. bones: the matrices sent to VU1 0x18 on, bone_count of them; morph_count and morph_mode as
 +   the mode word says (0 where it says none). Returns the VIF code for the set-up packet's first tag. */
 +static u32 Mdl_RecordMesh(MdlInst *inst, MdlFrame *frame, u32 mesh, MdlBone **bones, u32 bone_count,
-+        f32 *morph_weights, u32 morph_count, u32 morph_mode, MdlDrawMode mode) {
++        f32 *morph_weights, u32 morph_count, u32 morph_mode, MdlDrawMode mode, u32 flags) {
 +    PortDrawRecord record;
 +    u32 ripple;
 +    u32 i;
@@ -76,7 +76,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..08e676ab6995c2ac52f545ad51f759e7
 +    memset(&record, 0, sizeof(record));
 +    memcpy(&record.identity, inst->pad_28, sizeof(record.identity)); /* PC: Mdl_CreateInstance */
 +    record.mesh = mesh;
-+    record.flags = (!game_settings.unk_41_3 || game_settings.force_clip) ? PORT_DRAW_CLIP_TEST : 0;
++    record.flags = flags | ((!game_settings.unk_41_3 || game_settings.force_clip) ? PORT_DRAW_CLIP_TEST : 0);
 +    record.vertex_format = (PortVertexFormat)frame->kind;
 +    for (i = 0; i < bone_count; i++) {
 +        memcpy(record.bones[i], &bones[i]->m, sizeof(record.bones[i]));
@@ -307,7 +307,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..08e676ab6995c2ac52f545ad51f759e7
 +    port_census_add(PORT_CENSUS_MODEL_MESHES, 1); /* PC: the draw census (a draw record each) */
 +    /* PC: the draw record (VU1's mode word says no morphs here, though their weights are sent) */
 +    record_bone = &frame->bones[bone];
-+    record_mark = Mdl_RecordMesh(inst, frame, record_bone->index, &record_bone, 1, NULL, 0, 0, mode);
++    record_mark = Mdl_RecordMesh(inst, frame, record_bone->index, &record_bone, 1, NULL, 0, 0, mode, PORT_DRAW_MAP_PART);
 +
      pkt = GsPkt_Alloc((geom->morph_count != 0) + 5);
      tag.q = 0;
@@ -368,7 +368,7 @@ index 76aa07e415f3cf8e15cdcf9585c3d4e231df6122..08e676ab6995c2ac52f545ad51f759e7
 +                                                                             : &(frame->bones + 1)[geom->bones[i]];
 +    }
 +    record_mark = Mdl_RecordMesh(inst, frame, mesh, record_bones, bone_count + 1,
-+            (frame->bones + 1)[geom->bone].morph_weights, geom->morph_count, geom->unk_E_3, mode);
++            (frame->bones + 1)[geom->bone].morph_weights, geom->morph_count, geom->unk_E_3, mode, 0);
 +
      pkt = (uptr)GsPkt_Alloc(bone_count + 5 + (geom->morph_count != 0));
      tag.q = 0;

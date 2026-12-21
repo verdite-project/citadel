@@ -6,6 +6,7 @@
 
 #include "scn_between.h"
 #include "scn_model_motion.h"
+#include "scn_model_draw.h"
 
 using namespace scn;
 
@@ -234,6 +235,58 @@ void test_lead() {
     CHECK(near(out[2].screen[0][3][0] / out[2].screen[0][3][3], 2048));
 }
 
+// Area 11 has two different textured layers on the same rock. Equality must
+// survive camera motion as well as the frame where the two records are made.
+void test_layered_map_faces() {
+    ModelPackets packets;
+    uint32_t serial = 0;
+    auto capture = [&](uint32_t mesh, float x, float z, float turn, bool map) {
+        ModelMotion source = model(2, x, mesh);
+        if (map) {
+            source.record.flags |= PORT_DRAW_MAP_PART;
+        }
+        source.record.bones[0][3][2] = z;
+        yaw(turn, source.view);
+        project(source, projections(), 0);
+        PortModelState state{&source.record, source.camera, &source.view, &source.fog, &source.waves, nullptr};
+        PortModelSetup initial = port_model_setup(&state);
+        PortModelVertex vertices[3]{};
+        PortGsModel m{};
+        m.state = &state;
+        m.setup = &initial;
+        m.vertices = {vertices, 3, nullptr, 0, 1};
+        m.serial = ++serial;
+        m.mesh = mesh;
+        m.identity = 2;
+        auto packet = packets.capture(m);
+        CHECK(source.record.bones[0][3][0] == x && source.record.bones[0][3][2] == z);
+        return packet.pose;
+    };
+    const float origin = -2700.0f;
+    const float x = std::nextafter(origin, -3000.0f);
+    const float z = std::nextafter(origin, 0.0f);
+    auto rock = capture(16, x, z, 0, true);
+    auto rim = capture(102, origin, origin, 0, true);
+    CHECK(rock->motion.key != rim->motion.key);
+    CHECK(std::memcmp(rock->setup.screen, rim->setup.screen, sizeof(rock->setup.screen)) == 0);
+    CHECK(std::memcmp(rock->setup.clip, rim->setup.clip, sizeof(rock->setup.clip)) == 0);
+    std::array before{rock->motion, rim->motion};
+    std::array after{capture(16, x, z, 0.12f, true)->motion, capture(102, origin, origin, 0.12f, true)->motion};
+    for (int step = 0; step < 8; ++step) {
+        BetweenCount count{};
+        LeadCount lead{};
+        auto out = between(before, after, step / 8.0f, count, lead);
+        CHECK(count.moved == 2);
+        CHECK(std::memcmp(out[0].screen, out[1].screen, sizeof(out[0].screen)) == 0);
+        CHECK(std::memcmp(out[0].clip, out[1].clip, sizeof(out[0].clip)) == 0);
+    }
+    auto actor = capture(1, x, z, 0, false);
+    CHECK(actor->motion.record.bones[0][3][0] == x && actor->motion.record.bones[0][3][2] == z);
+    auto raised = capture(52, origin + 1.0f / 16.0f, origin - 2, 0, true);
+    CHECK(raised->motion.record.bones[0][3][0] == origin + 1.0f / 16.0f);
+    CHECK(raised->motion.record.bones[0][3][2] == origin - 2);
+}
+
 void test_capture() {
     ModelMotion source = model(5, 11);
     source.record.point_light_count = 1;
@@ -256,6 +309,7 @@ int main() {
     test_lights();
     test_camera();
     test_lead();
+    test_layered_map_faces();
     test_capture();
     return failures != 0;
 }

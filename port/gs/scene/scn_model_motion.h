@@ -33,6 +33,9 @@ struct ModelMotion {
     PortDrawPointLight point_lights[PORT_DRAW_POINT_LIGHTS];
 };
 
+// Resolve tiny differences in the placement of layered map geometry before projection.
+bool align_map_origin(PortDrawRecord &record);
+
 ModelMotion capture_model_motion(const PortModelState &state, ModelMotionKey key);
 
 // One motion entry per setup, in the same order. Use the drawn camera's mouse turn (including the turn back

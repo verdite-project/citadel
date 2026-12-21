@@ -165,6 +165,11 @@ public:
             pose_->serial = m.serial;
             pose_->setup = *m.setup;
             pose_->motion = capture_model_motion(*m.state, {m.identity, 0, m.mesh, m.layer, m.view_fixed != 0});
+            if (align_map_origin(pose_->motion.record)) {
+                PortModelState state = *m.state;
+                state.record = &pose_->motion.record;
+                pose_->setup = port_model_setup(&state);
+            }
         }
         const auto &v = m.vertices;
         const auto &s = *m.setup;

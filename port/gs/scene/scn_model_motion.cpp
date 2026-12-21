@@ -306,6 +306,27 @@ ByKey index_motion(std::span<const ModelMotion> entries) {
 
 } // namespace
 
+// The same map face can be authored twice, once for the rock and again for a
+// blended detail. The exported part origins can differ by a few float steps
+// (area 11: -2700 and -2700.000244). A D32F test can then pick the wrong layer.
+// Only correct deviations within 1/1024 game unit of an integral map coordinate.
+// Do this in the renderer's copy, leaving physics and the VU1 reference unchanged.
+bool align_map_origin(PortDrawRecord &record) {
+    if (!(record.flags & PORT_DRAW_MAP_PART) || record.bone_count != 1) {
+        return false;
+    }
+    bool changed = false;
+    for (int i = 0; i < 3; ++i) {
+        float &value = record.bones[0][3][i];
+        float nearest = std::round(value);
+        if (value != nearest && std::abs(value - nearest) <= 1.0f / 1024.0f) {
+            value = nearest;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 ModelMotion capture_model_motion(const PortModelState &state, ModelMotionKey key) {
     ModelMotion motion{};
     motion.key = key;
