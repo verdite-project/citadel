@@ -41,7 +41,7 @@
 #define PRIM_WORDS 64
 #define PRIM_CAPACITY 65536u
 #define STAGING_BYTES (32u << 20)
-#define PICTURE_BYTES ((size_t)PORT_GS_FRAME_PIXELS * 4u)
+#define PICTURE_BYTES ((size_t)2048 * 2048 * 4u) /* this renderer clamps both scanout axes to 2048 */
 #define BATCH_MAX_PRIMS 512u
 #define SLOTS 3 /* see above */
 #define LAYOUT_INFO_WORDS 32u
@@ -96,7 +96,7 @@ typedef struct {
 
 /* The last picture read out, kept for the next vsync */
 typedef struct {
-    uint32_t *rgba; /* PORT_GS_FRAME_PIXELS */
+    uint32_t *rgba; /* PICTURE_BYTES */
     uint32_t width, height;
     int fresh; /* not yet given to a vsync */
 } Picture;

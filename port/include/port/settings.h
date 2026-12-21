@@ -47,6 +47,7 @@ typedef struct {
                               (port/ui/setup_model.hpp's SETUP_VERSION; 0: never, and it shows) */
     PortVolumes volumes;   /* "audio": {"volume", "mute", "music", "effects", "area_music", "menu_sounds"}
                               (port/include/port/volume.h; Holyland's "volume" and "mute"): live */
+    int draw_native; /* "draw": "native" for model records, "ps2" for VU1 */
 } PortSettings;
 
 /* settings.json's text as settings: each value that is there and of its kind and range taken, the rest from

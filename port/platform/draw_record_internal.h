@@ -18,7 +18,7 @@ typedef enum DrawStateKind {
 /* As the frame's chain sends it: what the game sends by reference read when the frame was sent */
 typedef struct DrawStateKept {
     DrawStateKind kind;
-    uint32_t serial;
+    uint64_t serial;
     int read; /* the frame was sent and the references read */
     int has_view;
     PortDrawMatrix matrices[4];
@@ -42,8 +42,11 @@ typedef struct DrawRecordKept {
     PortDrawRecord record;
     PortDrawWaves waves;
     uint64_t point_lights;     /* the serial of the point lights it took (draw_record_point_lights) */
-    uint32_t serial;           /* its number, from 0; its MARK is the low 15 bits */
+    uint64_t serial;           /* its number, from 0; its MARK is the low 15 bits */
+    uint64_t frame;
     uint32_t batch_count;
+    uint64_t first_shadow;
+    uint32_t shadow_count;
     uint64_t first_batch;      /* the serial of its first batch */
 } DrawRecordKept;
 

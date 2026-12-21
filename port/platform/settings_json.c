@@ -146,6 +146,10 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
         return fallback;
     }
     s.renderer = read_renderer(root, fallback.renderer);
+    const cJSON *draw = cJSON_GetObjectItemCaseSensitive(root, "draw");
+    if (cJSON_IsString(draw) && (strcmp(draw->valuestring, "native") == 0 || strcmp(draw->valuestring, "ps2") == 0)) {
+        s.draw_native = strcmp(draw->valuestring, "native") == 0;
+    }
     s.scale = read_int(root, "scale", (Range){1, PORT_GS_SCALE_MOST}, fallback.scale);
     s.frame_rate = read_frame_rate(root, fallback.frame_rate);
     s.native_draw = read_bool(root, "native_draw", fallback.native_draw);
@@ -229,6 +233,7 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddNumberToObject(root, "game_speed", (double)settings->game_speed_q / PORT_GAME_SPEED_LEAST_Q) == NULL ||
         port_hud_fade_choice(settings->hud_fade) == NULL ||
         cJSON_AddStringToObject(root, "hud_fade", port_hud_fade_choice(settings->hud_fade)->name) == NULL ||
+        cJSON_AddStringToObject(root, "draw", settings->draw_native ? "native" : "ps2") == NULL ||
         cJSON_AddBoolToObject(root, "native_draw", settings->native_draw) == NULL ||
         cJSON_AddBoolToObject(root, "ps2_scanout", settings->ps2_scanout) == NULL ||
         cJSON_AddBoolToObject(root, "flicker_filter", settings->flicker_filter) == NULL ||

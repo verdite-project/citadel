@@ -110,7 +110,14 @@ int port_draw_check_on(void) {
     return 1;
 }
 
-void port_draw_check_mark(uint32_t mark) {
+int port_draw_skip_run(uint32_t pc) {
+    (void)pc;
+    return 0;
+}
+
+void port_draw_run_end(void) {}
+
+void port_draw_mark(uint32_t mark) {
     (void)mark;
 }
 

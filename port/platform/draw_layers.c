@@ -12,15 +12,18 @@
 #define FRONT_ENTRY 0x20Eu
 
 static uint32_t table;  /* the frame's table's EE address; 0: none sent yet */
+static uint32_t layer;
 static int view_fixed;  /* the chain is in layer 5's front entries */
 
 void port_draw_layers_sent(uint32_t table_address) {
     table = table_address;
     view_fixed = 0;
+    layer = 0;
 }
 
 void port_draw_layers_chain_begins(void) {
     view_fixed = 0;
+    layer = 0;
 }
 
 void port_draw_layers_tag(uint32_t tag_address) {
@@ -30,8 +33,13 @@ void port_draw_layers_tag(uint32_t tag_address) {
     {
         uint32_t index = (tag_address - table) / ENTRY_BYTES;
 
-        view_fixed = index / ENTRIES_A_LAYER >= VIEW_LAYER && index % ENTRIES_A_LAYER >= FRONT_ENTRY;
+        layer = index / ENTRIES_A_LAYER;
+        view_fixed = layer >= VIEW_LAYER && index % ENTRIES_A_LAYER >= FRONT_ENTRY;
     }
+}
+
+uint32_t port_draw_layers_current(void) {
+    return layer;
 }
 
 int port_draw_layers_view_fixed(void) {

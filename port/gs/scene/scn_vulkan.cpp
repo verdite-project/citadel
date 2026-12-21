@@ -67,6 +67,7 @@ extern "C" {
 #include "scn_between.h"
 #include "scn_budget.h"
 #include "scn_pull.h"
+#include "scn_render_size.h"
 #include "scn_turn_lead.h"
 #include "scn_repeat.h"
 #include "scn_build.h"
@@ -84,6 +85,7 @@ extern "C" {
 #include "scn_fill_vert_spv.h"
 #include "scn_filter_check_comp_spv.h"
 #include "scn_model_check_comp_spv.h"
+#include "scn_model_vert_spv.h"
 #include "scn_fxaa_comp_spv.h"
 #include "scn_levels_comp_spv.h"
 #include "scn_screen_crt_comp_spv.h"
@@ -185,8 +187,10 @@ struct Slot {
     Buffer pixels;  // the picture read back
     bool in_flight = false, has_picture = false;
     uint32_t width = 0, height = 0; // the picture's
+    uint32_t gs_width = 0, gs_height = 0;
     Readback readback = Readback::none;
     uint32_t read_width = 0, read_height = 0; // the pixels'
+    std::vector<Buffer> old_models; // previous geometry buffers retired with this slot
     std::vector<Image> garbage; // let go of in its scene: destroyed when it is taken back
     std::vector<Image> textures_let_go; // ... textures: to the texture pool when it is taken back
     VkDeviceSize arena_used = 0; // the arena's bytes put by its recordings so far
@@ -234,7 +238,7 @@ struct PipelineKeyHash {
         h = h * 31 + static_cast<size_t>(p.blend.op);
         h = h * 31 + (p.depth_test ? 1 : 0) + (p.depth_write ? 2 : 0) + p.depth_compare * 4u;
         h = h * 31 + p.colour_mask;
-        h = h * 31 + (p.mesh ? 1 : 0);
+        h = h * 31 + (p.mesh ? 1 : 0) + (p.model ? 2 : 0);
         return h;
     }
 };
@@ -244,7 +248,7 @@ struct PipelineKeyEq {
         const PipelineKey &x = a.first, &y = b.first;
         return a.second == b.second && x.blend.enable == y.blend.enable && x.blend.dest == y.blend.dest &&
                x.blend.op == y.blend.op && x.depth_test == y.depth_test && x.depth_write == y.depth_write &&
-               x.depth_compare == y.depth_compare && x.colour_mask == y.colour_mask && x.mesh == y.mesh;
+               x.depth_compare == y.depth_compare && x.colour_mask == y.colour_mask && x.mesh == y.mesh && x.model == y.model;
     }
 };
 
@@ -260,6 +264,7 @@ struct VkState {
     PortGsDevice shared{};
     PortGsPacing pacing = PORT_GS_PICTURE_LATER;
     uint32_t scale_x = 1, scale_y = 1; // the surfaces' size against the GS's, across and down
+    uint32_t render_width = 0, render_height = 0;
     uint32_t picture_side = 2048;      // the picture images' (picture_side_for the scale)
     uint32_t timestamp_bits = 0; // the queue family's timestampValidBits (0: no timestamps)
     double timestamp_ns = 0;     // a timestamp's tick
@@ -276,6 +281,10 @@ struct VkState {
     VkFence late_fence = VK_NULL_HANDLE;
 
     Buffer vram, tables;
+    bool native_materials = false, depth_float = false, native_history = false;
+    Buffer model_buffer; // immutable, append-only vertex and morph streams
+    VkDeviceSize model_used = 0;
+    uint64_t model_generation = 0, model_uploads = 0, model_batches = 0, billboards = 0;
     VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkSampler samplers[8] = {}; // linear 4, clamp U 2, clamp V 1
@@ -311,6 +320,7 @@ struct VkState {
     Image screen_lines;
     uint64_t screen_pictures = 0;
     uint32_t push_bytes = 128; // (the pipelines' push constants: the GPU's most, up to 256)
+    VkShaderModule model_vert = VK_NULL_HANDLE;
     VkShaderModule draw_vert = VK_NULL_HANDLE, mesh_vert = VK_NULL_HANDLE, draw_frag = VK_NULL_HANDLE;
     std::unordered_map<std::pair<PipelineKey, VkFormat>, VkPipeline, PipelineKeyHash, PipelineKeyEq> draw_pipelines;
     Image dummy; // a 1x1 texture for draws that sample none
@@ -340,9 +350,11 @@ struct VkState {
     uint64_t frame_vblank = 0;   // the vblank it came at; 0: none kept
     uint64_t frame_serial = 0;   // a number of its own for each frame kept
     uint64_t frame_interval = 0; // vblanks from the frame before's to it; 0: no frame before
+    std::vector<ModelMotion> models_before;
     FrameMeshes before;          // the frame before's batches
     // the frame before's shadow volumes (each ShadowPass's vertices), moved toward the frame's in a picture between as
     // its meshes are: a shadow drawn where the frame has it while the body under it moves on jiggled at each frame
+    ShadowHistory prisms_before;
     std::vector<std::vector<Vertex>> shadows_before;
     float between_t = 1.0f;      // the picture between being made's time (moved_matrices'): 1, the frame's own
     // ... and the turn instant mouse look gave its batches (lead_matrices'), seen from the frame's view: its shadow
@@ -391,6 +403,47 @@ struct VkState {
         uint64_t bytes = 0;
     } textures_most; // the most textures held at a vblank (the log at the end)
 };
+
+RasterScale raster_scale() {
+    return g->render_width != 0 ? RasterScale{g->render_width, g->render_height, 640, 448}
+                                : RasterScale{g->scale_x, g->scale_y, 1, 1};
+}
+
+// The source and destination of ScreenFx_DrawDistort/DrawFlash keep their
+// original logical addresses for pending DMA, feedback and saved GS memory.
+RasterScale surface_scale(const SurfaceDesc &desc) {
+    RasterScale raster = raster_scale();
+    if (g->native_history && !desc.depth && desc.base == 0x15Eu * 32 && desc.width == 320 &&
+        desc.psm == GS_PSMCT32 && desc.height <= 224) {
+        raster.x *= 2;
+        raster.y *= 2;
+    }
+    return raster;
+}
+
+VkExtent2D picture_storage_size() {
+    return g->render_width != 0 ? VkExtent2D{g->render_width + 1, g->render_height + 1}
+                                : VkExtent2D{g->picture_side, g->picture_side};
+}
+
+VkExtent2D picture_extent(const Scanout &scan) {
+    if (scan.width == 0 || scan.height == 0) {
+        return {};
+    }
+    RasterScale raster = raster_scale();
+    return g->render_width != 0 ? VkExtent2D{g->render_width, g->render_height}
+                                : VkExtent2D{raster.width(scan.width), raster.height(scan.height)};
+}
+
+VkRect2D raster_rect(PixelRect rect, const SurfaceImages &si) {
+    const Image &image = si.image;
+    const RasterScale raster = surface_scale(si.desc);
+    uint32_t x0 = std::min(raster.width(rect.x), image.width);
+    uint32_t y0 = std::min(raster.height(rect.y), image.height);
+    uint32_t x1 = std::min(raster.width(rect.x + rect.width), image.width);
+    uint32_t y1 = std::min(raster.height(rect.y + rect.height), image.height);
+    return {{static_cast<int32_t>(x0), static_cast<int32_t>(y0)}, {x1 - x0, y1 - y0}};
+}
 
 const VolkDeviceTable &vt() {
     return g->vt;
@@ -569,8 +622,13 @@ bool create_device() {
     vkGetPhysicalDeviceProperties(g->physical, &props);
     g->most_anisotropy = f2.features.samplerAnisotropy ? std::max(props.limits.maxSamplerAnisotropy, 1.0f) : 1.0f;
     g->push_bytes = std::clamp(props.limits.maxPushConstantsSize, 128u, 256u);
-    std::fprintf(stderr, "[port] scene renderer on %s, at %ux the GS's size across, %ux down\n", props.deviceName,
-                 g->scale_x, g->scale_y);
+    if (g->render_width != 0) {
+        std::fprintf(stderr, "[port] scene renderer on %s, at %ux%u\n", props.deviceName,
+                     g->render_width, g->render_height);
+    } else {
+        std::fprintf(stderr, "[port] scene renderer on %s, at %ux the GS's size across, %ux down\n", props.deviceName,
+                     g->scale_x, g->scale_y);
+    }
     g->gpu_time = gs_gpu_time_create(&g->vt, g->physical, g->device, g->family, slot_count, calibrated, "GPU scene");
     return true;
 }
@@ -954,7 +1012,8 @@ VkPipeline draw_pipeline(const PipelineKey &key, VkFormat depth_format) {
         return it->second;
     }
     double begun = port_wall_seconds();
-    VkPipeline p = graphics_pipeline(key.mesh ? g->mesh_vert : g->draw_vert, g->draw_frag, key, depth_format, true, true);
+    VkShaderModule vert = key.model ? g->model_vert : key.mesh ? g->mesh_vert : g->draw_vert;
+    VkPipeline p = graphics_pipeline(vert, g->draw_frag, key, depth_format, true, !key.model);
     double ms = (port_wall_seconds() - begun) * 1e3;
     g->pipelines_made.count++;
     g->pipelines_made.total_ms += ms;
@@ -1071,6 +1130,7 @@ bool create_pipelines() {
     PipelineKey colour_fill, depth_fill;
 
     g->draw_vert = module(scn_draw_vert_spv, sizeof(scn_draw_vert_spv));
+    g->model_vert = module(scn_model_vert_spv, sizeof(scn_model_vert_spv));
     g->mesh_vert = module(scn_mesh_vert_spv, sizeof(scn_mesh_vert_spv));
     g->draw_frag = module(scn_draw_frag_spv, sizeof(scn_draw_frag_spv));
     colour_fill.colour_mask = 0xF;
@@ -1115,7 +1175,7 @@ bool create_pipelines() {
     }
     return g->fill_colour && g->fill_d16 && g->fill_d32 && g->spill && g->decode && g->scan && g->upload && g->copy &&
            g->fxaa && g->levels && g->smaa_edges && g->smaa_weights && g->smaa_blend &&
-           g->draw_vert && g->mesh_vert && g->draw_frag;
+           g->draw_vert && g->mesh_vert && g->model_vert && g->draw_frag;
 }
 
 bool create_samplers() {
@@ -1368,6 +1428,10 @@ bool retire_slot(Slot &slot) {
         destroy_image(im);
     }
     slot.garbage.clear();
+    for (Buffer &b : slot.old_models) {
+        destroy_buffer(b);
+    }
+    slot.old_models.clear();
     for (Image &im : slot.textures_let_go) {
         pool_texture_image(im);
     }
@@ -1446,9 +1510,11 @@ VkDeviceSize align_up(VkDeviceSize v) {
 // What the scene puts in the arena, at most
 VkDeviceSize arena_bytes(const Scene &s) {
     VkDeviceSize n = align_up(s.vertices.size() * sizeof(Vertex)) + align_up(s.block_bytes.size()) +
-                     align_up(s.mesh_matrices.size() * sizeof(MeshMatrices));
+                     align_up(s.mesh_matrices.size() * sizeof(MeshMatrices)) +
+                     align_up(s.model_setups.size() * sizeof(PortModelSetup)) +
+                     align_up(s.model_draws.size() * sizeof(ModelDraw));
     for (const TextureMake &t : s.textures) {
-        n += align_up(t.rgba.size() * 4) + align_up(512 * 4);
+        n += align_up(t.rgba.size() * 4) + align_up(t.mips.size() * 4) + align_up(512 * 4);
     }
     for (const GpuUpload &u : s.uploads) {
         n += align_up(u.data.size() + 8);
@@ -1628,7 +1694,8 @@ void destroy_stand_ins(StandIns &s) {
 // ---- Recording a scene --------------------------------------------------------------------------
 // The levels a texture's image is made with: all of them while anisotropic filtering is on (make_levels), else 1
 uint32_t texture_levels(const TextureMake &t) {
-    return grazing_taps() > PORT_ANISO_OFF ? levels_down_to_one(t.width, t.height) : 1;
+    return (g->native_materials && !t.rgba.empty()) || grazing_taps() > PORT_ANISO_OFF
+               ? levels_down_to_one(t.width, t.height) : 1;
 }
 
 // A texture's smaller levels made from its first (written, the writes' barrier recorded): scn_levels.comp, each from
@@ -1662,12 +1729,13 @@ struct Recorder {
     ClippedMeshes clipped = ClippedMeshes::pieces;
     bool turned = false; // a mesh's matrices turned by instant mouse look: every mesh draw clipped by the GPU
     VkDeviceSize vertices_at = 0, block_bytes_at = 0, matrices_at = 0, matrices_bytes = 0;
+    VkDeviceSize setups_at = 0, setups_bytes = 0, draws_at = 0, draws_bytes = 0;
     std::span<const Vertex> vertices; // what was put at vertices_at (the scene's, or moved: its shadows' places)
     size_t block_bytes_used = 0;
     bool in_pass = false;
     uint32_t pass_colour = no_surface, pass_depth = no_surface;
     GpuWork work = GPU_WORK_KINDS;
-    std::unordered_map<uint64_t, VkDescriptorSet> draw_sets;
+    std::unordered_map<uint64_t, VkDescriptorSet> draw_sets, model_sets;
     VkPipeline bound = VK_NULL_HANDLE;
     VkDescriptorSet bound_set = VK_NULL_HANDLE;
 
@@ -1767,17 +1835,23 @@ struct Recorder {
         VkSampler chosen = grazing != nullptr ? (*grazing)[static_cast<size_t>(sampler & 3)] : g->samplers[sampler];
         uint64_t key = reinterpret_cast<uint64_t>(view) * 16 + static_cast<uint64_t>(grazing != nullptr ? 8 : 0) +
                        static_cast<uint64_t>(sampler & (grazing != nullptr ? 3 : 7));
-        auto it = draw_sets.find(key);
-        if (it != draw_sets.end()) {
+        auto &sets = d.pipeline.model ? model_sets : draw_sets;
+        auto it = sets.find(key);
+        if (it != sets.end()) {
             return it->second;
         }
         SetWrites w;
         w.sampled(6, view, chosen);
-        if (matrices_bytes != 0) {
+        if (d.pipeline.model) {
+            w.buffer(0, arena.buffer->buffer, setups_at, setups_bytes);
+            w.buffer(1, g->model_buffer.buffer, 0, g->model_buffer.size);
+            w.buffer(2, g->model_buffer.buffer, 0, g->model_buffer.size);
+            w.buffer(3, arena.buffer->buffer, draws_at, draws_bytes);
+        } else if (matrices_bytes != 0) {
             w.buffer(0, arena.buffer->buffer, matrices_at, matrices_bytes); // (the meshes': scn_mesh.vert)
         }
         VkDescriptorSet set = make_set(w);
-        draw_sets.emplace(key, set);
+        sets.emplace(key, set);
         return set;
     }
 
@@ -1785,7 +1859,7 @@ struct Recorder {
         const Draw &d = s.draws[s.steps[step_index].index];
         const SurfaceImages *colour = surface(d.colour);
 
-        if (colour == nullptr || d.vertex_count == 0 || (d.depth != no_surface && surface(d.depth) == nullptr)) {
+        if ((d.pipeline.model && !draws_bytes) || colour == nullptr || d.vertex_count == 0 || (d.depth != no_surface && surface(d.depth) == nullptr)) {
             return;
         }
         if (!in_pass || pass_colour != d.colour || (d.depth != no_surface && d.depth != pass_depth)) {
@@ -1802,31 +1876,46 @@ struct Recorder {
         }
         VkFormat depth_format = pass_depth != no_surface ? surface(pass_depth)->image.format : VK_FORMAT_UNDEFINED;
         VkPipeline p = draw_pipeline(d.pipeline, depth_format);
+        if (!p) {
+            return;
+        }
         if (p != bound) {
             vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, p);
             bound = p;
         }
         // (anisotropic: the 3D's bilinear textures, when it is on)
         const std::array<VkSampler, 4> *grazing =
-            d.grazing && grazing_taps() > PORT_ANISO_OFF ? grazing_samplers(grazing_taps()) : nullptr;
+            d.grazing && (grazing_taps() > PORT_ANISO_OFF || (g->native_materials && d.pipeline.model))
+                ? grazing_samplers(grazing_taps()) : nullptr;
         VkDescriptorSet set = texture_set(d, grazing);
+        if (!set) {
+            return;
+        }
         if (set != bound_set) {
             bind_set(VK_PIPELINE_BIND_POINT_GRAPHICS, set);
             bound_set = set;
         }
         const Image &target = colour->image;
-        int32_t x0 = d.scissor[0] * static_cast<int32_t>(g->scale_x);
-        int32_t y0 = d.scissor[1] * static_cast<int32_t>(g->scale_y);
-        int32_t x1 = (d.scissor[2] + 1) * static_cast<int32_t>(g->scale_x);
-        int32_t y1 = (d.scissor[3] + 1) * static_cast<int32_t>(g->scale_y);
-        x1 = std::min(x1, static_cast<int32_t>(target.width));
-        y1 = std::min(y1, static_cast<int32_t>(target.height));
+        const int32_t x0 = std::max(d.scissor[0], 0), y0 = std::max(d.scissor[1], 0);
+        const int32_t x1 = d.scissor[2] + 1, y1 = d.scissor[3] + 1;
         if (x1 <= x0 || y1 <= y0) {
             return;
         }
-        VkRect2D sc{{x0, y0}, {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0)}};
+        const VkRect2D sc = raster_rect({static_cast<uint32_t>(x0), static_cast<uint32_t>(y0),
+                                         static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0)}, *colour);
+        if (sc.extent.width == 0 || sc.extent.height == 0) {
+            return;
+        }
         vt().vkCmdSetScissor(cmd(), 0, 1, &sc);
         DrawConstants constants = d.constants;
+        if (g->render_width != 0 || g->native_history) {
+            constants.scale_x = static_cast<float>(target.width) / constants.target_size[0];
+            constants.scale_y = static_cast<float>(target.height) / constants.target_size[1];
+        }
+        if (g->native_materials && d.pipeline.model &&
+            (d.source == TextureSource::texture || d.source == TextureSource::none)) {
+            constants.flags |= DRAW_MODEL_MATERIAL;
+        }
         if (g->filter_unit) {
             constants.flags |= DRAW_FILTER_UNIT;
         }
@@ -1836,8 +1925,8 @@ struct Recorder {
         vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(DrawConstants), &constants);
         // (a mesh's triangles the GPU clips: a second instance draws what VU1 keeps behind the eye, mirrored;
         // scn_mesh.vert)
-        uint32_t instances = d.pipeline.mesh && (d.clipped || turned) ? 2 : 1;
-        vt().vkCmdDraw(cmd(), d.vertex_count, instances, d.first_vertex, 0);
+        uint32_t instances = d.pipeline.mesh && (d.clipped || turned) ? 2 : d.instances;
+        vt().vkCmdDraw(cmd(), d.vertex_count, instances, d.first_vertex, d.model_index);
     }
 
     VkDeviceSize put_mask(std::span<const uint32_t> blocks) {
@@ -1880,9 +1969,10 @@ struct Recorder {
         if (r.width == 0) {
             return;
         }
-        const VkRect2D area{{static_cast<int32_t>(r.x * g->scale_x), static_cast<int32_t>(r.y * g->scale_y)},
-                            {std::min(r.width * g->scale_x, si.image.width - r.x * g->scale_x),
-                             std::min(r.height * g->scale_y, si.image.height - r.y * g->scale_y)}};
+        const VkRect2D area = raster_rect(r, si);
+        if (area.extent.width == 0 || area.extent.height == 0) {
+            return;
+        }
         VkDeviceSize mask_at = put_mask(s.block_lists[step.index]);
         SetWrites w;
         w.buffer(0, vram(), 0, VK_WHOLE_SIZE);
@@ -1903,13 +1993,14 @@ struct Recorder {
             info.colorAttachmentCount = 1;
             info.pColorAttachments = &a;
         }
+        const RasterScale raster = surface_scale(si.desc);
         struct {
             uint32_t base, width_64, psm, scale_x;
             float depth_scale;
-            uint32_t depth, scale_y;
-        } c{si.desc.base, si.desc.width_64, si.desc.psm, g->scale_x,
+            uint32_t depth, scale_y, denom_x, denom_y;
+        } c{si.desc.base, si.desc.width_64, si.desc.psm, raster.x,
             1.0f / static_cast<float>(si.desc.psm == GS_PSMZ32 ? 4294967295.0 : si.desc.psm == GS_PSMZ24 ? 16777215.0 : 65535.0),
-            si.image.depth ? 1u : 0u, g->scale_y};
+            si.image.depth ? 1u : 0u, raster.y, raster.dx, raster.dy};
         kind(GPU_WORK_FILL);
         vt().vkCmdBeginRendering(cmd(), &info);
         VkViewport vp{0, 0, static_cast<float>(si.image.width), static_cast<float>(si.image.height), 0.0f, 1.0f};
@@ -1943,13 +2034,14 @@ struct Recorder {
         w.buffer(1, g->tables.buffer, 0, VK_WHOLE_SIZE);
         w.buffer(3, rec().arena.buffer, mask_at, mask_words * 4);
         w.sampled(6, si.image.view, g->samplers[3]);
+        const RasterScale raster = surface_scale(si.desc);
         struct {
             uint32_t base, width_64, psm, scale_x;
             float depth_max;
-            uint32_t depth, width, height, x0, y0, scale_y;
-        } c{si.desc.base, si.desc.width_64, si.desc.psm, g->scale_x,
+            uint32_t depth, width, height, x0, y0, scale_y, denom_x, denom_y;
+        } c{si.desc.base, si.desc.width_64, si.desc.psm, raster.x,
             static_cast<float>(si.desc.psm == GS_PSMZ32 ? 4294967295.0 : si.desc.psm == GS_PSMZ24 ? 16777215.0 : 65535.0),
-            si.image.depth ? 1u : 0u, si.desc.width, si.desc.height, r.x, r.y, g->scale_y};
+            si.image.depth ? 1u : 0u, si.desc.width, si.desc.height, r.x, r.y, raster.y, raster.dx, raster.dy};
         kind(GPU_WORK_SPILL);
         vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g->spill);
         bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, make_set(w));
@@ -2087,10 +2179,11 @@ struct Recorder {
         if (box.empty()) {
             return;
         }
-        const uint32_t sx = g->scale_x, sy = g->scale_y;
-        const uint32_t x0 = static_cast<uint32_t>(box.x0) * sx, y0 = static_cast<uint32_t>(box.y0) * sy;
-        const uint32_t x1 = std::min({(static_cast<uint32_t>(box.x1) + 1) * sx, frame.width, z.width});
-        const uint32_t y1 = std::min({(static_cast<uint32_t>(box.y1) + 1) * sy, frame.height, z.height});
+        const RasterScale raster = raster_scale();
+        const uint32_t x0 = raster.width(static_cast<uint32_t>(box.x0));
+        const uint32_t y0 = raster.height(static_cast<uint32_t>(box.y0));
+        const uint32_t x1 = std::min({raster.width(static_cast<uint32_t>(box.x1) + 1), frame.width, z.width});
+        const uint32_t y1 = std::min({raster.height(static_cast<uint32_t>(box.y1) + 1), frame.height, z.height});
         if (x1 <= x0 || y1 <= y0) {
             return;
         }
@@ -2116,16 +2209,13 @@ struct Recorder {
         info.colorAttachmentCount = 1;
         info.pColorAttachments = &c;
         info.pDepthAttachment = &d;
+        const float gs_w = static_cast<float>(colour->desc.width), gs_h = static_cast<float>(colour->desc.height);
+        const float sx = static_cast<float>(frame.width) / gs_w, sy = static_cast<float>(frame.height) / gs_h;
         const struct {
             float target_size[2];
             float scale_x, scale_y;
             float depth_scale, bias_z, bias_ref;
-        } counted{{static_cast<float>(frame.width / sx), static_cast<float>(frame.height / sy)},
-                  static_cast<float>(sx),
-                  static_cast<float>(sy),
-                  sp.depth_scale,
-                  sp.bias_z,
-                  sp.bias_ref};
+        } counted{{gs_w, gs_h}, sx, sy, sp.depth_scale, sp.bias_z, sp.bias_ref};
         vt().vkCmdBeginRendering(cmd(), &info);
         vt().vkCmdSetViewport(cmd(), 0, 1, &vp);
         vt().vkCmdSetScissor(cmd(), 0, 1, &area);
@@ -2155,7 +2245,7 @@ struct Recorder {
             float tint[4];
         } applied{{static_cast<int32_t>(x0), static_cast<int32_t>(y0), static_cast<int32_t>(x1) - 1,
                    static_cast<int32_t>(y1) - 1},
-                  static_cast<int32_t>(std::max(1u, (std::min(sx, sy) * 5 + 2) / 4)),
+                  std::max(1, static_cast<int32_t>(std::round(std::min(sx, sy) * 1.25f))),
                   sp.darken,
                   {0, 0},
                   {sp.tint[0], sp.tint[1], sp.tint[2], 0}};
@@ -2195,12 +2285,10 @@ struct Recorder {
         region.srcSubresource = {aspect, 0, 0, 1};
         region.dstSubresource = {aspect, 0, 0, 1};
         // the part the draws read, scaled, inside the image
-        const PixelRect &r = s.feedback_rects[step.index];
-        const uint32_t x = std::min(r.x * g->scale_x, si.image.width), y = std::min(r.y * g->scale_y, si.image.height);
-        region.srcOffset = {static_cast<int32_t>(x), static_cast<int32_t>(y), 0};
+        const VkRect2D area = raster_rect(s.feedback_rects[step.index], si);
+        region.srcOffset = {area.offset.x, area.offset.y, 0};
         region.dstOffset = region.srcOffset;
-        region.extent = {std::min(r.width * g->scale_x, si.image.width - x),
-                         std::min(r.height * g->scale_y, si.image.height - y), 1};
+        region.extent = {area.extent.width, area.extent.height, 1};
         if (region.extent.width == 0 || region.extent.height == 0) {
             return;
         }
@@ -2214,7 +2302,7 @@ struct Recorder {
 void make_surface(uint32_t id, const SurfaceDesc &desc) {
     SurfaceImages si;
     VkFormat format = !desc.depth                                           ? colour_format
-                      : (desc.psm == GS_PSMZ16 || desc.psm == GS_PSMZ16S) ? VK_FORMAT_D16_UNORM
+                      : !g->depth_float && (desc.psm == GS_PSMZ16 || desc.psm == GS_PSMZ16S) ? VK_FORMAT_D16_UNORM
                                                                           : VK_FORMAT_D32_SFLOAT;
     VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                               VK_IMAGE_USAGE_TRANSFER_DST_BIT |
@@ -2222,7 +2310,8 @@ void make_surface(uint32_t id, const SurfaceDesc &desc) {
                                           : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
 
     si.desc = desc;
-    if (!create_image(si.image, desc.width * g->scale_x, desc.height * g->scale_y, format, usage)) {
+    const RasterScale raster = surface_scale(desc);
+    if (!create_image(si.image, raster.width(desc.width), raster.height(desc.height), format, usage)) {
         destroy_image(si.image);
         // (its draws are left out until it is made: tried again at each scene, so a full GPU memory does not draw
         // black for good, as Holyland's 6f6a84d0)
@@ -2285,6 +2374,22 @@ void make_textures(Recorder &r, const Scene &s) {
             r.kind(GPU_WORK_UPLOAD);
             vt().vkCmdCopyBufferToImage(cmd(), rec().arena.buffer, im.image, VK_IMAGE_LAYOUT_GENERAL, 1,
                                         &region);
+            if (!t.mips.empty() && levels > 1) {
+                VkDeviceSize offset = r.arena.put(t.mips.data(), t.mips.size() * 4);
+                VkBufferImageCopy regions[most_levels]{};
+                uint32_t w = t.width, h = t.height;
+                for (uint32_t level = 1; level < levels; level++) {
+                    w = std::max(w / 2, 1u);
+                    h = std::max(h / 2, 1u);
+                    auto &mip = regions[level - 1];
+                    mip.bufferOffset = offset;
+                    mip.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+                    mip.imageExtent = {w, h, 1};
+                    offset += w * h * sizeof(uint32_t);
+                }
+                vt().vkCmdCopyBufferToImage(cmd(), rec().arena.buffer, im.image, VK_IMAGE_LAYOUT_GENERAL,
+                                            levels - 1, regions);
+            }
             any_copy = true;
         }
         g->textures[t.texture] = im;
@@ -2294,7 +2399,7 @@ void make_textures(Recorder &r, const Scene &s) {
     }
     for (const TextureMake &t : s.textures) { // (the copied ones' levels; the decoded ones' as they are decoded)
         auto it = g->textures.find(t.texture);
-        if (!t.rgba.empty() && it != g->textures.end()) {
+        if (!t.rgba.empty() && t.mips.empty() && it != g->textures.end()) {
             make_levels(it->second);
         }
     }
@@ -2306,9 +2411,28 @@ Readback planned_readback(unsigned want) {
         return Readback::full;
     }
     if (want & PORT_GS_SMALL) {
-        return g->scale_x > 1 || g->scale_y > 1 ? Readback::small : Readback::full;
+        return g->render_width != 0 || g->scale_x > 1 || g->scale_y > 1 ? Readback::small : Readback::full;
     }
     return Readback::none;
+}
+
+bool ensure_pixel_buffer(Slot &slot, uint32_t width, uint32_t height) {
+    VkDeviceSize count = static_cast<VkDeviceSize>(width) * height;
+    if (count == 0 || count > PORT_GS_FRAME_PIXELS) {
+        return false;
+    }
+    VkDeviceSize bytes = count * sizeof(uint32_t);
+    if (slot.pixels.size >= bytes) {
+        return true;
+    }
+    Buffer pixels;
+    if (!create_buffer(pixels, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Host::reads)) {
+        destroy_buffer(pixels);
+        return false;
+    }
+    destroy_buffer(slot.pixels);
+    slot.pixels = pixels;
+    return true;
 }
 
 // The slot's pixels read back after its picture is drawn (the picture in the general layout, written by the scanout)
@@ -2316,17 +2440,20 @@ void record_readback(Slot &slot) {
     if (slot.readback == Readback::none) {
         return;
     }
+    const bool full = slot.readback == Readback::full;
+    slot.read_width = full ? slot.width : std::min(slot.gs_width, slot.small.width);
+    slot.read_height = full ? slot.height : std::min(slot.gs_height, slot.small.height);
+    if (!ensure_pixel_buffer(slot, slot.read_width, slot.read_height)) {
+        slot.readback = Readback::none;
+        return;
+    }
     image_barrier(cmd(), slot.picture.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
                   VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                   VK_ACCESS_TRANSFER_READ_BIT);
-    if (slot.readback == Readback::full) {
-        slot.read_width = slot.width;
-        slot.read_height = slot.height;
+    if (full) {
         copy_to_buffer(cmd(), slot.picture, VK_IMAGE_LAYOUT_GENERAL, slot.width, slot.height, slot.pixels.buffer);
     } else {
         VkImageBlit blit{};
-        slot.read_width = slot.width / g->scale_x;
-        slot.read_height = slot.height / g->scale_y;
         blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         blit.srcOffsets[1] = {static_cast<int32_t>(slot.width), static_cast<int32_t>(slot.height), 1};
         blit.dstOffsets[1] = {static_cast<int32_t>(slot.read_width), static_cast<int32_t>(slot.read_height), 1};
@@ -2345,21 +2472,22 @@ void record_readback(Slot &slot) {
 // make (no size, or too big)
 bool record_scanout(Recorder &r, const Image &into, const Scanout &scan) {
     static bool said_too_big = false;
-    uint32_t w = scan.width * g->scale_x, h = scan.height * g->scale_y;
+    VkExtent2D picture = picture_extent(scan);
+    uint32_t w = picture.width, h = picture.height;
 
     if (w == 0 || h == 0) {
         return false;
     }
-    if (w >= g->picture_side || h >= g->picture_side) {
+    if (w >= into.width || h >= into.height) {
         if (!said_too_big) {
-            std::fprintf(stderr, "[port] scene renderer: a %ux%u picture is more than it shows (%u): none shown\n", w,
-                         h, g->picture_side - 1);
+            std::fprintf(stderr, "[port] scene renderer: a %ux%u picture exceeds its %ux%u scanout\n", w, h,
+                         into.width - 1, into.height - 1);
             said_too_big = true;
         }
         return false;
     }
     struct {
-        uint32_t width, height, pmode, bgcolor, scale_x, scale_y, pad[2];
+        uint32_t width, height, pmode, bgcolor, scale_x, scale_y, denom_x, denom_y, src_width, src_height, pad[2];
         uint32_t c[2][8];
     } c{};
     SetWrites wr;
@@ -2367,8 +2495,13 @@ bool record_scanout(Recorder &r, const Image &into, const Scanout &scan) {
     c.height = h;
     c.pmode = scan.pmode;
     c.bgcolor = scan.bgcolor;
-    c.scale_x = g->scale_x;
-    c.scale_y = g->scale_y;
+    const RasterScale raster = raster_scale();
+    c.scale_x = raster.x;
+    c.scale_y = raster.y;
+    c.denom_x = raster.dx;
+    c.denom_y = raster.dy;
+    c.src_width = raster.width(scan.width);
+    c.src_height = raster.height(scan.height);
     for (int i = 0; i < 2; i++) {
         const Scanout::Circuit &sc = scan.c[i];
         VkImageView view = g->dummy.view;
@@ -2403,7 +2536,7 @@ void record_fxaa(const Image &drawn, const Image &into, uint32_t w, uint32_t h) 
     struct {
         uint32_t width, height;
         float texel[2];
-    } c{w, h, {1.0f / static_cast<float>(g->picture_side), 1.0f / static_cast<float>(g->picture_side)}};
+    } c{w, h, {1.0f / static_cast<float>(drawn.width), 1.0f / static_cast<float>(drawn.height)}};
     SetWrites wr;
 
     image_barrier(cmd(), drawn.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
@@ -2430,9 +2563,10 @@ bool smaa_ready() {
         return g->smaa_search.image != VK_NULL_HANDLE;
     }
     g->smaa_tried = true;
-    if (!create_image(g->smaa_edge_image, g->picture_side, g->picture_side, colour_format,
+    const VkExtent2D storage = picture_storage_size();
+    if (!create_image(g->smaa_edge_image, storage.width, storage.height, colour_format,
                       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
-        !create_image(g->smaa_weight_image, g->picture_side, g->picture_side, colour_format,
+        !create_image(g->smaa_weight_image, storage.width, storage.height, colour_format,
                       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT) ||
         !create_image(g->smaa_area, AREATEX_WIDTH, AREATEX_HEIGHT, VK_FORMAT_R8G8_UNORM, lookup_usage) ||
         !create_image(g->smaa_search, SEARCHTEX_WIDTH, SEARCHTEX_HEIGHT, VK_FORMAT_R8_UNORM, lookup_usage) ||
@@ -2469,11 +2603,12 @@ bool smaa_ready() {
 
 // One of SMAA's passes: pipeline over w by h pixels, its set w
 void record_smaa_pass(VkPipeline pipeline, const SetWrites &wr, uint32_t w, uint32_t h) {
+    const VkExtent2D storage = picture_storage_size();
     struct {
         float metrics[4];
         uint32_t size[2];
-    } c{{1.0f / static_cast<float>(g->picture_side), 1.0f / static_cast<float>(g->picture_side),
-         static_cast<float>(g->picture_side), static_cast<float>(g->picture_side)},
+    } c{{1.0f / static_cast<float>(storage.width), 1.0f / static_cast<float>(storage.height),
+         static_cast<float>(storage.width), static_cast<float>(storage.height)},
         {w, h}};
 
     vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
@@ -2558,11 +2693,10 @@ void record_screen_pass(VkPipeline pipeline, const Image &from, const Image &int
 // The picture in from (w by h pixels) drawn by the screen shader into the picture image: one pass, or Hyllian's two
 // (the game's lines filtered along into screen_lines first). The grid as Holyland's, the picture's height standing
 // for the window's letterbox.
-void record_screen(const Image &from, const Image &into, uint32_t w, uint32_t h, int shader,
+void record_screen(const Image &from, const Image &into, uint32_t w, uint32_t h, const Scanout &scan, int shader,
                    const PortScreenLook &look) {
     const int iw = static_cast<int>(w), ih = static_cast<int>(h);
-    const PortScreenGrid grid = port_screen_grid(iw, ih, static_cast<int>(g->scale_x), static_cast<int>(g->scale_y),
-                                                 ih);
+    const PortScreenGrid grid = port_screen_grid(static_cast<int>(scan.width), static_cast<int>(scan.height), 1, 1, ih);
     const float time_s = static_cast<float>(g->screen_pictures++) / 60.0f; // (the tape's clock: pictures, not the wall)
 
     if (shader != PORT_SCREEN_CRT_HYLLIAN) {
@@ -2592,8 +2726,9 @@ int screen_now(PortScreenLook &look) {
     }
     bool ready = g->screen_pipelines[shader] != VK_NULL_HANDLE;
     if (ready && shader == PORT_SCREEN_CRT_HYLLIAN && g->screen_lines.image == VK_NULL_HANDLE) {
+        const VkExtent2D storage = picture_storage_size();
         ready = g->screen_lines_pipeline != VK_NULL_HANDLE &&
-                create_image(g->screen_lines, g->picture_side, g->picture_side, VK_FORMAT_R16G16B16A16_SFLOAT,
+                create_image(g->screen_lines, storage.width, storage.height, VK_FORMAT_R16G16B16A16_SFLOAT,
                              VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
         if (!ready) {
             destroy_image(g->screen_lines);
@@ -2612,7 +2747,8 @@ bool pass_image_ready(Image &im) {
     if (im.image != VK_NULL_HANDLE) {
         return true;
     }
-    if (create_image(im, g->picture_side, g->picture_side, colour_format,
+    const VkExtent2D storage = picture_storage_size();
+    if (create_image(im, storage.width, storage.height, colour_format,
                      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
         return true;
     }
@@ -2645,7 +2781,8 @@ bool record_shown(Recorder &r, Slot &slot, const Scanout &scan) {
     if (!record_scanout(r, slot.drawn, scan)) {
         return false;
     }
-    const uint32_t w = scan.width * g->scale_x, h = scan.height * g->scale_y;
+    const VkExtent2D picture = picture_extent(scan);
+    const uint32_t w = picture.width, h = picture.height;
     const Image &smoothed = screened ? slot.between : slot.picture;
     if (method == PORT_AA_SMAA) {
         record_smaa(slot.drawn, smoothed, w, h);
@@ -2653,7 +2790,7 @@ bool record_shown(Recorder &r, Slot &slot, const Scanout &scan) {
         record_fxaa(slot.drawn, smoothed, w, h);
     }
     if (screened) {
-        record_screen(anti ? slot.between : slot.drawn, slot.picture, w, h, shader, look);
+        record_screen(anti ? slot.between : slot.drawn, slot.picture, w, h, scan, shader, look);
     }
     return true;
 }
@@ -2671,8 +2808,11 @@ void record_picture(Recorder &r, Slot &slot, const Scanout &scan, unsigned want)
         return;
     }
     slot.has_picture = true;
-    slot.width = scan.width * g->scale_x;
-    slot.height = scan.height * g->scale_y;
+    const VkExtent2D picture = picture_extent(scan);
+    slot.width = picture.width;
+    slot.height = picture.height;
+    slot.gs_width = scan.width;
+    slot.gs_height = scan.height;
     slot.readback = planned_readback(want);
     record_readback(slot);
     picture_to_window(slot.picture);
@@ -2681,8 +2821,9 @@ void record_picture(Recorder &r, Slot &slot, const Scanout &scan, unsigned want)
 // A picture between, the PCRTC's reading out, into its slot's picture (made at its first use): false when there is
 // none to make
 bool record_between_picture(Recorder &r, Slot &slot, const Scanout &scan) {
+    const VkExtent2D storage = picture_storage_size();
     if (slot.picture.image == VK_NULL_HANDLE &&
-        !create_image(slot.picture, g->picture_side, g->picture_side, colour_format, picture_usage)) {
+        !create_image(slot.picture, storage.width, storage.height, colour_format, picture_usage)) {
         destroy_image(slot.picture);
         return false;
     }
@@ -2691,8 +2832,11 @@ bool record_between_picture(Recorder &r, Slot &slot, const Scanout &scan) {
     }
     picture_to_window(slot.picture);
     slot.has_picture = true;
-    slot.width = scan.width * g->scale_x;
-    slot.height = scan.height * g->scale_y;
+    const VkExtent2D picture = picture_extent(scan);
+    slot.width = picture.width;
+    slot.height = picture.height;
+    slot.gs_width = scan.width;
+    slot.gs_height = scan.height;
     return true;
 }
 
@@ -2817,7 +2961,7 @@ void print_step_times(const Scene &s, Slot &slot, bool between) {
             std::fprintf(stderr, " c%d z%d verts %u flags %03x src %d blend %d sc %d,%d-%d,%d", static_cast<int>(d.colour),
                          static_cast<int>(d.depth), d.vertex_count, d.constants.flags, static_cast<int>(d.source),
                          d.pipeline.blend.enable, d.scissor[0], d.scissor[1], d.scissor[2], d.scissor[3]);
-            if (!d.pipeline.mesh) { // (the triangles' area at 1x: the pixels shaded, overlaps counted again)
+            if (!d.pipeline.mesh && !d.pipeline.model) { // (the triangles' area at 1x: the pixels shaded, overlaps counted again)
                 double area = 0;
                 for (uint32_t v = d.first_vertex; v + 2 < d.first_vertex + d.vertex_count; v += 3) {
                     const Vertex &a = s.vertices[v], &b = s.vertices[v + 1], &c = s.vertices[v + 2];
@@ -2833,10 +2977,74 @@ void print_step_times(const Scene &s, Slot &slot, bool between) {
     times.armed = false;
 }
 
+// Upload immutable geometry once per backing buffer. Append to disjoint ranges while
+// it is in flight. When full, pack the live scene again, keeping the old allocation
+// until this slot's fence has passed. Vertices and morph targets share the buffer.
+void put_models(Recorder &r, const Scene &scene, std::span<const PortModelSetup> setups) {
+    if (scene.model_draws.empty()) {
+        return;
+    }
+    auto size_of = [](const ModelGeometry &geo) -> VkDeviceSize {
+        const auto bytes = geo.vertices.size() * sizeof(PortModelVertex) + geo.targets.size() * sizeof(geo.targets[0]);
+        return (bytes + 63) & ~VkDeviceSize{63};
+    };
+    VkDeviceSize needed = 0, all = 0;
+    for (auto &geo : scene.model_geometry) {
+        auto bytes = size_of(*geo);
+        all += bytes;
+        if (!geo->generation || geo->generation != g->model_generation) {
+            needed += bytes;
+        }
+    }
+    if (!g->model_generation || g->model_used + needed > g->model_buffer.size) {
+        VkDeviceSize capacity = 8u << 20;
+        while (capacity < all) {
+            capacity *= 2;
+        }
+        Buffer next;
+        if (!create_buffer(next, capacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Host::writes)) {
+            destroy_buffer(next);
+            std::fprintf(stderr, "[port] scene renderer: native geometry buffer allocation failed\n");
+            return;
+        }
+        if (g->model_buffer.buffer) {
+            rec().old_models.push_back(g->model_buffer);
+        }
+        g->model_buffer = next;
+        g->model_used = 0;
+        ++g->model_generation;
+    }
+
+    r.setups_bytes = setups.size_bytes();
+    r.setups_at = r.arena.put(setups.data(), r.setups_bytes);
+    r.draws_bytes = scene.model_draws.size() * sizeof(ModelDraw);
+    r.draws_at = r.arena.put(scene.model_draws.data(), r.draws_bytes);
+    auto *draws = reinterpret_cast<ModelDraw *>(static_cast<uint8_t *>(r.arena.buffer->mapped) + r.draws_at);
+    for (size_t i = 0; i < scene.model_draws.size(); i++) {
+        const ModelGeometry &geo = *scene.model_geometry[i];
+        if (geo.generation != g->model_generation) {
+            auto *bytes = static_cast<uint8_t *>(g->model_buffer.mapped) + g->model_used;
+            size_t vertices = geo.vertices.size() * sizeof(PortModelVertex);
+            std::memcpy(bytes, geo.vertices.data(), vertices);
+            if (!geo.targets.empty()) {
+                std::memcpy(bytes + vertices, geo.targets.data(), geo.targets.size() * sizeof(geo.targets[0]));
+            }
+            geo.first_vertex = static_cast<uint32_t>(g->model_used / sizeof(PortModelVertex));
+            geo.first_target = static_cast<uint32_t>((g->model_used + vertices) / sizeof(geo.targets[0]));
+            geo.generation = g->model_generation;
+            g->model_used += size_of(geo);
+            ++g->model_uploads;
+        }
+        draws[i].first_vertex = geo.first_vertex;
+        draws[i].targets_first = geo.first_target;
+    }
+}
+
 // The arena's part every recording of the scene puts there first, its meshes placed by `matrices` (the scene's own,
 // or moved for a picture between)
 void put_scene(Recorder &r, const Scene &s, const std::vector<MeshMatrices> &matrices,
-               const std::vector<Vertex> *vertices = nullptr) {
+               const std::vector<Vertex> *vertices = nullptr, std::span<const PortModelSetup> models = {}) {
+    put_models(r, s, models.empty() ? std::span<const PortModelSetup>(s.model_setups) : models);
     const std::vector<Vertex> &v = vertices != nullptr ? *vertices : s.vertices;
     r.vertices_at = r.arena.put(v.data(), v.size() * sizeof(Vertex));
     r.vertices = v;
@@ -2981,16 +3189,16 @@ void back_load_clut(void *, uint64_t tex0, uint64_t texclut) {
 
 void scene_close();
 bool check_filter();
-void check_model_maths();
+bool check_model_maths();
 
 // A slot's command buffer, fence, descriptor sets, arena and timestamps (none when the queue has no timestamps)
 bool create_slot(Slot &slot) {
     VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sets_per_slot * 2},
+    VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sets_per_slot * 6},
                                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets_per_slot * 3},
-                                     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets_per_slot / 4}};
+                                     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets_per_slot}};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
 
     pool.queueFamilyIndex = g->family;
@@ -3026,6 +3234,10 @@ void destroy_slot(Slot &slot) {
         destroy_image(im);
     }
     slot.garbage.clear();
+    for (Buffer &b : slot.old_models) {
+        destroy_buffer(b);
+    }
+    slot.old_models.clear();
     for (Image &im : slot.textures_let_go) {
         destroy_image(im);
     }
@@ -3055,18 +3267,13 @@ void destroy_slot(Slot &slot) {
 bool create_picture_images(Slot &slot) {
     const uint32_t least = std::min(g->scale_x, g->scale_y);
     const uint32_t small_side = (g->picture_side + least - 1) / least;
+    const VkExtent2D storage = picture_storage_size();
+    const bool fixed = g->render_width != 0;
 
-    return create_image(slot.picture, g->picture_side, g->picture_side, colour_format, picture_usage) &&
-           ((g->scale_x == 1 && g->scale_y == 1) ||
-            create_image(slot.small, small_side, small_side, colour_format,
+    return create_image(slot.picture, storage.width, storage.height, colour_format, picture_usage) &&
+           ((!fixed && g->scale_x == 1 && g->scale_y == 1) ||
+            create_image(slot.small, fixed ? 640 : small_side, fixed ? 512 : small_side, colour_format,
                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT));
-}
-
-// A slot's picture images, and the buffer read back into
-bool create_picture(Slot &slot) {
-    return create_picture_images(slot) &&
-           create_buffer(slot.pixels, static_cast<VkDeviceSize>(PORT_GS_FRAME_PIXELS) * 4,
-                         VK_BUFFER_USAGE_TRANSFER_DST_BIT, Host::reads);
 }
 
 // (at open) the picture black, in the layout it has between vblanks; the smaller one general
@@ -3128,6 +3335,15 @@ bool read_late(Slot &slot) {
     VkSubmitInfo submit_info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     VkCommandBuffer c = g->late_cmd;
 
+    // A repeat check can promote a just-submitted small readback to a full one.
+    // Its old allocation must remain valid until that submission completes.
+    if (slot.in_flight && !check(vt().vkWaitForFences(g->device, 1, &slot.fence, VK_TRUE, UINT64_MAX),
+                                 "vkWaitForFences (late readback)")) {
+        return false;
+    }
+    if (!ensure_pixel_buffer(slot, slot.width, slot.height)) {
+        return false;
+    }
     begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (!check(vt().vkResetCommandPool(g->device, g->late_pool, 0), "vkResetCommandPool") ||
         !check(vt().vkBeginCommandBuffer(c, &begin_info), "vkBeginCommandBuffer")) {
@@ -3193,8 +3409,16 @@ int scene_open(PortGsPacing pacing, uint32_t scale_x, uint32_t scale_y) {
 
     g = new VkState();
     g->pacing = pacing;
+    const char *materials = std::getenv("STA_NATIVE_MATERIALS");
+    g->native_materials = port_options.draw_native && (!materials || std::strcmp(materials, "0") != 0);
+    g->depth_float = g->native_materials && std::getenv("STA_NATIVE_D16") == nullptr;
+    g->native_history = port_options.draw_native && !port_options.compare_renderers && !port_options.record_gs &&
+                        port_options.vu1 == PORT_VU1_C && !std::getenv("STA_SCREEN_RECORD_FALLBACK") &&
+                        (!std::getenv("STA_NATIVE_UI") || std::strcmp(std::getenv("STA_NATIVE_UI"), "0") != 0);
     g->scale_x = std::clamp(scale_x, 1u, static_cast<uint32_t>(PORT_GS_SCALE_MOST));
     g->scale_y = std::clamp(scale_y, 1u, static_cast<uint32_t>(PORT_GS_SCALE_MOST));
+    g->render_width = port_options.render_width;
+    g->render_height = port_options.render_height;
     g->picture_side = picture_side_for(g->scale_x, g->scale_y);
     if (!create_instance() || !pick_device() || !create_device() || !create_layout() || !create_pipelines() ||
         !create_samplers()) {
@@ -3223,7 +3447,7 @@ int scene_open(PortGsPacing pacing, uint32_t scale_x, uint32_t scale_y) {
         std::memcpy(t + 32, gs_swizzle_tables(), static_cast<size_t>(GS_SWIZZLE_TABLE_ENTRIES) * 4);
     }
     for (Slot &slot : g->slots) {
-        if (!create_slot(slot) || !create_picture(slot)) {
+        if (!create_slot(slot) || !create_picture_images(slot)) {
             scene_close();
             return 0;
         }
@@ -3252,7 +3476,10 @@ int scene_open(PortGsPacing pacing, uint32_t scale_x, uint32_t scale_y) {
     barrier();
     submit();
     g->filter_unit = check_filter();
-    check_model_maths();
+    if (!check_model_maths()) {
+        scene_close();
+        return 0;
+    }
     if (g->swapchain) {
         g->shared.instance = g->instance;
         g->shared.physical_device = g->physical;
@@ -3410,7 +3637,7 @@ struct ModelCheckCount {
 
 // One case compared. The GPU's sin, sqrt and division are not the host's to the last bit: the place to a part in
 // 100,000 of its largest lane (a part in 10,000 with a wave, where a phase on a step's edge moves it by the step),
-// colours to a hundredth, F exact. F, which triangles the fog leaves out and a light map's alpha may differ where
+// colours to a hundredth, visibility exact. F and a light map's alpha may differ where
 // the fixed-point fog sits on a unit's edge: counted apart (they must be few).
 void compare_model_case(const ModelOut &gpu, const PortModelPlaced &c, uint32_t effects, ModelCheckCount &count,
                         uint32_t case_index) {
@@ -3436,8 +3663,12 @@ void compare_model_case(const ModelOut &gpu, const PortModelPlaced &c, uint32_t 
             what = "S T Q";
         }
     }
-    bool fog_alike =
-        gpu.stq_fog[3] == c.fog && (gpu_flags & PORT_PLACED_FOGGED_OUT) == (c.flags & PORT_PLACED_FOGGED_OUT);
+    // A visibility change loses a triangle even if the two fog colours are identical.
+    const FogMatch fog = compare_fog(gpu.stq_fog[3], gpu_flags, c.fog, c.flags);
+    if (what == nullptr && fog == FogMatch::visibility) {
+        what = "fog visibility";
+    }
+    bool fog_alike = fog == FogMatch::same;
     for (int lane = 0; lane < 4 && what == nullptr; lane++) {
         if (!near_enough(gpu.colour[lane], c.colour[lane], 1e-2, 1e-4) && (fog_alike || lane != 3)) {
             what = "colour";
@@ -3447,7 +3678,7 @@ void compare_model_case(const ModelOut &gpu, const PortModelPlaced &c, uint32_t 
         what = "kick";
     }
     if (what == nullptr && !fog_alike) {
-        if (std::fabs(gpu.stq_fog[3] - c.fog) <= 1 || std::fabs(gpu.stq_fog[3] - c.fog) == 255) {
+        if (fog == FogMatch::edge) {
             count.fog_edges++;
             return;
         }
@@ -3476,9 +3707,9 @@ bool fill_buffer(Buffer &b, const void *bytes, size_t size) {
     return true;
 }
 
-void check_model_maths() {
+bool check_model_maths() {
     if (const char *e = std::getenv("STA_SCENE_MODEL_CHECK"); e == nullptr || std::strcmp(e, "1") != 0) {
-        return;
+        return true;
     }
     constexpr uint32_t samples = 20000;
     ModelCheckInput in;
@@ -3512,9 +3743,9 @@ void check_model_maths() {
         Slot &slot = g->slots[index];
         ran = check(vt().vkWaitForFences(g->device, 1, &slot.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
     }
+    ModelCheckCount count;
     if (ran) {
         const auto *gpu = static_cast<const ModelOut *>(out.mapped);
-        ModelCheckCount count;
         for (uint32_t i = 0; i < cases; i++) {
             compare_model_case(gpu[i], in.placed[i], in.effects[i], count, i);
         }
@@ -3533,6 +3764,7 @@ void check_model_maths() {
     if (pipeline != VK_NULL_HANDLE) {
         vt().vkDestroyPipeline(g->device, pipeline, nullptr);
     }
+    return ran && count.unlike == 0;
 }
 
 void scene_close() {
@@ -3660,7 +3892,7 @@ void scene_close() {
                 vt().vkDestroyPipeline(g->device, p, nullptr);
             }
         }
-        for (VkShaderModule m : {g->draw_vert, g->mesh_vert, g->draw_frag}) {
+        for (VkShaderModule m : {g->draw_vert, g->mesh_vert, g->model_vert, g->draw_frag}) {
             if (m != VK_NULL_HANDLE) {
                 vt().vkDestroyShaderModule(g->device, m, nullptr);
             }
@@ -3678,6 +3910,25 @@ void scene_close() {
         }
         destroy_buffer(g->vram);
         destroy_buffer(g->tables);
+        if (g->billboards) {
+            std::fprintf(stderr, "[port] scene renderer: %llu native billboard records\n",
+                         static_cast<unsigned long long>(g->billboards));
+        }
+        if (g->model_batches && g->builder) {
+            const auto &b = g->builder->stats();
+            std::fprintf(stderr, "[port] native textures: %llu file draws (%llu images), %llu fallback draws, "
+                                 "%llu mismatches; materials %s, depth %s\n",
+                         static_cast<unsigned long long>(b.model_textures),
+                         static_cast<unsigned long long>(b.model_images),
+                         static_cast<unsigned long long>(b.model_fallback),
+                         static_cast<unsigned long long>(b.model_mismatches),
+                         g->native_materials ? "float" : "ps2", g->depth_float ? "D32F" : "original");
+            std::fprintf(stderr, "[port] scene renderer: %llu native model passes, %llu geometry uploads, %llu buffers\n",
+                         static_cast<unsigned long long>(g->model_batches),
+                         static_cast<unsigned long long>(g->model_uploads),
+                         static_cast<unsigned long long>(g->model_generation));
+        }
+        destroy_buffer(g->model_buffer);
         vt().vkDestroyDevice(g->device, nullptr);
     }
     if (g->instance != VK_NULL_HANDLE) {
@@ -3695,7 +3946,7 @@ void scene_close() {
 // PS2. Holyland's frame_interp.c works out the same, for KF4.
 
 bool has_mesh_draw(const Scene &s) {
-    return std::any_of(s.draws.begin(), s.draws.end(), [](const Draw &d) { return d.pipeline.mesh; });
+    return std::any_of(s.draws.begin(), s.draws.end(), [](const Draw &d) { return d.pipeline.mesh || d.pipeline.model; });
 }
 
 // A scene with nothing drawn or moved (what it lets go of aside: the builder lets go of textures at a vblank too)
@@ -3724,8 +3975,10 @@ void release_frame() {
     g->frame_interval = 0;
     g->frame_lead.valid = 0;
     g->before_lead.valid = 0;
+    g->models_before.clear();
     g->before.instances.clear();
     g->before.matrices.clear();
+    g->prisms_before.clear();
     g->shadows_before.clear();
 }
 
@@ -3734,7 +3987,11 @@ std::vector<std::vector<Vertex>> shadow_volumes(const Scene &s) {
     std::vector<std::vector<Vertex>> volumes;
     for (const ShadowPass &sp : s.shadows) {
         auto first = s.vertices.begin() + sp.first_vertex;
-        volumes.emplace_back(first, first + sp.vertex_count);
+        if (sp.prisms.empty()) {
+            volumes.emplace_back(first, first + sp.vertex_count);
+        } else {
+            volumes.emplace_back();
+        }
     }
     return volumes;
 }
@@ -3743,9 +4000,8 @@ MouseTurn view_turn(const MouseLeadFrame &from, const MouseLeadFrame &to);
 bool turn_taken_out();
 
 // The kept frame's vertices placed on the frame (not by matrices) where a picture between at t has them (false: where
-// the frame has them, none to move): its shadow volumes t of the way from the frame before's (a pass taken where the
-// frame before had one as its index with as many vertices: the same body's, the game's volumes being the same mesh
-// each frame), seen as the batches are (from the frame's view, turn_taken_out; then turned by the picture's turn,
+// the frame has them, none to move): each shadow prism identified by its source triangle (legacy packets
+// use the pass index and count), seen as the batches are (from the frame's view, turn_taken_out; then turned by the picture's turn,
 // between_turn); the world's triangles VU1 placed (Scene::world_points) turned by it too, from where the frame has
 // them (they are not found again in the frame before)
 bool placed_between(const Scene &frame, float t, std::vector<Vertex> &out) {
@@ -3770,8 +4026,16 @@ bool placed_between(const Scene &frame, float t, std::vector<Vertex> &out) {
     for (size_t i = 0; i < frame.shadows.size(); i++) {
         const ShadowPass &sp = frame.shadows[i];
         std::span<Vertex> volumes(out.data() + sp.first_vertex, sp.vertex_count);
-        if (moving && i < g->shadows_before.size() && g->shadows_before[i].size() == sp.vertex_count) {
-            std::vector<Vertex> a = g->shadows_before[i];
+        std::vector<Vertex> a;
+        if (moving && !sp.prisms.empty()) {
+            a.assign(volumes.begin(), volumes.end());
+            if (!g->prisms_before.previous(sp, a)) {
+                a.clear();
+            }
+        } else if (moving && i < g->shadows_before.size() && g->shadows_before[i].size() == sp.vertex_count) {
+            a = g->shadows_before[i];
+        }
+        if (!a.empty()) {
             if (turn_taken_out()) {
                 turn_screen_points(a, g->before_lead, view_turn(g->before_lead, g->frame_lead), sp.offset,
                                    PointTexture::unchanged);
@@ -3797,13 +4061,17 @@ void keep_frame(uint64_t vblank) {
     g->before_lead = g->frame_vblank != 0 ? g->frame_lead : MouseLeadFrame{};
     g->frame_lead = g->scene_lead;
     if (g->frame_vblank != 0) {
+        g->models_before.swap(g->frame.model_motion);
         g->before.instances = g->frame.mesh_instances;
         g->before.matrices = g->frame.mesh_matrices;
+        g->prisms_before.capture(g->frame);
         g->shadows_before = shadow_volumes(g->frame);
         g->frame_interval = vblank - g->frame_vblank;
     } else {
+        g->models_before.clear();
         g->before.instances.clear();
         g->before.matrices.clear();
+        g->prisms_before.clear();
         g->shadows_before.clear();
         g->frame_interval = 0;
     }
@@ -3820,7 +4088,7 @@ void keep_frame(uint64_t vblank) {
 // it to move from
 float between_time(uint64_t vblank, float phase) {
     if (g->frame_rate < 60 || g->frame_vblank == 0 || g->frame_interval < 2 || g->frame_interval > 4 ||
-        g->before.instances.empty() || vblank < g->frame_vblank) {
+        (g->before.instances.empty() && g->models_before.empty()) || vblank < g->frame_vblank) {
         return -1.0f;
     }
     float since = static_cast<float>(vblank - g->frame_vblank) + phase;
@@ -3838,15 +4106,21 @@ uint32_t frame_target() {
         return no_surface;
     }
     bool drawn = std::any_of(g->frame.draws.begin(), g->frame.draws.end(),
-                             [&](const Draw &d) { return d.pipeline.mesh && d.colour == target; });
+                             [&](const Draw &d) { return (d.pipeline.mesh || d.pipeline.model) && d.colour == target; });
     return drawn ? target : no_surface;
 }
+
+struct PictureMotion {
+    std::vector<MeshMatrices> meshes;
+    std::vector<PortModelSetup> models;
+    bool empty() const { return meshes.empty() && models.empty(); }
+};
 
 // The kept frame drawn again with its meshes placed by `matrices`, everything it writes into stand-ins, and the
 // picture made from the frame's buffer (`target`'s stand-in) where the PCRTC reads out the buffer shown now: a
 // vblank's own (its pixels as `want` asks), or a picture between's in its slot. False when the stand-ins could not be
 // made, or there was no picture to make.
-bool record_between(Slot &slot, const Scanout &scan, unsigned want, const std::vector<MeshMatrices> &matrices,
+bool record_between(Slot &slot, const Scanout &scan, unsigned want, const PictureMotion &motion,
                     uint32_t target) {
     Recorder r;
     r.arena.buffer = &slot.arena;
@@ -3863,7 +4137,7 @@ bool record_between(Slot &slot, const Scanout &scan, unsigned want, const std::v
     const bool placed_moved = placed_between(g->frame, g->between_t, moved_vertices);
     g->between_t = 1.0f;
     g->between_turn.reset();
-    put_scene(r, g->frame, matrices, placed_moved ? &moved_vertices : nullptr);
+    put_scene(r, g->frame, motion.meshes, placed_moved ? &moved_vertices : nullptr, motion.models);
     record_steps(r, g->frame);
     Scanout shows = scan;
     for (Scanout::Circuit &c : shows.c) {
@@ -3965,7 +4239,7 @@ bool lead_matrices(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &sh
 
 // The kept frame's matrices moved to time t, when its batches can be: empty when they cannot (no target to show, or
 // a cut: more batches jumped than moved)
-std::vector<MeshMatrices> moved_matrices(float t, uint32_t &target, double shown_s) {
+PictureMotion moved_matrices(float t, uint32_t &target, double shown_s) {
     g->between_t = t;
     g->between_turn.reset();
     target = frame_target();
@@ -3978,7 +4252,21 @@ std::vector<MeshMatrices> moved_matrices(float t, uint32_t &target, double shown
         return {};
     }
     BetweenCount count;
-    std::vector<MeshMatrices> moved = matrices_between(frame_before_seen_from_frame(), g->frame, t, count);
+    PictureMotion moved;
+    moved.meshes = matrices_between(frame_before_seen_from_frame(), g->frame, t, count);
+    lead_matrices(moved.meshes, g->before_lead, g->frame_lead, t, shown_s);
+    if (!g->frame.model_setups.empty()) {
+        BetweenCount models{};
+        LeadCount lead{};
+        moved.models = model_setups_between(g->models_before, g->frame.model_motion, g->frame.model_setups, t,
+                                            g->before_lead, g->frame_lead, g->between_turn, models, lead);
+        count.moved += models.moved;
+        count.cut += models.cut;
+        count.unpaired += models.unpaired;
+        g->lead_count.turned += lead.turned;
+        g->lead_count.other += lead.other;
+        g->lead_count.view_fixed += lead.view_fixed;
+    }
     // STA_SCENE_BETWEEN_LOG=1 (developers): each picture between's batches
     static const bool log = std::getenv("STA_SCENE_BETWEEN_LOG") != nullptr;
     if (log) {
@@ -3989,7 +4277,6 @@ std::vector<MeshMatrices> moved_matrices(float t, uint32_t &target, double shown
     if (count.cut > count.moved) {
         return {};
     }
-    lead_matrices(moved, g->before_lead, g->frame_lead, t, shown_s);
     g->between_count.moved += count.moved;
     g->between_count.cut += count.cut;
     g->between_count.unpaired += count.unpaired;
@@ -4055,11 +4342,23 @@ struct ScaleChange {
     uint32_t scale_x = 1, scale_y = 1;
     Reply *reply = nullptr;
 };
-using Message = std::variant<GifPacket, MeshPacket, VblankPicture, BetweenPicture, StatePart, ScaleChange>;
+// Keep the largest records out of the inline queue element shared by tiny GIF packets.
+using ShadowPacket = std::unique_ptr<PortGsShadow>;
+using Message = std::variant<GifPacket, MeshPacket, ModelPacket, ShadowPacket, UiPacket, VblankPicture, BetweenPicture, StatePart,
+                             ScaleChange>;
 
 size_t message_bytes(const Message &m) {
     if (const GifPacket *p = std::get_if<GifPacket>(&m)) {
         return p->bytes.size();
+    }
+    if (const auto *ui = std::get_if<UiPacket>(&m)) {
+        return sizeof(UiPacket) + ui->quads.size() * sizeof(PortGsUiQuad);
+    }
+    if (std::holds_alternative<ShadowPacket>(m)) {
+        return sizeof(PortGsShadow);
+    }
+    if (std::holds_alternative<ModelPacket>(m)) {
+        return sizeof(ModelPacket) + sizeof(ModelPose); // upper bound, most batches share a pose
     }
     if (const MeshPacket *p = std::get_if<MeshPacket>(&m)) {
         return p->strip.size() + p->vertices.size() * sizeof(PortGsMeshVertex);
@@ -4303,11 +4602,15 @@ private:
 // not wait: written by the renderer's thread, taken by the game's
 class PixelMailbox {
 public:
-    PixelMailbox() : rgba_(PORT_GS_FRAME_PIXELS) {}
-
     // (the renderer's thread) The frame to give the slot's pixels into, held until put
-    PortGsFrame *open(unsigned want) {
+    PortGsFrame *open(unsigned want, const Slot &slot) {
         lock_.lock();
+        const bool small = (want & PORT_GS_PIXELS) == 0 && slot.readback == Readback::small;
+        const size_t pixels = small ? static_cast<size_t>(slot.read_width) * slot.read_height
+                                    : static_cast<size_t>(slot.width) * slot.height;
+        if (pixels > rgba_.size() && pixels <= PORT_GS_FRAME_PIXELS) {
+            rgba_.resize(pixels);
+        }
         frame_ = PortGsFrame{0, 0, rgba_.data(), want & ~static_cast<unsigned>(PORT_GS_IMAGE), {}, 0};
         return &frame_;
     }
@@ -4345,6 +4648,7 @@ private:
 };
 
 struct Threaded {
+    ModelPackets models; // game thread only
     Inbox inbox;
     ScanoutRing ring;
     PixelMailbox pixels;
@@ -4359,8 +4663,8 @@ void process(Message &m);
 
 // The slot's picture handed out to be shown at shown_s (0: now)
 void hand_out(const Slot &slot, double shown_s) {
-    PortGsImage image{reinterpret_cast<uint64_t>(slot.picture.image), slot.width, slot.height, g->picture_side,
-                      g->picture_side};
+    PortGsImage image{reinterpret_cast<uint64_t>(slot.picture.image), slot.width, slot.height,
+                      slot.picture.width, slot.picture.height};
     th->ring.hand_out(image, shown_s);
 }
 
@@ -4414,7 +4718,7 @@ bool same_pictures(Slot &a, Slot &b) {
 // (the renderer's thread) The vblank's own picture made into the current slot: the kept frame moved (a picture
 // between, at 60) or the vblank's scene; handed out at the vblank's time. checked: the last picture would have been
 // shown again (STA_SCENE_REPEAT_CHECK compares the two).
-void make_own(const VblankPicture &v, const Scene &drawn, const std::vector<MeshMatrices> &moved, uint32_t target,
+void make_own(const VblankPicture &v, const Scene &drawn, const PictureMotion &moved, uint32_t target,
               bool checked) {
     int index = g->current;
     Slot &slot = g->slots[index];
@@ -4535,7 +4839,7 @@ void vsync_now(VblankPicture &v) {
     if (t >= 0.0f) {
         wait_to_turn(v);
     }
-    std::vector<MeshMatrices> moved = t >= 0.0f ? moved_matrices(t, target, v.shown_s) : std::vector<MeshMatrices>();
+    PictureMotion moved = t >= 0.0f ? moved_matrices(t, target, v.shown_s) : PictureMotion{};
     bool again = !game_frame && moved.empty() && repeats_vblank(v);
     if (again && !repeat_check()) {
         show_again(v);
@@ -4559,7 +4863,8 @@ void vsync_now(VblankPicture &v) {
         }
         th->inbox.answer(v.reply, gave);
     } else if ((v.want & (PORT_GS_PIXELS | PORT_GS_SMALL)) && g->given >= 0) {
-        th->pixels.put(give(g->slots[g->given], th->pixels.open(v.want)));
+        Slot &given = g->slots[g->given];
+        th->pixels.put(give(given, th->pixels.open(v.want, given)));
         g->given = -1;
     }
     note_textures_held();
@@ -4620,7 +4925,7 @@ void between_now(const BetweenPicture &b) {
     }
     float t = between_time(g->vblanks, b.phase);
     uint32_t target = no_surface;
-    std::vector<MeshMatrices> moved = t >= 0.0f ? moved_matrices(t, target, b.shown_s) : std::vector<MeshMatrices>();
+    PictureMotion moved = t >= 0.0f ? moved_matrices(t, target, b.shown_s) : PictureMotion{};
     if (moved.empty()) {
         g->pulled.none++;
         return;
@@ -4968,6 +5273,23 @@ void process(Message &m) {
         case PacketKind::gif: break;
         }
         port_host_float_end(mode);
+    } else if (const auto *ui = std::get_if<UiPacket>(&m)) {
+        GsPrim state;
+        gs_front_model_state(g->front, ui->prim, &state);
+        g->builder->ui(*ui, state);
+    } else if (const auto *shadow = std::get_if<ShadowPacket>(&m)) {
+        GsPrim state;
+        gs_front_model_state(g->front, GS_TRIANGLE_STRIP, &state);
+        g->builder->shadow_volume(**shadow, state);
+    } else if (const auto *model = std::get_if<ModelPacket>(&m)) {
+        GsPrim state;
+        gs_front_model_state(g->front, model->prim, &state);
+        g->builder->draw(state, model);
+        if (model->pass == model_billboard) {
+            ++g->billboards;
+        } else {
+            ++g->model_batches;
+        }
     } else if (MeshPacket *mesh = std::get_if<MeshPacket>(&m)) {
         ThreadZone work(&packets_zone, "scene: packets taken in", ZONE_WORK);
         uint32_t mode = port_host_float_begin();
@@ -5072,6 +5394,24 @@ void scene_world_gif(const void *data, size_t bytes) {
     post(std::move(p), false);
 }
 
+void scene_ui(const PortGsUi *ui) {
+    if (ui->count != 0) {
+        post(th->models.capture(*ui), false);
+    }
+}
+
+void scene_shadow_volume(const PortGsShadow *shadow) {
+    post(std::make_unique<PortGsShadow>(*shadow), false);
+}
+
+void scene_billboard(const PortGsBillboard *billboard) {
+    post(th->models.capture(*billboard), false);
+}
+
+void scene_model(const PortGsModel *model) {
+    post(th->models.capture(*model), false);
+}
+
 void scene_mesh(const PortGsMesh *mesh) {
     MeshPacket p;
     p.float_mode = float_mode_now();
@@ -5087,6 +5427,7 @@ void scene_mesh(const PortGsMesh *mesh) {
 int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame) {
     (void)field_parity;
     port_profile_picture();
+    th->models.vblank();
     VblankPicture v;
     std::memcpy(v.privileged.data(), privileged, sizeof(uint64_t) * v.privileged.size());
     v.want = frame != nullptr ? frame->want : 0u;
@@ -5185,6 +5526,10 @@ int scene_take_picture(double now_s, PortGsImage *image, double *next_s) {
 
 // (the game's thread, every EE thread parked) The renderer's part of a save state, done on its thread in turn
 void scene_state(PortStateIo *io) {
+    if (io->loading) {
+        // Record serials restart on load. Queued packets retain their own shared objects.
+        th->models = ModelPackets{};
+    }
     Reply reply;
     StatePart part;
     part.io = io;
@@ -5196,6 +5541,9 @@ void scene_state(PortStateIo *io) {
 
 // (the game's thread, between vblanks) PortGsRenderer::set_scale
 int scene_set_scale(uint32_t scale_x, uint32_t scale_y) {
+    if (g->render_width != 0) {
+        return 0;
+    }
     Reply reply;
     ScaleChange change;
     change.scale_x = std::clamp(scale_x, 1u, static_cast<uint32_t>(PORT_GS_SCALE_MOST));
@@ -5252,4 +5600,8 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_set_screen,
                                                  scn::scene_set_scale,
                                                  scn::scene_describe,
-                                                 scn::scene_world_gif};
+                                                 scn::scene_world_gif,
+                                                 scn::scene_model,
+                                                 scn::scene_billboard,
+                                                 scn::scene_shadow_volume,
+                                                 scn::scene_ui};

@@ -32,7 +32,7 @@ def typedef_records(include_dir: pathlib.Path) -> tuple[list[str], dict[tuple[st
     """The struct/union typedef names in include_dir/game/*.h, and (header, line of the body's '{') -> name."""
     names, where = [], {}
     for header in sorted((include_dir / "game").glob("*.h")):
-        text = header.read_text()
+        text = header.read_text(encoding="utf-8")
         for m in re.finditer(r"typedef\s+(?:struct|union)\b[^;{]*\{", text):
             open_at = m.end() - 1
             depth, i = 0, open_at
@@ -77,7 +77,7 @@ def ee_long_headers(include_dir: pathlib.Path, out: pathlib.Path) -> pathlib.Pat
     for header in include_dir.rglob("*.h"):
         dest = out / header.relative_to(include_dir)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(plain_long.sub("long long", header.read_text()))
+        dest.write_text(plain_long.sub("long long", header.read_text(encoding="utf-8")), encoding="utf-8")
     return out
 
 
@@ -129,7 +129,7 @@ def differs(ps2: tuple[int, list], pc: tuple[int, list]) -> list[str]:
 def read_allow() -> dict[str, str]:
     allow = {}
     if ALLOW.exists():
-        for line in ALLOW.read_text().splitlines():
+        for line in ALLOW.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if line and not line.startswith("#"):
                 name, _, why = line.partition(" ")

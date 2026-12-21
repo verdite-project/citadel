@@ -539,7 +539,7 @@ void picture_tab(Session &s) {
     if (!between) {
         ImGui::SameLine();
         ImGui::TextColored(colour_dim, scene ? "(not while compared)" : "(the scene renderer only)");
-    } else if (rate >= 60 && !port_options.native_draw) {
+    } else if (rate >= 60 && !port_options.native_draw && !port_options.draw_native) {
         ImGui::SameLine();
         ImGui::TextColored(colour_bad, "needs Native Draws");
     }
@@ -551,14 +551,17 @@ void picture_tab(Session &s) {
     help("--game-speed 1-2, kept in settings.json: the game's clock in play, the player in control. Pauses, messages, "
          "menus and movies, the music and the sounds keep the PS2's 1x. The pictures stay at the host's rate.");
     row_label("Native Draws");
-    bool native = port_options.native_draw != 0;
-    ImGui::BeginDisabled(!scene);
+    bool native = port_options.draw_native || port_options.native_draw;
+    ImGui::BeginDisabled(!scene || port_options.draw_native);
     if (ImGui::Checkbox("##native_draw", &native)) {
         port_options.native_draw = native ? 1 : 0;
     }
     ImGui::EndDisabled();
-    help("--native-draw on|off: VU1's mesh batches placed by the GPU from their vertices and matrices. Off: drawn from "
-         "the strips VU1 makes (no pictures between).");
+    if (port_options.draw_native) {
+        help("Drawing from model records. Restart with --draw ps2 to use the VU1 path.");
+    } else {
+        help("--native-draw on|off selects GPU placement of VU1 meshes. The strip path has no pictures between.");
+    }
     row_label("PS2 Scanout");
     bool ps2 = port_options.ps2_scanout != 0;
     if (ImGui::Checkbox("##ps2_scanout", &ps2)) {

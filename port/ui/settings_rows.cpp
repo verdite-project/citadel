@@ -151,7 +151,7 @@ const SettingRow display_rows[] = {
 // ---- Graphics -------------------------------------------------------------------------------------------------------
 
 bool scene_renderer() { return port_gs_makes_pictures_between() != 0; }
-bool between_pictures() { return scene_renderer() && port_options.native_draw != 0; }
+bool between_pictures() { return scene_renderer() && (port_options.draw_native || port_options.native_draw); }
 bool scales_live() { return port_gs_scales_live() != 0; }
 int get_scale() { return port_options.scale; }
 void set_scale(int scale) { port_gs_set_scale(scale); }

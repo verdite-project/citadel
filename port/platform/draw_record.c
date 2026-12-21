@@ -8,6 +8,9 @@
 
 #include "draw_record_internal.h"
 #include "port/draw_record.h"
+#include "port/draw_census.h"
+#include "port/gs_backend.h"
+#include "port/ui_record.h"
 
 #define RECORDS 4096u /* powers of two that divide 32768: a MARK's 15 bits name one slot */
 #define STATES 4096u
@@ -15,16 +18,39 @@
 #define POINT_LIGHT_SETS 4096u
 #define VIF_MARK 0x07000000u
 #define MARK_BITS 0x7FFFu
+#define BILLBOARD_MARK (VIF_MARK | 0x10000u) /* MARK's unused NUM field distinguishes the effects */
+#define PARTICLES 8192u
+
+typedef struct {
+    const void *sprite;
+    uint64_t identity, serial, frame;
+    float bias;
+    const PortModelTexture *texture;
+} Billboard;
+
+typedef struct {
+    const uint8_t *block;
+    uint32_t qwords, count;
+    float extrusion[3], scale[2];
+} ShadowBatch;
+
+static ShadowBatch shadows[RECORDS];
+static uint64_t shadow_serial;
+static void (*draw_shadow)(const PortGsShadow *);
+
+static Billboard particles[PARTICLES];
+static uint64_t particle_serial, frames_sent;
+static void (*draw_particle)(const PortGsBillboard *);
 
 static DrawRecordKept records[RECORDS];
 static DrawBatchKept batches[BATCHES];
 static DrawStateKept states[STATES];
 static DrawPointLightsKept point_light_sets[POINT_LIGHT_SETS];
-static uint32_t record_serial; /* the next one's */
+static uint64_t record_serial; /* the next one's */
 static uint64_t batch_serial;
-static uint32_t state_serial;
+static uint64_t state_serial;
 static uint64_t point_light_serial;
-static uint32_t states_read;           /* the serials below these are read */
+static uint64_t states_read;           /* the serials below these are read */
 static uint64_t point_light_sets_read;
 
 /* the state set last */
@@ -33,8 +59,54 @@ static struct {
     int32_t effect_colour[4];
 } state;
 
+static void (*render)(const PortGsModel *);
+static int also_vu1;
+static int reference_only;
+static uint64_t records_sent;
+static struct {
+    PortDrawMatrix camera[4], view;
+    PortDrawFog fog;
+    int has_camera, has_view, has_fog;
+    const Billboard *particle;
+    const DrawRecordKept *record;
+    PortModelState inputs;
+    PortModelSetup setup;
+    uint32_t next;
+    int ready, started;
+} chain;
+
+void port_draw_set_renderer(void (*draw)(const PortGsModel *), int need_packets) {
+    render = draw;
+    also_vu1 = need_packets || port_draw_check_on();
+}
+
+void port_draw_set_shadow_renderer(void (*draw)(const PortGsShadow *)) {
+    draw_shadow = draw;
+}
+
+void port_draw_set_billboard_renderer(void (*draw)(const PortGsBillboard *)) {
+    draw_particle = draw;
+}
+
+int port_draw_billboards_on(void) {
+    return draw_particle != NULL;
+}
+
+uint32_t port_draw_billboard(const void *sprite, uint64_t identity, float depth_bias, const PortModelTexture *texture) {
+    if (!draw_particle || !sprite) {
+        return 0;
+    }
+    uint64_t serial = particle_serial++;
+    particles[serial % PARTICLES] = (Billboard){sprite, identity, serial, frames_sent, depth_bias, texture};
+    return BILLBOARD_MARK | (uint32_t)(serial & 0xFFFFu);
+}
+
+int port_draw_native_on(void) {
+    return render != NULL;
+}
+
 int port_draw_records_on(void) {
-    return port_draw_check_on();
+    return render != NULL || draw_particle != NULL || port_draw_check_on();
 }
 
 /* the next state's slot, cleared; NULL when records are off */
@@ -144,10 +216,15 @@ static void read_references(void) {
 }
 
 void port_draw_frame_sent(void) {
+    port_ui_frame_sent();
     if (!port_draw_records_on()) {
         return;
     }
     read_references();
+    records_sent = record_serial;
+    frames_sent++;
+    port_model_vertices_frame();
+    port_model_texture_frame();
     if (port_draw_check_on()) {
         draw_record_check_frame();
     }
@@ -161,13 +238,34 @@ uint32_t port_draw_model(const PortDrawRecord *record) {
     }
     kept = &records[record_serial % RECORDS];
     kept->record = *record;
+    kept->frame = frames_sent;
     kept->waves = state.waves;
     kept->point_lights = point_light_serial; /* (0: none sent yet; else the set before it, serial - 1) */
     kept->serial = record_serial;
     kept->batch_count = 0;
+    kept->first_shadow = shadow_serial;
+    kept->shadow_count = 0;
     kept->first_batch = batch_serial;
     record_serial++;
     return VIF_MARK | (kept->serial & MARK_BITS);
+}
+
+void port_draw_shadow(const void *vertices_sent, uint32_t qwords, uint32_t count, const float dir[4],
+                      uint32_t width, uint32_t height) {
+    if (!draw_shadow || !record_serial) {
+        return;
+    }
+    DrawRecordKept *k = &records[(record_serial - 1) % RECORDS];
+    ShadowBatch *s = &shadows[shadow_serial++ % RECORDS];
+    s->block = vertices_sent;
+    s->qwords = qwords;
+    s->count = count;
+    for (int i = 0; i < 3; i++) {
+        s->extrusion[i] = dir[i] * dir[3];
+    }
+    s->scale[0] = (float)width / 640.0f;
+    s->scale[1] = (float)height / 448.0f;
+    k->shadow_count++;
 }
 
 void port_draw_batch(const PortDrawBatch *batch) {
@@ -228,11 +326,351 @@ uint64_t draw_record_count(void) {
     return record_serial;
 }
 
+/* Keep the real tags as the fallback, including in a pending chain restored from a save state. A record's
+   MARK and each MSCAL are ordering points, so a material change between two batches takes effect at exactly
+   the same draw as in the packet path. Only a complete record can replace its VU1 programs. */
+static int prepare(const DrawRecordKept *k);
+
+void port_draw_mark(uint32_t code) {
+    uint32_t mark = code & 0xFFFFu;
+    if ((code & 0xFFFF0000u) == BILLBOARD_MARK) {
+        const Billboard *p = &particles[mark % PARTICLES];
+        chain.particle = draw_particle && p->sprite && (p->serial & 0xFFFFu) == mark && frames_sent - p->frame == 1 &&
+                         chain.has_camera && chain.has_view ? p : NULL;
+        return;
+    }
+    if (port_draw_check_on()) {
+        port_draw_check_mark(mark);
+    }
+    if (!render && !draw_particle) {
+        return;
+    }
+    if (mark & DRAW_MARK_STATE) {
+        const DrawStateKept *s = draw_record_state(mark);
+
+        if (!s || !s->read) {
+            chain.has_camera = chain.has_view = chain.has_fog = 0;
+        } else if (s->kind == DRAW_STATE_FOG) {
+            chain.fog = s->fog;
+            chain.has_fog = 1;
+        } else {
+            memcpy(chain.camera, s->matrices, sizeof(chain.camera));
+            chain.has_camera = 1;
+            if (s->has_view) {
+                memcpy(chain.view, s->view, sizeof(chain.view));
+                chain.has_view = 1;
+            }
+        }
+    } else {
+        chain.record = draw_record_find(mark);
+        chain.ready = render && chain.record && prepare(chain.record);
+        chain.started = 0;
+        chain.next = 0;
+    }
+}
+
+static const ShadowBatch *shadow_batch(const DrawRecordKept *k, uint32_t n) {
+    return &shadows[(k->first_shadow + n) % RECORDS];
+}
+
+/* Each KAGG record starts with UNPACK V4-16 at TOP. The triangle corners are signed 12.4 and
+   the fourth short is the bone. A different format leaves the complete mesh on the packet path. */
+static int shadow_ready(const DrawRecordKept *k) {
+    if (!draw_shadow || k->batch_count || shadow_serial - k->first_shadow > RECORDS) {
+        return 0;
+    }
+    for (uint32_t n = 0; n < k->shadow_count; n++) {
+        const ShadowBatch *s = shadow_batch(k, n);
+        uint32_t code;
+
+        if (!s->block || !s->count || s->count > PORT_SHADOW_TRIANGLES ||
+            s->qwords != (4u + 24u * s->count + 15u) / 16u) {
+            return 0;
+        }
+        memcpy(&code, s->block, sizeof(code));
+        if (code != (0x6D008000u | (3u * s->count << 16))) {
+            return 0;
+        }
+        for (uint32_t i = 0; i < 3u * s->count; i++) {
+            uint16_t bone;
+            memcpy(&bone, s->block + 10 + i * 8, sizeof(bone));
+            if (bone >= k->record.bone_count) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* Preflight the entire mesh before bypassing setup. The conversion cache owns the bytes
+   until at least the next frame. */
+static PortModelBatchVertices *converted;
+static uint32_t capacity;
+
+static int prepare(const DrawRecordKept *k) {
+    const PortDrawRecord *r = &k->record;
+    const DrawPointLightsKept *lights = draw_record_point_lights(k);
+    PortModelMorphLayout morph = {r->morph_count, r->morph_mode};
+
+    if (!chain.has_camera || k->serial >= records_sent || frames_sent - k->frame != 1 ||
+        !r->bone_count || r->bone_count > PORT_DRAW_BONES) {
+        return 0;
+    }
+    if (k->shadow_count) {
+        return shadow_ready(k);
+    }
+    if (!chain.has_view || !chain.has_fog || !k->batch_count || r->morph_count >= PORT_DRAW_MORPH_WEIGHTS ||
+        (r->point_light_count && (!lights || !lights->read || r->point_light_count > lights->count))) {
+        return 0;
+    }
+    if (k->batch_count > capacity) {
+        PortModelBatchVertices *grown = realloc(converted, k->batch_count * sizeof(*converted));
+
+        if (!grown) {
+            return 0;
+        }
+        converted = grown;
+        capacity = k->batch_count;
+    }
+    for (uint32_t i = 0; i < k->batch_count; i++) {
+        const DrawBatchKept *kept = draw_record_batch(k, i);
+        const PortDrawBatch *b = kept ? &kept->batch : NULL;
+
+        if (!b || !b->vertices_sent || !b->vertex_qwords || b->vertex_count < 3 ||
+            /* An effect can precede the first material bind (area 80). Its two rows are still zero,
+               and its third is the effect colour, just as for a two-row bind. */
+            (b->material_rows != 4 && b->material_rows != 2 && b->material_rows != 0)) {
+            return 0;
+        }
+        converted[i] = port_model_vertices(b->vertices_sent, b->vertex_qwords, b->vertex_count, r->vertex_format, morph);
+        if (!converted[i].vertices) {
+            return 0;
+        }
+    }
+    chain.inputs = (PortModelState){r, chain.camera, &chain.view, &chain.fog, &k->waves, lights ? lights->lights : NULL};
+    chain.setup = port_model_setup(&chain.inputs);
+    return 1;
+}
+
+/* The setup packet's private inputs and the batches' strip and fan tags are consumed only by the model
+   programs. Keep lights, materials and all other shared state for VU1 draws later in the chain. */
+int port_draw_skip_upload(uint32_t code, uint32_t qwords) {
+    if (also_vu1 || ((code >> 16) & 0xFFu) != qwords) {
+        return 0;
+    }
+    if (chain.particle) {
+        return code == 0x6C018000 || code == 0x6C01C001 || code == 0x6C03C002;
+    }
+    if (!chain.ready) {
+        return 0;
+    }
+    if (chain.started) {
+        if (chain.record->shadow_count) {
+            return code == 0x6C228121;
+        }
+        return code == 0x6C028000 || code == 0x6C0200A6;
+    }
+    return code == 0x6C040018 || code == 0x6C04001C || code == 0x6C040020 || code == 0x6C040024 ||
+           code == 0x6C010028 || code == 0x6C010029 || code == 0x6C010038 || code == 0x6C020038;
+}
+
+int port_draw_skip_vertices(const void *data, uint32_t qwords) {
+    if (chain.started && !also_vu1) {
+        if (chain.record->shadow_count) {
+            const ShadowBatch *s = shadow_batch(chain.record, chain.next);
+            return s->block == data && s->qwords == qwords;
+        }
+        const PortDrawBatch *b = &draw_record_batch(chain.record, chain.next)->batch;
+
+        return b->vertices_sent == data && b->vertex_qwords == qwords;
+    }
+    return 0;
+}
+
+/* FX particles have their own generation identifier. Keep offscreen particles so pictures between can
+   move them back into view. Only the game's disabled bit prevents submission here. */
+static int draw_billboard(void) {
+    const Billboard *p = chain.particle;
+    PortGsBillboard draw;
+    const uint8_t *src;
+    uint16_t flags;
+
+    chain.particle = NULL;
+    if (!p) {
+        if (draw_particle) {
+            port_census_add(PORT_CENSUS_PARTICLES_FALLBACK, 1);
+        }
+        return 0;
+    }
+    src = p->sprite;
+    memcpy(&flags, src + 44, sizeof(flags));
+    if (flags & 0x800) {
+        draw.identity = p->identity;
+        memcpy(draw.camera, chain.camera, sizeof(draw.camera));
+        memcpy(draw.view, chain.view, sizeof(draw.view));
+        memcpy(draw.position, src, sizeof(draw.position));
+        memcpy(&draw.cosine, src + 12, sizeof(draw.cosine));
+        memcpy(draw.uv, src + 16, sizeof(draw.uv));
+        memcpy(draw.size, src + 32, sizeof(draw.size));
+        memcpy(&draw.rgba, src + 40, sizeof(draw.rgba));
+        draw.prim = 4u | (flags & 0x7F8u);
+        draw.flip_uv = !!(flags & 0x1000);
+        draw.texture = (draw.prim & 0x10) ? p->texture : NULL;
+        draw.depth_bias = p->bias;
+        draw.layer = 0;
+        draw.view_fixed = 0;
+        port_census_add(PORT_CENSUS_PARTICLES, 1);
+        draw_particle(&draw);
+    }
+    if (!also_vu1) {
+        port_census_add(PORT_CENSUS_PARTICLES_SKIPPED, 1);
+    }
+    reference_only = also_vu1;
+    return !also_vu1;
+}
+
+static int draw_shadow_batch(const DrawRecordKept *k) {
+    if (!chain.started || !k->shadow_count) {
+        if (draw_shadow) {
+            port_census_add(PORT_CENSUS_SHADOW_FALLBACK, 1);
+        }
+        return 0;
+    }
+    const ShadowBatch *s = shadow_batch(k, chain.next);
+    PortGsShadow out = {0};
+    out.identity = k->record.identity;
+    out.mesh = k->record.mesh;
+    out.batch = chain.next++;
+    out.count = s->count;
+    out.bone_count = k->record.bone_count;
+    memcpy(out.bones, k->record.bones, sizeof(out.bones));
+    memcpy(out.clip, chain.camera[1], sizeof(out.clip));
+    memcpy(out.screen, chain.camera[2], sizeof(out.screen));
+    memcpy(out.extrusion, s->extrusion, sizeof(out.extrusion));
+    memcpy(out.scale, s->scale, sizeof(out.scale));
+    for (uint32_t i = 0; i < 3 * s->count; i++) {
+        int16_t v[4];
+        memcpy(v, s->block + 4 + 8 * i, sizeof(v));
+        for (int j = 0; j < 3; j++) {
+            out.vertices[i].position[j] = v[j] / 16.0f;
+        }
+        out.vertices[i].bone = (uint16_t)v[3];
+    }
+    draw_shadow(&out);
+    port_census_add(PORT_CENSUS_SHADOW_RECORDS, 1);
+    if (!also_vu1) {
+        port_census_add(PORT_CENSUS_SHADOW_SKIPPED, 1);
+    }
+    if (chain.next == k->shadow_count) {
+        port_draw_chain_end();
+    }
+    reference_only = also_vu1;
+    return !also_vu1;
+}
+
+int port_draw_skip_run(uint32_t pc) {
+    const DrawRecordKept *k = chain.record;
+    const DrawBatchKept *kept;
+    const PortDrawBatch *b;
+    PortGsModel draw = {0};
+
+    if (pc == 0x678) {
+        return draw_shadow_batch(k);
+    }
+    if (pc == 0x4EE) {
+        return draw_billboard();
+    }
+    if (!render) {
+        return 0;
+    }
+    /* The game can upload the bones and then cull every batch. When the shadow
+       recorder is also active we know there is no later overlay consuming them. */
+    if (pc == 0 && k && draw_shadow && !also_vu1 && k->serial < records_sent &&
+        frames_sent - k->frame == 1 && k->batch_count == 0 && k->shadow_count == 0) {
+        port_census_add(PORT_CENSUS_EMPTY_SETUPS, 1);
+        port_draw_chain_end();
+        return 1;
+    }
+    if (pc == 0 && chain.ready) {
+        chain.started = 1;
+        if (!also_vu1) {
+            port_census_add(PORT_CENSUS_RECORD_SKIPPED, 1);
+        }
+        return !also_vu1;
+    }
+    if (pc != 0x094 && pc != 0x096 && pc != 0x372) {
+        return 0;
+    }
+    if (!chain.started || k->shadow_count) {
+        port_census_add(PORT_CENSUS_RECORD_FALLBACK, 1);
+        return 0;
+    }
+    port_census_add(PORT_CENSUS_RECORD_BATCHES, 1);
+    if (!also_vu1) {
+        port_census_add(PORT_CENSUS_RECORD_SKIPPED, 1);
+    }
+    kept = draw_record_batch(k, chain.next);
+    b = &kept->batch;
+    draw.setup = &chain.setup;
+    draw.vertices = converted[chain.next++];
+    draw.material = port_model_material(b, kept->effect_colour);
+    draw.pass = b->pass == PORT_PASS_INSIDE ? PORT_MODEL_INSIDE : PORT_MODEL_LIT;
+    draw.prim = 4u | (b->prim << 3); /* Gfx_InitGifTagTables: strip, context 1 */
+    draw.identity = k->record.identity;
+    draw.mesh = k->record.mesh;
+    draw.batch = b->index;
+    draw.serial = (uint32_t)k->serial;
+    draw.state = &chain.inputs;
+    if (b->prim & PORT_PRIM_TEXTURED) {
+        draw.texture = b->texture;
+        port_census_add(draw.texture ? PORT_CENSUS_MODEL_TEXTURE : PORT_CENSUS_MODEL_TEXTURE_FALLBACK, 1);
+    }
+    render(&draw);
+    if (b->pass == PORT_PASS_LIGHT_MAP) {
+        port_census_add(PORT_CENSUS_RECORD_LIGHT_MAP, 1);
+        draw.texture = NULL;
+        draw.pass = PORT_MODEL_LIGHT_MAPPED;
+        draw.prim = 0x25C; /* mdl_light_tex_giftags: textured, blended, context 2 */
+        render(&draw);
+    }
+    if (chain.next == k->batch_count) {
+        port_draw_chain_end();
+    }
+    reference_only = also_vu1;
+    return !also_vu1;
+}
+
+int port_draw_reference_only(void) {
+    return reference_only;
+}
+
+void port_draw_run_end(void) {
+    reference_only = 0;
+}
+
+void port_draw_chain_end(void) {
+    chain.particle = NULL;
+    chain.record = NULL;
+    chain.ready = chain.started = 0;
+}
+
+void port_draw_forget(void) {
+    draw_record_reset();
+    port_model_texture_clear();
+    free(converted);
+    converted = NULL;
+    capacity = 0;
+}
+
 void draw_record_reset(void) {
     memset(records, 0, sizeof(records));
     memset(states, 0, sizeof(states));
     memset(point_light_sets, 0, sizeof(point_light_sets));
-    record_serial = 0;
+    memset(&chain, 0, sizeof(chain));
+    memset(particles, 0, sizeof(particles));
+    shadow_serial = particle_serial = frames_sent = 0;
+    reference_only = 0;
+    records_sent = record_serial = 0;
     batch_serial = 0;
     state_serial = 0;
     point_light_serial = 0;

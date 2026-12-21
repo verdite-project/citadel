@@ -5,6 +5,22 @@ from VU1's output and the GS's packets, and drawn with the GPU's own maths. Writ
 renderer still emulates and how Holyland went further (`docs/plans/` there: `renderer-scene-not-gs.md`,
 `scene-renderer-design.md`).
 
+## Implementation status, 20 December 2026
+
+The experimental pipeline is available with `--renderer scene --draw native`. The default remains
+`--draw ps2` until visual review. The previous results below document the design and the checks at each stage.
+See [Native model and effect records](../NATIVE_RECORDS.md) for the current controls and limitations.
+
+| Slice | Working on the native path | Still pending |
+|---|---|---|
+| 2c | The game hands over model batches in chain order. Vulkan keeps immutable geometry and draws it with the model vertex shader. | Keep the original tags for unsupported records, comparisons and pending DMA in saves. |
+| 2d | Allocation IDs survive relocation. The camera, bones, point lights and view-relative objects move between frames. | Review fast turns and low-latency mouse input on a real display. |
+| 3 | Static file images and palettes, alpha-aware mips, float material shading and D32F. | Material state still comes from the register stream. Shared uploads, generated textures, some palettes and light maps still use GS memory. |
+| 4 | Mesh effects, instanced billboards and projected shadow volumes. | Shadow pass boundaries still depend on the depth copy and mask stretch. |
+| 5 | Float UI sprites, debug glyphs, rectangles and supported triangles at the requested raster size. | Unsupported packets, framebuffer reads and some menu draws use the compatibility path. UI animation still advances on game frames. |
+| 6 | History copy, flash, letterbox and brightness fade records. | Glow, radial blur, water warp and other feedback effects still need independent passes. |
+| 7 | The census distinguishes model, particle, shadow and UI fallback. | Keep the reference renderer and save-state data. Packet and GS-memory use remains, and playtesting is outstanding. |
+
 ## The answer, short
 
 - **Today's scene renderer draws natively but reads the PS2.** The GPU rasterises, tests depth and blends, but the

@@ -23,6 +23,11 @@ typedef enum {
     PORT_CENSUS_BILLBOARDS,      /* Sfx_DrawBillboard's calls */
     PORT_CENSUS_TEXTURE_UPLOADS, /* Tex_Upload's transfers */
     PORT_CENSUS_TEXTURE_BYTES,
+    PORT_CENSUS_SCREEN_PASSES,
+    PORT_CENSUS_UI_BATCHES,
+    PORT_CENSUS_UI_QUADS,
+    PORT_CENSUS_UI_PACKETS,
+    PORT_CENSUS_EMPTY_SETUPS,
     /* VU1's runs by start address (port/platform/vu1_programs.c's table) */
     PORT_CENSUS_VU1_SETUP,      /* 0x000 */
     PORT_CENSUS_VU1_LIGHT_MAP,  /* 0x094 */
@@ -33,6 +38,19 @@ typedef enum {
     PORT_CENSUS_VU1_PRIM,       /* 0x786: the 2D */
     PORT_CENSUS_VU1_OTHER,      /* any other start */
     PORT_CENSUS_VU1_INTERPRETED, /* runs left to the interpreter */
+    /* --draw native: the chain's handoff to the scene renderer */
+    PORT_CENSUS_SHADOW_RECORDS,  /* KAGG records handed to the scene */
+    PORT_CENSUS_SHADOW_SKIPPED,  /* 0x678 runs replaced */
+    PORT_CENSUS_SHADOW_FALLBACK, /* 0x678 runs left to VU1 */
+    PORT_CENSUS_PARTICLES,          /* active billboard particles handed to the scene */
+    PORT_CENSUS_PARTICLES_SKIPPED,  /* 0x4EE runs replaced, including inactive particles */
+    PORT_CENSUS_PARTICLES_FALLBACK, /* 0x4EE calls left to VU1 */
+    PORT_CENSUS_MODEL_TEXTURE,          /* file texture handed directly to a model's first pass */
+    PORT_CENSUS_MODEL_TEXTURE_FALLBACK, /* textured first pass using GS memory */
+    PORT_CENSUS_RECORD_BATCHES,   /* model batches drawn from records, including when VU1 also runs for a check */
+    PORT_CENSUS_RECORD_FALLBACK,  /* model batches left to VU1 */
+    PORT_CENSUS_RECORD_SKIPPED,   /* setup and batch VU1 runs skipped */
+    PORT_CENSUS_RECORD_LIGHT_MAP, /* second passes drawn from records */
     /* where VU1's mesh batches went */
     PORT_CENSUS_MESHES_NATIVE,  /* handed to the renderer as meshes */
     PORT_CENSUS_MESHES_PACKETS, /* kicked as GS packets (a mode the native draws leave to it) */

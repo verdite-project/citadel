@@ -71,8 +71,7 @@ struct ModelTargetsAt {
 
 // 0x5ED: S T from a point before the divide, off the screen's middle
 vec3 model_screen_st(vec3 st, vec4 p) {
-    float q = 1.0 / p.w;
-    return vec3((p.x * q - 1728.0) * 0.8 * p.w, (p.y * q - 1824.0) * (8.0 / 7.0) * p.w, st.z * p.w);
+    return vec3((p.x - 1728.0 * p.w) * 0.8, (p.y - 1824.0 * p.w) * (8.0 / 7.0), st.z * p.w);
 }
 
 // VU1's FTOI of f with fraction_bits below the point (truncated, saturating), its low 16 bits (model_maths.c's

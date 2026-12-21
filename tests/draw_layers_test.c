@@ -31,10 +31,12 @@ int main(void) {
     CHECK(!port_draw_layers_view_fixed());
     port_draw_layers_tag(entry(table, 4, 0)); /* the effects */
     port_draw_layers_tag(0x01100000u);        /* a packet's tag: still layer 4 */
+    CHECK(port_draw_layers_current() == 4);
     CHECK(!port_draw_layers_view_fixed());
     port_draw_layers_tag(entry(table, 5, 0)); /* the arms and the held item */
     CHECK(port_draw_layers_view_fixed());
     port_draw_layers_tag(0x01100040u); /* their packets */
+    CHECK(port_draw_layers_current() == 5);
     CHECK(port_draw_layers_view_fixed());
     port_draw_layers_tag(entry(table, 5, -2)); /* the menus */
     CHECK(port_draw_layers_view_fixed());
@@ -52,6 +54,7 @@ int main(void) {
     /* another chain on channel 1 (an upload): no layer of the frame's */
     port_draw_layers_chain_begins();
     port_draw_layers_tag(0x01200000u);
+    CHECK(port_draw_layers_current() == 0);
     CHECK(!port_draw_layers_view_fixed());
     /* the next frame's chain, from the other table */
     port_draw_layers_sent(0x01033040u);

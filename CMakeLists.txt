@@ -231,6 +231,7 @@ add_library(sta_port STATIC
     port/platform/draw_layers.c
     port/platform/draw_record.c
     port/platform/draw_record_check.c
+    port/platform/ui_record.c
     port/platform/disc.c
     port/platform/disc_image.c
     port/platform/iso9660.c
@@ -406,7 +407,7 @@ endforeach()
 # the draw records' maths (native renderer step 2b): model vertices converted once, placed as VU1 would, made-up draws
 # to check them by. Read by the game's record check and the scene renderer's GPU check (STA_SCENE_MODEL_CHECK).
 add_library(sta_model_maths STATIC port/platform/model_maths.c port/platform/model_vertices.c
-    port/platform/model_samples.c)
+    port/platform/model_samples.c port/platform/model_texture.c)
 target_include_directories(sta_model_maths PUBLIC port/include)
 target_compile_options(sta_model_maths PRIVATE -Wall -Wextra -Wshadow)
 target_link_libraries(sta_model_maths PUBLIC m)
@@ -415,10 +416,11 @@ add_library(sta_mouse_lead STATIC port/platform/mouse_lead.c)
 target_include_directories(sta_mouse_lead PUBLIC port/include)
 target_link_libraries(sta_mouse_lead PUBLIC m Threads::Threads)
 add_library(sta_scene_core STATIC port/gs/scene/scn_memory.cpp port/gs/scene/scn_blocks.cpp
+    port/gs/scene/scn_model_motion.cpp port/gs/scene/scn_model_mips.cpp
     port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/scene/scn_shadow.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c
     port/platform/screen_shader.c)
 target_include_directories(sta_scene_core PUBLIC port/gs/scene port/gs/native port/include)
-target_link_libraries(sta_scene_core PUBLIC sta_mouse_lead)
+target_link_libraries(sta_scene_core PUBLIC sta_mouse_lead sta_model_maths)
 set_target_properties(sta_scene_core PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(sta_scene_core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wshadow>)
 add_library(sta_scene STATIC port/gs/scene/scn_vulkan.cpp ${scene_shader_headers})
@@ -608,11 +610,22 @@ add_executable(draw_layers_test tests/draw_layers_test.c port/platform/draw_laye
 target_include_directories(draw_layers_test PRIVATE port/include)
 target_compile_options(draw_layers_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME draw_layers COMMAND draw_layers_test)
-add_executable(draw_record_test tests/draw_record_test.c port/platform/draw_record.c port/platform/draw_record_check.c)
+add_executable(draw_record_test tests/draw_record_test.c port/platform/draw_record.c port/platform/draw_record_check.c
+    port/platform/draw_census.c port/platform/ui_record.c)
 target_include_directories(draw_record_test PRIVATE port/include port/platform)
 target_link_libraries(draw_record_test PRIVATE sta_model_maths m)
 target_compile_options(draw_record_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME draw_record COMMAND draw_record_test)
+
+add_executable(ui_record_test tests/ui_record_test.c port/platform/ui_record.c)
+target_include_directories(ui_record_test PRIVATE port/include)
+target_compile_options(ui_record_test PRIVATE -Wall -Wextra -Wshadow)
+target_link_libraries(ui_record_test PRIVATE m)
+add_test(NAME ui_record COMMAND ui_record_test)
+add_executable(model_texture_test tests/model_texture_test.cpp)
+target_link_libraries(model_texture_test PRIVATE sta_scene_core)
+set_target_properties(model_texture_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME model_texture COMMAND model_texture_test)
 add_executable(mouse_lead_test tests/mouse_lead_test.c port/platform/mouse_lead.c port/math/libvu0.c)
 target_include_directories(mouse_lead_test PRIVATE port/include)
 target_compile_options(mouse_lead_test PRIVATE -Wall -Wextra -Wshadow)
@@ -798,16 +811,32 @@ if(SDL3_FOUND) # the play actions' presets (port/include/port/play_controls.h): 
     add_test(NAME play_controls COMMAND play_controls_test)
 endif()
 add_executable(vu1_programs_test tests/vu1_programs_test.c ${vu1_sources} port/platform/vif1.c port/platform/draw_census.c
-    port/platform/draw_record.c port/platform/draw_record_check.c)
+    port/platform/draw_record.c port/platform/draw_record_check.c port/platform/ui_record.c)
 target_include_directories(vu1_programs_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(vu1_programs_test PRIVATE sta_model_maths m)
 add_test(NAME vu1_programs COMMAND vu1_programs_test)
 # the draw records' maths against VU1's mesh programs, on made-up draws in every mode (port/include/port/model_maths.h)
-add_executable(model_maths_test tests/model_maths_test.c ${vu1_sources} port/platform/vif1.c port/platform/draw_census.c)
+add_executable(model_maths_test tests/model_maths_test.c ${vu1_sources} port/platform/vif1.c port/platform/draw_census.c
+    port/platform/ui_record.c)
 target_include_directories(model_maths_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)
 target_compile_options(model_maths_test PRIVATE -Wall -Wextra -Wshadow)
 target_link_libraries(model_maths_test PRIVATE sta_model_maths m)
 add_test(NAME model_maths COMMAND model_maths_test)
+add_executable(render_size_test tests/render_size_test.cpp)
+target_include_directories(render_size_test PRIVATE port/gs/scene)
+set_target_properties(render_size_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME render_size COMMAND render_size_test)
+
+add_executable(model_mips_test tests/model_mips_test.cpp)
+target_link_libraries(model_mips_test PRIVATE sta_scene_core)
+set_target_properties(model_mips_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME model_mips COMMAND model_mips_test)
+
+add_executable(model_motion_test tests/model_motion_test.cpp)
+target_link_libraries(model_motion_test PRIVATE sta_scene_core)
+set_target_properties(model_motion_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME model_motion COMMAND model_motion_test)
+
 add_executable(scn_core_test tests/scn_core_test.cpp)
 target_link_libraries(scn_core_test PRIVATE sta_scene_core)
 set_target_properties(scn_core_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)

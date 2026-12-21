@@ -1,5 +1,7 @@
 # The scene renderer
 
+The experimental record path uses `--renderer scene --draw native`. See [native renderer controls and coverage](NATIVE_RECORDS.md).
+
 `--renderer scene` (port/gs/scene/). Holyland's direction for Citadel: draw the game's frames the way a PC game
 draws, on the GPU's own rasteriser, depth test and blending, instead of emulating the GS pixel by pixel. Slice 1
 (2026-12-07): the GS's stream drawn as a scene of passes and draws, matching paraLLEl-GS, at 1x, 2x or 3x. Slice 2

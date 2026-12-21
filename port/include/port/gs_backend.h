@@ -4,14 +4,16 @@
 #ifndef PORT_GS_BACKEND_H
 #define PORT_GS_BACKEND_H
 
-
 #include <stddef.h>
 #include <stdint.h>
+
+#include "port/model_maths.h"
+#include "port/model_texture.h"
 
 struct PortStateIo;
 struct PortScreenLook; /* port/include/port/screen_shader.h */
 
-#define PORT_GS_FRAME_PIXELS (2048u * 2048u)
+#define PORT_GS_FRAME_PIXELS (3840u * 3072u)
 #define PORT_GS_SCALE_MOST 6 /* the most a renderer draws a GS pixel across or down (a 640-wide picture: 3840) */
 
 /* What a vsync is asked for of its picture, and what it gave (bits) */
@@ -98,6 +100,71 @@ typedef struct PortGsMesh {
                        held item), fixed to the view, not to the world (port_gs_mesh sets it) */
 } PortGsMesh;
 
+/* One batch after the game's material register writes. Copy everything kept past the callback (including the
+   vertices before handing work to another thread). A light map gets a second callback with its own PRIM and pass. */
+typedef struct PortGsModel {
+    const PortModelSetup *setup;
+    PortModelBatchVertices vertices;
+    PortModelMaterial material;
+    PortModelPass pass;
+    uint32_t prim; /* raw GS PRIM, including the context */
+    uint64_t identity;
+    uint32_t mesh, batch; /* indices in the model, before culling */
+    uint32_t serial;      /* record number, shared by its batches */
+    uint32_t layer;       /* layer table index, 0 to 5 */
+    int view_fixed;
+    const PortModelState *state;
+    const PortModelTexture *texture; /* NULL to use the GS texture, including generated textures and light maps */
+} PortGsModel;
+
+/* One active Sfx_DrawBillboard particle. Position is in the world, size is before projection,
+   UV is the rectangle in texels, depth_bias is applied before the scale of 16. Draw in chain order. */
+typedef struct PortGsBillboard {
+    uint64_t identity;
+    PortDrawMatrix camera[4], view;
+    float position[3], cosine;
+    float uv[4];
+    float size[2];
+    float depth_bias;
+    uint32_t rgba, prim;
+    int flip_uv; /* 0x1000, FxPrim.even_half_turn. Reverse the UV corners when clear. */
+    int view_fixed;
+    uint32_t layer;
+    const PortModelTexture *texture;
+} PortGsBillboard;
+
+/* A KAGG record, decoded and copied by value. count is the number of triangles. */
+#define PORT_SHADOW_TRIANGLES 64
+typedef struct PortGsShadowVertex {
+    float position[3];
+    uint32_t bone;
+} PortGsShadowVertex;
+
+typedef struct PortGsShadow {
+    uint64_t identity;
+    uint32_t mesh, batch, count, bone_count;
+    PortDrawMatrix bones[PORT_DRAW_BONES], clip, screen;
+    float extrusion[3], scale[2];
+    PortGsShadowVertex vertices[PORT_SHADOW_TRIANGLES * 3];
+} PortGsShadow;
+
+typedef struct PortGsUiVertex {
+    float x, y, z; /* absolute GS screen pixels before XYOFFSET, and GS depth */
+    float u, v;    /* texels */
+    uint32_t rgba;
+} PortGsUiVertex;
+
+typedef struct PortGsUiQuad {
+    PortGsUiVertex v[4];
+    uint32_t triangles; /* bit 0: vertices 0,1,2; bit 1: vertices 1,2,3 */
+} PortGsUiQuad;
+
+typedef struct PortGsUi {
+    const PortGsUiQuad *quads; /* valid for the duration of the call */
+    uint32_t count, prim, layer;
+    const PortModelTexture *texture; /* NULL for the current GS texture or untextured draws */
+} PortGsUi;
+
 /* When a vblank's picture comes out of vsync. */
 typedef enum {
     PORT_GS_PICTURE_SAME_VBLANK, /* vsync waits for the vblank's work: the picture is that vblank's */
@@ -175,6 +242,11 @@ typedef struct {
        drawn as gif draws it, its triangles turned by instant mouse look as the meshes are
        (port/include/port/mouse_lead.h). NULL: given to gif. */
     void (*world_gif)(const void *data, size_t bytes);
+    /* A model from the game, once per pass in chain order. NULL for renderers taking only GS packets or meshes. */
+    void (*model)(const PortGsModel *model);
+    void (*billboard)(const PortGsBillboard *billboard);
+    void (*shadow_volume)(const PortGsShadow *shadow);
+    void (*ui)(const PortGsUi *ui);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

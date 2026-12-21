@@ -32,6 +32,7 @@ static int same(PortSettings a, PortSettings b) {
            a.extended_stats == b.extended_stats && a.pause_when_open == b.pause_when_open &&
            a.quick_slot == b.quick_slot && a.setup_version == b.setup_version &&
            memcmp(&a.automap, &b.automap, sizeof(a.automap)) == 0 && a.native_draw == b.native_draw &&
+           a.draw_native == b.draw_native &&
            a.ps2_scanout == b.ps2_scanout && a.flicker_filter == b.flicker_filter && a.fullscreen == b.fullscreen && a.sharp == b.sharp &&
            a.widescreen == b.widescreen && a.widescreen_hud == b.widescreen_hud && a.fov == b.fov &&
            a.antialias == b.antialias && a.anisotropy == b.anisotropy && a.screen_shader == b.screen_shader &&
@@ -267,6 +268,11 @@ int main(void) {
                            {1, 0, 3, 40, 100, 60},
                            port_controls_defaults(),
                            0};
+    chosen.draw_native = 1;
+    CHECK(port_settings_parse("{\"draw\":\"ps2\"}", chosen).draw_native == 0);
+    CHECK(port_settings_parse("{\"draw\":\"native\"}", defaults).draw_native == 1);
+    CHECK(port_settings_parse("{\"draw\":\"bad\"}", chosen).draw_native == 1);
+    CHECK(port_settings_parse("{\"draw\":false}", chosen).draw_native == 1);
     defaults.volumes = port_volumes_defaults();
     chosen.volumes = (PortVolumes){{90, 50, 25, 70, 0}, 0};
     chosen.screen_look.value[PORT_LOOK_RETRO_TINT] = PORT_RETRO_TINT_AMBER;

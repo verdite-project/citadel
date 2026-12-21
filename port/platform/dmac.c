@@ -19,6 +19,7 @@
 
 #include "port/draw_layers.h"
 #include "port/draw_record.h"
+#include "port/screen_pass.h"
 #include "port/host.h"
 #include "port/savestate.h"
 #include "port/platform.h"
@@ -98,6 +99,9 @@ static void channel_send(int channel, uint32_t address, uint32_t qwords) {
     }
     data = dma_ptr(address);
     if (channel == 1) {
+        if (port_draw_skip_vertices(data, qwords)) {
+            return; /* the native record has these vertices already, no VIF unpack */
+        }
         if (port_draw_check_on()) {
             port_draw_check_sent(data, qwords); /* (a batch's vertices: port/include/port/draw_record.h) */
         }
@@ -161,12 +165,29 @@ static uint32_t run_chain(int channel, int value) {
            the menus' font (menu_heap_area) is one of them */
         uint32_t address = tag[1] & 0xFFFFFFF0u;
         int end = 0;
+        int skip_upload = 0;
 
         if (channel == 1) {
             port_draw_layers_tag(tadr);
         }
         if (channel == 1 && (value & CHCR_TTE)) {
-            port_vif1_feed(tag + 2, 2); /* the tag's upper half is VIF codes */
+            /* A model's tag can start with its MARK or the previous batch's MSCAL. Let that run
+               before deciding whether the V4-32 upload in its second word is still needed. */
+            if (id == TAG_CNT && (tag[2] & 0xFFFF0000u) == PORT_SCREEN_MARK &&
+                tag[3] == (0x50000000u | tag_qwc)) {
+                skip_upload = port_gs_screen_pass(tag[2], tag_qwc);
+                if (!skip_upload) {
+                    port_vif1_feed(tag + 3, 1);
+                }
+            } else if ((id == TAG_REF || id == TAG_CNT) && tag[3] >> 24 == 0x6C && port_draw_records_on()) {
+                port_vif1_feed(tag + 2, 1);
+                skip_upload = port_draw_skip_upload(tag[3], tag_qwc);
+                if (!skip_upload) {
+                    port_vif1_feed(tag + 3, 1);
+                }
+            } else {
+                port_vif1_feed(tag + 2, 2);
+            }
         }
         tag_bits = tag[0] >> 16;
         switch (id) {
@@ -177,7 +198,9 @@ static uint32_t run_chain(int channel, int value) {
             end = 1;
             break;
         case TAG_CNT:
-            channel_send(channel, tadr + 16, tag_qwc);
+            if (!skip_upload) {
+                channel_send(channel, tadr + 16, tag_qwc);
+            }
             madr = tadr + 16 + tag_qwc * 16;
             tadr = madr;
             break;
@@ -188,7 +211,9 @@ static uint32_t run_chain(int channel, int value) {
             break;
         case TAG_REF:
         case TAG_REFS:
-            channel_send(channel, address, tag_qwc);
+            if (!skip_upload) {
+                channel_send(channel, address, tag_qwc);
+            }
             madr = address + tag_qwc * 16;
             tadr += 16;
             break;
@@ -223,6 +248,9 @@ static uint32_t run_chain(int channel, int value) {
     PORT_FATAL("DMA channel %d: a chain of more than %d tags (it loops?)", channel, MAX_TAGS);
 
 done:
+    if (channel == 1) {
+        port_draw_chain_end();
+    }
     *CHANNEL_REG(channel, D_TADR) = tadr;
     *CHANNEL_REG(channel, D_MADR) = madr;
     *CHANNEL_REG(channel, D_QWC) = 0;

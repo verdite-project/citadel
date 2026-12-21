@@ -181,6 +181,7 @@ int port_draw_check_on(void) {
 
         on = value != NULL && value[0] != '\0' && strcmp(value, "0") != 0;
         if (on) {
+            atexit(port_model_vertices_clear);
             atexit(write_exit_report);
         }
     }
@@ -283,9 +284,9 @@ static void mismatch(unsigned *found, Field field, const DrawRecordKept *kept, u
     field_mismatches[field]++;
     if (field_mismatches[field] <= SHOWN_EACH) {
         fprintf(stderr,
-                "draw record check: frame %llu, record %u (mesh %u of %p) batch %u, program 0x%03X: %s unlike VU1's: "
+                "draw record check: frame %llu, record %llu (mesh %u of %llu) batch %u, program 0x%03X: %s unlike VU1's: "
                 "0x%02X.%c VU1 0x%08X (%g), record 0x%08X (%g)\n",
-                (unsigned long long)frames, kept->serial, kept->record.mesh, kept->record.identity, batch, pc,
+                (unsigned long long)frames, (unsigned long long)kept->serial, kept->record.mesh, (unsigned long long)kept->record.identity, batch, pc,
                 field_names[field], difference.q, "xyzw"[difference.field & 3], difference.vu,
                 (double)as_float(difference.vu), difference.record, (double)as_float(difference.record));
         shown_mismatches++;
@@ -531,9 +532,9 @@ static void vertex_mismatch(unsigned *found, Field field, const PortModelPlaced 
     field_mismatches[field]++;
     if (field_mismatches[field] <= SHOWN_EACH) {
         fprintf(stderr,
-                "draw record check: frame %llu, record %u (mesh %u of %p) batch %u, program 0x%03X, vertex %u: %s "
+                "draw record check: frame %llu, record %llu (mesh %u of %llu) batch %u, program 0x%03X, vertex %u: %s "
                 "unlike VU1's: lane %u VU1 %.6g, maths %.6g (its fog %.6g, w %.6g)\n",
-                (unsigned long long)frames, k->serial, k->record.mesh, k->record.identity, running.index, running.pc,
+                (unsigned long long)frames, (unsigned long long)k->serial, k->record.mesh, (unsigned long long)k->record.identity, running.index, running.pc,
                 vertex, field_names[field], lane, vu, maths, (double)p->fog / 512.0, (double)p->screen[3]);
         shown_mismatches++;
     }
@@ -674,7 +675,6 @@ void port_draw_check_strip(const uint8_t *data, uint32_t strip_at) {
 
 void draw_record_check_frame(void) {
     close_current();
-    port_model_vertices_frame();
     frames++;
     if (shown_mismatches != reported_mismatches) {
         fprintf(stderr, "draw record check: %llu batches unlike VU1's so far (of %llu)\n",

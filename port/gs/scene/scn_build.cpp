@@ -20,6 +20,7 @@
 #include "scn_between.h"
 #include "scn_blocks.h"
 #include "scn_shadow.h"
+#include "scn_model_mips.h"
 
 extern "C" {
 #include "gs_swizzle.h"
@@ -147,6 +148,10 @@ struct Builder::State {
     std::vector<Surface> surfaces; // a surface's holder is surface_holder(its index)
     uint32_t next_surface_id = 0, next_texture_id = 0;
     std::unordered_map<TextureKey, Texture, TextureKeyHash> textures;
+    struct FileImage { uint32_t id; uint64_t used; };
+    std::unordered_map<TextureKey, FileImage, TextureKeyHash> file_images;
+    bool verify_images = std::getenv("STA_MODEL_TEXTURE_CHECK") != nullptr;
+    bool use_images = std::getenv("STA_MODEL_TEXTURE_FALLBACK") == nullptr;
     std::vector<uint32_t> gpu_textures; // decoded on the GPU this vblank (dropped at its end)
     // those of them looked up again while the GPU's copy of their blocks stands as it was decoded from
     struct GpuTexture {
@@ -589,6 +594,62 @@ struct Builder::State {
 
     Sampled last_sampled;
 
+    // TTIX data has already been decoded on the game side. A palette change produces a
+    // fresh content key. Leave dynamic/unsupported sources with the existing surface tracker.
+    template<class Packet>
+    std::optional<Sampled> sample_file(const GsPrim &p, const Packet &model) {
+        if (!model.image || !use_images) {
+            return std::nullopt;
+        }
+        const ModelImage &image = *model.image;
+        const TextureFormat f = texture_format(p.ctx.tex0, p.texa);
+        // TEX0's texture and palette addresses are assigned when queued uploads run.
+        constexpr uint64_t layout = (0x1FFFFull << 20) | (0x3FFull << 51);
+        if (image.width != f.width || image.height != f.height || ((p.ctx.tex0 ^ model.tex0) & layout) != 0) {
+            return std::nullopt;
+        }
+        uint32_t alpha = 0;
+        if (field(p.ctx.test, 0, 1) && field(p.ctx.tex0, 34, 1)) {
+            uint32_t test = field(p.ctx.test, 1, 3);
+            uint32_t ref = field(p.ctx.test, 4, 8);
+            if (test == 5 || (test == 6 && ref < 255)) {
+                alpha = ref + (test == 6 ? 1u : 0u);
+            }
+        }
+        TextureKey key{image.key, alpha, 0};
+        auto [it, inserted] = file_images.try_emplace(key, FileImage{no_texture, vblank});
+        FileImage &entry = it->second;
+        if (inserted) {
+            if (verify_images) {
+                std::vector<uint32_t> check;
+                mem.decode(f, check);
+                if (check != image.rgba) {
+                    if (++stats.model_mismatches <= 6) {
+                        std::fprintf(stderr, "[port] model texture differs: %ux%u PSM %x, tex0 %llx\n",
+                                     f.width, f.height, f.psm, static_cast<unsigned long long>(p.ctx.tex0));
+                    }
+                }
+            }
+            entry.id = next_texture_id++;
+            TextureMake make;
+            make.texture = entry.id;
+            make.width = image.width;
+            make.height = image.height;
+            make.format = f;
+            make.rgba = image.rgba;
+            if (alpha && std::any_of(image.rgba.begin(), image.rgba.end(),
+                                     [alpha](uint32_t c) { return (c >> 24) < alpha; })) {
+                make.mips = model_cutout_mips(image.rgba, image.width, image.height, static_cast<uint8_t>(alpha));
+            }
+            scene.textures.push_back(std::move(make));
+            stats.model_images++;
+        }
+        entry.used = vblank;
+        stats.model_textures++;
+        return Sampled{TextureSource::texture, entry.id, static_cast<float>(image.width),
+                       static_cast<float>(image.height)};
+    }
+
     Sampled sample(const GsPrim &p, uint32_t colour_index) {
         if (last.valid && last.tex0 == p.ctx.tex0 && last.texa == p.texa && last.clut == clut_hash &&
             last.changes == books.changes() && last.colour == colour_index) {
@@ -758,6 +819,7 @@ struct Builder::State {
         pass.depth = surfaces[depth].id;
         pass.first_vertex = static_cast<uint32_t>(scene.vertices.size());
         pass.vertex_count = static_cast<uint32_t>(f.volumes.size());
+        pass.prisms = f.prisms;
         std::copy(std::begin(scissor), std::end(scissor), std::begin(pass.scissor));
         std::copy(std::begin(f.offset), std::end(f.offset), std::begin(pass.offset));
         pass.darken = f.darken;
@@ -766,7 +828,7 @@ struct Builder::State {
         pass.bias_ref = shadow_bias_ref;
         pass.depth_scale = 1.0f / static_cast<float>(depth_max(depth_psm));
         scene.vertices.insert(scene.vertices.end(), f.volumes.begin(), f.volumes.end());
-        scene.shadows.push_back(pass);
+        scene.shadows.push_back(std::move(pass));
         add_step(Step::Kind::shadow, static_cast<uint32_t>(scene.shadows.size() - 1));
         stats.shadows_native++;
         return true;
@@ -1042,9 +1104,55 @@ uint32_t place_matrices(Scene &scene, const PortGsMesh &mesh, const GsPrim &p) {
     return static_cast<uint32_t>(n);
 }
 
-void Builder::draw(const GsPrim &prim) {
+void Builder::shadow_volume(const PortGsShadow &shadow, const GsPrim &state) {
+    s_->shadows.volume(shadow, state);
+}
+
+void Builder::draw(const GsPrim &prim, const ModelPacket *model) {
+    draw_primitive(prim, model, nullptr, {});
+}
+
+// Record 2D corners in float. The surface tracker only needs their conservative
+// pixel and texture bounds. The draw itself uses the unrounded vertices.
+void Builder::ui(const UiPacket &ui, const GsPrim &state) {
+    GsPrim prim = state;
+    prim.type = GS_TRIANGLE;
+    auto fixed = [](float v) {
+        return static_cast<int32_t>(std::clamp(v * 16.0f, -1048576.0f, 1048576.0f));
+    };
+    for (const auto &quad : ui.quads) {
+        for (uint32_t t = 0; t < 2; ++t) {
+            if (!(quad.triangles & (1u << t))) {
+                continue;
+            }
+            Vertex corners[3];
+            bool valid = true;
+            for (uint32_t k = 0; k < 3; ++k) {
+                const PortGsUiVertex &v = quad.v[k + t];
+                if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z) ||
+                    !std::isfinite(v.u) || !std::isfinite(v.v)) {
+                    valid = false;
+                    break;
+                }
+                Vertex &out = corners[k];
+                out = {v.x - prim.xyoffset[0] / 16.0f, v.y - prim.xyoffset[1] / 16.0f, v.z,
+                       (prim.flags & GS_PRIM_IIP) ? v.rgba : quad.v[t + 2].rgba, v.u, v.v, 1.0f, 255.0f};
+                prim.v[k].x = fixed(out.x);
+                prim.v[k].y = fixed(out.y);
+                prim.v[k].uv = (static_cast<uint32_t>(fixed(v.u)) & 0x3FFFu) |
+                               ((static_cast<uint32_t>(fixed(v.v)) & 0x3FFFu) << 16);
+            }
+            if (valid) {
+                draw_primitive(prim, nullptr, &ui, corners);
+            }
+        }
+    }
+}
+
+void Builder::draw_primitive(const GsPrim &prim, const ModelPacket *model, const UiPacket *ui,
+                             std::span<const Vertex> ui_vertices) {
     State &s = *s_;
-    if (s.native_shadows && s.shadows.see(prim) == ShadowWatch::Part::stretch && s.draw_shadow(s.shadows.found())) {
+    if (!ui && !model && s.native_shadows && s.shadows.see(prim) == ShadowWatch::Part::stretch && s.draw_shadow(s.shadows.found())) {
         return;
     }
     const PortGsMeshVertex *mesh_v[3] = {};
@@ -1067,10 +1175,10 @@ void Builder::draw(const GsPrim &prim) {
         }
         off_picture = true;
     }
-    if (whole || off_picture) {
+    if (model || whole || off_picture) {
         clipped = whole_scissor(prim);
     }
-    const GsPrim &p = whole || off_picture ? clipped : prim;
+    const GsPrim &p = model || whole || off_picture ? clipped : prim;
     uint64_t frame = p.ctx.frame, zbuf = p.ctx.zbuf, test = p.ctx.test;
     uint32_t fbp = field(frame, 0, 9) * 32, fbw = field(frame, 16, 6), fpsm = field(frame, 24, 6);
     uint32_t fbmsk = field(frame, 32, 32);
@@ -1127,7 +1235,13 @@ void Builder::draw(const GsPrim &prim) {
     // the texture first: it may move blocks (a spill of the surface drawn into among them)
     State::Sampled tex;
     if (p.flags & GS_PRIM_TME) {
-        tex = s.sample(p, colour);
+        auto file = model ? s.sample_file(p, *model) : ui ? s.sample_file(p, *ui) : std::nullopt;
+        if (file) {
+            tex = *file;
+        } else {
+            s.stats.model_fallback += model || ui ? 1 : 0;
+            tex = s.sample(p, colour);
+        }
         if (tex.feedback) {
             TextureFormat f = texture_format(p.ctx.tex0, p.texa);
             uint64_t wrap = p.ctx.clamp;
@@ -1170,6 +1284,7 @@ void Builder::draw(const GsPrim &prim) {
     }
     d.pipeline.colour_mask = writes_colour ? mask : 0;
     d.pipeline.mesh = from_mesh;
+    d.pipeline.model = model != nullptr;
     d.shown = s.frame_piece ? Shown::frame_only
               : off_picture || (from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_BETWEEN_ONLY)) ? Shown::between_only
                                                                                              : Shown::always;
@@ -1204,7 +1319,7 @@ void Builder::draw(const GsPrim &prim) {
         d.texture = tex.texture;
         bool linear = State::linear_filter(p);
         d.filter = linear ? Filter::linear : Filter::nearest;
-        d.grazing = linear && tex.source == TextureSource::texture && p.type == GS_TRIANGLE;
+        d.grazing = !ui && linear && tex.source == TextureSource::texture && p.type == GS_TRIANGLE;
         d.clamp_u = field(clamp, 0, 2) != 0;
         d.clamp_v = field(clamp, 2, 2) != 0;
         if (tex.source != TextureSource::texture) {
@@ -1278,6 +1393,50 @@ void Builder::draw(const GsPrim &prim) {
         }
     }
 
+    // The draw record keeps all corners, including those outside this frame.
+    // Material transitions, surface ownership and both alpha passes stay in stream order.
+    if (model) {
+        auto &scene = s.scene;
+        const auto &pose = *model->pose;
+        if (scene.model_setups.empty() || scene.model_serial != pose.serial) {
+            scene.model_setups.push_back(pose.setup);
+            scene.model_motion.push_back(pose.motion);
+            scene.model_serial = pose.serial;
+        }
+        uint32_t index = static_cast<uint32_t>(scene.model_draws.size());
+        auto count = static_cast<uint32_t>(model->geometry->vertices.size());
+        auto targets = static_cast<uint32_t>(model->geometry->targets.size());
+        scene.model_draws.push_back({static_cast<uint32_t>(scene.model_setups.size() - 1),
+                                     model->pass, 0, (p.flags & GS_PRIM_IIP) ? 0u : 1u, 0, targets,
+                                     {p.xyoffset[0] / 16.0f, p.xyoffset[1] / 16.0f}, model->material});
+        scene.model_geometry.push_back(model->geometry);
+        s.end_batch();
+        // Instance only adjacent particles with identical pipeline, texture and target.
+        // An intervening step or an alpha-fail pass must retain its original order.
+        if (model->pass == model_billboard && pass_count == 1 && !scene.steps.empty() &&
+            scene.steps.back().kind == Step::Kind::draw) {
+            Draw &prev = scene.draws[scene.steps.back().index];
+            const Draw &next = passes[0];
+            if (prev.pipeline.model && scene.model_draws[prev.model_index].pass == model_billboard &&
+                prev.model_index + prev.instances == index && prev.pipeline == next.pipeline &&
+                prev.colour == next.colour && prev.depth == next.depth && prev.constants == next.constants &&
+                prev.source == next.source && prev.texture == next.texture && prev.filter == next.filter &&
+                prev.clamp_u == next.clamp_u && prev.clamp_v == next.clamp_v && prev.grazing == next.grazing &&
+                std::equal(std::begin(prev.scissor), std::end(prev.scissor), std::begin(next.scissor))) {
+                ++prev.instances;
+                return;
+            }
+        }
+        for (int i = 0; i < pass_count; i++) {
+            passes[i].model_index = index;
+            passes[i].vertex_count = count > 2 ? (count - 2) * 3 : 0;
+            scene.steps.push_back({Step::Kind::draw, static_cast<uint32_t>(scene.draws.size()), no_surface});
+            scene.draws.push_back(passes[i]);
+            s.stats.draws++;
+        }
+        return;
+    }
+
     // added to the batch when every pass matches its draw there
     size_t first_vertex = s.scene.vertices.size();
     if (from_mesh) {
@@ -1286,6 +1445,8 @@ void Builder::draw(const GsPrim &prim) {
             s.scene.mesh_instances.push_back(mesh_instance({s.mesh->vertices, s.mesh->count}, s.mesh_matrices));
         }
         mesh_corners(p, mesh_v, s.mesh_matrices, whole || off_picture ? mesh_clipped_bit : 0u, s.scene.vertices);
+    } else if (ui) {
+        s.scene.vertices.insert(s.scene.vertices.end(), ui_vertices.begin(), ui_vertices.end());
     } else {
         corners(p, s.scene.vertices);
     }
@@ -1551,6 +1712,14 @@ void Builder::vblank(const uint64_t *privileged, Scene &out, Scanout &scan) {
     s.scene.textures_dropped.insert(s.scene.textures_dropped.end(), s.gpu_textures.begin(), s.gpu_textures.end());
     s.gpu_textures.clear();
     s.gpu_decoded.clear();
+    for (auto it = s.file_images.begin(); it != s.file_images.end();) {
+        if (s.vblank - it->second.used > texture_keep_vblanks) {
+            s.scene.textures_dropped.push_back(it->second.id);
+            it = s.file_images.erase(it);
+        } else {
+            ++it;
+        }
+    }
     for (auto it = s.textures.begin(); it != s.textures.end();) {
         if (s.vblank - it->second.last_used > texture_keep_vblanks) {
             if (it->second.id != no_texture) {

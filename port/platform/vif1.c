@@ -13,9 +13,11 @@
 #include <string.h>
 
 #include "port/draw_record.h"
+#include "port/draw_census.h"
 #include "port/host.h"
 #include "port/savestate.h"
 #include "port/platform.h"
+#include "port/ui_record.h"
 
 #define VU1_QWORDS 1024
 
@@ -227,9 +229,27 @@ static void start_vu1(int cont) {
         vif.tops = (vif.base + vif.ofst) & 0x3FF;
     }
     if (cont) {
+        port_ui_cancel();
         port_vu1_continue(vif.top, vif.itop);
     } else {
-        port_vu1_start(vif.code & 0xFFFF, vif.top, vif.itop);
+        /* Advance TOP even for a draw taken directly from the record. Other programs use the same buffers. */
+        uint32_t pc = vif.code & 0xFFFF;
+        if (port_ui_skip_run(pc, port_vu1_data(), vif.top)) {
+            return;
+        }
+        if (pc == 0x786 && port_ui_on() && !port_draw_check_on()) {
+            /* 0x786 only forwards the complete packet at TOP. Preserve the GIF fallback for
+               framebuffer textures and unsupported UI, with the usual 2D widescreen rules. */
+            port_census_add(PORT_CENSUS_UI_PACKETS, 1);
+            port_gs_kicks_from(PORT_GS_KICKS_2D);
+            port_gif_path1_kick(vif.top);
+            port_gs_kicks_from(PORT_GS_KICKS_OTHER);
+            return;
+        }
+        if (!port_draw_skip_run(pc)) {
+            port_vu1_start(pc, vif.top, vif.itop);
+            port_draw_run_end();
+        }
     }
 }
 
@@ -275,8 +295,11 @@ static int begin(uint32_t code) {
         return 0;
     case 0x07: /* MARK */
         vif.mark = imm;
-        if (port_draw_check_on()) {
-            port_draw_check_mark(imm); /* (a draw record's: port/include/port/draw_record.h) */
+        if (num == PORT_UI_MARK_NUM) {
+            port_ui_mark(imm);
+        } else {
+            port_ui_cancel();
+            port_draw_mark(code);
         }
         return 0;
     case 0x10: /* FLUSHE */

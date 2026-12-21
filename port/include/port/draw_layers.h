@@ -33,6 +33,7 @@ void port_draw_layers_chain_begins(void);
 void port_draw_layers_tag(uint32_t tag_address);
 /* 1 while the chain is in layer 5's front entries (the view's space), 0 in the world's or in no frame's layer */
 int port_draw_layers_view_fixed(void);
+uint32_t port_draw_layers_current(void);
 
 #ifdef __cplusplus
 }

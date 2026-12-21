@@ -8,6 +8,9 @@
 
 #include "draw_record_internal.h"
 #include "port/draw_record.h"
+#include "port/gs_backend.h"
+#include "port/draw_census.h"
+#include "port/model_samples.h"
 
 static int failures;
 
@@ -36,7 +39,7 @@ static PortDrawRecord make_record(void) {
     PortDrawRecord r;
 
     memset(&r, 0, sizeof(r));
-    r.identity = &r;
+    r.identity = UINT64_C(0x123456789);
     r.mesh = 2;
     r.flags = PORT_DRAW_CLIP_TEST;
     r.vertex_format = PORT_VERTICES_INT_SIXTEENTHS;
@@ -140,6 +143,291 @@ static void run_chain(uint32_t camera_mark, uint32_t mark, uint32_t qwords, uint
     port_draw_check_run(pc, vu, TOP);
 }
 
+/* Exercise the same MARK, DMA and MSCAL boundaries that the game uses. The draws are copied here
+   because everything handed to the renderer is borrowed only during the call. */
+static struct {
+    uint64_t identity;
+    uint32_t serial, mesh, batch, prim, count;
+    PortModelPass pass;
+    PortModelSetup setup;
+    PortModelMaterial material;
+} received[4];
+static size_t received_count;
+
+static void take_draw(const PortGsModel *m) {
+    size_t n = received_count++;
+
+    CHECK(n < 4);
+    if (n >= 4) {
+        return;
+    }
+    CHECK(m->state->record->identity == m->identity);
+    CHECK(m->vertices.vertices != NULL);
+    received[n].identity = m->identity;
+    received[n].serial = m->serial;
+    received[n].mesh = m->mesh;
+    received[n].batch = m->batch;
+    received[n].prim = m->prim;
+    received[n].pass = m->pass;
+    received[n].setup = *m->setup;
+    received[n].material = m->material;
+    received[n].count = m->vertices.count;
+}
+
+static void test_draws(void) {
+    PortModelSample s = port_model_sample(49);
+    PortModelState inputs = port_model_sample_state(&s);
+    PortModelSetup setup;
+    PortDrawBatch batch = s.batch;
+    const PortDrawPointLight *lights[PORT_DRAW_POINT_LIGHTS];
+    uint32_t cm, fm, mark, shadow, bad;
+
+    port_draw_set_renderer(take_draw, 0);
+    CHECK(port_draw_records_on());
+    CHECK(!port_draw_skip_run(0));
+    CHECK(!port_draw_skip_run(0x096));
+    port_census_start();
+    s.record.identity = UINT64_C(0x123456789);
+    s.record.mesh = 7;
+    s.record.point_light_count = 1;
+    s.point_lights[0] = point;
+    for (uint32_t i = 0; i < PORT_DRAW_POINT_LIGHTS; i++) {
+        lights[i] = &s.point_lights[i];
+    }
+    cm = port_draw_camera(s.camera, &s.view);
+    fm = port_draw_fog_at(&s.fog);
+    port_draw_waves(&s.waves);
+    port_draw_point_lights(lights, s.record.point_light_count);
+    mark = port_draw_model(&s.record);
+    batch.index = 3;
+    batch.vertices_sent = s.block;
+    batch.pass = PORT_PASS_LIGHT_MAP;
+    batch.material_rows = 2;
+    port_draw_effect_colour(s.effect_colour);
+    port_draw_batch(&batch);
+    batch.index = 8; /* four other batches culled */
+    batch.pass = PORT_PASS_CLIPPED;
+    batch.material_rows = 4;
+    batch.material[0][0] = 512;
+    batch.prim = PORT_PRIM_BLEND | PORT_PRIM_ANTIALIAS;
+    port_draw_batch(&batch);
+    shadow = port_draw_model(&s.record); /* no model batches, setup belongs to a volume */
+    bad = port_draw_model(&s.record);
+    port_draw_batch(&batch);
+    batch.vertex_qwords = 1; /* if even the second batch fails to convert, keep the entire mesh on VU1 */
+    port_draw_batch(&batch);
+    s.camera[0][0][0] += 1.0f;
+    port_draw_frame_sent();
+    setup = port_model_setup(&inputs);
+    s.point_lights[0].colour[0] += 1.0f; /* after send */
+    port_draw_mark(cm);
+    port_draw_mark(fm);
+    port_draw_mark(shadow);
+    CHECK(!port_draw_skip_upload(0x6C040018, 4));
+    CHECK(!port_draw_skip_run(0));
+    CHECK(!port_draw_skip_run(0x678));
+    port_draw_mark(bad);
+    CHECK(!port_draw_skip_upload(0x6C040018, 4));
+    CHECK(!port_draw_skip_run(0));
+    CHECK(!port_draw_skip_vertices(s.block, s.batch.vertex_qwords));
+    CHECK(!port_draw_skip_run(0x096));
+    port_draw_mark(mark);
+    CHECK(port_draw_skip_upload(0x6C040018, 4));
+    CHECK(!port_draw_skip_upload(0x6C040018, 2));
+    CHECK(!port_draw_skip_upload(0x6C100000, 16));
+    CHECK(port_draw_skip_run(0));
+    CHECK(port_draw_skip_upload(0x6C028000, 2));
+    CHECK(port_draw_skip_upload(0x6C0200A6, 2));
+    CHECK(!port_draw_skip_upload(0x6C040018, 4));
+    CHECK(!port_draw_skip_vertices(s.block, 1));
+    CHECK(port_draw_skip_vertices(s.block, s.batch.vertex_qwords));
+    CHECK(port_draw_skip_run(0x094));
+    CHECK(received_count == 2);
+    CHECK(received[0].pass == PORT_MODEL_LIT);
+    CHECK(received[0].prim == (4 | s.batch.prim << 3));
+    CHECK(received[0].batch == 3);
+    CHECK(received[0].material.rows[2][0] == s.effect_colour[0] / 4096.0f);
+    CHECK(received[1].pass == PORT_MODEL_LIGHT_MAPPED);
+    CHECK(received[1].prim == 0x25C);
+    CHECK(port_draw_skip_vertices(s.block, s.batch.vertex_qwords));
+    CHECK(port_draw_skip_run(0x096));
+    CHECK(received_count == 3);
+    CHECK(received[2].batch == 8);
+    CHECK(received[2].prim == 0xC4);
+    CHECK(received[2].material.rows[0][0] == 0.125f);
+    CHECK(!port_draw_skip_run(0x096));
+    CHECK(!port_draw_skip_vertices(s.block, s.batch.vertex_qwords));
+    CHECK(!port_draw_reference_only());
+    for (int i = 0; i < 3; i++) {
+        CHECK(received[i].serial == received[0].serial);
+        CHECK(received[i].identity == s.record.identity);
+        CHECK(received[i].mesh == s.record.mesh);
+        CHECK(received[i].count == s.batch.vertex_count);
+        CHECK(memcmp(&received[i].setup, &setup, sizeof(setup)) == 0);
+    }
+
+    /* Reference mode still submits to the native renderer. VU1 runs and its kicks only go to the reference. */
+    port_draw_set_renderer(take_draw, 1);
+    mark = port_draw_model(&s.record);
+    batch.vertex_qwords = s.batch.vertex_qwords;
+    batch.pass = PORT_PASS_INSIDE;
+    batch.material_rows = 0; /* an effect before the first material bind */
+    port_draw_batch(&batch);
+    port_draw_frame_sent();
+    port_draw_mark(mark);
+    CHECK(!port_draw_skip_upload(0x6C040018, 4));
+    CHECK(!port_draw_skip_run(0));
+    CHECK(!port_draw_skip_upload(0x6C028000, 2));
+    CHECK(!port_draw_skip_vertices(s.block, s.batch.vertex_qwords));
+    CHECK(!port_draw_skip_run(0x372));
+    CHECK(port_draw_reference_only());
+    CHECK(received_count == 4 && received[3].pass == PORT_MODEL_INSIDE);
+    port_draw_run_end();
+    CHECK(!port_draw_reference_only());
+    port_census_frame(1);
+    CHECK(port_census_tally(PORT_CENSUS_RECORD_BATCHES).total == 3);
+    CHECK(port_census_tally(PORT_CENSUS_RECORD_SKIPPED).total == 3); /* one setup + two batches */
+    CHECK(port_census_tally(PORT_CENSUS_RECORD_FALLBACK).total == 2); /* bad block + one unrecorded run */
+    CHECK(port_census_tally(PORT_CENSUS_RECORD_LIGHT_MAP).total == 1);
+    port_draw_forget();
+    port_draw_mark(mark);
+    CHECK(!port_draw_skip_run(0));
+    port_draw_set_renderer(NULL, 0);
+    port_model_vertices_clear();
+}
+
+static PortGsShadow volume;
+static unsigned volume_count;
+
+static void take_shadow(const PortGsShadow *s) {
+    volume = *s;
+    volume_count++;
+}
+
+static void test_shadow(void) {
+    uint32_t block[8] = {0x6D038000, 0x0001FFF0, 0x00010020, 0, 0, 0, 0};
+    float dir[] = {1, -2, 3, 50};
+    PortDrawRecord r = make_record();
+    port_census_start();
+    port_draw_set_renderer(take_draw, 0);
+    port_draw_set_shadow_renderer(take_shadow);
+    uint32_t empty = port_draw_model(&r);
+    port_draw_frame_sent();
+    port_draw_mark(empty);
+    CHECK(port_draw_skip_run(0)); /* no model batches and no shadow draws */
+    CHECK(!port_draw_skip_run(0)); /* consumed only once */
+    uint32_t cm = port_draw_camera(camera, NULL);
+    uint32_t mark = port_draw_model(&r);
+    port_draw_shadow(block, 2, 1, dir, 320, 112);
+    port_draw_shadow(block, 2, 1, dir, 256, 256);
+    port_draw_frame_sent();
+    port_draw_mark(cm);
+    port_draw_mark(mark);
+    CHECK(port_draw_skip_upload(0x6C040018, 4));
+    CHECK(port_draw_skip_run(0));
+    CHECK(port_draw_skip_vertices(block, 2));
+    CHECK(!port_draw_skip_vertices(block, 1));
+    CHECK(port_draw_skip_upload(0x6C228121, 34));
+    CHECK(port_draw_skip_run(0x678));
+    CHECK(volume_count == 1 && volume.batch == 0 && volume.count == 1);
+    CHECK(volume.mesh == r.mesh && volume.identity == r.identity && volume.bone_count == 2);
+    CHECK(volume.extrusion[1] == -100 && volume.scale[0] == 0.5f && volume.scale[1] == 0.25f);
+    CHECK(volume.vertices[0].position[0] == -1 && volume.vertices[0].position[2] == 2 && volume.vertices[0].bone == 1);
+    CHECK(port_draw_skip_run(0x678));
+    CHECK(volume_count == 2 && volume.batch == 1 && !port_draw_skip_vertices(block, 2));
+    block[2] |= 0x00020000; /* a bone not supplied: leave setup and both batches for VU1 */
+    port_draw_mark(mark);
+    CHECK(!port_draw_skip_upload(0x6C040018, 4));
+    CHECK(!port_draw_skip_run(0));
+    CHECK(!port_draw_skip_run(0x678));
+    block[2] = 0;
+    port_draw_set_renderer(take_draw, 1);
+    port_draw_mark(mark);
+    CHECK(!port_draw_skip_run(0));
+    CHECK(!port_draw_skip_vertices(block, 2));
+    CHECK(!port_draw_skip_upload(0x6C228121, 34));
+    CHECK(!port_draw_skip_run(0x678) && port_draw_reference_only());
+    port_draw_run_end();
+    CHECK(volume_count == 3 && volume.batch == 0);
+    port_census_frame(1);
+    CHECK(port_census_tally(PORT_CENSUS_SHADOW_RECORDS).total == 3);
+    CHECK(port_census_tally(PORT_CENSUS_SHADOW_SKIPPED).total == 2);
+    CHECK(port_census_tally(PORT_CENSUS_SHADOW_FALLBACK).total == 1);
+    port_draw_set_shadow_renderer(NULL);
+    port_draw_set_renderer(NULL, 0);
+    port_draw_forget();
+}
+
+static PortGsBillboard sprite;
+static unsigned sprite_count;
+
+static void take_particle(const PortGsBillboard *draw) {
+    sprite = *draw;
+    sprite_count++;
+}
+
+static void test_particles(void) {
+    /* Same three qwords as FxPrim and 0x4EE. The emitter can reuse a slot without changing its address. */
+    struct {
+        float pos[3], cosine, uv[4], size[2];
+        uint32_t rgba, flags;
+    } input = {{3, 4, 5}, -0.75f, {0.5f, 1, 32, 63.5f}, {70, 20}, 0x80302010, 0x1958};
+    PortModelTexture tex = {0};
+    PortDrawMatrix view = {{0}};
+    uint32_t cm, mark;
+
+    CHECK(sizeof(input) == 48);
+    CHECK(!port_draw_billboards_on());
+    CHECK(!port_draw_billboard(&input, 1, 0, &tex));
+    port_census_start();
+    port_draw_set_renderer(take_draw, 0);
+    port_draw_set_billboard_renderer(take_particle);
+    CHECK(port_draw_billboards_on());
+    cm = port_draw_camera(camera, &view);
+    mark = port_draw_billboard(&input, UINT64_C(0x111223344), 200, &tex);
+    view[1][1] = 0.25f;
+    camera[3][0][1] = -3;
+    port_draw_frame_sent();
+    port_draw_mark(mark);
+    CHECK(!port_draw_skip_run(0x4EE)); /* no camera yet */
+    port_draw_mark(cm);
+    port_draw_mark(mark);
+    CHECK(port_draw_skip_upload(0x6C018000, 1));
+    CHECK(port_draw_skip_upload(0x6C01C001, 1));
+    CHECK(port_draw_skip_upload(0x6C03C002, 3));
+    CHECK(!port_draw_skip_upload(0x6C03C002, 2));
+    CHECK(port_draw_skip_run(0x4EE));
+    CHECK(!port_draw_skip_upload(0x6C03C002, 3));
+    CHECK(sprite_count == 1 && sprite.prim == 0x15C && sprite.flip_uv);
+    CHECK(sprite.rgba == input.rgba && sprite.identity == UINT64_C(0x111223344));
+    CHECK(sprite.position[0] == 3 && sprite.cosine == -0.75f && sprite.uv[3] == 63.5f);
+    CHECK(sprite.size[0] == 70 && sprite.depth_bias == 200 && sprite.texture == &tex);
+    CHECK(sprite.camera[3][0][1] == -3 && sprite.view[1][1] == 0.25f);
+    input.flags &= ~0x800u;
+    port_draw_mark(mark);
+    CHECK(port_draw_skip_run(0x4EE) && sprite_count == 1); /* disabled */
+    port_draw_set_renderer(take_draw, 1);
+    input.flags = 0x948;
+    mark = port_draw_billboard(&input, 2, 0, &tex);
+    port_draw_frame_sent();
+    port_draw_mark(mark);
+    CHECK(!port_draw_skip_upload(0x6C03C002, 3));
+    CHECK(!port_draw_skip_run(0x4EE) && port_draw_reference_only());
+    CHECK(sprite_count == 2 && sprite.identity == 2 && sprite.prim == 0x14C);
+    CHECK(!sprite.flip_uv && sprite.texture == NULL && sprite.depth_bias == 0);
+    port_draw_run_end();
+    port_draw_frame_sent();
+    port_draw_mark(mark);
+    CHECK(!port_draw_skip_run(0x4EE) && !port_draw_reference_only()); /* stale */
+    port_census_frame(2);
+    CHECK(port_census_tally(PORT_CENSUS_PARTICLES).total == 2);
+    CHECK(port_census_tally(PORT_CENSUS_PARTICLES_SKIPPED).total == 2);
+    CHECK(port_census_tally(PORT_CENSUS_PARTICLES_FALLBACK).total == 2);
+    port_draw_set_billboard_renderer(NULL);
+    port_draw_set_renderer(NULL, 0);
+    port_draw_forget();
+}
+
 int main(void) {
     PortDrawRecord r = make_record();
     PortDrawBatch b = make_batch();
@@ -147,11 +435,18 @@ int main(void) {
     uint32_t mark, camera_mark;
 
     /* off: no records */
+#ifdef _WIN32
+    _putenv_s("STA_SCENE_RECORD_CHECK", "");
+#else
     unsetenv("STA_SCENE_RECORD_CHECK");
+#endif
     CHECK(!port_draw_records_on());
     CHECK(port_draw_model(&r) == 0);
     CHECK(draw_record_count() == 0);
 
+    test_draws();
+    test_particles();
+    test_shadow();
     draw_record_check_start();
     CHECK(port_draw_records_on());
     for (int i = 0; i < 64; i++) {

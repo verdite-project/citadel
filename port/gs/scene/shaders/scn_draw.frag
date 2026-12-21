@@ -65,13 +65,16 @@ uvec4 texa_alpha(uvec4 t) {
 // a spill takes it. p: in GS texels (a texel's centre at + 0.5).
 uvec4 bilinear_texa(vec2 p, bool clamp_u, bool clamp_v) {
     ivec2 size = textureSize(tex, 0);
-    ivec2 scale = ivec2(pc.scale_x, pc.scale_y);
-    ivec2 i = ivec2(floor(p)) * scale;
+    // Select the first physical pixel of each logical texel. With a non-integer
+    // framebuffer scale adjacent logical texels can span different pixel counts.
+    vec2 logical = round(1.0 / pc.image_inv);
+    ivec2 i = ivec2(ceil(floor(p) * vec2(size) / logical));
+    ivec2 j = ivec2(ceil((floor(p) + 1.0) * vec2(size) / logical));
     vec2 f = floor(fract(p) * 16.0) / 16.0;
     vec4 a = vec4(texa_alpha(gs_image_texel(tex, i, size, clamp_u, clamp_v)));
-    vec4 b = vec4(texa_alpha(gs_image_texel(tex, i + ivec2(scale.x, 0), size, clamp_u, clamp_v)));
-    vec4 c = vec4(texa_alpha(gs_image_texel(tex, i + ivec2(0, scale.y), size, clamp_u, clamp_v)));
-    vec4 d = vec4(texa_alpha(gs_image_texel(tex, i + scale, size, clamp_u, clamp_v)));
+    vec4 b = vec4(texa_alpha(gs_image_texel(tex, ivec2(j.x, i.y), size, clamp_u, clamp_v)));
+    vec4 c = vec4(texa_alpha(gs_image_texel(tex, ivec2(i.x, j.y), size, clamp_u, clamp_v)));
+    vec4 d = vec4(texa_alpha(gs_image_texel(tex, j, size, clamp_u, clamp_v)));
     return uvec4(floor(mix(mix(a, b, f.x), mix(c, d, f.x), f.y)));
 }
 
@@ -100,17 +103,58 @@ uvec4 sample_texture() {
     vec2 p = uv * pc.image_inv * vec2(textureSize(tex, 0)) - 0.5; // (in the image's texels)
     bool clamp_u = (pc.flags & DRAW_CLAMP_U) != 0u, clamp_v = (pc.flags & DRAW_CLAMP_V) != 0u;
     if ((pc.flags & (DRAW_TEX_ALPHA24 | DRAW_TEX_ALPHA16)) != 0u) {
-        return bilinear_texa(uv * pc.image_inv * vec2(textureSize(tex, 0)) / vec2(pc.scale_x, pc.scale_y) - 0.5,
-                             clamp_u, clamp_v);
+        return bilinear_texa(uv - 0.5, clamp_u, clamp_v);
     }
     return (pc.flags & DRAW_FILTER_UNIT) != 0u ? gs_bilinear_unit(tex, p, clamp_u, clamp_v)
                                                : gs_bilinear_fetch4(tex, p, clamp_u, clamp_v);
+}
+
+// Draw records keep the game's 0..255 lighting and 128-as-one material parameters.
+// Stay in float through modulation, fog and blend. Alpha test precedes blending.
+void model_material() {
+    vec4 f = clamp(v_rgba, 0.0, 255.0);
+    if ((pc.flags & DRAW_TEXTURE) != 0u) {
+        vec2 at = (pc.flags & DRAW_UV) != 0u ? v_stq.xy : (v_stq.xy / v_stq.z) * pc.tex_size;
+        vec2 uv = at * pc.image_inv;
+        vec4 texel = texture(tex, uv) * 255.0;
+        bool tcc = (pc.flags & DRAW_TCC) != 0u;
+        uint op = bits(pc.tex, 0u, 2u);
+        if (op == 1u) {
+            f = vec4(texel.rgb, tcc ? texel.a : f.a);
+        } else {
+            vec3 lit = texel.rgb * f.rgb / 128.0;
+            f.rgb = min(lit + (op >= 2u ? f.a : 0.0), vec3(255.0));
+            if (tcc) {
+                float a = op == 0u ? texel.a * f.a / 128.0 : op == 2u ? texel.a + f.a : texel.a;
+                f.a = min(a, 255.0);
+            }
+        }
+    }
+    if ((pc.flags & DRAW_FOG) != 0u) {
+        vec3 fog = vec3(unpackUnorm4x8(pc.fogcol).rgb * 255.0);
+        f.rgb = mix(fog, f.rgb, clamp(v_fog / 255.0, 0.0, 1.0));
+    }
+    if ((pc.flags & (DRAW_ALPHA_PASS | DRAW_ALPHA_FAIL)) != 0u) {
+        bool passes = compare(bits(pc.tex, 2u, 3u), uint(f.a), bits(pc.tex, 8u, 8u));
+        if (passes == ((pc.flags & DRAW_ALPHA_FAIL) != 0u)) {
+            discard;
+        }
+    }
+    float c = (bits(pc.tex, 18u, 2u) == 2u ? float(bits(pc.tex, 24u, 8u)) : f.a) / 128.0;
+    float scale[4] = float[](0.0, 1.0, c, 1.0 - c);
+    float alpha = (pc.flags & DRAW_FBA) != 0u ? float(uint(f.a) | 128u) : f.a;
+    out_colour = vec4(f.rgb * scale[bits(pc.tex, 16u, 2u)], alpha) / 255.0;
+    out_factor = vec4(0.0, 0.0, 0.0, min(c, 1.0));
 }
 
 void main() {
     v_rgba = v_whole != 0u ? v_whole_rgba : v_gs_rgba;
     v_stq = v_whole != 0u ? v_whole_stq : v_gs_stq;
     v_fog = v_whole != 0u ? v_whole_fog : v_gs_fog;
+    if ((pc.flags & DRAW_MODEL_MATERIAL) != 0u) {
+        model_material();
+        return;
+    }
     uvec4 f = uvec4(clamp(floor(v_rgba), 0.0, 255.0));
     if ((pc.flags & DRAW_TEXTURE) != 0u) {
         uvec4 t = sample_texture();

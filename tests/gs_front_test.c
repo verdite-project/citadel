@@ -182,6 +182,21 @@ int main(void) {
     gs_front_write(front, 0x53, 2);
     CHECK(rec.copies == 1);
 
+    /* A record snapshots the requested material context, without a vertex kick. */
+    {
+        uint32_t serial = gs_front_vertex_serial(front);
+        int draws = rec.prim_count;
+        GsPrim p;
+        gs_front_write(front, 0x4C, 10ull << 16);
+        gs_front_write(front, 0x4D, 7ull << 16);
+        gs_front_write(front, 0x19, 80ull | 160ull << 32);
+        gs_front_model_state(front, GS_TRIANGLE_STRIP | GS_PRIM_TME, &p);
+        CHECK(p.type == GS_TRIANGLE && p.ctx.frame == (10ull << 16) && p.flags == GS_PRIM_TME);
+        gs_front_model_state(front, GS_TRIANGLE_STRIP | GS_PRIM_CTXT | GS_PRIM_ABE, &p);
+        CHECK(p.ctx.frame == (7ull << 16) && (p.flags & GS_PRIM_ABE));
+        CHECK(p.xyoffset[0] == 80 && p.xyoffset[1] == 160);
+        CHECK(serial == gs_front_vertex_serial(front) && draws == rec.prim_count);
+    }
     gs_front_destroy(front);
     if (failures) {
         fprintf(stderr, "%d failures\n", failures);

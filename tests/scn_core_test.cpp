@@ -997,6 +997,61 @@ static void test_shadow_watch() {
     GsPrim grey = stretch;
     grey.texa |= 0x40;
     CHECK(w.see(grey) == ShadowWatch::Part::none);
+
+    // A single KAGG triangle extrudes toward negative z. A fractional x must survive the projection.
+    PortGsShadow shadow{};
+    shadow.count = shadow.bone_count = 1;
+    shadow.scale[0] = 256.0f / 640;
+    shadow.scale[1] = 256.0f / 448;
+    for (int i = 0; i < 4; ++i) {
+        shadow.bones[0][i][i] = shadow.clip[i][i] = shadow.screen[i][i] = 1;
+    }
+    shadow.identity = 342;
+    shadow.screen[3][0] = 1728 + 320.125f;
+    shadow.screen[3][1] = 1824 + 224.0f;
+    shadow.screen[3][2] = 100;
+    shadow.screen[0][0] = shadow.screen[1][1] = 100;
+    shadow.vertices[1].position[0] = 0.5f;
+    shadow.vertices[2].position[1] = 0.5f;
+    shadow.extrusion[0] = 0.1f;
+    shadow.extrusion[2] = -2; // clipped at -1
+    vol.xyoffset[0] = 1728 << 4;
+    vol.xyoffset[1] = 1824 << 4;
+    CHECK(w.see(copy) == ShadowWatch::Part::depth_copy);
+    w.volume(shadow, vol);
+    shadow.extrusion[2] = 2; // other facing, contributes nothing
+    w.volume(shadow, vol);
+    shadow.extrusion[2] = -2;
+    shadow.vertices[1].position[0] = 2; // base corner outside
+    w.volume(shadow, vol);
+    CHECK(w.see(stretch) == ShadowWatch::Part::stretch);
+    const auto &native = w.found().volumes;
+    CHECK(native.size() == 24);
+    CHECK(w.found().prisms.size() == 1 && w.found().prisms[0].key[0] == 342);
+    if (!w.found().prisms.empty() && native.size() == 24) {
+        Scene scene;
+        scene.vertices = native;
+        ShadowPass pass;
+        pass.prisms = w.found().prisms;
+        pass.vertex_count = 24;
+        scene.shadows.push_back(pass);
+        ShadowHistory history;
+        history.capture(scene);
+        std::vector<Vertex> previous(48);
+        pass.prisms[0].first = 24;
+        CHECK(history.previous(pass, previous));
+        CHECK(previous[0].x == 0 && previous[24].x == native[0].x);
+        pass.prisms[0].key[0]++;
+        CHECK(!history.previous(pass, previous));
+        scene.shadows.push_back(scene.shadows.front());
+        history.capture(scene);
+        CHECK(!history.previous(scene.shadows.front(), previous));
+    }
+    if (native.size() == 24) {
+        CHECK(native[0].s == 1 && native[23].s == -1);
+        CHECK(std::fabs(native[2].x - 320.125f) < 0.001f);
+        CHECK(native[2].z == 100 && native[23].z == 99);
+    }
 }
 
 // Instant mouse look's hand taken a steady time before each picture (scn_turn_lead.h)
@@ -1121,7 +1176,167 @@ static void test_shadow_box() {
     CHECK(shadow_box({}, scissor).empty());
 }
 
+static void test_model_draws() {
+    CHECK(compare_fog(1, 0, 1, PORT_PLACED_FOGGED_OUT) == FogMatch::visibility);
+    CHECK(compare_fog(255, PORT_PLACED_FOGGED_OUT, 0, 0) == FogMatch::visibility);
+    CHECK(compare_fog(255, 0, 0, 0) == FogMatch::edge);
+    CHECK(compare_fog(65, 0, 64, 0) == FogMatch::edge);
+    CHECK(compare_fog(65, 0, 65, 0) == FogMatch::same);
+    CHECK(compare_fog(65, 0, 60, 0) == FogMatch::intensity);
+
+    PortDrawRecord record{};
+    PortDrawMatrix camera[4]{}, view{};
+    PortDrawWaves waves{};
+    PortDrawFog fog{};
+    PortModelState state{&record, camera, &view, &fog, &waves, nullptr};
+    PortModelSetup setup{};
+    PortModelVertex vertices[4]{};
+    vertices[1].position[0] = 5;
+    const uint64_t tex0 = 4000ull | 1ull << 14 | 1ull << 26 | 1ull << 30 | 1ull << 34;
+    uint32_t pixels[] = {0x80808080, 0x80808080, 0, 0};
+    PortModelTexture image{3, tex0, 2, 2, pixels};
+    PortGsModel m{};
+    m.state = &state;
+    m.setup = &setup;
+    m.vertices = {vertices, 4, nullptr, 0, 42};
+    m.identity = 91;
+    m.layer = 5;
+    m.texture = &image;
+    ModelPackets packets;
+    auto a = packets.capture(m);
+    m.pass = PORT_MODEL_LIGHT_MAPPED;
+    auto b = packets.capture(m);
+    CHECK(a.geometry == b.geometry && a.pose == b.pose && a.image == b.image);
+    CHECK(a.pose->motion.key.identity == 91 && a.pose->motion.key.layer == 5);
+    setup.vertex_format = 1;
+    m.serial++;
+    auto c = packets.capture(m);
+    CHECK(c.geometry != a.geometry && c.pose != a.pose);
+    vertices[1].position[0] = 12;
+    pixels[0] = 0;
+    for (int n = 0; n < 740; ++n) {
+        packets.vblank();
+    }
+    CHECK(a.geometry->vertices[1].position[0] == 5 && a.image->rgba[0] == 0x80808080);
+    CHECK(packets.capture(m).geometry != c.geometry);
+
+    Builder builder(1, 1);
+    GsPrim p{};
+    p.type = GS_TRIANGLE;
+    p.flags = GS_PRIM_TME;
+    p.xyoffset[0] = 16;
+    p.ctx.frame = 10ull << 16;
+    p.ctx.scissor = 639ull << 16 | 447ull << 48;
+    p.ctx.tex0 = tex0;
+    p.ctx.test = 0xD; // alpha > 0
+    builder.draw(p, &a);
+    builder.draw(p, &b);
+    builder.draw(p, &c);
+    Scene scene;
+    Scanout scan;
+    uint64_t privileged[30]{};
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.model_draws.size() == 3 && scene.model_setups.size() == 2 && scene.model_motion.size() == 2);
+    CHECK(scene.vertices.empty() && scene.draws.size() == 3);
+    if (scene.draws.size() == 3 && scene.model_draws.size() == 3) {
+        CHECK(scene.draws[1].pipeline.model && scene.draws[1].vertex_count == 6 && scene.draws[1].model_index == 1);
+        CHECK(scene.model_draws[1].setup == 0 && scene.model_draws[2].setup == 1);
+        CHECK(scene.model_draws[1].pass == PORT_MODEL_LIGHT_MAPPED && scene.model_draws[2].offset[0] == 1);
+    }
+    CHECK(scene.textures.size() == 1 && scene.textures[0].mips.size() == 1);
+    CHECK(builder.stats().model_textures == 3 && builder.stats().model_images == 1);
+    builder.draw(p, &a);
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.model_draws.size() == 1 && scene.model_setups.size() == 1 && scene.textures.empty());
+    p.ctx.tex0 ^= 1ull << 26;
+    builder.draw(p, &a);
+    CHECK(builder.stats().model_fallback == 1);
+}
+
+static void test_billboard_draws() {
+    ModelPackets packets;
+    PortGsBillboard b{};
+    for (auto &camera : b.camera) {
+        for (int i = 0; i < 4; ++i) camera[i][i] = 1;
+    }
+    b.identity = 42;
+    b.position[2] = 10;
+    b.rgba = 0x80402010;
+    b.size[0] = 12;
+    b.size[1] = 20;
+    b.uv[2] = b.uv[3] = 16;
+    b.depth_bias = 200;
+    auto a = packets.capture(b);
+    b.identity = 43;
+    b.flip_uv = 1;
+    auto c = packets.capture(b);
+    CHECK(a.pose != c.pose && a.geometry == c.geometry);
+    CHECK(a.pose->motion.key.identity == 42 && a.pose->motion.key.geometry != 0);
+    CHECK(a.pose->setup.screen[0][3][2] == 10 && a.material.rows[0][3] == 128);
+    CHECK(a.material.rows[2][0] == 12 && a.material.rows[2][1] == 20 && a.material.rows[2][3] == 200);
+    CHECK(a.material.rows[1][0] == 16 && c.material.rows[1][0] == 0);
+
+    Builder builder(1, 1);
+    GsPrim p{};
+    p.type = GS_TRIANGLE;
+    p.ctx.frame = 10ull << 16;
+    p.ctx.scissor = 639ull << 16 | 447ull << 48;
+    builder.draw(p, &a);
+    builder.draw(p, &c);
+    p.ctx.scissor = 300ull << 16 | 447ull << 48;
+    builder.draw(p, &c);
+    Scene scene;
+    Scanout scan;
+    uint64_t privileged[30]{};
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.draws.size() == 2 && scene.model_draws.size() == 3);
+    if (scene.draws.size() == 2) {
+        CHECK(scene.draws[0].instances == 2 && scene.draws[0].vertex_count == 6);
+        CHECK(scene.draws[1].instances == 1 && scene.draws[1].model_index == 2);
+    }
+}
+
+static void test_ui_draws() {
+    PortGsUiQuad q{};
+    q.triangles = 3;
+    for (uint32_t i = 0; i < 4; i++) {
+        auto &v = q.v[i];
+        v.x = 1728.01f + (i >> 1) * 32;
+        v.y = 1824.14f + (i & 1) * 24;
+        v.u = v.v = 0.5f;
+        v.rgba = 0x80111213;
+    }
+    ModelPackets packets;
+    PortGsUi ui{&q, 1, GS_TRIANGLE_STRIP | GS_PRIM_FST, 0, nullptr};
+    UiPacket batch = packets.capture(ui);
+    q.v[0].x = 0; // the game can reuse its input before the render thread sees it
+    GsPrim state{};
+    state.ctx.frame = 10ull << 16;
+    state.ctx.scissor = 639ull << 16 | 447ull << 48;
+    state.flags = GS_PRIM_FST;
+    state.xyoffset[0] = 1728 * 16;
+    state.xyoffset[1] = 1824 * 16;
+    Builder builder(1, 1);
+    builder.ui(batch, state);
+    batch.quads[0].triangles = 1;
+    builder.ui(batch, state);
+
+    Scene scene;
+    Scanout scan;
+    uint64_t privileged[30]{};
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.draws.size() == 1 && scene.vertices.size() == 9);
+    if (!scene.vertices.empty()) {
+        CHECK(std::fabs(scene.vertices[0].x - 0.01f) < 0.001f);
+        CHECK(std::fabs(scene.vertices[0].y - 0.14f) < 0.001f);
+        CHECK(scene.vertices[0].rgba == 0x80111213);
+    }
+}
+
 int main() {
+    test_ui_draws();
+    test_billboard_draws();
+    test_model_draws();
     test_turn_screen_points();
     test_shadow_box();
     test_shadow_watch();

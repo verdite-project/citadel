@@ -21,10 +21,33 @@ index d2fd25ee75df3f16ec9a927f9b45179758765a8c..df83696e2074eaf8cee42fc39d33b489
          light_tex_calls++;
      }
 diff --git a/src/game/effect/sfx_all.c b/src/game/effect/sfx_all.c
-index 210b50489f2e8a1fccdfada0801b6b148a233665..ec9d2a5cb5875209026adeb438674bb2cbe9ff68 100644
+index 210b50489f2e8a1fccdfada0801b6b148a233665..bc360aafa58771f73999b78a67616c2648d3779e 100644
 --- a/src/game/effect/sfx_all.c
 +++ b/src/game/effect/sfx_all.c
-@@ -413,7 +413,7 @@ FxInstance *Sfx_SpawnFromStam(
+@@ -6,11 +6,6 @@
+ #include "game/player.h"
+ #include "game/entity.h"
+
+-/* Fx_CopyLastFramePrims copies a draw record as twelve floats (lwc1/swc1); an FxPrim copy is lq/sq. */
+-typedef struct {
+-    f32 v[12];
+-} FxPrimWords;
+-
+ static s32 Sfx_StepInstance(FxInstance *inst, f32 dt);
+ static void Sfx_ResetTree(FxInstance *inst, FxNode *node);
+
+@@ -294,8 +289,8 @@ void Fx_CopyLastFramePrims(void) {
+         while (idx != 0xFFFF) {
+             next = fx_links[idx].next;
+             if (fx_particles[idx].active) {
+-                *(FxPrimWords *)&fx_prims[idx][gs_dbuff_index] =
+-                        *(FxPrimWords *)&fx_prims[idx][!(gs_dbuff_index != 0)];
++                /* PC: copy the model handle after the three sprite qwords too. */
++                fx_prims[idx][gs_dbuff_index] = fx_prims[idx][!(gs_dbuff_index != 0)];
+             }
+
+             idx = next;
+@@ -413,7 +408,7 @@ FxInstance *Sfx_SpawnFromStam(
      for (i = 0; i < list->child_count; i++) {
          if (chunk->tag == sfx_tag_effect && chunk->block.count == id) {
              return Sfx_Create(
@@ -34,7 +57,7 @@ index 210b50489f2e8a1fccdfada0801b6b148a233665..ec9d2a5cb5875209026adeb438674bb2
  
          chunk = (StamChunk *)((s8 *)chunk + chunk->size);
 diff --git a/src/game/effect/sfx_create.c b/src/game/effect/sfx_create.c
-index a881449fe65d3e6383e0e3ac61d6b16dc0a12cf9..e8bf7a281c1ac768812c38d5f5cbd716dc5cf62e 100644
+index a881449fe65d3e6383e0e3ac61d6b16dc0a12cf9..53486f23d8c6646902f720a907f3d573ea1b69a3 100644
 --- a/src/game/effect/sfx_create.c
 +++ b/src/game/effect/sfx_create.c
 @@ -74,7 +74,7 @@ FxInstance *Sfx_Create(MemPoolBlock *file, s32 offset, MdlRes ***models, s32 dis
@@ -46,6 +69,15 @@ index a881449fe65d3e6383e0e3ac61d6b16dc0a12cf9..e8bf7a281c1ac768812c38d5f5cbd716
      s8 node_count;
      s32 k;
      u32 color;
+@@ -82,7 +82,7 @@ FxInstance *Sfx_Create(MemPoolBlock *file, s32 offset, MdlRes ***models, s32 dis
+     FxEmitter *emitter;
+     FxNode *node;
+     FxDraw *draw;
+-    FxPrim prim;
++    FxPrim prim = {0}; /* PC: initialise the separate model handle and unused sprite fields */
+
+     inst = Sfx_AllocInstance();
+     chunk = Stam_FindChunk((StamChunk *)(file->addr + offset), sfx_tag_effect);
 @@ -117,7 +117,7 @@ FxInstance *Sfx_Create(MemPoolBlock *file, s32 offset, MdlRes ***models, s32 dis
      }
  
@@ -56,19 +88,26 @@ index a881449fe65d3e6383e0e3ac61d6b16dc0a12cf9..e8bf7a281c1ac768812c38d5f5cbd716
  
      sceVu0CopyMatrix((Mtx *)inst, &mtx_identity);
 diff --git a/src/game/effect/sfx_draw.c b/src/game/effect/sfx_draw.c
-index 8ee0f7e8655012c795c6887a26a9ade56acc338c..552dfd19237cf26ce2a2e36517c110fbe3543e90 100644
+index 8ee0f7e8655012c795c6887a26a9ade56acc338c..f250807cf0c4bba66eb46347aaff39caa90f517b 100644
 --- a/src/game/effect/sfx_draw.c
 +++ b/src/game/effect/sfx_draw.c
-@@ -4,6 +4,8 @@
+@@ -4,6 +4,15 @@
  #include "game/model.h"
  #include "game/entity.h"
  #include "game/player.h"
 +#include "port/draw_census.h"
 +#include "port/draw_record.h"
++#include "port/model_texture.h"
++#include "sdk/string.h"
++
++_Static_assert(__builtin_offsetof(FxPrim, angle) == 12 && __builtin_offsetof(FxPrim, uv) == 16 &&
++        __builtin_offsetof(FxPrim, size) == 32 && __builtin_offsetof(FxPrim, rgba) == 40 &&
++        __builtin_offsetof(FxPrim, pad_2F) == 47 && __builtin_offsetof(FxPrim, inst) == 48,
++        "Sfx_DrawBillboard sends the first 48 bytes of FxPrim to 0x4EE");
  
  static inline void Fx_LinkSwapped(u16 left, u16 right) {
      fx_links[left].next = fx_links[right].next;
-@@ -185,6 +187,7 @@ body: {
+@@ -185,6 +194,7 @@ body: {
          tag.w[3] = 4096.0f * u2f(prim->a);
          pkt[1].q = tag.q;
          GsPkt_Commit();
@@ -76,7 +115,7 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..552dfd19237cf26ce2a2e36517c110fb
          if (prims->inst && (*(*prims->inst)->res)->motion_count) {
              Mdl_AnimateAll(*prims->inst, 0, 0.033333335f * part->frame);
          }
-@@ -242,6 +245,8 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -242,6 +252,8 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
      s32 raised;
      s32 ofs;
  
@@ -85,7 +124,25 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..552dfd19237cf26ce2a2e36517c110fb
      if (draw->type == 1 && node->tex) {
          Tex_Bind(node->tex);
          GsPkt_CloseChain();
-@@ -345,7 +350,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -326,6 +338,17 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+
+             tag.q = 0;
+             tag.w[0] = 0x10000001;
++            if (port_draw_billboards_on()) {
++                u64 identity;
++                Texture *tex = draw->type == FX_DRAW_TEXTURED_SPRITE ? node->tex : NULL;
++                const PortModelTexture *texture = NULL;
++                if (tex && tex->kind == TEX_KIND_FILE && tex->offset >= 0 && (u32)tex->offset < tex->file->size) {
++                    texture = port_model_texture((u32)(tex - tex_slots), tex->file->addr + tex->offset,
++                            tex->file->size - tex->offset, tex->index, tex->tex0_word);
++                }
++                memcpy(&identity, part->pad_115, sizeof(identity));
++                tag.w[2] = port_draw_billboard(prim, identity, raised ? 200.0f : 0.0f, texture);
++            }
+             tag.w[3] = 0x6C018000;
+             q[0] = tag;
+             f = 0.0f;
+@@ -345,7 +368,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
              q[3] = tag;
              tag.q = 0;
              tag.w[0] = 0x30000003;
@@ -95,7 +152,7 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..552dfd19237cf26ce2a2e36517c110fb
              q[4] = tag;
              tag.q = 0;
 diff --git a/src/game/effect/sfx_system.c b/src/game/effect/sfx_system.c
-index 4d6928485f62d1e59954f8de9ac4f60b7416edde..dda163594d49ff746047dd0244efeeb97b45b920 100644
+index 4d6928485f62d1e59954f8de9ac4f60b7416edde..556c362995f4b5d4b62bc8ecba81c1d6ac851b58 100644
 --- a/src/game/effect/sfx_system.c
 +++ b/src/game/effect/sfx_system.c
 @@ -19,7 +19,7 @@ s8 Sfx_BuildNodeTree(u8 *base, StamChunk *chunk, s8 node, FxNode *nodes) {
@@ -116,3 +173,16 @@ index 4d6928485f62d1e59954f8de9ac4f60b7416edde..dda163594d49ff746047dd0244efeeb9
          }
  
          chunk = (StamChunk *)((u8 *)chunk + chunk->size);
+@@ -182,6 +182,12 @@ u16 Fx_AllocParticle(u16 head, s32 sorted) {
+     *list_head = id;
+     fx_free_count--;
+     fx_links[id].sibling = head;
++    /* PC: the same particle is drawn from alternating buffers. A slot reused after death gets a new identity. */
++    {
++        static u64 next_particle;
++        next_particle++;
++        memcpy(fx_particles[id].pad_115, &next_particle, sizeof(next_particle));
++    }
+     fx_particles[id].active = 1;
+
+     return id;

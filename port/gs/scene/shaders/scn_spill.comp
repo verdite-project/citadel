@@ -14,7 +14,7 @@ layout(push_constant) uniform Spill {
     float depth_max;
     uint depth, width, height;
     uint x0, y0; // (the dispatch's first pixel: it covers only the pages its blocks are in)
-    uint scale_y;
+    uint scale_y, denom_x, denom_y;
 } sp;
 
 void main() {
@@ -27,7 +27,9 @@ void main() {
     if ((mask[block >> 5] & (1u << (block & 31u))) == 0u) {
         return;
     }
-    vec4 v = texelFetch(surface, ivec2(p * uvec2(sp.scale_x, sp.scale_y)), 0);
+    uvec2 denom = uvec2(sp.denom_x, sp.denom_y);
+    uvec2 at = (p * uvec2(sp.scale_x, sp.scale_y) + denom - 1u) / denom;
+    vec4 v = texelFetch(surface, ivec2(at), 0);
     uint raw;
     if (sp.depth != 0u) {
         raw = uint(clamp(v.r * sp.depth_max + 0.5, 0.0, sp.depth_max));

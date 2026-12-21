@@ -13,24 +13,16 @@
    also differs by layer: Frame_RenderGame sends FrameMatrices.vu1_world_screen at the head of layer 0 and
    .world_screen at the head of layer 3, so a model's camera is the one before it in the chain's order (its layers'),
    not the one set last as the game built it; the fog likewise (each creature's, Fog_SetReg, in its layer). So the
-   camera and the fog are not in the record: like VU1, the check (and in 2c the renderer) takes them from the chain,
+   camera and the fog are not in the record. The renderer and the check take them from the chain,
    where port_draw_camera's and port_draw_fog's MARKs put them.
 
-   Step 2a (now): the records are made beside the packets and nothing is drawn from them. STA_SCENE_RECORD_CHECK=1
-   (developers) turns them on and checks each against VU1: at each batch's run, what VU1's memory holds against what
-   the record says it was given, field by field in the record's terms (port/platform/draw_record_check.c; the
-   records are kept by port/platform/draw_record.c). Off,
-   port_draw_records_on is 0 and the game makes none.
+   The VIF MARK in a mesh's first tag names its record (bit 15 clear). With --draw native the port converts the
+   batches at this point, skipping the mesh uploads and VU1 runs when the record is complete. Each batch is drawn
+   where its MSCAL appears in the chain, using the renderer's current GS material state. The actual tags remain
+   available when a record is missing, a block does not convert, or a reference draw is needed.
 
-   Step 2b: the record's maths (port/include/port/model_maths.h) over its batches' vertices converted once
-   (port/include/port/model_vertices.h). With the check on, VU1's mesh programs hand each strip they are about to
-   kick to port_draw_check_strip, which places the same vertices by the maths and compares them one by one.
-
-   How a record meets VU1's run: port_draw_model returns a VIF code the game puts in its set-up packet's first DMA
-   tag (where a NOP was): a MARK naming the record (bit 15 clear; a camera's or a fog's has it set). The chain is walked in its
-   layers' order, not the order the game built it in, so the batches that run after a record's MARK are that
-   record's. (Step 2c names the record to the
-   renderer in the chain the same way, as Holyland does, with a GS register write.)
+   STA_SCENE_RECORD_CHECK=1 runs VU1 alongside the records. At each batch it checks the inputs against VU1 memory
+   and compares the strip VU1 kicks to the output of port_model_place (port/platform/draw_record_check.c).
 
    Matrices are VU layout: m[i] is the i-th qword (a column: v' = m[0] v.x + m[1] v.y + m[2] v.z + m[3] v.w).
 
@@ -115,10 +107,8 @@ typedef struct PortDrawLights {
 #define PORT_DRAW_MORPH_WEIGHTS 8 /* the base shape's, then one a target */
 
 typedef struct PortDrawRecord {
-    const void *identity;                   /* the MdlInst: what pictures between pair by (2d; its place, which moves
-                                               when its pool compacts) */
+    uint64_t identity;                      /* instance serial, carried with the MdlInst through pool compaction */
     uint32_t mesh;                          /* the mesh's index in its model */
-    uint32_t layer;                         /* draw_layers.h's (2c) */
     uint32_t flags;                         /* PORT_DRAW_* */
     PortVertexFormat vertex_format;
     float bones[PORT_DRAW_BONES][4][4];     /* the mesh's bone, then the ones it blends: the game's matrices, to the
@@ -160,6 +150,8 @@ typedef struct PortDrawBatch {
     const void *vertices_sent; /* (the check's) where the DMA controller reads them this frame: the file's place
                                   after the pool's compaction, Pool_Compact, which runs before the frame is sent */
     uint32_t vertex_count;
+    uint32_t index;            /* in the mesh before culling */
+    const struct PortModelTexture *texture; /* static file texture if available */
     PortDrawPass pass;
     uint32_t prim;             /* PORT_PRIM_* */
     int32_t material[4][4];    /* the material's colours as VU1 has them (0x54-0x57: MdlMaterial's first 32 bytes,
@@ -168,8 +160,9 @@ typedef struct PortDrawBatch {
                                   drawing_effects), whose third is port_draw_effect_colour's and fourth unused */
 } PortDrawBatch;
 
-/* 1 when the game makes records (STA_SCENE_RECORD_CHECK; read once) */
+/* 1 when the game makes records (native drawing or STA_SCENE_RECORD_CHECK) */
 int port_draw_records_on(void);
+int port_draw_native_on(void);
 /* A mesh drawn: the record is copied (and takes the waves and point lights set last). Returns the VIF
    code for its set-up packet's first tag: the record's MARK, or 0 (a NOP) when records are off. */
 uint32_t port_draw_model(const PortDrawRecord *record);
@@ -179,6 +172,30 @@ void port_draw_batch(const PortDrawBatch *batch);
 void port_draw_effect_colour(const int32_t colour[4]);
 /* (Gfx_SendPacket) The frame's packets are sent: what was sent by reference is read now */
 void port_draw_frame_sent(void);
+
+/* Native drawing. The renderer takes records synchronously in chain order. When the reference renderer, a
+   recording or a developer check needs the PS2 draws too, VU1 also runs and only those consumers get its kicks. */
+struct PortGsModel;
+void port_draw_set_renderer(void (*draw)(const struct PortGsModel *), int need_packets);
+/* FxPrim's first three qwords stay in the game's double buffer. Read them when the chain reaches
+   this particle, after the game has applied fog, before VU1 would have run 0x4EE. */
+struct PortGsBillboard;
+void port_draw_set_billboard_renderer(void (*draw)(const struct PortGsBillboard *));
+int port_draw_billboards_on(void);
+uint32_t port_draw_billboard(const void *sprite, uint64_t identity, float depth_bias, const struct PortModelTexture *texture);
+/* One KAGG packet belonging to the most recent mesh setup. dir[3] scales the extrusion. */
+struct PortGsShadow;
+void port_draw_set_shadow_renderer(void (*draw)(const struct PortGsShadow *));
+void port_draw_shadow(const void *vertices_sent, uint32_t qwords, uint32_t count, const float dir[4],
+                      uint32_t width, uint32_t height);
+void port_draw_mark(uint32_t code);
+int port_draw_skip_upload(uint32_t code, uint32_t qwords);
+int port_draw_skip_vertices(const void *data, uint32_t qwords);
+int port_draw_skip_run(uint32_t pc);
+int port_draw_reference_only(void);
+void port_draw_run_end(void);
+void port_draw_chain_end(void);
+void port_draw_forget(void);
 
 /* ---- The check's taps (port/platform: VIF1, the DMA controller and VU1 call these while the check is on) ---- */
 

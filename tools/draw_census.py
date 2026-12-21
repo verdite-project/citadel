@@ -3,7 +3,7 @@
 every area a new game can begin in: what each game frame hands the renderer, and from where. One table, a column a
 run, each count's mean a game frame (and the most in one frame, for the walk).
 
-    tools/draw_census.py [--disc ISO] [--exe EXE] [--areas 10,12] [--jobs N] [--frames N] [--out FILE]
+    tools/draw_census.py [--draw native|ps2] [--disc ISO] [--exe EXE] [--areas 10,12] [--jobs N] [--frames N] [--out FILE]
 """
 import argparse
 import concurrent.futures
@@ -19,8 +19,9 @@ WALK_FROM = 5500
 def census(args, name, presses, frames, from_vblank, extra):
     with tempfile.TemporaryDirectory(prefix="sta_census_") as tmp:
         out = os.path.join(tmp, "census.tsv")
-        sta_runs.run(args.exe, args.disc, frames, ["--renderer", "scene"] + sta_runs.presses(presses) + extra,
-                     env={"STA_DRAW_CENSUS": out, "STA_DRAW_CENSUS_FROM": str(from_vblank)})
+        sta_runs.run(args.exe, args.disc, frames, ["--renderer", "scene", "--draw", args.draw] +
+                     sta_runs.presses(presses) + extra,
+                     env={"STA_DATA_DIR": tmp, "STA_DRAW_CENSUS": out, "STA_DRAW_CENSUS_FROM": str(from_vblank)})
         rows = {}
         with open(out) as f:
             for line in f:
@@ -35,12 +36,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--disc")
     parser.add_argument("--exe")
+    parser.add_argument("--draw", choices=["ps2", "native"], default="ps2")
     parser.add_argument("--areas", help="map files, comma-separated (default: all of sta_runs.AREAS)")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--frames", type=int, default=600, help="vblanks of play in each area (default 600)")
     parser.add_argument("--out", help="also write the table here")
     args = parser.parse_args()
-    args.exe = args.exe or sta_runs.find_exe()
+    args.exe = os.path.abspath(args.exe or sta_runs.find_exe())
     args.disc = sta_runs.find_disc(args.disc)
     areas = [int(a) for a in args.areas.split(",")] if args.areas else sta_runs.AREAS
 

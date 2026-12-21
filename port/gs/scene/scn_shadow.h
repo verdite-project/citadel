@@ -22,9 +22,11 @@
 
 #include <cstdint>
 #include <span>
+#include <map>
 #include <vector>
 
 #include "gs_front.h"
+#include "port/gs_backend.h"
 #include "scn_scene.h"
 
 namespace scn {
@@ -34,6 +36,7 @@ struct ShadowFound {
     uint64_t frame = 0;     // the stretch's FRAME: the buffer darkened
     uint64_t scissor = 0;   // ... and its SCISSOR
     uint32_t depth_base = 0, depth_width_64 = 0, depth_psm = 0; // the depth buffer the volumes were tested against
+    std::vector<ShadowPrism> prisms;
     std::vector<Vertex> volumes; // triangles in the frame's GS pixels, Z as the GS's; s: +1 adds, -1 subtracts
     float darken = 0;            // of the colour, what a pixel in shadow loses: 0 to 1
     float tint[3] = {};          // ... and the colour it is moved toward by as much (Cs): 0 to 1, black in most areas
@@ -58,6 +61,7 @@ public:
     // A primitive, before the builder draws it: which part of the game's shadow it is. At a stretch whose volumes
     // were seen, found() holds the shadow (until the next primitive is seen).
     Part see(const GsPrim &p);
+    void volume(const PortGsShadow &shadow, const GsPrim &state);
     const ShadowFound &found() const { return found_; }
 
 private:
@@ -76,7 +80,18 @@ private:
     DepthCopy copy_;
     uint32_t count_base_ = 0;    // the volumes' buffer
     std::vector<Vertex> volumes_;
+    std::vector<ShadowPrism> prisms_;
     ShadowFound found_;
+};
+
+// Find the old positions by the casting triangle, independent of pass order.
+// Earlier packets with no identity keep their existing fallback in the drawer.
+class ShadowHistory {
+    std::map<std::array<uint64_t, 4>, std::array<Vertex, ShadowPrism::vertices>> known_;
+public:
+    void capture(const Scene &scene);
+    bool previous(const ShadowPass &pass, std::span<Vertex> vertices) const;
+    void clear() { known_.clear(); }
 };
 
 } // namespace scn
