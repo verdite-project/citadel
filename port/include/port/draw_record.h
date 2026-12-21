@@ -182,6 +182,9 @@ typedef struct PortDrawBatch {
 /* 1 when the game makes records (native drawing or STA_SCENE_RECORD_CHECK) */
 int port_draw_records_on(void);
 int port_draw_native_on(void);
+/* Whether to update the weighted fog blend. A zero-weight native frame
+   reuses the previous blend. Keep unmodified inputs for packet comparisons. */
+int port_draw_blend_fog(float total);
 /* A mesh drawn: the record is copied (and takes the waves and point lights set last). Returns the VIF
    code for its set-up packet's first tag: the record's MARK, or 0 (a NOP) when records are off. */
 uint32_t port_draw_model(const PortDrawRecord *record);

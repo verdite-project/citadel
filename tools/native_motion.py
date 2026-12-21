@@ -6,13 +6,14 @@
 
 Both runs use the same fixed clock, scripted controls, and fresh memory cards. The PNGs are compared at their
 original resolution. The default stretch surrounds a turn (or a pause menu opening). Use repeated --at ranges
-to cover other events. Headless captures contain one image per vblank at all requested rates. Verifying the extra
-presentation phases above 60 Hz requires a window.
+to cover other events. Add --phases to render each intervening picture on the GPU.
+Capture waits for readback. Use a real window for timing and input-latency measurements.
 """
 
 import argparse
 import concurrent.futures
 import csv
+from fractions import Fraction
 from pathlib import Path
 import re
 import sys
@@ -47,8 +48,36 @@ def vblanks(case, requested, length, start):
     return list(range(event - 4, event - 4 + length))
 
 
-def read_picture(folder, vblank):
-    with Image.open(folder / f"frame_{vblank:06d}.png") as image:
+def capture_clock(rate):
+    """Independent tick counts for the fixed-speed headless clock in gs.c."""
+    if rate <= 60:
+        return Fraction(1)
+    if rate % 60 == 0:
+        return Fraction(rate, 60)
+    return Fraction(rate * 100, 5994)
+
+
+def ticks(vblank, clock):
+    # The first display tick at or after this vblank up to (but excluding)
+    # the first tick of the next. Use integer arithmetic at exact boundaries.
+    n, d = clock.numerator, clock.denominator
+    return range((vblank * n + d - 1) // d, ((vblank + 1) * n + d - 1) // d)
+
+
+def stamp(tick, clock):
+    """Vblank and phase in thousandths, matching the game's dump filenames."""
+    vblank, rest = divmod(tick * clock.denominator, clock.numerator)
+    phase = (2000 * rest + clock.numerator) // (2 * clock.numerator)
+    return vblank, min(999, phase)
+
+
+def picture_id(tick, clock):
+    vblank, phase = stamp(tick, clock)
+    return f"{vblank:06d}" + (f"_{phase:03d}" if phase else "")
+
+
+def read_picture(folder, tick, clock=1):
+    with Image.open(folder / f"frame_{picture_id(tick, clock)}.png") as image:
         return np.asarray(image.convert("RGB"), dtype=np.int16)
 
 
@@ -70,10 +99,11 @@ def local_peak(mask, tile):
 
 def measure(native, ps2, samples, args):
     rows = []
-    previous_vblank = None
+    previous_tick = None
     previous_residual = None
-    for vblank in samples:
-        a, b = read_picture(native, vblank), read_picture(ps2, vblank)
+    for tick in samples:
+        vblank, phase = stamp(tick, args.clock)
+        a, b = read_picture(native, tick, args.clock), read_picture(ps2, tick, args.clock)
         if a.shape != b.shape:
             raise ValueError(f"vblank {vblank} dimensions differ ({a.shape[1::-1]} vs {b.shape[1::-1]})")
         residual = a - b
@@ -82,34 +112,38 @@ def measure(native, ps2, samples, args):
         row = dict(vblank=vblank, width=a.shape[1], height=a.shape[0], off=float(mask.mean() * 100),
                    mean=float(np.abs(residual).mean()), tile=tile, tile_x=x, tile_y=y,
                    temporal=None, temporal_tile=None, temporal_tile_x=None, temporal_tile_y=None)
-        if previous_vblank is not None and previous_vblank + 1 == vblank:
+        if args.phases:
+            row.update(phase=phase, tick=tick)
+        if previous_tick is not None and previous_tick + 1 == tick:
             temporal = off_pixels(residual - previous_residual, args.delta)
             peak, x, y = local_peak(temporal, args.tile * args.scale)
             row.update(temporal=float(temporal.mean() * 100), temporal_tile=peak, temporal_tile_x=x, temporal_tile_y=y)
         rows.append(row)
-        previous_vblank, previous_residual = vblank, residual
+        previous_tick, previous_residual = tick, residual
     return rows
 
 
-def contact_sheet(folder, row, temporal, delta):
-    vblank = row["vblank"]
-    a = read_picture(folder / "native", vblank)
-    b = read_picture(folder / "ps2", vblank)
+def contact_sheet(folder, row, temporal, delta, clock):
+    tick = row.get("tick", row["vblank"])
+    a = read_picture(folder / "native", tick, clock)
+    b = read_picture(folder / "ps2", tick, clock)
     residual = a - b
     suffix = "spatial"
     if temporal:
-        residual -= read_picture(folder / "native", vblank - 1) - read_picture(folder / "ps2", vblank - 1)
+        residual -= (read_picture(folder / "native", tick - 1, clock) -
+                     read_picture(folder / "ps2", tick - 1, clock))
         suffix = "temporal"
     marked = a.copy()
     marked[off_pixels(residual, delta)] = (255, 0, 0)
-    path = folder / f"{suffix}_{vblank:06d}.png"
+    path = folder / f"{suffix}_{picture_id(tick, clock)}.png"
     Image.fromarray(np.concatenate((a, b, marked), axis=1).astype(np.uint8)).save(path)
     return path.name
 
 
 def play(args, name, case):
     area, presses, first, _last = case
-    samples = vblanks(name, args.at, args.length, first)
+    requested = vblanks(name, args.at, args.length, first)
+    samples = [tick for v in requested for tick in ticks(v, args.clock)]
     folder = args.out / name
     folder.mkdir()
     modes = {}
@@ -121,12 +155,14 @@ def play(args, name, case):
             # Board the ferry at its initial dock, facing the ferryman. A portable
             # quick save taken aboard cannot restore the moving boat's position.
             script += ["--place", "4880:2285,-300,-16380,0"]
-        log = sta_runs.run(args.exe, args.disc, samples[-1] + 2,
+        log = sta_runs.run(args.exe, args.disc, requested[-1] + 2,
                            ["--renderer", "scene", "--draw", mode, "--scale", str(args.scale),
                             "--frame-rate", str(args.frame_rate), "--dump-frames", str(capture),
-                            "--dump-at", ",".join(map(str, samples))] + script + sta_runs.presses(presses) + args.extra,
-                           log_path=folder / f"{mode}.log")
-        missing = [v for v in samples if not (capture / f"frame_{v:06d}.png").is_file()]
+                            "--dump-at", ",".join(map(str, requested))] + script + sta_runs.presses(presses) + args.extra,
+                           log_path=folder / f"{mode}.log",
+                           env={"STA_DATA_DIR": str(capture), "STA_DUMP_PHASES": "1" if args.phases else "0"})
+        times = [picture_id(tick, args.clock) for tick in samples]
+        missing = [t for t in times if not (capture / f"frame_{t}.png").is_file()]
         if missing:
             raise ValueError(f"{name} {mode} missing {len(missing)} dumps starting at vblank {missing[0]}")
         models = MODELS.search(log)
@@ -140,12 +176,16 @@ def play(args, name, case):
     return name, rows, modes
 
 
+def timestamp(row):
+    return f"{row['vblank']}.{row['phase']:03d}" if "phase" in row else str(row["vblank"])
+
+
 def describe_peak(rows, metric):
     measured = [row for row in rows if row[metric] is not None]
     if not measured:
         return "—"
     worst = max(measured, key=lambda row: row[metric])
-    return f"{worst[metric]:.3f}% at {worst['vblank']}"
+    return f"{worst[metric]:.3f}% at {timestamp(worst)}"
 
 
 def main():
@@ -156,6 +196,8 @@ def main():
     parser.add_argument("--cases", default="walk,area_10")
     parser.add_argument("--scale", type=int, choices=range(1, 7), default=1)
     parser.add_argument("--frame-rate", type=int, default=60)
+    parser.add_argument("--phases", action="store_true",
+                        help="capture all scheduled phases and reject missing interpolated pictures")
     parser.add_argument("--at", type=vblank_range, action="append", help="compare every vblank in FIRST:LAST, inclusive")
     parser.add_argument("--length", type=int, default=32, help="length of the default stretch")
     parser.add_argument("--jobs", type=int, default=1)
@@ -182,6 +224,7 @@ def main():
         parser.error("--out is required for captures")
     if args.frame_rate != 30 and not 60 <= args.frame_rate <= 360:
         parser.error("--frame-rate must be 30 or between 60 and 360")
+    args.clock = capture_clock(args.frame_rate) if args.phases else Fraction(1)
     if min(args.length, args.jobs, args.tile) <= 0 or args.top < 0 or not 0 <= args.delta < 255:
         parser.error("--length, --jobs and --tile must be positive, --top non-negative, and --delta in 0..254")
     limits = {"off": args.max_off, "tile": args.max_tile,
@@ -200,11 +243,13 @@ def main():
     lines = [
         "# Native model motion comparison", "",
         f"Scene renderer with native and PS2 draws, scale {args.scale}, requested rate {args.frame_rate}.",
-        "Headless captures sample one image per vblank. Additional presentation phases above 60 Hz need a window.", "",
+        ("All scheduled pictures are requested. Times include the phase in thousandths. "
+         "These synchronous captures do not measure presentation timing." if args.phases else
+         "Headless captures sample one image per vblank. Use --phases to include intermediate pictures."), "",
         f"An affected pixel differs by more than {args.delta} in any RGB channel. The local peak uses {tile}×{tile} "
         "rendered pixel tiles. Temporal error measures how much the difference between the two paths changes from the "
-        "previous vblank. Each case includes the full-resolution sequence, run logs and frame-level CSV.", "",
-        "| Case | Resolution | Frames | Native model passes | Between pictures (native / PS2) | Full frame | Tile | "
+        "previous sample. Each case includes the full-resolution sequence, run logs and frame-level CSV.", "",
+        "| Case | Resolution | Frames | Native model passes | Interpolated vblanks in run (native / PS2) | Full frame | Tile | "
         "Temporal | Temporal tile |", "|---|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     clips = []
@@ -240,8 +285,8 @@ def main():
                         key=lambda entry: max(entry[1][metric] / max(limits[metric], 1e-9) for metric in metrics),
                         reverse=True)
         for name, row in ranked[:args.top]:
-            sheet = contact_sheet(args.out / name, row, temporal, args.delta)
-            lines.append(f"- {name} vblank {row['vblank']} with {row[global_metric]:.3f}% full-frame and "
+            sheet = contact_sheet(args.out / name, row, temporal, args.delta, args.clock)
+            lines.append(f"- {name} vblank {timestamp(row)} with {row[global_metric]:.3f}% full-frame and "
                          f"{row[local_metric]:.3f}% peak tile error. [{sheet}]({name}/{sheet})")
     report = args.out / "report.md"
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")

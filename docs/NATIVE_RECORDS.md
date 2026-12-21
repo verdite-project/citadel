@@ -117,7 +117,9 @@ environment sprites and ten depth strips. Dual rendering retains the original pa
 - `tools/native_motion.py --out DIR --disc ISO --cases walk,area_10 --frame-rate 60` compares consecutive
   full-resolution pictures. It reports the maximum differences over the whole picture and over individual
   tiles, including changes between successive frames. Use the material switch above to isolate motion.
-  Headless captures have one sample per vblank. Checking additional display phases requires a window.
+  Add `--phases` to request every scheduled image, including intermediate pictures above 60 Hz.
+  The tool reports a missing phase if either path skips a picture, for example on a camera cut.
+  Ordinary headless captures still have one sample per vblank. Use a window for timing.
 - `tools/state_test.py --disc ISO --build out/windows-clang --draw native --check-pending --area 91 --frame-rate 60 --near 3`
   checks the first 14 delivered pictures as well as the regular samples and tests for packet fallback.
   Also try `--save-at 5001` to exercise the other field.
@@ -209,7 +211,8 @@ native glow enabled and original filtering, the ferryman and area 70 exceeded th
 threshold. The brighter glow needs review in motion.
 
 Keep `--draw ps2` as the default until the remaining differences have been reviewed. The area 43
-turn at 5,301 needs specific attention. Original packets there contain projected depths over
+turn at 5,301 needs specific attention. These measurements use the original fog inputs for
+comparison. The native fog correction described below changes that view. Original packets there contain projected depths over
 16 million and non-finite texture coordinates. At pixel (280, 100) the valid wall projects to
 depth 3,736 and the glow to 5,594, closer to the camera. Replacing native billboards with the
 original VU1 billboards still leaves the glow visible. The coverage trace cannot determine which
@@ -219,6 +222,52 @@ per-vertex colour conversion in comparison mode brought the peak from 0.92% to 0
 30 Hz geometry run of `tools/motion_compare.py --every 10` stayed below 0.7% on the walk,
 both menu cases and 27 of the 28 area starts. Area 43 was the exception. Check these views, the close walls, water, flash, HUD transitions and instant mouse turns
 on a visible display before retiring anything.
+
+### Fog and high-refresh checks, 21 December 2026
+
+In `Light_UpdateFog`, the ambient light and all nearby lights can contribute zero weight on entry
+to an area. Dividing by that sum put NaNs into the blend. The vector maths turned them into huge
+negative ranges that fed back into the player and the default fog. The fog carry then culled
+different groups of meshes each frame. In area 63 the camera stayed still and the input count
+held at 5,444 triangles. Between zero and 3,906 survived the strip and fog checks. The world was enabled
+throughout that sequence.
+
+Normal native rendering keeps the last valid blend for a zero-weight update and still publishes it
+to the active buffer. The reference, packet recording, dual-renderer comparison and
+`STA_NATIVE_MATERIALS=0` retain the original inputs. Consequently, use a normal native run to
+judge the correction. The before/after census captures changed in 18 area starts and the area 61
+menu. All 20 paired PS2 draw captures from areas 43 and 63 remained identical.
+
+Run `python tools/native_fog_test.py --out out/fog --render-size 2560x1440` with `STA_DISC` set.
+The script captures 384 pictures over four rates in areas 43 and 63, including the phases between
+vblanks. It checks full-resolution agreement at common timestamps across 60, 120 and 240 Hz.
+It also runs the flash detector on 320-pixel-wide copies, checking up to eight neighbours on each
+side. A flash affecting 0.2% of the image fails the test. At 640x448 the peak went from 48.340%
+to 0.000% in area 43 and from 53.379% to 0.020% in area 63. The fixed 2560x1440 run peaked at
+0.000% and 0.014% respectively. Every shared timestamp matched.
+
+`STA_DUMP_PHASES=1` with `--headless --dump-frames DIR` requests same-vblank delivery and
+synchronous readback of the scene renderer's intermediate images. A suffix such as `_250` means
+one quarter of the way to the next vblank. The extra frames use the presentation renderer's
+ordinary interpolation and Vulkan commands. The diagnostic skips the real-time deadline check.
+It does not synthesize repeats for unavailable phases. For area 63 use `--at 5312:5327` with
+`tools/native_motion.py --phases` for a lit stretch. The original PS2 draw path offered no
+intermediate images in the earlier 4,816 through 4,847 stretch.
+
+The area 10 flame enters the frame continuously in native motion while the VU1 version steps
+forward on game frames. With the original filtering at 120 Hz, this produced a 4.009% peak
+difference at 4,846. With `STA_BILLBOARD_RECORD_FALLBACK=1` to isolate geometry, 96-picture
+240 Hz sequences in areas 10, 11 and 70 all passed the spatial and temporal thresholds.
+At 144 Hz the camera-turn checks in areas 11 and 70 each captured all 39 expected samples
+across 16 vblanks. These checks complement the visual playtest.
+
+For an unattended input check use `STA_HIDDEN_WINDOW=1`, `STA_MOUSE_SWEEP=3000`,
+`STA_MOUSE_LEAD_PROBE=1` and `STA_MOUSE_LEAD_LOG=FILE` on a timed state load without scripted
+button presses. The probe enables lead with a constant one-degree offset even when the test
+options bypass saved settings. The hidden window samples synthetic motion between vblanks without
+taking focus or physical mouse events. In the area 70 sweep, after the first two seconds, neither
+120 Hz nor 240 Hz reversed the 450-degree-per-second yaw. At 240 Hz the median lead was 4.53 ms.
+This measures the renderer's chosen lead. It cannot establish display or physical input latency.
 
 ### Area 22 ferryman
 

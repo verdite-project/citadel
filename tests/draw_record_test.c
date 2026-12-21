@@ -616,10 +616,19 @@ int main(void) {
     /* off: no records */
 #ifdef _WIN32
     _putenv_s("STA_SCENE_RECORD_CHECK", "");
+    _putenv_s("STA_NATIVE_MATERIALS", "");
 #else
     unsetenv("STA_SCENE_RECORD_CHECK");
+    unsetenv("STA_NATIVE_MATERIALS");
 #endif
     CHECK(!port_draw_records_on());
+    CHECK(port_draw_blend_fog(0)); /* reference mode */
+    port_draw_set_renderer(take_draw, 0);
+    CHECK(!port_draw_blend_fog(0.0f) && !port_draw_blend_fog(-0.0f));
+    CHECK(port_draw_blend_fog(0.001f) && port_draw_blend_fog(1));
+    port_draw_set_renderer(take_draw, 1);
+    CHECK(port_draw_blend_fog(0.0f)); /* the reference needs the original input */
+    port_draw_set_renderer(NULL, 0);
     CHECK(port_draw_model(&r) == 0);
     CHECK(draw_record_count() == 0);
 

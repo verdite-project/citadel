@@ -63,7 +63,7 @@ static struct {
 } state;
 
 static void (*render)(const PortGsModel *);
-static int also_vu1, compare_lighting;
+static int also_vu1, compare_lighting, native_fog;
 static int reference_only;
 /* Positions immediately before the last send and at its end. A vblank
    can land with that DMA pending or the next layer chain already built. */
@@ -98,6 +98,7 @@ void port_draw_set_renderer(void (*draw)(const PortGsModel *), int need_packets)
     also_vu1 = need_packets || port_draw_check_on();
     const char *materials = getenv("STA_NATIVE_MATERIALS");
     compare_lighting = also_vu1 && materials && strcmp(materials, "0") == 0;
+    native_fog = draw && !need_packets && (!materials || strcmp(materials, "0") != 0);
 }
 
 void port_draw_set_shadow_renderer(void (*draw)(const PortGsShadow *)) {
@@ -127,6 +128,10 @@ void port_draw_billboard_material(uint32_t mark, const PortDrawMaterial *surface
     if ((mark & 0xFFFF0000u) == BILLBOARD_MARK && (p->serial & 0xFFFFu) == (mark & 0xFFFFu)) {
         p->surface = *surface;
     }
+}
+
+int port_draw_blend_fog(float total) {
+    return !native_fog || total != 0.0f;
 }
 
 int port_draw_native_on(void) {

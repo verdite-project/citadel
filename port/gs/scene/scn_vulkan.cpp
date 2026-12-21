@@ -4551,6 +4551,8 @@ struct VblankPicture {
 struct BetweenPicture {
     float phase = 0;
     double shown_s = 0;
+    PortGsFrame *capture = nullptr; // only for synchronous headless readback
+    Reply *reply = nullptr;
 };
 // A save state's part (port/include/port/savestate.h): written or read through io on the renderer's thread, between
 // vblanks, while the sender waits for the reply (1: done)
@@ -5150,6 +5152,35 @@ bool room_until(double until_s) {
     return true;
 }
 
+// Use the same pipeline and scratch attachments for timed presentation and
+// deterministic phase capture. Capture skips only deadline selection.
+Slot *render_between(const BetweenPicture &b) {
+    float t = between_time(g->vblanks, b.phase);
+    uint32_t target = no_surface;
+    PictureMotion moved = t >= 0.0f ? moved_matrices(t, target, b.shown_s) : PictureMotion{};
+    if (moved.empty()) {
+        return nullptr;
+    }
+    Slot &slot = g->betweens[g->between_next];
+    g->between_next = (g->between_next + 1) % between_slot_count;
+    if (slot.pool == VK_NULL_HANDLE && !create_slot(slot)) {
+        destroy_slot(slot);
+        return nullptr;
+    }
+    retire_slot(slot);
+    th->ring.forget(reinterpret_cast<uint64_t>(slot.picture.image));
+    bool made = ensure_arena(slot, arena_bytes(g->frame)) && begin_slot(slot, PictureKind::between) &&
+                record_between(slot, g->scanout, 0, moved, target);
+    if (g->recording == &slot) {
+        submit_slot(slot); // (whatever was recorded: its command buffer ends)
+    }
+    g->recording = &g->slots[g->current];
+    if (!made) {
+        return nullptr;
+    }
+    return &slot;
+}
+
 // (the renderer's thread) A picture between by pull (scn_pull.h): begun no sooner than its cost before its time, the
 // game's packets taken in meanwhile; drawn once the GPU has room, unless its moment has passed or the next offered
 // would be ready no later; handed out to be shown at its time
@@ -5180,34 +5211,12 @@ void between_now(const BetweenPicture &b) {
     case PullChoice::later_nearer: g->pulled.later_nearer++; return;
     case PullChoice::make: break;
     }
-    float t = between_time(g->vblanks, b.phase);
-    uint32_t target = no_surface;
-    PictureMotion moved = t >= 0.0f ? moved_matrices(t, target, b.shown_s) : PictureMotion{};
-    if (moved.empty()) {
+    if (auto *slot = render_between(b)) {
+        hand_out(*slot, b.shown_s);
+        g->pulled.made++;
+    } else {
         g->pulled.none++;
-        return;
     }
-    Slot &slot = g->betweens[g->between_next];
-    g->between_next = (g->between_next + 1) % between_slot_count;
-    if (slot.pool == VK_NULL_HANDLE && !create_slot(slot)) {
-        destroy_slot(slot);
-        g->pulled.none++;
-        return;
-    }
-    retire_slot(slot);
-    th->ring.forget(reinterpret_cast<uint64_t>(slot.picture.image));
-    bool made = ensure_arena(slot, arena_bytes(g->frame)) && begin_slot(slot, PictureKind::between) &&
-                record_between(slot, g->scanout, 0, moved, target);
-    if (g->recording == &slot) {
-        submit_slot(slot); // (whatever was recorded: its command buffer ends)
-    }
-    g->recording = &g->slots[g->current];
-    if (!made) {
-        g->pulled.none++;
-        return;
-    }
-    hand_out(slot, b.shown_s);
-    g->pulled.made++;
 }
 
 // STA_SCENE_MESH_CHECK=1 (developers'): each mesh vertex drawn and not left to the clipper, placed as scn_mesh.vert
@@ -5652,7 +5661,13 @@ void process(Message &m) {
         vsync_now(*vblank);
     } else if (BetweenPicture *between = std::get_if<BetweenPicture>(&m)) {
         ThreadZone work(&between_zone, "scene: a picture between (by pull)", ZONE_WORK);
-        between_now(*between);
+        if (between->reply) {
+            Slot *slot = render_between(*between);
+            int given = slot ? give(*slot, between->capture) : 0;
+            th->inbox.answer(between->reply, given);
+        } else {
+            between_now(*between);
+        }
     } else if (const ScaleChange *change = std::get_if<ScaleChange>(&m)) {
         th->inbox.answer(change->reply, rescale_now(change->scale_x, change->scale_y) ? 1 : 0);
     } else if (const StatePart *part = std::get_if<StatePart>(&m)) {
@@ -5862,6 +5877,12 @@ void scene_set_frame_rate(int pictures_a_second) {
     th->frame_rate.store(rate, std::memory_order_relaxed);
 }
 
+int scene_capture_between(PortGsFrame *frame) {
+    Reply reply;
+    if (!post(BetweenPicture{frame->phase, 0, frame, &reply}, false)) return 0;
+    return th->inbox.wait_reply(reply);
+}
+
 void scene_between(float phase, double shown_s) {
     BetweenPicture b;
     b.phase = phase;
@@ -5953,4 +5974,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_model,
                                                  scn::scene_billboard,
                                                  scn::scene_shadow_volume,
-                                                 scn::scene_ui};
+                                                 scn::scene_ui,
+                                                 scn::scene_capture_between};

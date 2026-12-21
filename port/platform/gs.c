@@ -56,6 +56,7 @@ static uint32_t *frame_pixels;     /* the picture read back for the window and -
 static uint32_t *reference_pixels; /* the reference's, when comparing */
 static uint32_t *shrunk_pixels;    /* (comparing at --scale 2 or 3) the picture averaged down to the GS's size */
 static long long vblanks;
+static int dump_phases;
 static GsStreamWriter *recording; /* --record-gs */
 
 /* Pictures at their times: the vblank's own picture waiting for its time (the pacing's wait), and the count */
@@ -170,9 +171,13 @@ const PortGsDevice *port_gs_init(void) {
     } else {
         return NULL;
     }
-    /* compared pictures must be the same vblank's */
-    if (!renderer->open(reference != NULL ? PORT_GS_PICTURE_SAME_VBLANK : PORT_GS_PICTURE_LATER, scale_across(),
-                        (uint32_t)port_options.scale)) {
+    /* A phase capture must read the vblank that owns the extra pictures,
+       without the normal two-vblank readback delay. */
+    const char *phases = getenv("STA_DUMP_PHASES");
+    dump_phases = phases && strcmp(phases, "1") == 0 && port_options.headless && port_options.dump_frames &&
+                  renderer->capture_between && !reference;
+    PortGsPacing pacing = reference || dump_phases ? PORT_GS_PICTURE_SAME_VBLANK : PORT_GS_PICTURE_LATER;
+    if (!renderer->open(pacing, scale_across(), (uint32_t)port_options.scale)) {
         renderer = NULL;
         PORT_FATAL("the renderer did not start (--renderer none runs without one)");
     }
@@ -874,6 +879,15 @@ static VblankPictures vblank_pictures(double own_s) {
     return p;
 }
 
+/* Use the same clock and phase naming as the flash analysis tools.
+   Keep phase zero's original filename. Do not manufacture a repeat on cuts. */
+static void dump_phase(const PortGsFrame *frame) {
+    int phase = (int)(frame->phase * 1000 + 0.5f);
+    char suffix[16] = "";
+    if (phase > 0) snprintf(suffix, sizeof(suffix), "_%03d", phase < 1000 ? phase : 999);
+    dump(frame, suffix);
+}
+
 void port_gs_vblank(void) {
     const uint64_t *privileged = EE_HW(const uint64_t *, GS_PRIVILEGED);
     int field = (*EE_HW(volatile uint64_t *, GS_CSR) & CSR_FIELD) != 0;
@@ -904,6 +918,9 @@ void port_gs_vblank(void) {
         pictures = vblank_pictures(port_vblank_due_s());
         frame.shown_s = pictures.own_shown_s;
         frame.phase = pictures.own_phase;
+    } else if (dump_phases && dumping) {
+        pictures = vblank_pictures((double)vblanks * VBLANK_SECONDS);
+        frame.phase = pictures.own_phase;
     }
     got = renderer_vsync(privileged, field, frame.want != 0 ? &frame : NULL);
     if ((got & (PORT_GS_PIXELS | PORT_GS_SMALL)) && keeping) {
@@ -918,7 +935,15 @@ void port_gs_vblank(void) {
             compare(&frame, &other, field);
         }
     } else if ((got & PORT_GS_PIXELS) && dumping) {
-        dump(&frame, "");
+        if (dump_phases) {
+            dump_phase(&frame);
+            for (int i = 0; i < pictures.count; ++i) {
+                frame.phase = pictures.phases[i];
+                if (renderer->capture_between(&frame) & PORT_GS_PIXELS) dump_phase(&frame);
+            }
+        } else {
+            dump(&frame, "");
+        }
     }
     if (at_its_time) {
         for (int i = 0; i < pictures.count; i++) {

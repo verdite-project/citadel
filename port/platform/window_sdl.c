@@ -96,10 +96,14 @@ static void free_queue(void) {
     }
 }
 
+static int hidden_sweep;
+
 static SDL_WindowFlags test_window_flags(void) {
     // Exercise the swapchain and the extra presentation phases in unattended
     // timing tests. A hidden window cannot measure scanout or input latency.
-    return getenv("STA_HIDDEN_WINDOW") ? SDL_WINDOW_HIDDEN : 0;
+    const int hidden = getenv("STA_HIDDEN_WINDOW") != NULL;
+    hidden_sweep = hidden && getenv("STA_MOUSE_SWEEP") != NULL;
+    return hidden ? SDL_WINDOW_HIDDEN : 0;
 }
 
 /* The window with SDL's Vulkan renderer on the renderer's device: 1 when made, else nothing is left made */
@@ -496,7 +500,8 @@ int port_window_read_motion(void) {
     double now;
     int taken;
 
-    if (window == NULL || !mouse_held || !port_mouse_look_lead()) {
+    if (window == NULL || (!mouse_held && !(hidden_sweep && port_mouse_look_wanted())) ||
+        !port_mouse_look_lead()) {
         return 0;
     }
     now = port_wall_seconds();
@@ -504,6 +509,13 @@ int port_window_read_motion(void) {
         return 1;
     }
     next_s = now + PORT_WINDOW_MOTION_EVERY_S;
+    if (!mouse_held) {
+        /* The hidden timing run has no keyboard focus. Sample its synthetic
+           sweep on the live input clock without consuming physical events. */
+        port_mouse_look_sweep(now);
+        port_mouse_lead_read(now);
+        return 1;
+    }
     SDL_PumpEvents(); /* (the other events wait in SDL's queue for the vblank's) */
     do {
         taken = SDL_PeepEvents(events, 64, SDL_GETEVENT, SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_MOTION);

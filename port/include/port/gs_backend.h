@@ -275,6 +275,9 @@ typedef struct {
     void (*billboard)(const PortGsBillboard *billboard);
     void (*shadow_volume)(const PortGsShadow *shadow);
     void (*ui)(const PortGsUi *ui);
+    /* Headless diagnostics only. Render the requested phase of the last
+       vblank and wait for its pixels. Zero means there is no such picture. */
+    int (*capture_between)(PortGsFrame *frame);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */
