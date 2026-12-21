@@ -3561,10 +3561,19 @@ static_assert(sizeof(PortModelVertex) == 64, "scn_model.glsl's ModelVertex");
 
 // scn_model_check.comp's ModelCase
 struct ModelCase {
-    uint32_t setup, pass, vertex, index, targets_first, targets_count, unused[2];
+    uint32_t setup, pass, vertex, index, targets_first, targets_count;
+    float alpha_probe;
+    uint32_t unused;
     float material[3][4];
 };
 static_assert(sizeof(ModelCase) == 80, "scn_model_check.comp's ModelCase");
+
+// The regular synthetic draws use nonnegative colours. Exercise the signed
+// inputs seen on the ferry as well as fractional and byte boundaries.
+constexpr std::array<std::array<float, 2>, 10> alpha_probes{{
+    {-4, 252}, {-7, 249}, {-10, 246}, {-7.75f, 249}, {-0.75f, 0},
+    {-256, 0}, {-257, 255}, {0, 0}, {128.5f, 128.5f}, {255, 255}
+}};
 
 // The cases and what the C made of them
 struct ModelCheckInput {
@@ -3613,6 +3622,7 @@ void add_model_sample(ModelCheckInput &in, uint32_t seed) {
             c.index = i;
             c.targets_first = first_target;
             c.targets_count = static_cast<uint32_t>(target_count);
+            c.alpha_probe = alpha_probes[in.cases.size() % alpha_probes.size()][0];
             std::memcpy(c.material, material.rows, sizeof(c.material));
             in.cases.push_back(c);
             in.placed.push_back(placed[i]);
@@ -3662,6 +3672,9 @@ void compare_model_case(const ModelOut &gpu, const PortModelPlaced &c, uint32_t 
         if (!near_enough(gpu.stq_fog[lane], c.stq[lane], 1e-3, part * 10)) {
             what = "S T Q";
         }
+    }
+    if (what == nullptr && gpu.flags[1] != alpha_probes[case_index % alpha_probes.size()][1]) {
+        what = "vertex alpha conversion";
     }
     // A visibility change loses a triangle even if the two fog colours are identical.
     const FogMatch fog = compare_fog(gpu.stq_fog[3], gpu_flags, c.fog, c.flags);

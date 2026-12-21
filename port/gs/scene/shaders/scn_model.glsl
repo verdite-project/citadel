@@ -82,6 +82,13 @@ uint model_fixed_low_bits(float f, int fraction_bits) {
     return uint(whole) & 0xFFFFu;
 }
 
+// Some materials produce signed alpha (the ferryman's face covering in area 22).
+// The packed vertex carries the low byte of the truncated result: -7 becomes 249.
+// Preserve fractional positive alpha for native filtering and blending.
+float model_draw_alpha(float alpha) {
+    return alpha < 0.0 ? float(model_fixed_low_bits(alpha, 0) & 255u) : alpha;
+}
+
 // The fog in 1/4096ths, its low 16 bits (model_maths.c's fog_fixed)
 uint model_fog_fixed(float fog) {
     return model_fixed_low_bits(fog, 12);

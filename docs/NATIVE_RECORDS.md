@@ -167,3 +167,22 @@ area 70 reached 48.02% at vblank 5,161 and area 91 reached 27.09% at 5,021. Chan
 screen-space interpolation of vertex colours and fog introduced larger errors in other views.
 Keep both reference paths available while investigating near-plane lighting, the remaining
 feedback effects and the transition from saved DMA to a fresh frame.
+
+### Area 22 ferryman
+
+The covering below the eyes uses negative vertex alpha. A value of -7 is drawn as 249
+because the original vertex format takes the low byte after truncating towards zero.
+Convert negative alpha on the vertex before interpolation. Clamping the signed value
+in the fragment shader makes the covering disappear and reveals geometry behind it.
+Leave nonnegative fractional alpha intact. `STA_SCENE_MODEL_CHECK=1` includes signed
+alpha and byte-boundary probes.
+
+To reproduce the view from a new game without a saved boat position, set
+`STA_NATIVE_MATERIALS=0` and run the following comparison with `STA_DISC` set.
+
+```text
+python tools/native_motion.py --cases boatman --frame-rate 30 --tile 32 --out out/ferry-check
+```
+
+The case boards at the initial dock and captures 32 consecutive frames during dialogue.
+The tile check catches an error confined to the lower face even when most of the frame matches.

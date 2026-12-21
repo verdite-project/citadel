@@ -100,6 +100,8 @@ void main() {
         }
     }
 
+    // Convert before interpolation so a negative corner cannot cut a hole in the strip.
+    p.colour.a = model_draw_alpha(p.colour.a);
     v_rgba = p.colour;
     v_stq = p.stq; // unused, the fragment shader selects the smooth attributes
     v_fog = p.fog;

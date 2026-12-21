@@ -14,11 +14,12 @@ struct ModelCase {
     uint index;         // in its batch
     uint targets_first;
     uint targets_count;
-    uint unused[2];
+    float alpha_probe;
+    uint unused;
     vec4 material[3];
 };
 layout(std430, set = 0, binding = 3) readonly buffer ModelCases { ModelCase model_cases[]; };
-// Per case: screen, clip, (S T Q, F), colour, (flags, 0, 0, 0)
+// Per case: screen, clip, (S T Q, F), colour, (flags, converted test alpha, 0, 0)
 layout(std430, set = 0, binding = 4) writeonly buffer ModelOut { vec4 model_out[]; };
 layout(push_constant) uniform Check { uint count; } check;
 
@@ -34,5 +35,5 @@ void main() {
     model_out[i * 5u + 1u] = p.clip;
     model_out[i * 5u + 2u] = vec4(p.stq, p.fog);
     model_out[i * 5u + 3u] = p.colour;
-    model_out[i * 5u + 4u] = vec4(uintBitsToFloat(p.flags), 0.0, 0.0, 0.0);
+    model_out[i * 5u + 4u] = vec4(uintBitsToFloat(p.flags), model_draw_alpha(c.alpha_probe), 0.0, 0.0);
 }

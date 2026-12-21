@@ -2,7 +2,7 @@
 """Compare native model draws with the scene renderer's PS2 draw path over consecutive vblanks.
 
     python tools/native_motion.py --out DIR --disc ISO [--exe EXE]
-           [--cases walk,area_10|all|list] [--scale 1] [--frame-rate 60] [--at FIRST:LAST]
+           [--cases walk,area_10,boatman|all|list] [--scale 1] [--frame-rate 60] [--at FIRST:LAST]
 
 Both runs use the same fixed clock, scripted controls, and fresh memory cards. The PNGs are compared at their
 original resolution. The default stretch surrounds a turn (or a pause menu opening). Use repeated --at ranges
@@ -41,6 +41,8 @@ def vblank_range(spec):
 def vblanks(case, requested, length, start):
     if requested:
         return sorted({v for span in requested for v in span})
+    if case == "boatman":
+        return list(range(start, start + length))
     event = 6200 if case == "walk" else start + (100 if case.startswith("menu_") else 20)
     return list(range(event - 4, event - 4 + length))
 
@@ -115,6 +117,10 @@ def play(args, name, case):
         capture = folder / mode
         capture.mkdir()
         script = ["--start-area", str(area)] if area is not None else []
+        if name == "boatman":
+            # Board the ferry at its initial dock, facing the ferryman. A portable
+            # quick save taken aboard cannot restore the moving boat's position.
+            script += ["--place", "4880:2285,-300,-16380,0"]
         log = sta_runs.run(args.exe, args.disc, samples[-1] + 2,
                            ["--renderer", "scene", "--draw", mode, "--scale", str(args.scale),
                             "--frame-rate", str(args.frame_rate), "--dump-frames", str(capture),
@@ -163,6 +169,8 @@ def main():
     parser.add_argument("extra", nargs="*")
     args = parser.parse_args()
     cases = motion_compare.cases()
+    # During dialogue the covering under the eyes has negative vertex alpha.
+    cases["boatman"] = (22, sta_runs.NEW_GAME + ["5130:circle", "5210:circle", "5450:circle"], 5584, 5615)
     if args.cases == "list":
         print("\n".join(cases))
         return 0
