@@ -15,7 +15,8 @@ struct Circuit {
 };
 
 layout(push_constant) uniform Scan {
-    uint width, height, pmode, bgcolor, scale_x, scale_y, pad1, pad2;
+    uint width, height, pmode, bgcolor, scale_x, scale_y, denom_x, denom_y;
+    uint src_width, src_height, pad1, pad2;
     Circuit c[2];
 } sc;
 
@@ -23,16 +24,21 @@ uint bits(uint v, uint lo, uint n) {
     return (v >> lo) & ((1u << n) - 1u);
 }
 
+uvec2 raster_at(uvec2 p) {
+    uvec2 denom = uvec2(sc.denom_x, sc.denom_y);
+    return (p * uvec2(sc.scale_x, sc.scale_y) + denom - 1u) / denom;
+}
+
 vec4 read_circuit(uint i, uvec2 p, out bool inside) {
     Circuit c = sc.c[i];
-    uvec2 out_at = uvec2(c.out_x, c.out_y) * uvec2(sc.scale_x, sc.scale_y);
+    uvec2 out_at = raster_at(uvec2(c.out_x, c.out_y));
     inside = c.enabled != 0u && p.x >= out_at.x && p.y >= out_at.y;
     if (!inside) {
         return vec4(0.0);
     }
     uvec2 q = p - out_at;
     q.y >>= c.y_shift;
-    ivec2 at = ivec2(uvec2(c.dbx, c.dby) * uvec2(sc.scale_x, sc.scale_y) + q);
+    ivec2 at = ivec2(raster_at(uvec2(c.dbx, c.dby)) + q);
     vec4 v = i == 0u ? texelFetch(circuit1, at, 0) : texelFetch(circuit2, at, 0);
     v *= 255.0;
     if (c.kind == 1u) {
@@ -47,6 +53,11 @@ void main() {
         return;
     }
     uvec2 p = min(at, uvec2(sc.width - 1u, sc.height - 1u));
+    if (sc.src_width != sc.width || sc.src_height != sc.height) {
+        // Other GS display modes still fill the requested picture. In the gameplay mode each raster pixel
+        // is read directly from its surface at the same size.
+        p = p * uvec2(sc.src_width, sc.src_height) / uvec2(sc.width, sc.height);
+    }
     bool in1, in2;
     vec4 c1 = read_circuit(0u, p, in1), c2 = read_circuit(1u, p, in2);
     vec3 bg = vec3(bits(sc.bgcolor, 0u, 8u), bits(sc.bgcolor, 8u, 8u), bits(sc.bgcolor, 16u, 8u));

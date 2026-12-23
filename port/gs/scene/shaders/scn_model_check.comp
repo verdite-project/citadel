@@ -1,0 +1,39 @@
+#version 450
+// STA_SCENE_MODEL_CHECK=1 (developers): scn_model.glsl on the GPU against port/platform/model_maths.c, once at the
+// start (scn_vulkan.cpp's check_model_maths). Each invocation places one vertex of a made-up batch as its case says; the CPU
+// compares what comes back with the C's.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 64) in;
+
+#include "scn_model.glsl"
+
+struct ModelCase {
+    uint setup;
+    uint pass;
+    uint vertex;        // in model_vertices
+    uint index;         // in its batch
+    uint targets_first;
+    uint targets_count;
+    float alpha_probe;
+    uint unused;
+    vec4 material[3];
+};
+layout(std430, set = 0, binding = 3) readonly buffer ModelCases { ModelCase model_cases[]; };
+// Per case: screen, clip, (S T Q, F), colour, (flags, converted test alpha, 0, 0)
+layout(std430, set = 0, binding = 4) writeonly buffer ModelOut { vec4 model_out[]; };
+layout(push_constant) uniform Check { uint count; } check;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= check.count) {
+        return;
+    }
+    ModelCase c = model_cases[i];
+    ModelPlaced p = model_place(c.setup, c.material, c.pass, model_vertices[c.vertex], c.index,
+                                ModelTargetsAt(c.targets_first, c.targets_count));
+    model_out[i * 5u] = p.screen;
+    model_out[i * 5u + 1u] = p.clip;
+    model_out[i * 5u + 2u] = vec4(p.stq, p.fog);
+    model_out[i * 5u + 3u] = p.colour;
+    model_out[i * 5u + 4u] = vec4(uintBitsToFloat(p.flags), model_draw_alpha(c.alpha_probe), 0.0, 0.0);
+}

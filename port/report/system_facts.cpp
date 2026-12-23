@@ -85,6 +85,12 @@ std::string run_facts() {
     out += "Disc: " + disc_name() + "\n";
     out += format("Renderer: %s, scale %d, native draws %s\n", renderer_name(port_options.renderer), port_options.scale,
                   port_options.native_draw ? "on" : "off");
+    if (port_options.renderer == PORT_RENDERER_SCENE) {
+        out += format("Draw path: %s\n", port_options.draw_native ? "native" : "ps2");
+        if (port_options.render_width) {
+            out += format("Fixed raster: %dx%d\n", port_options.render_width, port_options.render_height);
+        }
+    }
     out += format("Frame rate: %d a second now (asked: %d; -1 the screen's), VSync %s, adaptive sync %s\n",
                   port_gs_frame_rate(), port_options.frame_rate, port_options.vsync ? "on" : "off",
                   port_options.adaptive_sync ? "on" : "off");

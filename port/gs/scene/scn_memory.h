@@ -46,7 +46,7 @@ public:
     void write(uint32_t psm, uint32_t base_block, uint32_t width_64, uint32_t x, uint32_t y, uint32_t value);
 
     // The CLUT load TEX0 asks for (its CLD decided by the front end), with TEXCLUT for CSM2 (GS User's Manual 3.4.7)
-    void load_clut(uint64_t tex0, uint64_t texclut);
+    void load_clut(uint64_t tex0, uint64_t texclut, std::span<const uint8_t> palette = {});
     // The CLUT as the GS keeps it: 512 halfwords (a 32-bit colour's low half at its entry, its high half 256 on)
     std::span<const uint16_t> clut() const { return clut_; }
 

@@ -9,39 +9,8 @@ layout(set = 0, binding = 6) uniform sampler2D tex;
 
 #include "scn_filter.glsl"
 
-layout(location = 0) noperspective in vec4 v_gs_rgba;
-layout(location = 1) noperspective in vec3 v_gs_stq;
-layout(location = 2) noperspective in float v_gs_fog;
-// (a mesh triangle the GPU clips, scn_mesh.vert: the same interpolated in the triangle's space, right on the part in
-// front of the eye where a corner lies behind it)
-layout(location = 3) smooth in vec4 v_whole_rgba;
-layout(location = 4) smooth in vec3 v_whole_stq;
-layout(location = 5) smooth in float v_whole_fog;
-layout(location = 6) flat in uint v_whole;
-
-vec4 v_rgba; // (the one of the two the triangle has: main)
-vec3 v_stq;
-float v_fog;
-
-layout(location = 0, index = 0) out vec4 out_colour;
-layout(location = 0, index = 1) out vec4 out_factor;
-
-uint bits(uint v, uint lo, uint n) {
-    return (v >> lo) & ((1u << n) - 1u);
-}
-
-bool compare(uint test, uint a, uint ref) {
-    switch (test) {
-    case 0u: return false;
-    case 1u: return true;
-    case 2u: return a < ref;
-    case 3u: return a <= ref;
-    case 4u: return a == ref;
-    case 5u: return a >= ref;
-    case 6u: return a > ref;
-    default: return a != ref;
-    }
-}
+vec4 material_sample(vec2 uv) { return texture(tex, uv); }
+#include "scn_surface.glsl"
 
 // A texel's alpha as TEXA makes it (GS User's Manual 3.4.6): a surface sampled as a 24- or 16-bit texture keeps no
 // alpha of its own, only (16-bit) the stored bit
@@ -65,13 +34,16 @@ uvec4 texa_alpha(uvec4 t) {
 // a spill takes it. p: in GS texels (a texel's centre at + 0.5).
 uvec4 bilinear_texa(vec2 p, bool clamp_u, bool clamp_v) {
     ivec2 size = textureSize(tex, 0);
-    ivec2 scale = ivec2(pc.scale_x, pc.scale_y);
-    ivec2 i = ivec2(floor(p)) * scale;
+    // Select the first physical pixel of each logical texel. With a non-integer
+    // framebuffer scale adjacent logical texels can span different pixel counts.
+    vec2 logical = round(1.0 / pc.image_inv);
+    ivec2 i = ivec2(ceil(floor(p) * vec2(size) / logical));
+    ivec2 j = ivec2(ceil((floor(p) + 1.0) * vec2(size) / logical));
     vec2 f = floor(fract(p) * 16.0) / 16.0;
     vec4 a = vec4(texa_alpha(gs_image_texel(tex, i, size, clamp_u, clamp_v)));
-    vec4 b = vec4(texa_alpha(gs_image_texel(tex, i + ivec2(scale.x, 0), size, clamp_u, clamp_v)));
-    vec4 c = vec4(texa_alpha(gs_image_texel(tex, i + ivec2(0, scale.y), size, clamp_u, clamp_v)));
-    vec4 d = vec4(texa_alpha(gs_image_texel(tex, i + scale, size, clamp_u, clamp_v)));
+    vec4 b = vec4(texa_alpha(gs_image_texel(tex, ivec2(j.x, i.y), size, clamp_u, clamp_v)));
+    vec4 c = vec4(texa_alpha(gs_image_texel(tex, ivec2(i.x, j.y), size, clamp_u, clamp_v)));
+    vec4 d = vec4(texa_alpha(gs_image_texel(tex, j, size, clamp_u, clamp_v)));
     return uvec4(floor(mix(mix(a, b, f.x), mix(c, d, f.x), f.y)));
 }
 
@@ -100,17 +72,43 @@ uvec4 sample_texture() {
     vec2 p = uv * pc.image_inv * vec2(textureSize(tex, 0)) - 0.5; // (in the image's texels)
     bool clamp_u = (pc.flags & DRAW_CLAMP_U) != 0u, clamp_v = (pc.flags & DRAW_CLAMP_V) != 0u;
     if ((pc.flags & (DRAW_TEX_ALPHA24 | DRAW_TEX_ALPHA16)) != 0u) {
-        return bilinear_texa(uv * pc.image_inv * vec2(textureSize(tex, 0)) / vec2(pc.scale_x, pc.scale_y) - 0.5,
-                             clamp_u, clamp_v);
+        return bilinear_texa(uv - 0.5, clamp_u, clamp_v);
     }
     return (pc.flags & DRAW_FILTER_UNIT) != 0u ? gs_bilinear_unit(tex, p, clamp_u, clamp_v)
                                                : gs_bilinear_fetch4(tex, p, clamp_u, clamp_v);
 }
 
 void main() {
-    v_rgba = v_whole != 0u ? v_whole_rgba : v_gs_rgba;
-    v_stq = v_whole != 0u ? v_whole_stq : v_gs_stq;
-    v_fog = v_whole != 0u ? v_whole_fog : v_gs_fog;
+    surface_attributes();
+    if ((pc.flags & DRAW_SCREEN_CLEAR) != 0u) {
+        out_colour = v_rgba / 255.0;
+        out_factor = vec4(0.0);
+        return;
+    }
+    if ((pc.flags & DRAW_SCREEN_LAYER) != 0u) {
+        vec3 rgb = v_rgba.rgb / 255.0;
+        if ((pc.flags & DRAW_TEXTURE) != 0u) {
+            vec2 uv = v_stq.xy * pc.image_inv;
+            vec3 frame;
+            if (pc.tex_size.x > 0.0) {
+                // Four bilinear taps over the original soften footprint in logical pixels.
+                vec2 r = pc.tex_size * pc.image_inv;
+                frame = (texture(tex, uv - r).rgb + texture(tex, uv + r).rgb +
+                         texture(tex, uv + vec2(-r.x, r.y)).rgb + texture(tex, uv + vec2(r.x, -r.y)).rgb) * 0.25;
+            } else {
+                frame = texture(tex, uv).rgb;
+            }
+            rgb = max(frame - unpackUnorm4x8(pc.fogcol).rgb, vec3(0)) * v_rgba.rgb / 128.0;
+        }
+        float alpha = v_rgba.a / 128.0;
+        out_colour = vec4(rgb * alpha, v_rgba.a / 255.0);
+        out_factor = vec4(0.0, 0.0, 0.0, min(alpha, 1.0));
+        return;
+    }
+    if ((pc.flags & DRAW_MODEL_MATERIAL) != 0u) {
+        model_material();
+        return;
+    }
     uvec4 f = uvec4(clamp(floor(v_rgba), 0.0, 255.0));
     if ((pc.flags & DRAW_TEXTURE) != 0u) {
         uvec4 t = sample_texture();
@@ -177,6 +175,11 @@ void main() {
     } else if ((pc.flags & DRAW_BLEND_UP) != 0u) {
         s = whole ? ceil(s) : s + half_level;
     }
+    float factor = min(c, 1.0);
+    if ((pc.flags & DRAW_PABE) != 0u) {
+        factor = f.a < 128u ? 0.0 : kd;
+        if (f.a < 128u) s = vec3(f.rgb);
+    }
     out_colour = vec4(s / 255.0, float(a) / 255.0);
-    out_factor = vec4(0.0, 0.0, 0.0, min(c, 1.0));
+    out_factor = vec4(0.0, 0.0, 0.0, factor);
 }

@@ -108,6 +108,7 @@ static void usage(void) {
         "                     port's Vulkan 1.1 compute renderer; gs: paraLLEl-GS, the reference; none: draw nothing\n"
         "  --scale 1-6        with --renderer scene: draw at 1 to 6 times the PS2's size (1; the menu's Resolution,\n"
         "                     live)\n"
+        "  --render-size WIDTHxHEIGHT  fixed native scene raster, from 640x448 through 3840x2160\n"
         "  --compare-renderers draw with the renderer chosen and paraLLEl-GS; --dump-frames writes each one's\n"
         "                     picture and says how they differ\n"
         "  --dump-frames DIR  write the pictures as PNG files in DIR (every Nth vblank's with --dump-every, from\n"
@@ -122,6 +123,7 @@ static void usage(void) {
         "                     each way and a row lower, softening the picture (off)\n"
         "  --vu1 c|interp|check  (developers) VU1's programs in C (the default), interpreted, or both,\n"
         "                     compared run by run\n"
+        "  --draw native|ps2  experimental model records or the default VU1 path (--renderer scene)\n"
         "  --native-draw on|off  with --renderer scene: VU1's mesh batches drawn from their vertices and matrices\n"
         "                     by the GPU, not from the strips VU1 makes of them (on)\n"
         "  --frame-rate 30|60-360|screen with --renderer scene and --native-draw on: 60 draws a picture between\n"
@@ -338,6 +340,13 @@ static void parse_options(int argc, char **argv) {
                 usage();
                 exit(2);
             }
+        } else if (strcmp(arg, "--draw") == 0 && i + 1 < argc) {
+            const char *value = argv[++i];
+            if (strcmp(value, "native") != 0 && strcmp(value, "ps2") != 0) {
+                usage();
+                exit(2);
+            }
+            port_options.draw_native = strcmp(value, "native") == 0;
         } else if (strcmp(arg, "--native-draw") == 0 && i + 1 < argc) {
             const char *value = argv[++i];
 
@@ -353,6 +362,22 @@ static void parse_options(int argc, char **argv) {
                 usage();
                 exit(2);
             }
+        } else if (strcmp(arg, "--render-size") == 0 && i + 1 < argc) {
+            const char *value = argv[++i];
+            char *end;
+            unsigned long width = strtoul(value, &end, 10);
+            if (width < 640 || width > 3840 || (*end != 'x' && *end != 'X')) {
+                fprintf(stderr, "--render-size expects WIDTHxHEIGHT from 640x448 through 3840x2160\n");
+                exit(2);
+            }
+            const char *height_text = end + 1;
+            unsigned long height = strtoul(height_text, &end, 10);
+            if (height < 448 || height > 2160 || *end != '\0') {
+                fprintf(stderr, "--render-size expects WIDTHxHEIGHT from 640x448 through 3840x2160\n");
+                exit(2);
+            }
+            port_options.render_width = (uint32_t)width;
+            port_options.render_height = (uint32_t)height;
         } else if (strcmp(arg, "--frame-rate") == 0 && i + 1 < argc) {
             char *end = NULL;
             long rate = strcmp(argv[++i], "screen") == 0 ? PORT_PACING_SCREEN : strtol(argv[i], &end, 10);
@@ -611,6 +636,10 @@ int main(int argc, char **argv) {
         port_settings_load(); /* (the player's settings.json over the defaults; the command line over both) */
     }
     parse_options(argc, argv);
+    if (port_options.render_width != 0 && (port_options.renderer != PORT_RENDERER_SCENE || !port_options.draw_native)) {
+        fprintf(stderr, "--render-size requires --renderer scene --draw native\n");
+        return 2;
+    }
     port_frame_profiler_start();
     if (atexit(port_frame_profiler_stop) != 0) {
         port_log("no exit handler for the frame profiler (its CSV may be cut short)");

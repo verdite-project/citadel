@@ -1,9 +1,46 @@
 diff --git a/src/game/gfx/draw.c b/src/game/gfx/draw.c
-index 1fe403be6542025e1a4108251923d5acc7a8334f..86469bbe661331cb15e1f86bd55ccf9da01dc84c 100644
 --- a/src/game/gfx/draw.c
 +++ b/src/game/gfx/draw.c
-@@ -70,8 +70,8 @@ void Draw_Rect(s32 left, s32 top, s32 right, s32 bottom, s32 col) {
- void Draw_Sprite(SpriteRect *rect) {
+@@ -1,8 +1,10 @@
+ #include "game/math.h"
+ #include "game/gfx.h"
++#include "game/texture.h"
+ #include "game/ee.h"
+ #include "sdk/string.h"
+ #include "sdk/math.h"
++#include "port/ui_record.h"
+ 
+ typedef struct {
+     s32 x, y, z, w;
+@@ -28,7 +30,7 @@
+     s32 pad;
+ } DrawLine;
+ 
+-static void Draw_Prim(DrawTri *tri);
++static void Draw_Prim(DrawTri *tri, const Texture *texture);
+ 
+ void Draw_Rect(s32 left, s32 top, s32 right, s32 bottom, s32 col) {
+     DrawTri tri;
+@@ -57,21 +59,21 @@
+     tri.pos[1].y = y0;
+     tri.pos[2].x = x0;
+     tri.pos[2].y = y1;
+-    Draw_Prim(&tri);
++    Draw_Prim(&tri, NULL);
+     tri.pos[0].x = x1;
+     tri.pos[0].y = y0;
+     tri.pos[1].x = x1;
+     tri.pos[1].y = y1;
+     tri.pos[2].x = x0;
+     tri.pos[2].y = y1;
+-    Draw_Prim(&tri);
+-}
+-
+-void Draw_Sprite(SpriteRect *rect) {
++    Draw_Prim(&tri, NULL);
++}
++
++void Draw_FileSprite(SpriteRect *rect, const Texture *texture) {
      DrawTri tri;
  
 -    tri.prim = (u64)6 | ((u64)rect->gouraud << 3) | ((u64)rect->textured << 4) | ((u64)0 << 5) |
@@ -13,7 +50,86 @@ index 1fe403be6542025e1a4108251923d5acc7a8334f..86469bbe661331cb15e1f86bd55ccf9d
      tri.col[0] = rect->color;
      tri.pos[0].z = 0;
      tri.pos[0].w = 0x10;
-@@ -323,7 +323,7 @@ void Draw_CapsuleWire(void *mtx, u32 col, f32 length) {
+@@ -99,7 +101,7 @@
+         tri.uv[2].y = rect->v1;
+     }
+ 
+-    Draw_Prim(&tri);
++    Draw_Prim(&tri, texture);
+     tri.pos[0].x = rect->x1;
+     tri.pos[0].y = rect->y0;
+     tri.pos[1].x = rect->x1;
+@@ -115,12 +117,16 @@
+         tri.uv[2].y = rect->v1;
+     }
+ 
+-    Draw_Prim(&tri);
+-}
+-
+-static void Draw_Prim(DrawTri *tri) {
++    Draw_Prim(&tri, texture);
++}
++
++void Draw_Sprite(SpriteRect *rect) {
++    Draw_FileSprite(rect, NULL);
++}
++
++static void Draw_Prim(DrawTri *tri, const Texture *texture) {
+     Qword qw;
+-    Qword *dst;
++    Qword *dst, *tag;
+     u32 prim;
+     u32 col;
+ 
+@@ -140,6 +146,7 @@
+     prim = tri->prim;
+     if (prim & 0x10) {
+         dst = GsPkt_Alloc(12);
++        tag = dst;
+         qw.w[0] = 0x1000000B;
+         qw.w[3] = 0x6C0AC000;
+         dst[0] = qw;
+@@ -249,6 +256,7 @@
+         }
+     } else {
+         dst = GsPkt_Alloc(9);
++        tag = dst;
+         qw.w[0] = 0x10000008;
+         qw.w[3] = 0x6C07C000;
+         dst[0] = qw;
+@@ -291,6 +299,31 @@
+         dst += 8;
+     }
+ 
++    if (port_ui_on() && (!(prim & 0x10) || (prim & 0x100))) {
++        PortGsUiQuad quad = {0};
++        u32 i;
++
++        for (i = 0; i < 3; i++) {
++            PortGsUiVertex *v = &quad.v[i];
++            v->x = (f32)tri->pos[i].x / 16.0f;
++            v->y = (f32)tri->pos[i].y / 16.0f;
++            v->z = (f32)(tri->pos[i].z >> 4);
++            v->rgba = tri->col[i];
++            if (prim & 0x10) {
++                v->u = (f32)tri->uv[i].x / 16.0f;
++                v->v = (f32)tri->uv[i].y / 16.0f;
++                if (i == 1) {
++                    v->rgba = tri->col[0]; /* Draw_Prim's packed UV form */
++                }
++            }
++        }
++        quad.v[3] = quad.v[2];
++        quad.triangles = 1;
++        tag->w[2] = port_ui_batch_material(&quad, 1, (u32)(tag[1].d[0] >> 47) & 0x7FF,
++                texture ? port_game_texture(texture) : NULL, texture ? texture->tex1_word : 0,
++                tag + 1, (u32)(dst - tag - 1));
++    }
++
+     qw.q = 0;
+     qw.w[3] = vu1_prim_addr | 0x15000000;
+     dst[0] = qw;
+@@ -323,7 +356,7 @@
  
      ring.c0 = col;
      ring.c1 = col;
@@ -23,10 +139,18 @@ index 1fe403be6542025e1a4108251923d5acc7a8334f..86469bbe661331cb15e1f86bd55ccf9d
      memcpy(&spoke, &ring, 0x30);
      Vu0_LoadMatrixVf1(mtx);
 diff --git a/src/game/gfx/glow.c b/src/game/gfx/glow.c
-index 209acb568c226d90e6fd0bc1e826c9d365fc41f0..8767a35da138a78e50dc393132bed831ba9a7122 100644
+index 209acb568c226d90e6fd0bc1e826c9d365fc41f0..c70de6b27be472e7184c317c9c520df7f28d3e4b 100644
 --- a/src/game/gfx/glow.c
 +++ b/src/game/gfx/glow.c
-@@ -119,7 +119,7 @@ s32 Glow_UploadList(s32 count, s32 *ids) {
+@@ -2,6 +2,7 @@
+ #include "game/gfx_types.h"
+ #include "game/math.h"
+ #include "sdk/string.h"
++#include "port/draw_record.h"
+ 
+ Glow *Glow_Get(s32 i) {
+     return &glows[i];
+@@ -119,7 +120,7 @@ s32 Glow_UploadList(s32 count, s32 *ids) {
              dst = GsPkt_Alloc(1);
              tag.q = 0;
              tag.w[0] = 0x30000002;
@@ -35,6 +159,22 @@ index 209acb568c226d90e6fd0bc1e826c9d365fc41f0..8767a35da138a78e50dc393132bed831
              tag.w[3] = vu_addr | 0x6C020000;
              dst->q = tag.q;
              i++;
+@@ -130,6 +131,15 @@ s32 Glow_UploadList(s32 count, s32 *ids) {
+     }
+ 
+     GsPkt_Commit();
++    if (port_draw_records_on()) { /* PC: the draw records' point lights, as sent (by reference) */
++        const PortDrawPointLight *lights[PORT_DRAW_POINT_LIGHTS];
++        s32 n;
++
++        for (n = 0; n < count && n < PORT_DRAW_POINT_LIGHTS; n++) {
++            lights[n] = (const PortDrawPointLight *)&glows[ids[n]].regs[gs_dbuff_index];
++        }
++        port_draw_point_lights(lights, (u32)n);
++    }
+ 
+     return sent;
+ }
 diff --git a/src/game/gfx/glow_fx.c b/src/game/gfx/glow_fx.c
 index 73ba1518c50ddc546b5b3f5eb484e66f4d3c4657..5fb6b2b4580cf59d812d2294d17e3f5562cf5db3 100644
 --- a/src/game/gfx/glow_fx.c
@@ -52,19 +192,23 @@ index 73ba1518c50ddc546b5b3f5eb484e66f4d3c4657..5fb6b2b4580cf59d812d2294d17e3f55
          sceVu0CopyVector(&entry->color, &vec_zero);
          glow_fx_slots[slot].radius = 0.0f;
 diff --git a/src/game/gfx/gs_packet.c b/src/game/gfx/gs_packet.c
-index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d677264dcbf9ae 100644
+index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..873f96a23db83e9daf7efc740ce8711ae09f1544 100644
 --- a/src/game/gfx/gs_packet.c
 +++ b/src/game/gfx/gs_packet.c
-@@ -7,6 +7,8 @@
+@@ -7,6 +7,12 @@
  #include "sdk/eekernel.h"
  #include "sdk/libdma.h"
  #include "sdk/eeregs.h"
++#include "port/draw_census.h"
++#include "port/platform.h"
 +#include "port/draw_layers.h"
++#include "port/draw_record.h"
 +#include "port/mouse_look.h"
++#include "port/screen_pass.h"
  
  void GsPkt_BeginFrame(void) {
      GsPkt_ResetFrame();
-@@ -69,7 +71,7 @@ static inline void GsPkt_EndADInline(void) {
+@@ -69,7 +75,7 @@
      Qword *hdr;
  
      hdr = gs_pkt.tag;
@@ -73,7 +217,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      dmatag.q = 0;
      dmatag.w[1] = 0;
      dmatag.w[0] = (nloop + 1) | 0x10000000;
-@@ -198,6 +200,13 @@ void GsPkt_DrawClearRect(void) {
+@@ -198,6 +204,13 @@
      LightTex_ResetBound();
  }
  
@@ -87,7 +231,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
  s32 Gfx_SphereInFrustum(Vec *sphere) {
      Vec pos;
      f32 *pw;
-@@ -222,28 +231,13 @@ s32 Gfx_SphereInFrustum(Vec *sphere) {
+@@ -222,28 +235,13 @@
      gx_neg = pos.x * -guard_x + *pw * guard_xw;
      gy_pos = pos.y * guard_y + *pw * guard_yw;
      gy_neg = pos.y * -guard_y + *pw * guard_yw;
@@ -108,19 +252,20 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
 -    }
 -
 -    if (*pw + radius < 0.0f) {
-+    if (!(*pw - radius <= cull_far)) {
-         return -1;
-     }
- 
--    if (!(*pw - radius <= cull_far)) {
 -        return -1;
+-    }
+-
+     if (!(*pw - radius <= cull_far)) {
+         return -1;
++    }
++
 +    if (x_pos + radius < 0.0f || x_neg + radius < 0.0f || y_pos + radius < 0.0f || y_neg + radius < 0.0f ||
 +            *pw + radius < 0.0f) {
 +        return cull_around ? -1 : 2; /* PC: drawn, clipped, with instant mouse look (cull_around) */
      }
  
      if (!(x_pos - radius <= 0.0f || x_neg - radius <= 0.0f || y_pos - radius <= 0.0f ||
-@@ -281,7 +275,7 @@ void GsPkt_EndADDirect(void) {
+@@ -281,7 +279,7 @@
      Qword *hdr;
  
      hdr = gs_pkt.tag;
@@ -129,7 +274,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      dmatag.q = 0;
      dmatag.w[1] = 0;
      dmatag.w[0] = (nloop + 1) | 0x10000000;
-@@ -351,7 +345,7 @@ void GsPkt_EndAD(void) {
+@@ -351,7 +349,7 @@
      Qword *hdr;
  
      hdr = gs_pkt.tag;
@@ -138,7 +283,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      dmatag.q = 0;
      dmatag.w[1] = 0;
      dmatag.w[0] = (nloop + 1) | 0x10000000;
-@@ -369,7 +363,7 @@ void GsPkt_Flush(void) {
+@@ -369,7 +367,7 @@
      DmaTag entry;
      GsLayer *layer;
  
@@ -147,7 +292,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      layer = gs_pkt.cur;
      entry.q = layer->chain.q;
      tag.q = 0;
-@@ -381,10 +375,10 @@ void GsPkt_Flush(void) {
+@@ -381,10 +379,10 @@
      tag.d[0] = (u64)(u32)nloop | (0x8000 | ((u64)0x10000000 << 32));
      tag.d[1] = 0xE;
      *(DmaTag *)&gs_pkt.tag[1] = tag;
@@ -161,7 +306,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      layer->chain.q = entry.q;
      gs_pkt.tag = 0;
      gs_pkt.next = gs_pkt.wp;
-@@ -451,10 +445,10 @@ void GsPkt_CloseChain(void) {
+@@ -451,10 +449,10 @@
          tag.s.id = 0x20000000;
          tag.s.addr = entry.s.first;
          *(DmaTag *)pkt->wp = tag;
@@ -175,7 +320,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
          layer->chain.q = entry.q;
          end = pkt->wp + 1;
          pkt->wp = end;
-@@ -482,7 +476,7 @@ void *GsPkt_Alloc(s32 qwc) {
+@@ -482,7 +480,7 @@
  }
  
  s32 GsPkt_GetUsedQw(void) {
@@ -184,7 +329,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
  }
  
  void GsPkt_ResetLayer(void) {
-@@ -490,7 +484,7 @@ void GsPkt_ResetLayer(void) {
+@@ -490,7 +488,7 @@
  }
  
  void GsPkt_UploadMatrices(void *src_in) {
@@ -193,16 +338,18 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      DmaTag tag;
      Qword *dst = gs_pkt.wp;
  
-@@ -502,7 +496,7 @@ void GsPkt_UploadMatrices(void *src_in) {
+@@ -502,8 +500,9 @@
      tag.q = 0;
      gs_pkt.wp += 1;
      tag.s.id = 0x30000010;
 -    tag.s.addr = src;
 +    tag.s.addr = EE_WORD((void *)src);
      tag.w[3] = 0x6C100000;
++    tag.w[2] = port_draw_camera((const PortDrawMatrix *)src_in, NULL); /* PC: the draw records' camera (a MARK) */
      dst->q = tag.q;
      GsPkt_CloseChain();
-@@ -514,7 +508,7 @@ void Gfx_BeginFramePacket(void) {
+ }
+@@ -514,7 +513,7 @@
  
      gs_pkt.start = (Qword *)(gs_pkt.base + 0xCC1);
      FlushCache(0);
@@ -211,13 +358,15 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      gs_pkt.wp = 0;
      gs_pkt.tag = 0;
      gs_pkt.depth = 0;
-@@ -529,12 +523,12 @@ void Gfx_BeginFramePacket(void) {
+@@ -529,12 +528,14 @@
      gs_pkt.wp += 5;
      tag.q = 0;
      tag.w[0] = 0x30000010;
 -    tag.w[1] = (uptr)frame_mtx.world_screen;
 +    tag.w[1] = EE_WORD(frame_mtx.world_screen);
      tag.w[3] = 0x6C100000;
++    /* PC: the draw records' camera and view (a MARK; read when the frame is sent, as these tags send them) */
++    tag.w[2] = port_draw_camera((const PortDrawMatrix *)frame_mtx.world_screen, (const PortDrawMatrix *)&frame_view);
      dst[0].q = tag.q;
      tag.q = 0;
      tag.w[0] = 0x30000004;
@@ -226,7 +375,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      tag.w[3] = 0x6C040010;
      dst[1].q = tag.q;
      if (!Game_IsPaused()) {
-@@ -551,7 +545,7 @@ void Gfx_BeginFramePacket(void) {
+@@ -551,7 +552,7 @@
      vu1_wave0_params[3] = *(s32 *)&vu1_wave0_amp;
      tag.q = 0;
      tag.w[0] = 0x30000001;
@@ -235,7 +384,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      tag.w[3] = 0x6C01005B;
      dst[2].q = tag.q;
      if (!Game_IsPaused()) {
-@@ -568,7 +562,7 @@ void Gfx_BeginFramePacket(void) {
+@@ -568,7 +569,7 @@
      vu1_wave1_params[3] = *(s32 *)&vu1_wave1_amp;
      tag.q = 0;
      tag.w[0] = 0x30000001;
@@ -244,7 +393,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      tag.w[3] = 0x6C01005E;
      dst[3].q = tag.q;
      vu1_wave_giftag[0] = 0x8001 | ((u64)0x10000000 << 32);
-@@ -577,7 +571,7 @@ void Gfx_BeginFramePacket(void) {
+@@ -577,9 +578,16 @@
      vu1_wave_giftag[3] = 0;
      tag.q = 0;
      tag.w[0] = 0x30000002;
@@ -252,8 +401,17 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
 +    tag.w[1] = EE_WORD(vu1_wave_giftag);
      tag.w[3] = 0x6C02005C;
      dst[4].q = tag.q;
++    if (port_draw_records_on()) { /* PC: the draw records' waves */
++        PortDrawWaves waves;
++
++        memcpy(waves.ripple, vu1_wave0_params, sizeof(waves.ripple));
++        memcpy(waves.position, vu1_wave1_params, sizeof(waves.position));
++        port_draw_waves(&waves);
++    }
      GsPkt_CloseChain();
-@@ -610,6 +604,7 @@ static void Gfx_BuildViewMatrices(void) {
+     Gfx_BuildViewMatrices();
+     GsPkt_PopLayerInline();
+@@ -610,6 +618,7 @@
      Mtx shift;
  
      sceVu0CopyMatrix(&projection, &frame_mtx.view_screen);
@@ -261,7 +419,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      Gfx_FrustumPlane(320.0f, projection.m[0].x, &frustum_xw, &frustum_x);
      Gfx_FrustumPlane(224.0f, projection.m[1].y, &frustum_yw, &frustum_y);
      Gfx_FrustumPlane(2000.0f, projection.m[0].x, &guard_xw, &guard_x);
-@@ -634,16 +629,18 @@ static void Gfx_BuildViewMatrices(void) {
+@@ -634,16 +643,20 @@
      sceVu0MulMatrix(&frustum_mtx_alt, &clip, &view_alt);
  }
  
@@ -279,10 +437,37 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
  
          FlushCache(0);
 +        port_draw_layers_sent(EE_PHYS(gs_pkt.base)); /* PC: which of the frame's layers are the view's */
++        port_census_frame(port_vblank_count()); /* PC: the draw census's frame closes (port/draw_census.h) */
++        port_draw_frame_sent(); /* PC: the draw records' (port/draw_record.h) */
          *D1_QWC = 0;
          *D1_MADR = 0;
          *D1_TADR = EE_PHYS(gs_pkt.base);
-@@ -666,6 +663,7 @@ void Gfx_FlipBuffers(void) {
+@@ -658,6 +671,24 @@
+     }
+ }
+ 
++/* The game's two draw environments both clear the 640x448 frame and Z.
++   Send the eight state registers as before. The six clear registers are
++   redundant once a native attachment clear takes their place. */
++static void SwapFrame(sceGsDBuff *db) {
++    sceGifTag *tag = gs_dbuff_index ? &db->giftag1 : &db->giftag0;
++    sceGsDrawEnv1 *env = gs_dbuff_index ? &db->draw1 : &db->draw0;
++    sceGsClear *clear = gs_dbuff_index ? &db->clear1 : &db->clear0;
++    if (tag->NLOOP == 14 && port_screen_passes_on() && env->test1 == clear->testb) {
++        tag->NLOOP = 8;
++        sceGsSwapDBuff(db, gs_dbuff_index);
++        port_dmac_wake();
++        tag->NLOOP = 14;
++        port_screen_clear(env->frame1.FBP * 32, (u32)clear->rgbaq, (u32)(clear->xyz2a >> 32));
++    } else {
++        sceGsSwapDBuff(db, gs_dbuff_index);
++    }
++}
++
+ /* PORTING: sceGsSwapDBuff sets the privileged GS display registers. A host must present the frame
+    from the displayed environment (gs_dbuff.disp) itself. */
+ void Gfx_FlipBuffers(void) {
+@@ -666,6 +697,7 @@
          gs_packet_sent = 0;
          sceGsSyncPath(0, 0);
          while (*D1_CHCR & 0x100) {
@@ -290,7 +475,19 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
          }
  
          sceGsSyncPath(0, 0);
-@@ -691,7 +689,7 @@ static inline void Gfx_InitLayerChain(u32 *p) {
+@@ -675,9 +707,9 @@
+ 
+         gs_dbuff.clear1.rgbaq = gs_dbuff.clear0.rgbaq = (u32)gs_clear_color;
+         FlushCache(0);
+-        sceGsSwapDBuff(&gs_dbuff, gs_dbuff_index);
++        SwapFrame(&gs_dbuff);
+         FlushCache(0);
+-        sceGsSwapDBuff(&gs_dbuff_ctxt2, gs_dbuff_index);
++        SwapFrame(&gs_dbuff_ctxt2);
+         gs_dbuff_index = !(gs_dbuff_index != 0);
+         FlushCache(0);
+     }
+@@ -691,7 +723,7 @@
          ((u128 *)p)[1] = 0;
          p[0] = 0x20000000;
          p[1] = EE_PHYS(p + 8);
@@ -299,13 +496,12 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
          p[7] = EE_PHYS(p + 8);
      }
  
-@@ -720,22 +718,23 @@ void Gfx_UploadVu1Program(sptr buf_in, sptr size_in) {
+@@ -720,22 +752,23 @@
      ch->chcr.TTE = 1;
      sceDmaSend(ch, vu1_program);
      while (*D1_CHCR & 0x100) {
-+        PORT_SPIN(); /* PC: the DMA controller runs the channel (port/platform/dmac.c) */
-     }
- 
+-    }
+-
 -    vu1_mesh_setup_addr = (uptr)(vu1_mesh_light_tex_entry - 0x4A0) >> 3;
 -    vu1_mesh_light_tex_addr = (uptr)vu1_mesh_light_tex_entry >> 3;
 -    vu1_mesh_clip_addr = (uptr)vu1_mesh_clip_entry >> 3;
@@ -314,6 +510,9 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
 -    vu1_billboard_addr = (uptr)vu1_billboard_entry >> 3;
 -    vu1_prim_addr = (uptr)vu1_prim_entry >> 3;
 -    vu1_entry_3C70_addr = (uptr)vu1_entry_3C70 >> 3;
++        PORT_SPIN(); /* PC: the DMA controller runs the channel (port/platform/dmac.c) */
++    }
++
 +    vu1_mesh_setup_addr = (u32)(vu1_mesh_light_tex_entry - 0x4A0) >> 3;
 +    vu1_mesh_light_tex_addr = (u32)vu1_mesh_light_tex_entry >> 3;
 +    vu1_mesh_clip_addr = (u32)vu1_mesh_clip_entry >> 3;
@@ -333,7 +532,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
              0x1982);
  }
  
-@@ -750,7 +749,7 @@ void GsPkt_EndLayer(void) {
+@@ -750,7 +783,7 @@
  
      gs_pkt.depth--;
      gs_pkt.cur = gs_pkt.stack[gs_pkt.depth];
@@ -342,7 +541,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      if ((u32)entry_idx < 1632) {
          gs_alt_view = 1;
      } else {
-@@ -770,7 +769,7 @@ void GsPkt_PushLayer(s32 slot) {
+@@ -770,7 +803,7 @@
      gs_pkt.cur = gs_pkt.base + slot;
      gs_pkt.stack[gs_pkt.depth] = gs_pkt.cur;
      gs_pkt.depth++;
@@ -351,7 +550,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
      if ((u32)entry_idx < 1632) {
          gs_alt_view = 1;
      } else {
-@@ -779,7 +778,7 @@ void GsPkt_PushLayer(s32 slot) {
+@@ -779,7 +812,7 @@
  }
  
  s32 GsPkt_GetLayerCount(void) {
@@ -361,33 +560,297 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..71ecc754d543eb44c7e396aeb8d67726
  
  s32 gs_packet_sent = -1;
 diff --git a/src/game/gfx/light.c b/src/game/gfx/light.c
-index 437bca092c9349edabdb4e521e458476ca4738ce..a2e3a16274f646956c703e5fd1061be0613a2abf 100644
+index 437bca092c9349edabdb4e521e458476ca4738ce..182f0bc8d7c4d68e9c46a2ee81ed229b4549470e 100644
 --- a/src/game/gfx/light.c
 +++ b/src/game/gfx/light.c
-@@ -51,7 +51,7 @@ void Fog_ApplyDefault(void) {
+@@ -2,6 +2,7 @@
+ #include "game/gfx.h"
+ #include "sdk/string.h"
+ #include "sdk/math.h"
++#include "port/draw_record.h"
+ 
+ LightState light_state;
+ Mtx light_view;
+@@ -32,6 +33,8 @@ void Fog_SetReg(Vec *params, Vec *color) {
+     dst = GsPkt_Alloc(2);
+     tag.w[0] = 0x10000001;
+     tag.w[3] = 0x6C010059;
++    tag.w[2] = port_draw_fog((const PortDrawFog *)params); /* PC: the draw records' fog (a MARK) */
++    port_draw_fog_colour(tag.w[2], (u32)color->x | (u32)color->y << 8 | (u32)color->z << 16);
+     dst[0].q = tag.q;
+     dst[1].q = *(u128 *)params;
+     GsPkt_Commit();
+@@ -51,8 +54,10 @@ void Fog_ApplyDefault(void) {
      tag.q = 0;
      dst = GsPkt_Alloc(1);
      tag.w[0] = 0x30000001;
 -    tag.w[1] = (uptr)&light_state.fog[gs_dbuff_index];
 +    tag.w[1] = EE_WORD(&light_state.fog[gs_dbuff_index]);
      tag.w[3] = 0x6C010059;
++    /* PC: the draw records' fog (a MARK; read when the frame is sent, as this tag sends it) */
++    tag.w[2] = port_draw_fog_at((const PortDrawFog *)&light_state.fog[gs_dbuff_index]);
      dst->q = tag.q;
      GsPkt_Commit();
+     sceVu0CopyVector(&color, &light_state.fog[gs_dbuff_index].color);
+@@ -61,6 +66,7 @@ void Fog_ApplyDefault(void) {
+     g = (u64)(255.0f * color.y);
+     r |= g << 8;
+     b = (u64)(255.0f * color.z);
++    port_draw_fog_colour(tag.w[2], (u32)((b << 16) | r));
+     GsPkt_SetReg(0x3D, (b << 16) | r);
+     GsPkt_EndAD();
+ }
+@@ -101,17 +107,22 @@
+         }
+     }
+ 
+-    inv = 1.0f / total;
+-    avg_color.x = light_state.accum.color.x * inv;
+-    avg_color.y = light_state.accum.color.y * inv;
+-    avg_color.z = light_state.accum.color.z * inv;
+-    avg_color.w = 0.0f;
+-    avg_range.x = light_state.accum.range.x * inv;
+-    avg_range.y = light_state.accum.range.y * inv;
+-    avg_range.z = light_state.accum.range.z * inv;
+-    avg_range.w = light_state.accum.range.w * inv;
+-    sceVu0InterVector(&light_state.current.color, &light_state.current.color, &avg_color, 0.85f);
+-    sceVu0InterVector(&light_state.current.range, &light_state.current.range, &avg_range, 0.85f);
++    /* With no contributing lights there is no new average. Preserve the
++       previous blend and still publish it to this frame's fog registers.
++       Dividing by zero here can poison the player's default fog for seconds. */
++    if (port_draw_blend_fog(total)) {
++        inv = 1.0f / total;
++        avg_color.x = light_state.accum.color.x * inv;
++        avg_color.y = light_state.accum.color.y * inv;
++        avg_color.z = light_state.accum.color.z * inv;
++        avg_color.w = 0.0f;
++        avg_range.x = light_state.accum.range.x * inv;
++        avg_range.y = light_state.accum.range.y * inv;
++        avg_range.z = light_state.accum.range.z * inv;
++        avg_range.w = light_state.accum.range.w * inv;
++        sceVu0InterVector(&light_state.current.color, &light_state.current.color, &avg_color, 0.85f);
++        sceVu0InterVector(&light_state.current.range, &light_state.current.range, &avg_range, 0.85f);
++    }
+     Fog_SetParams(params, &light_state.current.range);
+     sceVu0CopyVector(color, &light_state.current.color);
+     if (!(color->x <= 1.0f)) {
 diff --git a/src/game/gfx/screen_fx.c b/src/game/gfx/screen_fx.c
 index c759223acea4cc01b751e615aef9d223a6bb2abe..152307d661a4627ceef1ca6f5bf14ac27368766d 100644
 --- a/src/game/gfx/screen_fx.c
 +++ b/src/game/gfx/screen_fx.c
-@@ -2,6 +2,9 @@
+@@ -2,9 +2,66 @@
  #include "sdk/math.h"
  #include "sdk/string.h"
  #include "game/math.h"
 +#if !PLATFORM_PS2
 +#include "port/platform.h"
++#include "game/ee.h"
++#include "port/screen_pass.h"
++
++/* A CNT marker brackets the original commands. Replaying a saved DMA
++   chain without the host record still follows the original commands. */
++static PortScreenBatch *LayerBegin(PortLayerKind kind) {
++    Qword *first;
++    if (!port_screen_passes_on()) return NULL;
++    first = GsPkt_Alloc(1);
++    first->q = 0;
++    first->w[0] = 0x10000000;
++    GsPkt_CloseChain();
++    return port_screen_begin(first->w, kind, ScreenFx_DrawBufAddr());
++}
++
++static void LayerEnd(PortScreenBatch *batch) {
++    if (batch) {
++        Qword *end = GsPkt_Alloc(1);
++        end->q = 0;
++        end->w[0] = 0x10000000;
++        batch->tag[1] = EE_WORD(end);
++        GsPkt_CloseChain();
++    }
++}
++
++static void LayerSprite(PortScreenBatch *batch, SpriteRect *rect, f32 sx, f32 sy) {
++    if (batch && batch->count < PORT_SCREEN_QUADS) {
++        PortGsUiQuad *q = &batch->quads[batch->count++];
++        q->identity = 0;
++        q->triangles = 3;
++        for (u32 k = 0; k < 4; ++k) {
++            PortGsUiVertex *v = q->v + k;
++            v->x = ((s32)((k & 2) ? rect->x1 : rect->x0) - 0x6C00) / 16.0f;
++            v->y = ((s32)((k & 1) ? rect->y1 : rect->y0) - 0x7200) / 16.0f;
++            v->u = (s16)((k & 2) ? rect->u1 : rect->u0) * sx / 16.0f;
++            v->v = (s16)((k & 1) ? rect->v1 : rect->v0) * sy / 16.0f;
++            v->rgba = rect->color;
++            v->z = 0;
++        }
++    }
++    Draw_Sprite(rect);
++}
 +#endif
  
  Qword screen_fx_origin[] = { { .f = { 0.0f, 0.0f, 0.0f, 1.0f } } };
  Qword depth_clear_color = { .w = { 0, 0, 0, 0x3f800000 } };
-@@ -413,6 +416,15 @@ void ScreenFx_DrawMotionBlur(ScreenFxEcho *echo) {
++
++void ScreenFx_ClearFrame(SpriteRect *rect) {
++    PortScreenBatch *batch = LayerBegin(PORT_LAYER_CLEAR);
++    if (batch) {
++        batch->layer.inset = (rect->y0 - 0x7200) >> 4;
++        batch->count = 1;
++        batch->quads[0] = (PortGsUiQuad){0};
++        batch->quads[0].v[0].rgba = rect->color;
++    }
++    Draw_Sprite(rect);
++    LayerEnd(batch);
++}
+ 
+ void ScreenFx_ClearDepth(s32 depth) {
+     Qword qw;
+@@ -23,6 +80,13 @@
+     GsPkt_SetReg(0x40, scissor | ((u64)(448.0f - top - 1.0f) << 48));
+     GsPkt_SetReg(0x47, 0x32001);
+     GsPkt_EndAD();
++    PortScreenBatch *clear = LayerBegin(PORT_LAYER_DEPTH);
++    if (clear) {
++        clear->layer.inset = (u32)top;
++        clear->count = 1;
++        clear->quads[0] = (PortGsUiQuad){0};
++        clear->quads[0].v[0].z = (float)(u32)depth;
++    }
+     dst = GsPkt_Alloc(0x20);
+     qw.q = 0;
+     qw.w[0] = 0x1000001F;
+@@ -55,6 +119,7 @@
+     } while (x < 0x280);
+ 
+     GsPkt_Commit();
++    LayerEnd(clear);
+     Tex_FlushAll();
+ }
+ 
+@@ -87,6 +152,7 @@
+     u64 scissor;
+     Qword qw;
+ 
++    PortScreenBatch *copy = LayerBegin(PORT_LAYER_PREPARE);
+     GsPkt_BeginAD();
+     GsPkt_SetReg(0x3F, 0xFFFFFFFF);
+     GsPkt_SetReg(0x4C, 0xA0118);
+@@ -130,6 +196,7 @@
+     qw.w[3] = 0;
+     dst[8].q = qw.q;
+     GsPkt_Commit();
++    LayerEnd(copy);
+     GsPkt_BeginAD();
+     GsPkt_SetReg(0x4C, (s64)(ScreenFx_DrawBufAddr() / 32) | 0xA0000);
+     GsPkt_SetReg(0x4E, 0x3A000118);
+@@ -141,6 +208,8 @@
+     GsPkt_SetReg(0x14, 0x60);
+     GsPkt_SetReg(1, 5);
+     GsPkt_EndAD();
++    PortScreenBatch *batch = LayerBegin(PORT_LAYER_WATER);
++    if (batch) batch->layer.inset = (u32)top;
+     for (i = 0; i < 7; i++) {
+         for (j = 0; j < 10; j++) {
+             Qword tag;
+@@ -158,6 +227,12 @@
+             tag.w[2] = 128.0f * screen_effects.water_warp.color[2];
+             tag.w[3] = 0x80;
+             dst[2].q = tag.q;
++            PortGsUiQuad *quad = batch ? &batch->quads[batch->count++] : NULL;
++            u32 rgba = 0x80000000u | ((tag.w[2] & 255) << 16) | ((tag.w[1] & 255) << 8) | (tag.w[0] & 255);
++            if (quad) {
++                quad->triangles = 3;
++                quad->identity = 0;
++            }
+             dst += 3;
+             for (k = i; k < i + 2; k++) {
+                 for (l = j, m = j; l < j + 2; l++, m++) {
+@@ -169,6 +244,15 @@
+                                           screen_effects.water_warp.pos[1][k][l].x) >>
+                                     2),
+                             k * 3584 / 7, l * 10240 / 10);
++                    if (quad) {
++                        PortGsUiVertex *v = &quad->v[(k - i) * 2 + (l - j)];
++                        v->x = m * 64.0f;
++                        v->y = k * 64.0f;
++                        v->z = 0;
++                        v->u = (s32)tag.w[0] / 16.0f;
++                        v->v = (s32)tag.w[1] / 8.0f;
++                        v->rgba = rgba;
++                    }
+                     tag.d[1] = 0;
+                     dst[0].q = tag.q;
+                     WaterWarpQ_SetXY(&tag, k * 7168 / 7 + 0x7200, m * 10240 / 10 + 0x6C00);
+@@ -183,6 +267,7 @@
+         }
+     }
+ 
++    LayerEnd(batch);
+     Tex_FlushAll();
+ }
+ 
+@@ -263,6 +348,7 @@
+     u8 alpha;
+     s16 ox, oy;
+     f32 rad;
++    PortScreenBatch *batch = NULL;
+ 
+     if (blur->copies) {
+         memset(&rect, 0, sizeof(rect));
+@@ -278,6 +364,9 @@
+             src_addr = 0;
+         }
+ 
++        int native = blur->angle_step && blur->width && blur->height &&
++            1 + (blur->copies - 1) * ((359 + blur->angle_step) / blur->angle_step) <= PORT_SCREEN_QUADS;
++        if (native) batch = LayerBegin(PORT_LAYER_PREPARE);
+         tex = (u64)(src_addr >> 8) | 0x68028000 | ((u64)2 << 32);
+         scissor = ((s64)(blur->width - 1) << 16) | ((s64)(blur->height - 1) << 48);
+         frame = (u64)blur->fbp | ((s64)(s32)((u32)blur->width >> 6) << 16) | 0xA000000;
+@@ -340,6 +429,7 @@
+             Draw_Sprite(&rect);
+         }
+ 
++        LayerEnd(batch);
+         GsPkt_BeginFrame();
+         if (blur->copies && blur->angle_step) {
+             tex = (u64)(blur->fbp << 5) | ((s64)(s32)((u32)blur->width >> 6) << 14) |
+@@ -358,12 +448,21 @@
+             rect.y0 = 0x7200;
+             rect.x1 = 0x9400;
+             rect.y1 = 0x8E00;
++            if (native) batch = LayerBegin(PORT_LAYER_BLUR);
++            if (batch) {
++                batch->layer.source = src_addr >> 8;
++                batch->layer.tint = blur->r | (blur->g << 8) | (blur->b << 16);
++                if (blur->soften) {
++                    batch->layer.radius_x = 160.0f / blur->width;
++                    batch->layer.radius_y = 112.0f / blur->height;
++                }
++            }
+             rect.u0 = blur->u0_off;
+             rect.v0 = blur->v0_off + 8;
+             rect.u1 = (blur->width << 4) + blur->u1_off;
+             rect.v1 = (blur->height << 4) + blur->v1_off;
+             rect.color = (blur->alpha << 24) | 0x808080;
+-            Draw_Sprite(&rect);
++            LayerSprite(batch, &rect, 640.0f / blur->width, 448.0f / blur->height);
+             blur->angle += blur->angle_speed;
+             while (blur->angle >= blur->angle_step) {
+                 blur->angle -= blur->angle_step;
+@@ -382,9 +481,10 @@
+                     rect.y0 = oy + 0x7200;
+                     rect.x1 = ox + 0x9400;
+                     rect.y1 = oy + 0x8E00;
+-                    Draw_Sprite(&rect);
++                    LayerSprite(batch, &rect, 640.0f / blur->width, 448.0f / blur->height);
+                 }
+             }
++            LayerEnd(batch);
+         }
+ 
+         Tex_FlushAll();
+@@ -413,6 +513,15 @@
      GsPkt_SetReg(6, (u64)(fbp >> 8) | 0x68028000 | ((u64)2 << 32));
      GsPkt_SetReg(0x14, 0);
      GsPkt_Flush();
@@ -403,7 +866,51 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..152307d661a4627ceef1ca6f5bf14ac2
      memset(&rect, 0, sizeof(rect));
      rect.gouraud = 1;
      rect.textured = 1;
-@@ -758,7 +770,14 @@ void ScreenFx_DrawAll(void) {
+@@ -427,12 +536,14 @@
+     rect.v0 = 0x1C00;
+     rect.u1 = 0;
+     rect.v1 = 0;
++    PortScreenBatch *batch = echo != &screen_effects.echo[0] ? LayerBegin(PORT_LAYER_ECHO) : NULL;
++    if (batch) batch->layer.source = fbp >> 8;
+     if (echo->alpha) {
+         rect.x0 += echo->dx;
+         rect.y0 += echo->dy;
+         rect.color = (echo->alpha << 24) | 0x808080;
+         for (i = 0; i < 640; i += 64) {
+-            Draw_Sprite(&rect);
++            LayerSprite(batch, &rect, 1, 1);
+             rect.x0 += 0x400;
+             rect.x1 += 0x400;
+             rect.u0 += 0x400;
+@@ -445,7 +556,7 @@
+         rect.y0 -= echo->dy;
+         rect.color = (echo->alpha2 << 24) | 0x808080;
+         for (i = 0; i < 640; i += 64) {
+-            Draw_Sprite(&rect);
++            LayerSprite(batch, &rect, 1, 1);
+             rect.x0 += 0x400;
+             rect.x1 += 0x400;
+             rect.u0 += 0x400;
+@@ -453,6 +564,7 @@
+         }
+     }
+ 
++    LayerEnd(batch);
+     Tex_FlushAll();
+ }
+ 
+@@ -559,7 +671,9 @@
+     rect.color = ((u32)(255.0f * color[3] / 255.0f) << 24) |
+                  ((u32)(255.0f * color[2] / 255.0f) << 16) |
+                  ((u32)(255.0f * color[1] / 255.0f) << 8) | (u32)(255.0f * color[0] / 255.0f);
+-    Draw_Sprite(&rect);
++    PortScreenBatch *batch = LayerBegin(PORT_LAYER_FILTER);
++    LayerSprite(batch, &rect, 1, 1);
++    LayerEnd(batch);
+ }
+ 
+ void ScreenFx_ProjectPoint(s32 *out_dx, s32 *out_dy) {
+@@ -758,7 +872,14 @@
  
      if (screen_effects.flags.shift) {
          ScreenFx_ProjectPoint(&dx, &dy);
@@ -419,19 +926,88 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..152307d661a4627ceef1ca6f5bf14ac2
          }
      }
 diff --git a/src/game/gfx/screen_fx_draw.c b/src/game/gfx/screen_fx_draw.c
-index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..c227f4853bfdda7db74b4bb4430f32701a3c3024 100644
 --- a/src/game/gfx/screen_fx_draw.c
 +++ b/src/game/gfx/screen_fx_draw.c
-@@ -395,7 +395,7 @@ loop:
+@@ -1,5 +1,7 @@
+ #include "game/gfx.h"
+ #include "sdk/string.h"
++#include "port/draw_record.h"
++#include "port/shadow_pass.h"
+ 
+ void ScreenFx_DrawBlurPasses(s32 w, s32 h, f32 *color) {
+     Qword q1;
+@@ -9,6 +11,7 @@
+     Qword q5;
+     Qword *dst;
+     f32 top;
++    u32 shadow = port_shadow_pass_end(color);
+ 
+     GsPkt_BeginAD();
+     GsPkt_SetReg(0x4C, (u64)offscreen_fbp | ((s64)(s32)((u32)(u16)w >> 6) << 16) | 0xA000000);
+@@ -21,6 +24,7 @@
+     q1.q = 0;
+     q1.w[0] = 0x10000003;
+     q1.w[3] = 0x50000003;
++    q1.w[2] = shadow ? PORT_SHADOW_MASK : 0;
+     dst[0].q = q1.q;
+     q1.d[0] = ((u64)0x20034000 << 32) | 0x8001;
+     q1.d[1] = 0x55;
+@@ -45,6 +49,7 @@
+     q2.q = 0;
+     q2.w[0] = 0x10000004;
+     q2.w[3] = 0x50000004;
++    q2.w[2] = shadow ? PORT_SHADOW_MASK : 0;
+     dst[0].q = q2.q;
+     q2.d[0] = ((u64)0x30034000 << 32) | 0x8001;
+     q2.d[1] = 0x551;
+@@ -74,6 +79,7 @@
+     q3.q = 0;
+     q3.w[0] = 0x10000004;
+     q3.w[3] = 0x50000004;
++    q3.w[2] = shadow ? PORT_SHADOW_MASK : 0;
+     dst[0].q = q3.q;
+     q3.d[0] = ((u64)0x30034000 << 32) | 0x8001;
+     q3.d[1] = 0x551;
+@@ -103,6 +109,7 @@
+     q4.q = 0;
+     q4.w[0] = 0x10000004;
+     q4.w[3] = 0x50000004;
++    q4.w[2] = shadow ? PORT_SHADOW_MASK : 0;
+     dst[0].q = q4.q;
+     q4.d[0] = ((u64)0x30034000 << 32) | 0x8001;
+     q4.d[1] = 0x551;
+@@ -135,6 +142,7 @@
+     q5.q = 0;
+     q5.w[0] = 0x10000009;
+     q5.w[3] = 0x50000009;
++    q5.w[2] = shadow;
+     dst[0].q = q5.q;
+     q5.d[0] = ((u64)0x80AB4000 << 32) | 0x8001;
+     q5.d[1] = 0x535318E6;
+@@ -192,6 +200,9 @@
+     qw.q = 0;
+     qw.w[0] = 0x10000008;
+     qw.w[3] = 0x50000008;
++
++    /* The depth buffer and pixel format the copy was built to read. */
++    qw.w[2] = port_shadow_pass_begin((u16)w, (u16)h, 0x118 * 32, 10, 0x3A);
+     dst[0].q = qw.q;
+     qw.d[0] = ((u64)0x70AB4000 << 32) | 0x8001;
+     qw.d[1] = 0x53531E6;
+@@ -395,7 +406,11 @@
              dst = GsPkt_Alloc(1);
              ref_tag.q = 0;
              ref_tag.w[0] = rec->qwc | 0x30000000;
 -            ref_tag.w[1] = (uptr)(rec + 1) + reloc;
 +            ref_tag.w[1] = EE_WORD((rec + 1)) + reloc;
++            /* PC: this packet and its light belong to the preceding Mdl_UploadMeshBones record. */
++            const float dir[4] = {ov->dir.x, ov->dir.y, ov->dir.z, ov->dir.w};
++            port_draw_shadow((u8 *)(rec + 1) + reloc, rec->qwc, rec->count, dir,
++                    (u16)offscreen_w, (u16)offscreen_h);
              *dst = ref_tag.q;
              GsPkt_Commit();
              Tex_FlushAll();
-@@ -416,7 +416,7 @@ setup:
+@@ -416,7 +431,7 @@
          mscal_tag.q = 0;
          mscal_tag.w[0] = 0x10000000;
          mscal_tag.w[3] = 0x10000000;
@@ -441,10 +1017,45 @@ index 312fa9f2e6873c4e181cea6537a2d2394d72d4a0..c227f4853bfdda7db74b4bb4430f3270
      }
  }
 diff --git a/src/game/gfx/texture.c b/src/game/gfx/texture.c
-index 189c8d4df634c8afdcac9b6fc846c15c57265c09..d551931848e95766fa79878274e64c50a2cdb9ba 100644
+index 189c8d4df634c8afdcac9b6fc846c15c57265c09..0a95420deebe7e0ca1b31f61043dbe7c0c9a8695 100644
 --- a/src/game/gfx/texture.c
 +++ b/src/game/gfx/texture.c
-@@ -57,7 +57,7 @@ void Tex_Upload(TexUpload *entry) {
+@@ -2,6 +2,9 @@
+ #include "game/texture.h"
+ #include "sdk/string.h"
+ #include "sdk/eekernel.h"
++#include "port/draw_census.h"
++#include "port/model_texture.h"
++#include "port/draw_record.h"
+ 
+ #ifdef __clang__
+ /* Vram_FreeBlock is old-style: its callers pass an int, the callee makes the s16. */
+@@ -53,11 +56,32 @@ TexSize tex_calc_size;
+ u64 tex_last_queued;
+ s32 tex_upload_count;
+ 
++/* The table belongs to a compacting pool. The port copies only decoded texels and retains
++   them for this slot's lifetime. Generated images are resolved separately, within the frame. */
++const PortModelTexture *port_game_texture(const Texture *tex) {
++    if (!tex || !port_draw_native_on()) {
++        return NULL;
++    }
++    u32 slot = (u32)(tex - tex_slots);
++    if (tex->kind == TEX_KIND_RESIDENT) {
++        return port_model_texture_resident(slot);
++    }
++    if (tex->kind != TEX_KIND_FILE || !tex->file || tex->offset < 0 || (u32)tex->offset >= tex->file->size) {
++        return NULL;
++    }
++    return port_model_texture(slot, tex->file->addr + tex->offset, tex->file->size - tex->offset,
++            tex->index, tex->tex0_word);
++}
++
++const PortModelTexture *port_game_texture_slot(u32 slot) {
++    return slot < 256 ? port_game_texture(&tex_slots[slot]) : NULL;
++}
++
+ void Tex_Upload(TexUpload *entry) {
      s32 level_qwc;
      s32 reloc;
      Texture *tex;
@@ -453,16 +1064,18 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..d551931848e95766fa79878274e64c50
      TtixEntry *ent;
      s32 dbp;
      u32 dbw;
-@@ -129,7 +129,7 @@ void Tex_Upload(TexUpload *entry) {
+@@ -129,8 +149,9 @@ void Tex_Upload(TexUpload *entry) {
              table = (sptr)tex->file->addr + tex->offset;
              ent = (TtixEntry *)(tex->index * sizeof(TtixEntry) +
                                  ((sptr)tex->file->addr + tex->offset) + 0x10);
 -            reloc = tex->file->dest - tex->file->addr;
 +            reloc = (s32)(tex->file->dest - tex->file->addr);
              level_qwc = (tex->level0_size + 15) >> 4;
++            port_draw_texture_upload((u32)(tex - tex_slots), ((u32)tex->image_size + tex->palette_size) * 16);
              dbp = vram + ((tex->palette_size + 15) >> 4);
              image_bitbltbuf = ent->image_bitbltbuf;
-@@ -140,7 +140,7 @@ void Tex_Upload(TexUpload *entry) {
+             GsPkt_BeginADDirect();
+@@ -140,7 +161,7 @@ void Tex_Upload(TexUpload *entry) {
              GsPkt_EndADDirect();
              dst = GsPkt_AllocDirect(1);
              tag.s.id = 0x50000000;
@@ -471,7 +1084,7 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..d551931848e95766fa79878274e64c50
              tag.d[1] = 0;
              *dst = tag;
              GsPkt_Nop();
-@@ -164,7 +164,7 @@ void Tex_Upload(TexUpload *entry) {
+@@ -164,7 +185,7 @@ void Tex_Upload(TexUpload *entry) {
                  GsPkt_EndADDirect();
                  dst = GsPkt_AllocDirect(1);
                  tag.s.id = 0x50000000;
@@ -480,7 +1093,7 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..d551931848e95766fa79878274e64c50
                  tag.d[1] = 0;
                  *dst = tag;
                  GsPkt_Nop();
-@@ -178,7 +178,7 @@ void Tex_Upload(TexUpload *entry) {
+@@ -178,7 +199,7 @@ void Tex_Upload(TexUpload *entry) {
                  GsPkt_EndADDirect();
                  dst = GsPkt_AllocDirect(1);
                  tag.s.id = 0x50000000;
@@ -489,7 +1102,25 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..d551931848e95766fa79878274e64c50
                  tag.d[1] = 0;
                  *dst = tag;
                  GsPkt_Nop();
-@@ -273,7 +273,7 @@ void Tex_SetTex0(Texture *tex, TtixTable *tbl, TtixEntry *ent) {
+@@ -206,6 +227,9 @@ void Tex_Upload(TexUpload *entry) {
+     }
+ 
+     GsPkt_PushTag(entry->tag);
++    if (port_draw_native_on() && tex->kind == TEX_KIND_FILE) {
++        entry->tag->w[2] = PORT_TEXTURE_MARK | (u32)(tex - tex_slots);
++    }
+ }
+ 
+ void Tex_UploadQueued(void) {
+@@ -263,6 +287,7 @@ void Tex_QueueUpload(Texture *tex) {
+ }
+ 
+ void Tex_SetTex0(Texture *tex, TtixTable *tbl, TtixEntry *ent) {
++    port_model_texture_replace((u32)(tex - tex_slots)); /* PC: a new TTIX entry, even after pool reuse */
+     tex->tex0 = ent->tex0;
+     tex->tex1 = ent->tex1;
+     Tex_CalcVramSize(tex->tex0, tex->tex1);
+@@ -273,7 +298,7 @@ void Tex_SetTex0(Texture *tex, TtixTable *tbl, TtixEntry *ent) {
      tex->image_size = tex_calc_size.image_size;
      tex->level0_size = tex_calc_size.level0_size;
      tex->palette_size = tex_calc_size.palette_size;
@@ -498,7 +1129,31 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..d551931848e95766fa79878274e64c50
      ent->image_bitbltbuf.DBW = tex_calc_size.width >> 6;
      if (ent->image_bitbltbuf.DBW <= 0) {
          ent->image_bitbltbuf.DBW = 1;
-@@ -593,7 +593,11 @@ s16 Vram_ReleaseBlock(s32 block_in) {
+@@ -371,6 +396,7 @@ static void Tex_CalcVramSize(GsTexture0 t0, GsTexture1 t1) {
+ void Vram_Reset(void) {
+     s32 block;
+ 
++    port_draw_texture_reset();
+     tex_mgr.binds = 0;
+     tex_mgr.uploads = 0;
+     block = tex_mgr.busy_head;
+@@ -389,6 +415,7 @@ void Tex_UploadQueuedWrap(void) {
+ }
+ 
+ void Tex_BeginFrame(void) {
++    port_draw_texture_begin();
+     tex_mgr.last_bind = 0;
+     tex_mgr.unk_30 = 1;
+     FlushCache(0);
+@@ -410,6 +437,7 @@ void Tex_Bind(Texture *tex) {
+         return;
+     }
+ 
++    port_draw_texture_bind((u32)(tex - tex_slots));
+     if (tex->kind == TEX_KIND_RESIDENT) {
+         tex_mgr.binds++;
+         tex_mgr.binds_total++;
+@@ -593,7 +621,11 @@ s16 Vram_ReleaseBlock(s32 block_in) {
          Vram_BlockGrow(prev_blk, block);
          /* the successor is read through a byte offset: retail recomputes this
           * address here instead of reusing the one `prev_blk` was read from */
@@ -510,11 +1165,28 @@ index 189c8d4df634c8afdcac9b6fc846c15c57265c09..d551931848e95766fa79878274e64c50
          Vram_FreeBlock(self);
      } else if (Vram_BlockOwner(vram_blocks[block].next) == NULL &&
                 block != vram_blocks[block].next) {
+@@ -732,6 +764,7 @@ Texture *Tex_Resident(u16 size, const GsTexture0 *tex0, const GsTexture1 *tex1)
+ 
+     tex_upload_flag = 0;
+     slot = &tex_slots[idx];
++    port_model_texture_replace((u32)idx);
+     slot->kind = TEX_KIND_RESIDENT;
+     tex_slots[idx].image_size = size << 4;
+     tex_slots[idx].palette_size = 0;
 diff --git a/src/game/gfx/texture_anim.c b/src/game/gfx/texture_anim.c
-index 3f644381b2d456ef2271e25043afd978beee92de..abc2b0beb0c16403337707bdd69ce2b8852c3b94 100644
+index 3f644381b2d456ef2271e25043afd978beee92de..8e7de1ea4f7600305b11cf25991b97d44710794d 100644
 --- a/src/game/gfx/texture_anim.c
 +++ b/src/game/gfx/texture_anim.c
-@@ -43,11 +43,11 @@ void Gfx_InitGifTagTables(void) {
+@@ -3,6 +3,8 @@
+ #include "sdk/string.h"
+ #include "sdk/math.h"
+ #include "game/model.h"
++#include "port/draw_record.h"
++#include "port/model_texture.h"
+ 
+ TexAnimState tex_anim_state;
+ 
+@@ -43,11 +45,11 @@ void Gfx_InitGifTagTables(void) {
                                      abe = 1;
                                  }
  
@@ -528,6 +1200,83 @@ index 3f644381b2d456ef2271e25043afd978beee92de..abc2b0beb0c16403337707bdd69ce2b8
                                  giftag.d[0] = SET_TAG(i, 1, 1, prim, 0, 3);
                                  mdl_giftags[(i << 5) | (iip << 4) | (tme << 3) | (fge << 2) |
                                              (abe_in << 1) | aa1_in][1] = giftag;
+@@ -68,6 +70,19 @@ void Gfx_InitGifTagTables(void) {
+     }
+ }
+ 
++static void TexAnim_DrawRect(TexAnim *anim, TexAnimLayer *lay, TexAnimFrame *frame, SpriteRect *rect) {
++    if (port_draw_native_on()) {
++        s32 left = 0x800 - (anim->width >> 1);
++        s32 top = 0x800 - (anim->height >> 1);
++        PortTextureLayer layer = {port_game_texture(lay->texture), rect->color, rect->blend,
++                frame->alpha.a, frame->alpha.b, frame->alpha.c, frame->alpha.d, frame->alpha_fix,
++                lay->texture->tex1.MMAG, frame->pabe};
++        port_texture_animation_rect(&layer, (rect->x0 >> 4) - left, (rect->y0 >> 4) - top,
++                (rect->x1 >> 4) - left, (rect->y1 >> 4) - top, rect->u0, rect->v0, rect->u1, rect->v1);
++    }
++    Draw_Sprite(rect);
++}
++
+ void TexAnim_DrawFrame(TexAnim *anim, s32 layer, TexAnimFrame *frame, TexAnimLayer *lay) {
+     SpriteRect rect;
+     s32 im;
+@@ -94,6 +109,9 @@ void TexAnim_DrawFrame(TexAnim *anim, s32 layer, TexAnimFrame *frame, TexAnimLay
+     GsPkt_SetReg(0x42, alpha);
+     GsPkt_SetReg(0x49, pabe);
+     GsPkt_Flush();
++    if (port_draw_native_on()) {
++        port_draw_animation_source((u32)(lay->texture - tex_slots));
++    }
+     Tex_BindFlush(lay->texture);
+     rect.color = frame->color;
+     if (lay->wave != 0) {
+@@ -132,7 +150,7 @@ void TexAnim_DrawFrame(TexAnim *anim, s32 layer, TexAnimFrame *frame, TexAnimLay
+                 rect.v0 = wv0 + (lay->v + oy * j);
+                 rect.u1 = wu1 + (lay->u + x1);
+                 rect.v1 = wv1 + (lay->v + oy * (j + 1));
+-                Draw_Sprite(&rect);
++                TexAnim_DrawRect(anim, lay, frame, &rect);
+             }
+         }
+     } else {
+@@ -146,7 +164,7 @@ void TexAnim_DrawFrame(TexAnim *anim, s32 layer, TexAnimFrame *frame, TexAnimLay
+         rect.v0 = lay->v;
+         rect.u1 = lay->u + lay->size_u;
+         rect.v1 = lay->v + lay->size_v;
+-        Draw_Sprite(&rect);
++        TexAnim_DrawRect(anim, lay, frame, &rect);
+     }
+ }
+ 
+@@ -406,7 +424,27 @@ void TexAnim_DrawAll(void) {
+     for (i = 0; i < 4; i++) {
+         e = &tex_anim_state.anims[i];
+         if (e->id != -1) {
+-            TexAnim_Draw(e);
++            if (port_draw_native_on()) {
++                u32 slot = (u32)(e->texture - tex_slots);
++                Qword *first = GsPkt_Alloc(1);
++                first->q = 0;
++                first->w[0] = 0x10000000;
++                /* Keep each marker in its own chain. GsPkt_Flush links the next packet through the
++                   current chain's first tag and would overwrite the animation's skip destination. */
++                GsPkt_CloseChain();
++                port_texture_animation_begin(slot, e->texture->tex0_word, e->width, e->height);
++                TexAnim_Draw(e);
++                /* The complete draw is retained for frames with another consumer. */
++                Qword *last = GsPkt_Alloc(1);
++                last->q = 0;
++                last->w[0] = 0x10000000;
++                GsPkt_CloseChain();
++                first->w[1] = EE_WORD(last);
++                first->w[2] = PORT_ANIMATION_MARK | slot;
++                port_draw_animation_target(slot, port_texture_animation_end());
++            } else {
++                TexAnim_Draw(e);
++            }
+         }
+     }
+ 
 diff --git a/src/game/gfx/texture_hash.c b/src/game/gfx/texture_hash.c
 index f59e57a9b4082182900894e161db30975d4c55cc..c396269c5e2e8788ae1dc00b237c63aa32009be5 100644
 --- a/src/game/gfx/texture_hash.c
@@ -550,3 +1299,58 @@ index f59e57a9b4082182900894e161db30975d4c55cc..c396269c5e2e8788ae1dc00b237c63aa
              } else {
                  idx = tex_mgr.free_head;
                  tex = Tex_TakeFree(idx);
+diff --git a/src/game/gfx/screen_fx_flash.c b/src/game/gfx/screen_fx_flash.c
+--- a/src/game/gfx/screen_fx_flash.c
++++ b/src/game/gfx/screen_fx_flash.c
+@@ -1,4 +1,5 @@
+ #include "game/gfx.h"
++#include "port/screen_pass.h"
+ 
+ void ScreenFx_DrawFlash(void) {
+     Qword qw;
+@@ -18,6 +19,8 @@
+     dst = GsPkt_Alloc(6);
+     qw.q = 0;
+     qw.w[0] = 0x10000005;
++    qw.w[1] = ScreenFx_DrawBufAddr() | ((u32)top << 16);
++    qw.w[2] = port_screen_passes_on() ? PORT_PASS_FLASH : 0;
+     qw.w[3] = 0x50000005;
+     dst[0].q = qw.q;
+     qw.d[0] = ((u64)0x408B4000 << 32) | 0x8001;
+@@ -56,10 +59,18 @@
+     GsPkt_SetReg(0x4E, ((u64)1 << 32) | 0x3A00015E);
+     GsPkt_SetReg(0x47, 0x31001);
+     GsPkt_SetReg(0x40, ((u64)0xDF0000 << 32) | 0x13F0000);
++    if (port_screen_passes_on()) {
++        /* PC: keep the copy's source and sampler in the same draw layer. */
++        GsPkt_SetReg(6, ((u64)0xA << 32) | 0xA8028000 | (s64)ScreenFx_DrawBufAddr());
++        GsPkt_SetReg(0x14, 0);
++        GsPkt_SetReg(8, 5);
++    }
+     GsPkt_EndAD();
+     dst = GsPkt_Alloc(9);
+     qw.q = 0;
+     qw.w[0] = 0x10000008;
++    qw.w[1] = ScreenFx_DrawBufAddr();
++    qw.w[2] = port_screen_passes_on() ? PORT_PASS_HISTORY : 0;
+     qw.w[3] = 0x50000008;
+     dst[0].q = qw.q;
+     qw.d[0] = ((u64)0x708B4000 << 32) | 0x8001;
+@@ -116,6 +127,8 @@
+         dst = GsPkt_Alloc(7);
+         qw.q = 0;
+         qw.w[0] = 0x10000006;
++        qw.w[1] = ScreenFx_DrawBufAddr();
++        qw.w[2] = port_screen_passes_on() ? PORT_PASS_LETTERBOX : 0;
+         qw.w[3] = 0x50000006;
+         dst[0].q = qw.q;
+         qw.d[0] = ((u64)0x50834000 << 32) | 0x8001;
+@@ -172,6 +185,8 @@
+         dst = GsPkt_Alloc(0x20);
+         qw.q = 0;
+         qw.w[0] = 0x1000001F;
++        qw.w[1] = ScreenFx_DrawBufAddr();
++        qw.w[2] = port_screen_passes_on() ? (PORT_PASS_FADE | level) : 0;
+         qw.w[3] = 0x5000001F;
+         dst[0].q = qw.q;
+         qw.d[0] = 0x800A | ((u64)0x30A34000 << 32);

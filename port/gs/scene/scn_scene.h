@@ -12,6 +12,8 @@
 
 #include "scn_blend.h"
 #include "scn_memory.h"
+#include "scn_model_draw.h"
+#include "scn_ui_motion.h"
 
 namespace scn {
 
@@ -83,6 +85,10 @@ enum : uint32_t {
     DRAW_BLEND_UP = 1u << 17,   // ... subtracts it (reverse subtract): it raised
     DRAW_FILTER_UNIT = 1u << 18, // (the drawer's) linear by the GPU's filter, where it was found exact (scn_filter.glsl)
     DRAW_GRAZING = 1u << 19,     // (the drawer's) anisotropic: the GPU's own filter along the footprint, at its level
+    DRAW_PABE = 1u << 23, // blend only fragments with alpha bit 7 set
+    DRAW_SCREEN_CLEAR = 1u << 22,
+    DRAW_SCREEN_LAYER = 1u << 21, // sample a full-resolution frame, with optional softening and tint
+    DRAW_MODEL_MATERIAL = 1u << 20, // floating-point material and lighting for native models
 };
 
 // The push constants of a draw (scn_draw.vert, scn_draw.frag): 64 bytes
@@ -98,7 +104,7 @@ struct DrawConstants {
     float depth_scale;    // 1 / the depth format's largest Z
     uint32_t texa;        // TA0 (bits 0-7), TA1 (8-15), AEM (16)
     float scale_y;        // and down
-    uint32_t pad;
+    uint32_t image_index;
     bool operator==(const DrawConstants &) const = default;
 };
 static_assert(sizeof(DrawConstants) == 64);
@@ -109,6 +115,9 @@ struct PipelineKey {
     bool depth_test = false, depth_write = false;
     uint8_t depth_compare = 0; // ZTST: 0 never, 1 always, 2 greater or equal, 3 greater
     uint8_t colour_mask = 0xF; // R G B A
+    bool indexed = false;       // model image table (scn_model.frag)
+    bool clip_lighting = false; // light newly clipped edges before screen-space interpolation
+    bool model = false;        // a model draw record (scn_model.vert), no GS vertex buffer
     bool mesh = false;         // the vertices are a mesh's, placed by the GPU (scn_mesh.vert)
     bool operator==(const PipelineKey &) const = default;
 };
@@ -137,6 +146,8 @@ struct Draw {
     Filter filter = Filter::nearest;
     bool clamp_u = false, clamp_v = false;
     bool grazing = false; // a triangle's texture read bilinear (the 3D's): read anisotropic when that is on
+    uint32_t instances = 1; // consecutive billboards with matching draw state
+    uint32_t model_index = 0; // firstInstance for a model draw
     bool clipped = false; // (a mesh's) a triangle the GPU clips among them (mesh_clipped_bit): drawn again mirrored
                           // (scn_mesh.vert's second instance)
     int32_t scissor[4] = {}; // x0, y0, x1, y1 inclusive, GS pixels
@@ -146,8 +157,10 @@ struct Draw {
 // A texture's texels from the CPU (RGBA8, width * height), or decoded on the GPU from its copy of the GS's memory
 struct TextureMake {
     uint32_t texture = no_texture;
+    bool video = false;
     uint32_t width = 0, height = 0;
     std::vector<uint32_t> rgba;   // empty: decoded on the GPU (format, clut)
+    std::vector<uint32_t> mips; // optional precomputed levels, packed after level zero on upload
     TextureFormat format;
     PixelRect decoded;            // (decoded on the GPU: the texels decoded, those the draws read; the rest undefined)
     std::array<uint16_t, 512> clut{};
@@ -165,15 +178,30 @@ struct Step {
         feedback_copy,  // feedback_rects[index] of surface `surface` copied for the draws after that read it as they
                         // draw into it
         shadow,         // shadows[index]: the game's shadow drawn the PC's way (scn_shadow.h)
+        screen_copy,    // take one full-resolution snapshot for an in-place screen effect
     };
     Kind kind;
     uint32_t index = 0;
     uint32_t surface = no_surface;
+
+    bool uses_gs_memory() const {
+        return kind != Kind::draw && kind != Kind::screen_copy && kind != Kind::shadow &&
+               kind != Kind::feedback_copy;
+    }
 };
 
 // The game's shadow drawn the PC's way (scn_shadow.h): its volumes counted at the frame's size against the frame's
 // depth, then the frame darkened where they leave a pixel in shadow, the edge softened
+// Each extruded KAGG triangle contributes two caps and six side triangles.
+// Its position in the stream changes whenever another face enters or leaves view.
+struct ShadowPrism {
+    static constexpr uint32_t vertices = 24;
+    std::array<uint64_t, 4> key; // instance lifetime, mesh, KAGG batch, source triangle
+    uint32_t first; // relative to this shadow's first vertex
+};
+
 struct ShadowPass {
+    std::vector<ShadowPrism> prisms;
     uint32_t colour = no_surface, depth = no_surface; // the frame darkened, and its depth tested
     uint32_t first_vertex = 0, vertex_count = 0;      // the volumes (Scene::vertices; s: +1 adds, -1 subtracts)
     int32_t scissor[4] = {}; // x0, y0, x1, y1 inclusive, GS pixels: the most it darkens (where: shadow_box)
@@ -213,6 +241,12 @@ struct Scene {
     std::vector<Step> steps;
     std::vector<Draw> draws;
     std::vector<Vertex> vertices;
+    std::vector<PortModelSetup> model_setups;
+    std::vector<ModelMotion> model_motion;
+    std::vector<UiInstance> ui_instances;
+    std::vector<ModelDraw> model_draws;
+    std::vector<std::shared_ptr<const ModelGeometry>> model_geometry; // one per model_draw
+    uint64_t model_serial = 0;
     std::vector<MeshMatrices> mesh_matrices;
     std::vector<MeshInstance> mesh_instances; // (the batches that drew, in the stream's order)
     std::vector<std::vector<uint32_t>> block_lists;
@@ -232,6 +266,11 @@ struct Scene {
         steps.clear();
         draws.clear();
         vertices.clear();
+        model_setups.clear();
+        model_motion.clear();
+        ui_instances.clear();
+        model_draws.clear();
+        model_geometry.clear();
         mesh_matrices.clear();
         mesh_instances.clear();
         block_lists.clear();

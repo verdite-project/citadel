@@ -83,6 +83,8 @@ void gs_front_gif(GsFront *front, int path, const void *data, size_t bytes);
 /* The serial the next vertex written will have (GsVertex.serial): a back end that knows where a packet's vertices
    came from finds each primitive's by it. */
 uint32_t gs_front_vertex_serial(const GsFront *front);
+/* Apply a model strip's PRIM and take its drawing state without queuing GIF vertices. */
+void gs_front_model_state(GsFront *front, uint32_t prim, GsPrim *out);
 /* A register write as A+D gives it (also what the GIF's other modes become). */
 void gs_front_write(GsFront *front, uint32_t reg, uint64_t value);
 

@@ -67,6 +67,10 @@ docs/SCENE_RENDERER.md and the memory note.
 - Slice 5 (15f4d2c); a vblank with nothing new shown again (e8fba28); CI's Windows link fixed (9ace6e7).
 
 ## For the owner
+- **Update, 21 December 2026.** A later area 63 trace showed the world enabled during the flicker.
+  A zero light-weight sum caused invalid fog, followed by large changes in which meshes survived
+  fog culling. The [native fog fix and regression test](../NATIVE_RECORDS.md#fog-and-high-refresh-checks-21-december-2026)
+  cover that case. The observation below describes the earlier build.
 - **Area 63 flickers its 3D at 15 Hz, in the game, not the renderer.** With a new game begun in area 63
   (--start-area 63), from vblank 4852 on every second game frame draws no world: Frame_RenderGame skips it while
   Hud_IsWorldActive() is false, and hud_draw.c sets hud_world_active only when the menu event is MENU_EV_IDLE, which

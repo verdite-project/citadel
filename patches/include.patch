@@ -114,6 +114,32 @@ index 42ff9bd91d73cd688a69be7ea962de9b4908200c..582024f0672c3dd831297dd4665fbfe9
      s32 data_offset; /* the text or the image, from the entry */
      u32 start; /* the time the entry appears at */
      u8 pad_18[8];
+diff --git a/include/game/fx.h b/include/game/fx.h
+index 43b9d9d80ef904983bc96f0efda769c493350604..69ce4391a7228f1d884239680458cc7e6e38db0f 100644
+--- a/include/game/fx.h
++++ b/include/game/fx.h
+@@ -292,10 +292,7 @@ typedef struct FxEvent {
+  * to VU1 as three quadwords; a model particle keeps its instance in it. */
+ typedef struct {
+     f32 x, y, z;
+-    union {
+-        f32 angle; /* a sprite's rotation */
+-        MdlInst **inst; /* a model's instance */
+-    };
++    f32 angle; /* a sprite's rotation */
+     Vec uv; /* the texture rectangle: u0, v0, u1, v1 */
+     union {
+         f32 size[2]; /* a sprite's width and height */
+@@ -323,6 +320,9 @@ typedef struct {
+     u8 c1 : 1;
+     u8 c2 : 6;
+     u8 pad_2F;
++    /* PC: the wider instance pointer cannot share angle's word. Keep it after the three qwords
++       Sfx_DrawBillboard sends, so VU1 sees the sprite's position, UV, size, colour and flags. */
++    MdlInst **inst;
+ } FxPrim;
+ 
+ /* One node of an instance's effect (FxInstance.nodes): the emitter of the same index, the list of
 diff --git a/include/game/gfx.h b/include/game/gfx.h
 index 9d4acf3327d3509343091f6c29ac52300d82ed26..41622ba2036dadbff0fdcb634b11a61c01e49aa1 100644
 --- a/include/game/gfx.h

@@ -39,5 +39,6 @@ struct BlendChoice {
 
 // The blend for ALPHA's value (A, B, C, D and FIX: the GS's bits), when the primitive blends
 BlendChoice choose_blend(uint64_t alpha);
+BlendChoice choose_blend(uint32_t a, uint32_t b, uint32_t c, uint32_t d);
 
 } // namespace scn

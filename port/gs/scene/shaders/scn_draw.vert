@@ -20,7 +20,8 @@ layout(location = 6) flat out uint v_whole;
 
 void main() {
     vec2 scale = vec2(pc.scale_x, pc.scale_y);
-    vec2 at = (in_pos.xy * scale + 0.5) / (pc.target_size * scale);
+    float center = (pc.flags & (DRAW_SCREEN_LAYER | DRAW_SCREEN_CLEAR)) != 0u ? 0.0 : 0.5;
+    vec2 at = (in_pos.xy * scale + center) / (pc.target_size * scale);
     gl_Position = vec4(at * 2.0 - 1.0, in_pos.z * pc.depth_scale, 1.0);
     v_rgba = vec4(in_rgba);
     v_stq = in_stqf.xyz;

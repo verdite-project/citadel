@@ -11,20 +11,21 @@
 // At 256x256 against a copied 16-bit depth the shadow is blocky, and where a volume meets the body that casts it the
 // count is decided by a level of Z either way: blotches over the characters.
 //
-// ShadowWatch sees the primitives go by and keeps the volumes, placed on the frame by the depth copy's sprite. At the
-// stretch the builder draws the shadow itself (Step::Kind::shadow): the volumes counted at the frame's own size against
-// its own depth, a volume counted only where it is clearly in front (ShadowPass::bias_z), and the frame darkened
-// where the count says shadow, its edge softened. The game's own parts 1 and 2 still draw (they are small); its
-// stretch does not.
+// Native draws bracket the volumes explicitly, bypassing the copy, mask and
+// stretch. For old packets ShadowWatch infers those boundaries from sprites.
+// Both feed Step::Kind::shadow at frame resolution, with ShadowPass::bias_z
+// avoiding self-shadowing and a softened edge on the darkened region.
 //
-// One thread: the game's (the builder's).
+// Owned by the scene builder on the rendering thread.
 #pragma once
 
 #include <cstdint>
 #include <span>
+#include <map>
 #include <vector>
 
 #include "gs_front.h"
+#include "port/gs_backend.h"
 #include "scn_scene.h"
 
 namespace scn {
@@ -34,6 +35,7 @@ struct ShadowFound {
     uint64_t frame = 0;     // the stretch's FRAME: the buffer darkened
     uint64_t scissor = 0;   // ... and its SCISSOR
     uint32_t depth_base = 0, depth_width_64 = 0, depth_psm = 0; // the depth buffer the volumes were tested against
+    std::vector<ShadowPrism> prisms;
     std::vector<Vertex> volumes; // triangles in the frame's GS pixels, Z as the GS's; s: +1 adds, -1 subtracts
     float darken = 0;            // of the colour, what a pixel in shadow loses: 0 to 1
     float tint[3] = {};          // ... and the colour it is moved toward by as much (Cs): 0 to 1, black in most areas
@@ -58,6 +60,9 @@ public:
     // A primitive, before the builder draws it: which part of the game's shadow it is. At a stretch whose volumes
     // were seen, found() holds the shadow (until the next primitive is seen).
     Part see(const GsPrim &p);
+    void begin(const PortGsShadowPass &pass, const GsPrim &state);
+    bool end(const PortGsShadowPass &pass, const GsPrim &state);
+    void volume(const PortGsShadow &shadow, const GsPrim &state);
     const ShadowFound &found() const { return found_; }
 
 private:
@@ -72,11 +77,26 @@ private:
     bool depth_copy(const GsPrim &p);
     bool volume(const GsPrim &p);
     bool stretch(const GsPrim &p);
+    void finish(const GsPrim &p, uint32_t rgba, uint32_t ta1);
 
     DepthCopy copy_;
+    bool explicit_pass_ = false;
     uint32_t count_base_ = 0;    // the volumes' buffer
     std::vector<Vertex> volumes_;
+    std::vector<ShadowPrism> prisms_;
     ShadowFound found_;
+};
+
+// Find the old positions by the casting triangle, independent of pass order.
+// Earlier packets with no identity keep their existing fallback in the drawer.
+class ShadowHistory {
+    std::map<std::array<uint64_t, 4>, std::array<Vertex, ShadowPrism::vertices>> known_;
+public:
+    void capture(const Scene &scene);
+    bool previous(const ShadowPass &pass, std::span<Vertex> vertices) const;
+    bool state(PortStateIo *io);
+    bool empty() const { return known_.empty(); }
+    void clear() { known_.clear(); }
 };
 
 } // namespace scn

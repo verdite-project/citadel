@@ -1,5 +1,7 @@
 # The scene renderer
 
+The experimental record path uses `--renderer scene --draw native`. See [native renderer controls and coverage](NATIVE_RECORDS.md).
+
 `--renderer scene` (port/gs/scene/). Holyland's direction for Citadel: draw the game's frames the way a PC game
 draws, on the GPU's own rasteriser, depth test and blending, instead of emulating the GS pixel by pixel. Slice 1
 (2026-12-07): the GS's stream drawn as a scene of passes and draws, matching paraLLEl-GS, at 1x, 2x or 3x. Slice 2
@@ -386,6 +388,9 @@ Developers' tools:
   Times swing with the GPU's clock: compare runs made alike. The profiler's GPU lane splits the scene renderer's work into draws, spills, fills, feedback copies, texture decodes
   and uploads.
   `STA_SCENE_STEPS=N`: each scene's first N steps only.
+- `STA_SCENE_MODEL_CHECK=1` (the native renderer's step 2b): at the start, the draw records' maths in the shader
+  (`scn_model.glsl`) against the C's (`port/platform/model_maths.c`) on 20,000 made-up batches in every mode, on the
+  GPU; the count of vertices unlike on stderr (RX 9070 XT: 383,338 vertices, none unlike).
 
 `ctest -R scn_core`: the CPU side without a GPU (transfers in every format against gs_swizzle, CLUT and texture
 decoding, block lists, the books, every blend against the GS's formula, the builder on a small stream).

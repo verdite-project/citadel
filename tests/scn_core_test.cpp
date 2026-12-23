@@ -982,6 +982,25 @@ static void test_shadow_watch() {
     CHECK(f.offset[0] == 1728.0f && f.offset[1] == 1824.0f); // (the stretch's XYOFFSET: the frame's)
     CHECK(std::fabs(f.darken - 0.625f) < 1e-6f); // 0x80 * 0x50 >> 7, of 128
     CHECK(f.tint[0] == 0.0f && f.tint[1] == 0.0f && f.tint[2] == 0.0f); // a black vertex: darkened only
+    ShadowWatch explicit_watch;
+    GsPrim shadow_target = copy;
+    shadow_target.xyoffset[0] = 1728 << 4;
+    shadow_target.xyoffset[1] = 1824 << 4;
+    PortGsShadowPass boundary{PORT_GS_SHADOW_BEGIN, 256, 256, 8960, 10, GS_PSMZ16S, stretch.v[1].rgba};
+    explicit_watch.begin(boundary, shadow_target);
+    CHECK(explicit_watch.see(copy) == ShadowWatch::Part::none);
+    CHECK(explicit_watch.see(vol) == ShadowWatch::Part::volume);
+    CHECK(explicit_watch.see(back) == ShadowWatch::Part::volume);
+    CHECK(explicit_watch.see(stretch) == ShadowWatch::Part::none);
+    boundary.phase = PORT_GS_SHADOW_END;
+    CHECK(explicit_watch.end(boundary, stretch));
+    const auto &direct = explicit_watch.found();
+    CHECK(direct.frame == f.frame && direct.depth_base == f.depth_base && direct.darken == f.darken);
+    CHECK(direct.volumes.size() == f.volumes.size());
+    if (direct.volumes.size() == f.volumes.size()) {
+        CHECK(std::memcmp(direct.volumes.data(), f.volumes.data(), f.volumes.size() * sizeof(Vertex)) == 0);
+    }
+    CHECK(!explicit_watch.end(boundary, stretch));
     // a coloured vertex (0, 0, 16, 0x32: what the PC's stack once gave), the shadow moved toward it, still the PC's
     CHECK(w.see(copy) == ShadowWatch::Part::depth_copy);
     CHECK(w.see(vol) == ShadowWatch::Part::volume);
@@ -997,6 +1016,61 @@ static void test_shadow_watch() {
     GsPrim grey = stretch;
     grey.texa |= 0x40;
     CHECK(w.see(grey) == ShadowWatch::Part::none);
+
+    // A single KAGG triangle extrudes toward negative z. A fractional x must survive the projection.
+    PortGsShadow shadow{};
+    shadow.count = shadow.bone_count = 1;
+    shadow.scale[0] = 256.0f / 640;
+    shadow.scale[1] = 256.0f / 448;
+    for (int i = 0; i < 4; ++i) {
+        shadow.bones[0][i][i] = shadow.clip[i][i] = shadow.screen[i][i] = 1;
+    }
+    shadow.identity = 342;
+    shadow.screen[3][0] = 1728 + 320.125f;
+    shadow.screen[3][1] = 1824 + 224.0f;
+    shadow.screen[3][2] = 100;
+    shadow.screen[0][0] = shadow.screen[1][1] = 100;
+    shadow.vertices[1].position[0] = 0.5f;
+    shadow.vertices[2].position[1] = 0.5f;
+    shadow.extrusion[0] = 0.1f;
+    shadow.extrusion[2] = -2; // clipped at -1
+    vol.xyoffset[0] = 1728 << 4;
+    vol.xyoffset[1] = 1824 << 4;
+    CHECK(w.see(copy) == ShadowWatch::Part::depth_copy);
+    w.volume(shadow, vol);
+    shadow.extrusion[2] = 2; // other facing, contributes nothing
+    w.volume(shadow, vol);
+    shadow.extrusion[2] = -2;
+    shadow.vertices[1].position[0] = 2; // base corner outside
+    w.volume(shadow, vol);
+    CHECK(w.see(stretch) == ShadowWatch::Part::stretch);
+    const auto &native = w.found().volumes;
+    CHECK(native.size() == 24);
+    CHECK(w.found().prisms.size() == 1 && w.found().prisms[0].key[0] == 342);
+    if (!w.found().prisms.empty() && native.size() == 24) {
+        Scene scene;
+        scene.vertices = native;
+        ShadowPass pass;
+        pass.prisms = w.found().prisms;
+        pass.vertex_count = 24;
+        scene.shadows.push_back(pass);
+        ShadowHistory history;
+        history.capture(scene);
+        std::vector<Vertex> previous(48);
+        pass.prisms[0].first = 24;
+        CHECK(history.previous(pass, previous));
+        CHECK(previous[0].x == 0 && previous[24].x == native[0].x);
+        pass.prisms[0].key[0]++;
+        CHECK(!history.previous(pass, previous));
+        scene.shadows.push_back(scene.shadows.front());
+        history.capture(scene);
+        CHECK(!history.previous(scene.shadows.front(), previous));
+    }
+    if (native.size() == 24) {
+        CHECK(native[0].s == 1 && native[23].s == -1);
+        CHECK(std::fabs(native[2].x - 320.125f) < 0.001f);
+        CHECK(native[2].z == 100 && native[23].z == 99);
+    }
 }
 
 // Instant mouse look's hand taken a steady time before each picture (scn_turn_lead.h)
@@ -1121,7 +1195,320 @@ static void test_shadow_box() {
     CHECK(shadow_box({}, scissor).empty());
 }
 
+static void test_model_draws() {
+    CHECK(compare_fog(1, 0, 1, PORT_PLACED_FOGGED_OUT) == FogMatch::visibility);
+    CHECK(compare_fog(255, PORT_PLACED_FOGGED_OUT, 0, 0) == FogMatch::visibility);
+    CHECK(compare_fog(255, 0, 0, 0) == FogMatch::edge);
+    CHECK(compare_fog(65, 0, 64, 0) == FogMatch::edge);
+    CHECK(compare_fog(65, 0, 65, 0) == FogMatch::same);
+    CHECK(compare_fog(65, 0, 60, 0) == FogMatch::intensity);
+
+    PortDrawRecord record{};
+    PortDrawMatrix camera[4]{}, view{};
+    PortDrawWaves waves{};
+    PortDrawFog fog{};
+    PortModelState state{&record, camera, &view, &fog, &waves, nullptr};
+    PortModelSetup setup{};
+    PortModelVertex vertices[4]{};
+    vertices[1].position[0] = 5;
+    const uint64_t tex0 = 4000ull | 1ull << 14 | 1ull << 26 | 1ull << 30 | 1ull << 34;
+    uint32_t pixels[] = {0x80808080, 0x80808080, 0, 0};
+    PortModelTexture image{3, tex0, 2, 2, pixels};
+    PortGsModel m{};
+    m.state = &state;
+    m.setup = &setup;
+    m.vertices = {vertices, 4, nullptr, 0, 42};
+    m.identity = 91;
+    m.layer = 5;
+    m.texture = &image;
+    ModelPackets packets;
+    auto a = packets.capture(m);
+    m.pass = PORT_MODEL_LIGHT_MAPPED;
+    auto b = packets.capture(m);
+    CHECK(a.geometry == b.geometry && a.pose == b.pose && a.image == b.image);
+    CHECK(a.pose->motion.key.identity == 91 && a.pose->motion.key.layer == 5);
+    setup.vertex_format = 1;
+    m.serial++;
+    auto c = packets.capture(m);
+    CHECK(c.geometry != a.geometry && c.pose != a.pose);
+    vertices[1].position[0] = 12;
+    pixels[0] = 0;
+    for (int n = 0; n < 740; ++n) {
+        packets.vblank();
+    }
+    CHECK(a.geometry->vertices[1].position[0] == 5 && a.image->rgba[0] == 0x80808080);
+    CHECK(packets.capture(m).geometry != c.geometry);
+
+    Builder builder(1, 1);
+    GsPrim p{};
+    p.type = GS_TRIANGLE;
+    p.flags = GS_PRIM_TME;
+    p.xyoffset[0] = 16;
+    p.ctx.frame = 10ull << 16;
+    p.ctx.scissor = 639ull << 16 | 447ull << 48;
+    p.ctx.tex0 = tex0;
+    p.ctx.test = 0xD; // alpha > 0
+    builder.draw(p, &a);
+    builder.draw(p, &b);
+    builder.draw(p, &c);
+    Scene scene;
+    Scanout scan;
+    uint64_t privileged[30]{};
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.model_draws.size() == 3 && scene.model_setups.size() == 2 && scene.model_motion.size() == 2);
+    CHECK(scene.vertices.empty() && scene.draws.size() == 3);
+    if (scene.draws.size() == 3 && scene.model_draws.size() == 3) {
+        CHECK(scene.draws[1].pipeline.model && scene.draws[1].vertex_count == 6 && scene.draws[1].model_index == 1);
+        CHECK(scene.model_draws[1].setup == 0 && scene.model_draws[2].setup == 1);
+        CHECK(scene.model_draws[1].pass == PORT_MODEL_LIGHT_MAPPED && scene.model_draws[2].offset[0] == 1);
+    }
+    CHECK(scene.textures.size() == 1 && scene.textures[0].mips.size() == 1);
+    CHECK(builder.stats().model_textures == 3 && builder.stats().model_images == 1);
+    builder.draw(p, &a);
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.model_draws.size() == 1 && scene.model_setups.size() == 1 && scene.textures.empty());
+    p.ctx.tex0 ^= 1ull << 26;
+    builder.draw(p, &a);
+    CHECK(builder.stats().model_fallback == 1);
+
+    // A typed material is sufficient even after a texture bind was suppressed.
+    Builder native(1, 1, true);
+    a.surface.valid = a.surface.textured = a.surface.blend = a.surface.pabe = 1;
+    a.surface.alpha_b = a.surface.alpha_d = 1;
+    a.surface.depth_test = 2;
+    a.surface.depth_write = 1;
+    a.surface.fog = 1;
+    a.surface.fog_rgb = 0x785634;
+    native.draw(p, &a);
+    native.vblank(privileged, scene, scan);
+    CHECK(native.stats().materials[0] == 1 && native.stats().model_fallback == 0);
+    CHECK(scene.draws.size() == 1);
+    if (!scene.draws.empty()) {
+        const auto &draw = scene.draws.front();
+        CHECK(draw.pipeline.depth_write && draw.pipeline.depth_compare == 2);
+        CHECK(draw.pipeline.blend.dest == DestFactor::c && (draw.constants.flags & DRAW_PABE));
+        CHECK(draw.constants.fogcol == 0x785634 && draw.source == TextureSource::texture);
+    }
+
+    // Rebuild the last frame's bindings from a fresh copy of game memory.
+    // The saved bytes contain neither a vertex allocation nor a texture.
+    VectorIo snapshot;
+    snapshot.io.bytes = vector_bytes;
+    CHECK(native.frame_resources(&snapshot.io, scene));
+    auto original_draws = scene.draws;
+    scene.model_geometry.clear();
+    scene.model_setups.clear();
+    PortModelTexture restored_image = image;
+    restored_image.rgba = a.image->rgba.data();
+    const PortModelTexture *images[] = {&restored_image};
+    PortModelBatchVertices block = m.vertices;
+    block.vertices = a.geometry->vertices.data();
+    PortSceneAssets assets{images, 1, &block, 1};
+    snapshot.io.loading = 1;
+    snapshot.io.scene_assets = &assets;
+    Builder reload(2, 2, true);
+    CHECK(reload.frame_resources(&snapshot.io, scene));
+    CHECK(!snapshot.overrun && snapshot.at == snapshot.bytes.size());
+    CHECK(scene.model_geometry.size() == 1 && scene.model_setups.size() == 1);
+    if (!scene.model_geometry.empty()) {
+        CHECK(scene.model_geometry[0] != a.geometry);
+        CHECK(scene.model_geometry[0]->vertices[1].position[0] == 5.0f);
+        CHECK(scene.model_geometry[0]->generation == 0);
+    }
+    Scene first;
+    reload.vblank(privileged, first, scan);
+    CHECK(first.textures.size() == 1 && !first.surfaces_made.empty());
+    if (!first.textures.empty() && !original_draws.empty()) {
+        CHECK(first.textures[0].texture == original_draws.front().texture);
+        CHECK(first.textures[0].rgba == a.image->rgba);
+    }
+    // Missing geometry disallows replay but still consumes the entire record.
+    Builder changed(1, 1, true);
+    scene.model_geometry.clear();
+    scene.model_setups.clear();
+    snapshot.at = 0;
+    ++block.key;
+    CHECK(!changed.frame_resources(&snapshot.io, scene));
+    CHECK(!snapshot.overrun && snapshot.at == snapshot.bytes.size());
+    CHECK(scene.model_geometry.empty() && scene.model_setups.empty());
+}
+
+static void test_billboard_draws() {
+    ModelPackets packets;
+    PortGsBillboard b{};
+    for (auto &camera : b.camera) {
+        for (int i = 0; i < 4; ++i) camera[i][i] = 1;
+    }
+    b.identity = 42;
+    b.position[2] = 10;
+    b.rgba = 0x80402010;
+    b.size[0] = 12;
+    b.size[1] = 20;
+    b.uv[2] = b.uv[3] = 16;
+    b.depth_bias = 200;
+    auto a = packets.capture(b);
+    b.identity = 43;
+    b.flip_uv = 1;
+    auto c = packets.capture(b);
+    CHECK(a.pose != c.pose && a.geometry == c.geometry);
+    CHECK(a.pose->motion.key.identity == 42 && a.pose->motion.key.geometry != 0);
+    CHECK(a.pose->setup.screen[0][3][2] == 10 && a.material.rows[0][3] == 128);
+    CHECK(a.material.rows[2][0] == 12 && a.material.rows[2][1] == 20 && a.material.rows[2][3] == 200);
+    CHECK(a.material.rows[1][0] == 16 && c.material.rows[1][0] == 0);
+
+    Builder builder(1, 1);
+    GsPrim p{};
+    p.type = GS_TRIANGLE;
+    p.ctx.frame = 10ull << 16;
+    p.ctx.scissor = 639ull << 16 | 447ull << 48;
+    builder.draw(p, &a);
+    builder.draw(p, &c);
+    p.ctx.scissor = 300ull << 16 | 447ull << 48;
+    builder.draw(p, &c);
+    Scene scene;
+    Scanout scan;
+    uint64_t privileged[30]{};
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.draws.size() == 2 && scene.model_draws.size() == 3);
+    if (scene.draws.size() == 2) {
+        CHECK(scene.draws[0].instances == 2 && scene.draws[0].vertex_count == 6);
+        CHECK(scene.draws[1].instances == 1 && scene.draws[1].model_index == 2);
+    }
+}
+
+static void test_ui_draws() {
+    PortGsUiQuad q{};
+    q.triangles = 3;
+    for (uint32_t i = 0; i < 4; i++) {
+        auto &v = q.v[i];
+        v.x = 1728.01f + (i >> 1) * 32;
+        v.y = 1824.14f + (i & 1) * 24;
+        v.u = v.v = 0.5f;
+        v.rgba = 0x80111213;
+    }
+    ModelPackets packets;
+    PortGsUi ui{&q, 1, GS_TRIANGLE_STRIP | GS_PRIM_FST, 0, nullptr};
+    UiPacket batch = packets.capture(ui);
+    q.v[0].x = 0; // the game can reuse its input before the render thread sees it
+    GsPrim state{};
+    state.ctx.frame = 10ull << 16;
+    state.ctx.scissor = 639ull << 16 | 447ull << 48;
+    state.flags = GS_PRIM_FST;
+    state.xyoffset[0] = 1728 * 16;
+    state.xyoffset[1] = 1824 * 16;
+    Builder builder(1, 1);
+    builder.ui(batch, state);
+    batch.quads[0].triangles = 1;
+    builder.ui(batch, state);
+
+    Scene scene;
+    Scanout scan;
+    uint64_t privileged[30]{};
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.draws.size() == 1 && scene.vertices.size() == 9);
+    if (!scene.vertices.empty()) {
+        CHECK(std::fabs(scene.vertices[0].x - 0.01f) < 0.001f);
+        CHECK(std::fabs(scene.vertices[0].y - 0.14f) < 0.001f);
+        CHECK(scene.vertices[0].rgba == 0x80111213);
+    }
+}
+
+static void test_native_palette() {
+    for (uint32_t psm : {GS_PSMT4, GS_PSMT8}) {
+        const unsigned w = psm == GS_PSMT4 ? 8 : 16, h = psm == GS_PSMT4 ? 2 : 16;
+        const uint64_t tex0 = (1000ull << 37) | (uint64_t(psm) << 20);
+        std::vector<uint8_t> data(w * h * 4);
+        for (size_t i = 0; i < data.size(); ++i) data[i] = static_cast<uint8_t>(i * 29);
+        Memory original, direct;
+        std::vector<uint32_t> whole, part;
+        original.upload(bitbltbuf(1000, 1, GS_PSMCT32), 0, trxreg(w, h), data, whole, part);
+        original.load_clut(tex0, 0);
+        direct.load_clut(tex0, 0, data);
+        CHECK(std::equal(original.clut().begin(), original.clut().end(), direct.clut().begin()));
+
+        Builder builder(1, 1, true);
+        GsUpload u{bitbltbuf(1000, 1, GS_PSMCT32), 0, trxreg(w, h), 0, data.data(), data.size()};
+        builder.upload(u);
+        builder.load_clut(tex0, 0);
+        CHECK(builder.stats().palette_bytes == 0);
+        // A later partial write makes the palette snapshot unsafe.
+        u.trxreg = trxreg(1, 1);
+        u.bytes = 4;
+        builder.upload(u);
+        builder.load_clut(tex0, 0);
+        CHECK(builder.stats().palette_bytes == data.size());
+    }
+}
+
+static void test_screen_layers() {
+    Scene scene;
+    Scanout scan;
+    uint64_t regs[30]{};
+    Builder builder(2, 2, true);
+    UiPacket packet{};
+    packet.quads.resize(1);
+    packet.screen.kind = PORT_LAYER_CLEAR;
+    packet.quads[0].v[0].rgba = 0x80402010;
+    builder.screen_layer(packet);
+    packet.screen.kind = PORT_LAYER_DEPTH;
+    packet.screen.inset = 44;
+    builder.screen_layer(packet);
+    packet.screen = {PORT_LAYER_BLUR, 0, 0, 0x101008, 0.625f, 0.875f, 0};
+    packet.quads.resize(4);
+    builder.screen_layer(packet);
+    packet.screen = {PORT_LAYER_WATER, 0, 0, 0, 0, 0, 44};
+    packet.quads.resize(70);
+    builder.screen_layer(packet);
+    packet.quads.resize(1);
+    packet.screen = {PORT_LAYER_HISTORY, 0x15Eu * 32, 0};
+    builder.screen_layer(packet);
+    packet.screen = {PORT_LAYER_FLASH, 0, 0x15Eu * 32};
+    builder.screen_layer(packet);
+    builder.vblank(regs, scene, scan);
+    CHECK(builder.stats().screen_copies == 2 && builder.stats().gif_primitives == 0);
+    CHECK(std::none_of(scene.steps.begin(), scene.steps.end(), [](const Step &step) { return step.uses_gs_memory(); }));
+    for (auto kind : {Step::Kind::blocks_to_gpu, Step::Kind::gpu_upload, Step::Kind::spill, Step::Kind::fill,
+                      Step::Kind::local_copy, Step::Kind::texture_decode}) {
+        CHECK(Step{kind}.uses_gs_memory());
+    }
+    CHECK(scene.draws.size() == 6 && scene.feedback_rects.size() == 2);
+    if (scene.draws.size() != 6) return;
+    const auto &d = scene.draws;
+    CHECK(d[0].pipeline.depth_write && d[0].pipeline.colour_mask == 15);
+    CHECK(d[1].pipeline.depth_write && d[1].pipeline.colour_mask == 0 && d[1].scissor[3] == 403);
+    CHECK(d[2].source == TextureSource::copy && d[2].vertex_count == 24 && d[2].pipeline.blend.enable);
+    CHECK(d[2].constants.tex_size[1] == 0.875f && d[2].constants.fogcol == 0x101008);
+    CHECK(d[3].source == TextureSource::copy && d[3].vertex_count == 420 && !d[3].pipeline.blend.enable);
+    CHECK(d[3].scissor[1] == 44 && d[3].scissor[3] == 403);
+    CHECK(d[4].constants.target_size[0] == 320 && d[4].constants.target_size[1] == 224);
+    CHECK(d[5].texture == d[4].colour && d[4].texture == d[5].colour);
+    CHECK(d[5].source == TextureSource::surface && d[5].scissor[3] == 447);
+
+    std::vector<uint8_t> video(640 * 448 * 4, 0x21);
+    PortGsUi transfer{};
+    transfer.screen.kind = PORT_LAYER_MOVIE;
+    transfer.movie = video.data();
+    transfer.quads = packet.quads.data();
+    transfer.count = 1;
+    ModelPackets records;
+    auto captured = records.capture(transfer);
+    video[0] = 0;
+    builder.screen_layer(captured);
+    builder.vblank(regs, scene, scan);
+    CHECK(captured.movie.empty());
+    CHECK(scene.textures.size() == 1 && scene.textures_dropped.size() == 1);
+    if (!scene.textures.empty() && !scene.textures_dropped.empty()) {
+        CHECK(scene.textures.front().video && scene.textures.front().rgba.front() == 0x21212121u);
+        CHECK(scene.textures.front().texture == scene.textures_dropped.front());
+    }
+}
+
 int main() {
+    test_native_palette();
+    test_screen_layers();
+    test_ui_draws();
+    test_billboard_draws();
+    test_model_draws();
     test_turn_screen_points();
     test_shadow_box();
     test_shadow_watch();

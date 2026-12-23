@@ -97,9 +97,29 @@ static uint64_t attributes(const GsFront *front) {
     return (front->prmodecont & 1) ? front->prim : front->prmode;
 }
 
-static void emit(GsFront *front, uint32_t type, int count) {
+static void draw_state(const GsFront *front, GsPrim *out) {
     uint64_t attr = attributes(front);
     const Context *context = &front->contexts[(attr >> 9) & 1];
+    out->flags = ((uint32_t)attr & 0x7F8) | ((uint32_t)front->scanmsk & 3u) << GS_PRIM_SCANMSK_SHIFT;
+    out->ctx = context->regs;
+    out->xyoffset[0] = (int32_t)field(context->xyoffset, 0, 16);
+    out->xyoffset[1] = (int32_t)field(context->xyoffset, 32, 16);
+    out->texa = front->texa;
+    out->fogcol = front->fogcol;
+    out->dimx = front->dimx;
+    out->dthe = front->dthe;
+    out->colclamp = front->colclamp;
+    out->pabe = front->pabe;
+}
+
+void gs_front_model_state(GsFront *front, uint32_t prim, GsPrim *out) {
+    gs_front_write(front, REG_PRIM, prim);
+    memset(out, 0, sizeof(*out));
+    out->type = GS_TRIANGLE;
+    draw_state(front, out);
+}
+
+static void emit(GsFront *front, uint32_t type, int count) {
     GsPrim prim;
 
     memset(&prim, 0, sizeof(prim));
@@ -107,16 +127,7 @@ static void emit(GsFront *front, uint32_t type, int count) {
         prim.v[i] = front->queue[i];
     }
     prim.type = type;
-    prim.flags = ((uint32_t)attr & 0x7F8) | ((uint32_t)front->scanmsk & 3u) << GS_PRIM_SCANMSK_SHIFT;
-    prim.ctx = context->regs;
-    prim.xyoffset[0] = (int32_t)field(context->xyoffset, 0, 16);
-    prim.xyoffset[1] = (int32_t)field(context->xyoffset, 32, 16);
-    prim.texa = front->texa;
-    prim.fogcol = front->fogcol;
-    prim.dimx = front->dimx;
-    prim.dthe = front->dthe;
-    prim.colclamp = front->colclamp;
-    prim.pabe = front->pabe;
+    draw_state(front, &prim);
     front->back.draw(front->back.ctx, &prim);
 }
 

@@ -12,6 +12,7 @@
 #include "port/audio_out.h"
 #include "port/host.h"
 #include "port/movie.h"
+#include "port/screen_pass.h"
 #include "port/platform.h"
 #include "port/pss.h"
 #include "port/savestate.h"
@@ -269,6 +270,9 @@ static void show(Player *p, int index) {
 
         convert_line(p->rgba + (size_t)y * (size_t)d->width * 4, frame->y + (size_t)y * (size_t)stride,
                      frame->cb + chroma, frame->cr + chroma, d->width);
+    }
+    if (port_screen_movie(pixels, d->width, d->height)) {
+        return;
     }
     out = put_tag(out, 4, 0, 0, 1, GIF_PACKED_AD);
     out = put_ad(out, (uint64_t)((d->width + 63) / 64) << 48, GS_BITBLTBUF); /* DBP 0, PSMCT32 */

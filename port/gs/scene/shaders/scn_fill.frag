@@ -11,13 +11,13 @@ layout(push_constant) uniform Fill {
     uint base, width_64, psm, scale_x;
     float depth_scale;
     uint depth;
-    uint scale_y;
+    uint scale_y, denom_x, denom_y;
 } fl;
 
 layout(location = 0) out vec4 out_colour;
 
 void main() {
-    uvec2 p = uvec2(gl_FragCoord.xy) / uvec2(fl.scale_x, fl.scale_y);
+    uvec2 p = uvec2(gl_FragCoord.xy) * uvec2(fl.denom_x, fl.denom_y) / uvec2(fl.scale_x, fl.scale_y);
     uint a = swizzle(layout_of(fl.psm), fl.base, fl.width_64, p.x, p.y);
     uint block = a / tables[layout_of(fl.psm) * 4u + 2u];
     if ((mask[block >> 5] & (1u << (block & 31u))) == 0u) {

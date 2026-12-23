@@ -13,6 +13,8 @@
 #include "port/png.h"
 #include "port/platform.h"
 
+PortOptions port_options; /* Recording playback always uses the original draw path. */
+
 static const PortGsRenderer *by_name(const char *name) {
     if (strcmp(name, "native") == 0) {
         return &port_gs_native;

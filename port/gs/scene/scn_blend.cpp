@@ -13,7 +13,10 @@ struct Coef {
 
 BlendChoice choose_blend(uint64_t alpha) {
     auto sel = [&](int lo) { return static_cast<uint32_t>((alpha >> lo) & 3u); };
-    uint32_t a = sel(0), b = sel(2), c = sel(4), d = sel(6);
+    return choose_blend(sel(0), sel(2), sel(4), sel(6));
+}
+
+BlendChoice choose_blend(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
     BlendChoice out;
     Coef ks, kd;
 

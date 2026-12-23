@@ -22,13 +22,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "draw_state.h"
 #include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/debug_at.h"
+#include "port/draw_census.h"
 #include "port/draw_layers.h"
 #include "port/flash_recorder.h"
 #include "port/gs_backend.h"
 #include "port/gs_squeeze.h"
+#include "port/screen_pass.h"
 #include "port/savestate.h"
 #include "port/gs_stream.h"
 #include "port/game_speed.h"
@@ -37,6 +40,7 @@
 #include "port/platform.h"
 #include "port/picture_shrink.h"
 #include "port/png.h"
+#include "port/ui_record.h"
 #include "port/vblank_list.h"
 #include "port/widescreen.h"
 #include "port/window.h"
@@ -52,6 +56,7 @@ static uint32_t *frame_pixels;     /* the picture read back for the window and -
 static uint32_t *reference_pixels; /* the reference's, when comparing */
 static uint32_t *shrunk_pixels;    /* (comparing at --scale 2 or 3) the picture averaged down to the GS's size */
 static long long vblanks;
+static int dump_phases;
 static GsStreamWriter *recording; /* --record-gs */
 
 /* Pictures at their times: the vblank's own picture waiting for its time (the pacing's wait), and the count */
@@ -89,7 +94,22 @@ static int recording_now(void) {
     return 1;
 }
 
+/* MARKs identify short spans of the original DMA chain. The tag address
+   and serial must both agree, and each span can be consumed only once.
+   A restored or stale chain always falls through to its saved packets. */
+static PortScreenBatch screen_batches[32];
+static uint32_t screen_serial;
+
 static void close_renderers(void) {
+    port_ui_set_renderer(NULL);
+    memset(screen_batches, 0, sizeof(screen_batches));
+    port_draw_set_shadow_renderer(NULL);
+    port_draw_set_billboard_renderer(NULL);
+    port_draw_set_renderer(NULL, 0);
+    port_draw_forget();
+    if (!port_draw_check_on()) {
+        port_model_vertices_clear(); /* the record check needs the conversion totals through its exit report */
+    }
     if (timed.own_shown != 0) {
         port_log("pictures shown at their times: %llu at the vblanks' ends (with the window's events), %llu as the game "
                  "ran or waited",
@@ -134,6 +154,10 @@ static uint32_t scale_across(void) {
     return (uint32_t)(x > PORT_GS_SCALE_MOST ? PORT_GS_SCALE_MOST : x);
 }
 
+static void draw_model(const PortGsModel *model);
+static int draw_ui(const PortGsUi *ui);
+static void draw_billboard(const PortGsBillboard *billboard);
+
 const PortGsDevice *port_gs_init(void) {
     if (port_options.compare_renderers) {
         renderer = port_options.renderer == PORT_RENDERER_SCENE ? &port_gs_scene : &port_gs_native;
@@ -147,9 +171,13 @@ const PortGsDevice *port_gs_init(void) {
     } else {
         return NULL;
     }
-    /* compared pictures must be the same vblank's */
-    if (!renderer->open(reference != NULL ? PORT_GS_PICTURE_SAME_VBLANK : PORT_GS_PICTURE_LATER, scale_across(),
-                        (uint32_t)port_options.scale)) {
+    /* A phase capture must read the vblank that owns the extra pictures,
+       without the normal two-vblank readback delay. */
+    const char *phases = getenv("STA_DUMP_PHASES");
+    dump_phases = phases && strcmp(phases, "1") == 0 && port_options.headless && port_options.dump_frames &&
+                  renderer->capture_between && !reference;
+    PortGsPacing pacing = reference || dump_phases ? PORT_GS_PICTURE_SAME_VBLANK : PORT_GS_PICTURE_LATER;
+    if (!renderer->open(pacing, scale_across(), (uint32_t)port_options.scale)) {
         renderer = NULL;
         PORT_FATAL("the renderer did not start (--renderer none runs without one)");
     }
@@ -161,6 +189,23 @@ const PortGsDevice *port_gs_init(void) {
        run after these close */
     if (atexit(close_renderers) != 0) {
         PORT_FATAL("atexit");
+    }
+    if (port_options.draw_native && renderer->model) {
+        const char *shadows = getenv("STA_SHADOWS");
+        if ((!shadows || strcmp(shadows, "ps2") != 0) && !getenv("STA_SHADOW_RECORD_FALLBACK")) {
+            port_draw_set_shadow_renderer(renderer->shadow_volume);
+        }
+        if (renderer->billboard && !getenv("STA_BILLBOARD_RECORD_FALLBACK")) {
+            port_draw_set_billboard_renderer(draw_billboard);
+        }
+        port_draw_set_renderer(draw_model, reference || port_options.record_gs || port_options.vu1 != PORT_VU1_C);
+    }
+    if (port_options.draw_native && renderer->ui && !reference && !port_options.record_gs &&
+        port_options.vu1 == PORT_VU1_C) {
+        const char *ui = getenv("STA_NATIVE_UI");
+        if (!ui || strcmp(ui, "0") != 0) {
+            port_ui_set_renderer(draw_ui);
+        }
     }
     if (port_gs_makes_pictures_between()) {
         renderer->set_frame_rate(port_gs_frame_rate());
@@ -294,6 +339,27 @@ static const void *squeezed(int path, const void *data, size_t bytes) {
     return squeeze_copy;
 }
 
+/* Which census count a GIF packet on path adds to (port/include/port/draw_census.h) */
+static PortCensusCount census_of(int path) {
+    if (path == 2) {
+        return PORT_CENSUS_GIF_PATH2;
+    }
+    if (path != 1) {
+        return PORT_CENSUS_GIF_PATH3;
+    }
+    if (port_draw_layers_view_fixed()) {
+        return PORT_CENSUS_GIF_VIEW;
+    }
+    switch (kicks) {
+    case PORT_GS_KICKS_WORLD:
+        return PORT_CENSUS_GIF_WORLD;
+    case PORT_GS_KICKS_2D:
+        return PORT_CENSUS_GIF_2D;
+    default:
+        return PORT_CENSUS_GIF_OTHER;
+    }
+}
+
 void port_gs_gif(int path, const void *data, size_t bytes) {
     static ZoneId zone;
     int zoned;
@@ -301,7 +367,11 @@ void port_gs_gif(int path, const void *data, size_t bytes) {
     if (bytes == 0) {
         return;
     }
+    if (path == 1 && kicks == PORT_GS_KICKS_2D && port_ui_on()) {
+        port_ui_trace_packet(data, bytes, port_draw_layers_current());
+    }
     data = squeezed(path, data, bytes);
+    port_census_add(census_of(path), bytes / 16);
     if (renderer != NULL && renderer->take_picture != NULL) {
         show_due(port_wall_seconds());
     }
@@ -309,7 +379,9 @@ void port_gs_gif(int path, const void *data, size_t bytes) {
         gs_stream_gif(recording, path, data, bytes);
     }
     zoned = port_zone_begin(port_zone_named(&zone, "gs: GIF packets", ZONE_WORK));
-    if (renderer != NULL && renderer->world_gif != NULL && path == 1 && kicks == PORT_GS_KICKS_WORLD &&
+    if (port_draw_reference_only()) {
+        /* The scene already has this batch. Keep the packet for --compare-renderers and --record-gs only. */
+    } else if (renderer != NULL && renderer->world_gif != NULL && path == 1 && kicks == PORT_GS_KICKS_WORLD &&
         !port_draw_layers_view_fixed()) {
         renderer->world_gif(data, bytes);
     } else if (renderer != NULL) {
@@ -331,7 +403,7 @@ int port_gs_makes_pictures_between(void) {
 static int scale_asked; /* (the game's thread) a scale to draw at from the next vblank; 0 none */
 
 int port_gs_scales_live(void) {
-    return renderer != NULL && renderer->set_scale != NULL && reference == NULL;
+    return renderer != NULL && renderer->set_scale != NULL && reference == NULL && port_options.render_width == 0;
 }
 
 int port_gs_set_scale(int scale) {
@@ -418,8 +490,187 @@ void port_gs_set_frame_rate(int pictures_a_second) {
     }
 }
 
+static void draw_billboard(const PortGsBillboard *billboard) {
+    PortGsBillboard placed = *billboard;
+
+    if (renderer->take_picture != NULL) {
+        show_due(port_wall_seconds());
+    }
+    placed.view_fixed = port_draw_layers_view_fixed();
+    placed.layer = port_draw_layers_current();
+    renderer->billboard(&placed);
+}
+
+PortScreenBatch *port_screen_begin(uint32_t *tag, PortLayerKind kind, uint32_t target) {
+    uint32_t serial = screen_serial++;
+    PortScreenBatch *batch = &screen_batches[serial % 32];
+    batch->layer = (PortScreenLayer){kind, target, target};
+    batch->count = 0;
+    batch->tag = tag;
+    batch->mark = tag[2] = PORT_SCREEN_LAYER_MARK | (serial & 0xffffu);
+    return batch;
+}
+
+int port_screen_submit(const uint32_t *tag) {
+    PortScreenBatch *batch = &screen_batches[tag[2] % 32];
+    if (!port_screen_passes_on() || batch->tag != tag || batch->mark != tag[2] || !tag[1] ||
+        batch->count > PORT_SCREEN_QUADS) {
+        return 0;
+    }
+    batch->tag = NULL;
+    if (batch->count) {
+        PortGsUi draw = {batch->quads, batch->count, 0, port_draw_layers_current(), NULL};
+        draw.screen = batch->layer;
+        renderer->ui(&draw);
+        port_census_add(PORT_CENSUS_SCREEN_PASSES, 1);
+    }
+    return 1;
+}
+
+void port_screen_clear(uint32_t target, uint32_t colour, uint32_t depth) {
+    PortGsUiQuad quad = {0};
+    PortGsUi draw = {&quad, 1, 0, 0, NULL};
+    draw.screen = (PortScreenLayer){PORT_LAYER_CLEAR, target};
+    quad.v[0].rgba = colour;
+    quad.v[0].z = (float)depth;
+    renderer->ui(&draw);
+    port_census_add(PORT_CENSUS_SCREEN_PASSES, 1);
+}
+
+int port_screen_passes_on(void) {
+    return port_ui_on() && !getenv("STA_SCREEN_RECORD_FALLBACK");
+}
+
+/* Coordinates in logical frame pixels, independent of the HUD anchors. */
+static PortGsUiQuad screen_rect(float x0, float y0, float x1, float y1, uint32_t rgba) {
+    PortGsUiQuad quad = {0};
+    quad.triangles = 3;
+    for (unsigned i = 0; i < 4; ++i) {
+        quad.v[i].x = (i & 2) ? x1 : x0;
+        quad.v[i].y = (i & 1) ? y1 : y0;
+        quad.v[i].u = (i & 2) ? 640.0f : 0.0f;
+        quad.v[i].v = (i & 1) ? 448.0f : 0.0f;
+        quad.v[i].rgba = rgba;
+    }
+    return quad;
+}
+
+int port_screen_movie(const uint8_t *pixels, int width, int height) {
+    if (!port_screen_passes_on() || width != 640 || height != 448) return 0;
+    PortGsUiQuad quad = screen_rect(0, 0, 640, 448, pixels ? 0x80808080u : 0);
+    PortGsUi draw = {&quad, 1, 0, 0, NULL};
+    draw.screen.kind = PORT_LAYER_MOVIE;
+    draw.movie = pixels;
+    renderer->ui(&draw);
+    if (!pixels) {
+        // The movie player clears both contiguous display buffers.
+        draw.screen.target = 0x1180;
+        renderer->ui(&draw);
+    }
+    port_census_add(PORT_CENSUS_SCREEN_PASSES, pixels ? 1 : 2);
+    return 1;
+}
+
+int port_gs_screen_pass(uint32_t mark, uint32_t qwords, uint32_t frame) {
+    const uint32_t history = 0x15Eu * 32;
+    uint32_t target = frame & 0xffffu;
+    PortGsUiQuad quads[2];
+    PortGsUi draw = {quads, 1, 0, port_draw_layers_current(), NULL};
+
+    if (!port_screen_passes_on() || (target != 0 && target != 0x1180)) {
+        return 0;
+    }
+    draw.screen.target = draw.screen.source = target;
+    if (mark == PORT_PASS_HISTORY && qwords == 8) {
+        draw.screen.kind = PORT_LAYER_HISTORY;
+        draw.screen.target = history;
+        quads[0] = screen_rect(0, 0, 320, 224, 0x80808080u);
+    } else if (mark == PORT_PASS_FLASH && qwords == 5) {
+        draw.screen.kind = PORT_LAYER_FLASH;
+        draw.screen.source = history;
+        draw.screen.inset = frame >> 16;
+        quads[0] = screen_rect(0, 0, 640, 448, 0x80808080u);
+        for (unsigned i = 0; i < 4; ++i) {
+            quads[0].v[i].u *= 0.5f;
+            quads[0].v[i].v *= 0.5f;
+        }
+    } else if (mark == PORT_PASS_LETTERBOX && qwords == 6) {
+        draw.screen.kind = PORT_LAYER_LETTERBOX;
+        quads[0] = screen_rect(0, 0, 640, 44, 0);
+        quads[1] = screen_rect(0, 404, 640, 448, 0);
+        draw.count = 2;
+    } else if ((mark & ~255u) == PORT_PASS_FADE && qwords == 31) {
+        const uint32_t level = mark & 255u;
+        if (level > 128) {
+            draw.screen.kind = PORT_LAYER_BRIGHTEN;
+            quads[0] = screen_rect(0, 0, 640, 448, 0x80000000u | level * 0x010101u);
+        } else {
+            draw.screen.kind = PORT_LAYER_FILTER;
+            quads[0] = screen_rect(0, 0, 640, 448, (128 - level) << 24);
+        }
+    } else {
+        return 0;
+    }
+    renderer->ui(&draw);
+    port_census_add(PORT_CENSUS_SCREEN_PASSES, 1);
+    return 1;
+}
+
+static int draw_ui(const PortGsUi *ui) {
+    const uint32_t context = (ui->prim >> 9) & 1u;
+    const uint32_t layer = port_draw_layers_current();
+    const int presentation = squeeze_ready && squeeze.draw_offset_x[context] == SQUEEZE_FRAME_OFFSET_X &&
+                             squeeze.drawn_width[context] == 640;
+    const int animation = squeeze_ready && !presentation && layer == 0 && (ui->prim & 7u) == 3u;
+    PortGsUi placed = *ui;
+    PortGsUiQuad adjusted[PORT_UI_MAX_QUADS];
+    uint32_t i;
+
+    if ((!presentation && !animation) || ui->count > PORT_UI_MAX_QUADS) {
+        return PORT_UI_TARGET;
+    }
+    if (presentation && (ui->prim & 0x10u)) {
+        for (i = 0; i < GS_SQUEEZE_DRAWN; ++i) {
+            if (squeeze.drawn_tbp[i] == squeeze.tbp[context] + 1) {
+                return PORT_UI_FEEDBACK; /* a sampled framebuffer, with the original packet layout */
+            }
+        }
+    }
+    if (presentation && port_widescreen()) {
+        memcpy(adjusted, ui->quads, ui->count * sizeof(adjusted[0]));
+        port_ui_widescreen(adjusted, ui->count, ui->prim, port_picture_shape(), squeeze.mark,
+                           (float)port_widescreen_hud_inset() / 16.0f);
+        placed.quads = adjusted;
+    }
+    if (renderer->take_picture != NULL) {
+        show_due(port_wall_seconds());
+    }
+    placed.layer = layer;
+    renderer->ui(&placed);
+    port_census_add(PORT_CENSUS_UI_BATCHES, 1);
+    port_census_add(PORT_CENSUS_UI_QUADS, placed.count);
+    if (animation) {
+        port_census_add(PORT_CENSUS_UI_OFFSCREEN, 1);
+    }
+    if (placed.surface.valid) {
+        port_census_add(PORT_CENSUS_UI_DIRECT_MATERIAL, 1);
+    }
+    return 1;
+}
+
+static void draw_model(const PortGsModel *model) {
+    PortGsModel placed = *model;
+
+    if (renderer->take_picture != NULL) {
+        show_due(port_wall_seconds());
+    }
+    placed.view_fixed = port_draw_layers_view_fixed();
+    placed.layer = port_draw_layers_current();
+    renderer->model(&placed);
+}
+
 int port_gs_takes_meshes(void) {
-    return port_options.native_draw && renderer != NULL && renderer->mesh != NULL;
+    return !port_draw_reference_only() && port_options.native_draw && renderer != NULL && renderer->mesh != NULL;
 }
 
 /* (the game's thread, as port_gs_gif) */
@@ -628,6 +879,15 @@ static VblankPictures vblank_pictures(double own_s) {
     return p;
 }
 
+/* Use the same clock and phase naming as the flash analysis tools.
+   Keep phase zero's original filename. Do not manufacture a repeat on cuts. */
+static void dump_phase(const PortGsFrame *frame) {
+    int phase = (int)(frame->phase * 1000 + 0.5f);
+    char suffix[16] = "";
+    if (phase > 0) snprintf(suffix, sizeof(suffix), "_%03d", phase < 1000 ? phase : 999);
+    dump(frame, suffix);
+}
+
 void port_gs_vblank(void) {
     const uint64_t *privileged = EE_HW(const uint64_t *, GS_PRIVILEGED);
     int field = (*EE_HW(volatile uint64_t *, GS_CSR) & CSR_FIELD) != 0;
@@ -658,6 +918,9 @@ void port_gs_vblank(void) {
         pictures = vblank_pictures(port_vblank_due_s());
         frame.shown_s = pictures.own_shown_s;
         frame.phase = pictures.own_phase;
+    } else if (dump_phases && dumping) {
+        pictures = vblank_pictures((double)vblanks * VBLANK_SECONDS);
+        frame.phase = pictures.own_phase;
     }
     got = renderer_vsync(privileged, field, frame.want != 0 ? &frame : NULL);
     if ((got & (PORT_GS_PIXELS | PORT_GS_SMALL)) && keeping) {
@@ -672,7 +935,15 @@ void port_gs_vblank(void) {
             compare(&frame, &other, field);
         }
     } else if ((got & PORT_GS_PIXELS) && dumping) {
-        dump(&frame, "");
+        if (dump_phases) {
+            dump_phase(&frame);
+            for (int i = 0; i < pictures.count; ++i) {
+                frame.phase = pictures.phases[i];
+                if (renderer->capture_between(&frame) & PORT_GS_PIXELS) dump_phase(&frame);
+            }
+        } else {
+            dump(&frame, "");
+        }
     }
     if (at_its_time) {
         for (int i = 0; i < pictures.count; i++) {
@@ -708,6 +979,53 @@ const char *port_gs_state_busy(void) {
     return NULL;
 }
 
+/* The scene renderer may be switched between draw modes on a restart.
+   Consume the same bytes either way. A missing resource leaves the original
+   chain available for this one frame, with upload bypass disabled. */
+static void pending_frame(PortStateIo *io, PendingDrawState *snapshot) {
+    uint8_t native = port_draw_native_on() != 0;
+    PORT_STATE(io, native);
+    if (!native) return;
+
+    if (!port_draw_pending(snapshot) || !port_ui_pending(snapshot)) {
+        PORT_FATAL("could not transfer the pending native frame");
+    }
+    port_draw_layers_state(io);
+    PORT_STATE(io, screen_serial);
+    for (size_t i = 0; i < sizeof(screen_batches) / sizeof(screen_batches[0]); ++i) {
+        PortScreenBatch *batch = &screen_batches[i];
+        PORT_STATE(io, batch->tag); /* points into the fixed-address game packet buffer */
+        if (batch->tag) {
+            PORT_STATE(io, batch->layer);
+            PORT_STATE(io, batch->mark);
+            PORT_STATE(io, batch->count);
+            if (batch->count > PORT_SCREEN_QUADS) PORT_FATAL("invalid saved screen layer");
+            port_state_bytes(io, batch->quads, sizeof(batch->quads[0]) * batch->count);
+        }
+    }
+    /* Restore layout and target tracking. A squeeze run and its pointers
+       into scratch storage live only for the duration of a single GIF call. */
+    PORT_STATE(io, squeeze_ready);
+    if (squeeze_ready) {
+        if (io->loading) gs_squeeze_init(&squeeze, SQUEEZE_FRAME_OFFSET_X, 640, 0);
+        PORT_STATE(io, squeeze.mark);
+        PORT_STATE(io, squeeze.draw_offset_x);
+        PORT_STATE(io, squeeze.tbp);
+        PORT_STATE(io, squeeze.drawn_width);
+        PORT_STATE(io, squeeze.drawn_tbp);
+        PORT_STATE(io, squeeze.drawn_next);
+        for (int i = 0; i < 4; ++i) {
+            port_state_bytes(io, &squeeze.paths[i], offsetof(GsSqueezePath, uv));
+        }
+    }
+    if (io->loading && (!port_draw_native_on() || snapshot->missing)) {
+        if (port_draw_native_on()) port_log("state: pending texture unavailable, using saved packets");
+        port_draw_forget();
+        port_ui_forget();
+        memset(screen_batches, 0, sizeof(screen_batches));
+    }
+}
+
 /* The renderer's name, then its own state: a state loads only into the renderer that saved it */
 void port_gs_state(PortStateIo *io) {
     char name[16] = {0};
@@ -721,8 +1039,28 @@ void port_gs_state(PortStateIo *io) {
     PORT_STATE(io, vblanks); /* (the vsyncs counted: the dumps' and the recording's vblank numbers) */
     if (io->loading) {
         memset(&timed, 0, sizeof(timed)); /* (no picture of the run left waiting) */
+        /* Never retain the previous session's transient allocations. */
+        squeeze_ready = 0;
+        port_draw_forget();
+        port_ui_forget();
+        memset(screen_batches, 0, sizeof(screen_batches));
+    }
+    io->scene_assets = NULL;
+    PendingDrawState snapshot = {.io = io, .file_slot = port_game_texture_slot, .image = port_pending_image};
+    PortSceneAssets assets = {0};
+    PortModelBatchVertices *blocks = NULL;
+    if (renderer->model) pending_frame(io, &snapshot);
+    if (io->loading && port_draw_native_on() && !snapshot.missing && port_gs_frame_rate() >= 60) {
+        blocks = port_draw_restore_blocks(&assets.block_count);
+        assets.blocks = blocks;
+        assets.images = snapshot.images;
+        assets.image_count = snapshot.count;
+        io->scene_assets = &assets;
     }
     renderer->state(io);
+    io->scene_assets = NULL;
+    free(blocks);
+    free(snapshot.images);
 }
 
 const char *port_gs_renderer_name(void) {

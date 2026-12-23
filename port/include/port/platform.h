@@ -30,6 +30,7 @@ typedef struct {
     int ps2_scanout;         /* --ps2-scanout: the game's pictures for an interlaced TV (port_whole_frame() 0) */
     int flicker_filter;      /* --flicker-filter: the game's flicker filter, as on the PS2 (port_flicker_filter()) */
     int vu1;                 /* --vu1: PORT_VU1_* */
+    int draw_native;         /* --draw native|ps2: source model draws from the game records */
     int native_draw;         /* --native-draw on|off: VU1's mesh batches to a renderer that takes them as meshes */
     int frame_rate;          /* --frame-rate 30|60-360|screen: pictures a second in play (port/include/port/pacing.h;
                                 PORT_PACING_SCREEN the screen's) */
@@ -43,7 +44,8 @@ typedef struct {
     int pause_when_open;     /* the player menu holds the game while it is open (its Pause While Open row): 1 */
     int quick_slot;          /* the slot the quick save keys use (the menu's Quick Save Slot row): 0 */
     int setup_version;       /* the first-start setup gone through, settings.json's (port/ui/setup_model.hpp): 0 */
-    int scale;               /* --scale 1|2|3: the scene renderer's pictures against the GS's size */
+    int scale;               /* --scale 1 through 6: the scene renderer's pictures against the GS's size */
+    uint32_t render_width, render_height; /* --render-size WIDTHxHEIGHT: a fixed native scene raster, or 0 */
     const char *record_gs;   /* --record-gs FILE: what the GS is given, recorded (port/include/port/gs_stream.h) */
     long long record_from;   /* --record-from V: from vblank V (0) */
     int clock_fixed;         /* --clock: the drive's clock starts at clock_fields and runs with the EE's time */

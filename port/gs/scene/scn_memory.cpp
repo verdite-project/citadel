@@ -267,7 +267,7 @@ void Memory::upload(uint64_t bitbltbuf, uint64_t trxpos, uint64_t trxreg, std::s
     }
 }
 
-void Memory::load_clut(uint64_t tex0, uint64_t texclut) {
+void Memory::load_clut(uint64_t tex0, uint64_t texclut, std::span<const uint8_t> palette) {
     uint32_t psm = field(tex0, 20, 6), cbp = field(tex0, 37, 14), cpsm = field(tex0, 51, 4);
     uint32_t csm = field(tex0, 55, 1), csa = field(tex0, 56, 5);
     uint32_t entries = psm == GS_PSMT8 || psm == GS_PSMT8H ? 256 : 16;
@@ -284,7 +284,13 @@ void Memory::load_clut(uint64_t tex0, uint64_t texclut) {
             y = field(texclut, 12, 10);
         }
         if (cpsm == GS_PSMCT32 || cpsm == GS_PSMCT24) {
-            uint32_t c = read(GS_PSMCT32, cbp, width, x, y), e = (csa * 16u + i) & 0xFFu;
+            uint32_t c, e = (csa * 16u + i) & 0xFFu;
+            if (!csm && (palette.size() == 1024 || (palette.size() == 64 && entries == 16))) {
+                const uint32_t pitch = palette.size() == 1024 ? 16 : 8;
+                std::memcpy(&c, palette.data() + (y * pitch + x) * 4, 4);
+            } else {
+                c = read(GS_PSMCT32, cbp, width, x, y);
+            }
             clut_[e] = static_cast<uint16_t>(c);
             clut_[e + 256] = static_cast<uint16_t>(c >> 16);
         } else {
