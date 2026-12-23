@@ -1,53 +1,56 @@
-// The automap as shapes (automap_draw.cpp), for its view (automap_view.hpp): the plan's seen cells as rectangles (a
-// row's run of one colour as one), the floors' edges, and the player's arrow, in a box's pixels. Only arithmetic: no
-// RmlUi, no game; the tests call them alone. North is -z (up), east +x (right). The game's thread.
+// The automap's view and signs (automap_draw.cpp), for automap_view.cpp: where a box looks, how far the explored part
+// reaches, the floors to step through, the icons and the player's arrow (as triangles, automap_chart.hpp's ChartMesh),
+// and an area's name. Only arithmetic: no RmlUi, no game; the tests call them alone. North is -z (up), east +x
+// (right). The game's thread.
 #pragma once
 
-#include <cstdint>
 #include <span>
 #include <string>
 #include <vector>
 
-extern "C" {
-#include "port/automap.h"
-}
+#include "automap_chart.hpp"
 
 namespace ui {
 
-// Where a box shows the plan: the world point at its middle and how many pixels a world unit is
+// A stretch of the map, world units
+struct MapBounds {
+    float x0 = 0, x1 = 0, z0 = 0, z1 = 0;
+    bool any = false;
+    void add(float x, float z, float half);
+};
+
+// What was explored of the areas (everything with a floor, revealed)
+MapBounds automap_explored(std::span<const ChartArea> areas, bool reveal);
+
+// How a box `width` x `height` pixels looks at the map
 struct MapView {
-    float width = 0, height = 0; // the box, pixels
-    float centre_x = 0, centre_z = 0;
+    float x = 0, z = 0; // at its middle
     float pixels_per_unit = 0.01f;
-    float floor_y = 0; // the height whose floor is shown bright (the player's)
 };
+// The whole of `bounds` in the box, with a margin; never closer than FULL_CLOSEST_FIT
+MapView automap_fit(const MapBounds &bounds, float width, float height);
+constexpr float FULL_CLOSEST_FIT = 6000.0f; // world units the box's height shows at least, fitted
 
-struct MapRect {
-    float x, y, w, h; // pixels, from the box's top left
-    uint32_t rgba;    // 0xRRGGBBAA, not premultiplied
-};
+// The next floor above (up) or below the height y that has something explored: its height; y itself when there is none
+// (y grows downward)
+float automap_next_floor(std::span<const ChartArea> areas, float y, bool up, bool reveal);
 
-struct MapArrow {
-    float x[3], y[3]; // the tip, then the two back corners
-};
+// What stands on the map
+enum class MapIcon { item, remains, container, mechanism, way, save, merchant, heal, repair };
+constexpr int MAP_ICONS = 9;
+MapIcon automap_marker_icon(int kind); // PORT_AUTOMAP_MARK_...
+MapIcon automap_place_icon(int kind);  // PORT_AUTOMAP_PLACE_...
+// its sign about (x, y), `size` pixels wide; strength: 1, less when it is done with or on another floor
+void automap_icon(ChartMesh &mesh, MapIcon icon, float x, float y, float size, float strength);
+// Whether anything of the cell where (x, z) is was seen
+bool automap_seen_at(const PortAutomapPlan &plan, float x, float z);
 
-// The full map: the explored part of the plan fitted to a box (the whole plan when nothing is seen yet), with a margin
-MapView automap_full_view(const PortAutomapPlan &plan, const PortAutomapPlayer &player, float width, float height);
-// The minimap: the player at the middle of a square box `side` pixels, `reach` world units from middle to edge
-MapView automap_mini_view(const PortAutomapPlayer &player, float side, float reach);
-// The seen cells and the floors' edges, inside the box
-std::vector<MapRect> automap_rects(const PortAutomapPlan &plan, const MapView &view);
-// The markers whose place was seen, inside the box: a small square each, in their kind's colour; one done, or on
-// another floor than the player's, faint
-std::vector<MapRect> automap_marker_rects(const PortAutomapPlan &plan, const MapView &view,
-                                          std::span<const PortAutomapMarker> markers);
-// The ways to other areas whose place was seen, inside the box: a hollow square each (in the ways' colour), faint
-// on another floor than the player's
-std::vector<MapRect> automap_way_rects(const PortAutomapPlan &plan, const MapView &view,
-                                       std::span<const PortAutomapWay> ways);
-// The full map's title: "Area 12", and the areas its seen ways lead to ("Area 12  ·  ways to 10, 22")
-std::string automap_title(const PortAutomapPlan &plan, std::span<const PortAutomapWay> ways);
-// The player's arrow, `size` pixels from tip to back, pointing the way it faces
-MapArrow automap_arrow(const MapView &view, const PortAutomapPlayer &player, float size);
+// The player's arrow about (0, 0), `size` pixels from tip to back, pointing the way it faces (heading: radians, the
+// game's yaw). Always as many vertices, so that a later one can be written over it.
+void automap_arrow(ChartMesh &mesh, float heading, float size);
+
+// The name of the part of the world an area is in, as the game's own book of places has it in English; "Area 22" when
+// it has none that the overlays' font can show
+std::string automap_area_name(int map);
 
 } // namespace ui

@@ -4,12 +4,30 @@
 	<link type="text/rcss" href="automap.rcss"/>
 </head>
 <!-- The automap (port/include/port/automap.h, port/ui/automap_view.cpp): the minimap in a corner (#mini, its corner
-     a class), the full map over the whole picture on M (#full) -->
+     a class), the full map over the whole picture on M (#full). The words are automap_view.cpp's. -->
 <body>
-	<automap-plan id="mini" mode="mini"/>
+	<div id="mini">
+		<automap-plan id="mini-plan" mode="mini"/>
+		<div id="mini-name"></div>
+	</div>
 	<div id="full">
-		<div id="heading"><span id="title"></span><span id="legend"><key class="item"></key>Item<key class="remains"></key>Remains<key class="container"></key>Holds something<key class="way"></key>Way out<key class="done"></key>Done</span><span id="keys">M to close</span></div>
 		<automap-plan id="full-plan" mode="full"/>
+		<div id="names"></div>
+		<div id="heading"><span id="title"></span><span id="floor"></span></div>
+		<div id="foot">
+			<div id="legend">
+				<span id="legend-save"><automap-sign icon="save"/>Save point</span>
+				<span id="legend-merchant"><automap-sign icon="merchant"/>Merchant</span>
+				<span id="legend-heal"><automap-sign icon="heal"/>Healing</span>
+				<span id="legend-repair"><automap-sign icon="repair"/>Repairs</span>
+				<span id="legend-way"><automap-sign icon="way"/>Way elsewhere</span>
+				<span id="legend-item"><automap-sign icon="item"/>Item</span>
+				<span id="legend-remains"><automap-sign icon="remains"/>Remains</span>
+				<span id="legend-container"><automap-sign icon="container"/>Holds something</span>
+				<span id="legend-mechanism"><automap-sign icon="mechanism"/>Mechanism</span>
+			</div>
+			<div id="keys"></div>
+		</div>
 	</div>
 </body>
 </rml>

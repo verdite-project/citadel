@@ -31,6 +31,11 @@ typedef struct {
     int minimap_size;   /* its side, percent of the picture's height (10 to 45) */
     int minimap_zoom;   /* world units from its centre to its edge, in hundreds (20 to 120) */
     int opacity;        /* the minimap's opacity, percent (20 to 100) */
+    int minimap_name;   /* the area's name in the minimap */
+    /* what the map gives away, each off by default */
+    int cheat_items;      /* items lying in the area, remains to search, things that hold an item */
+    int cheat_mechanisms; /* what is worked by hand, by coming near or by a blow: doors, levers, switches */
+    int cheat_reveal;     /* everything as if seen (what was seen is kept as it is) */
 } PortAutomapSettings;
 extern PortAutomapSettings port_automap;
 
@@ -134,6 +139,7 @@ enum {
     PORT_AUTOMAP_MARK_ITEM,      /* an item placed in the area, still lying there */
     PORT_AUTOMAP_MARK_REMAINS,   /* a corpse that can be searched (MAP_OBJ_CORPSE) */
     PORT_AUTOMAP_MARK_CONTAINER, /* something that breaks open with an item in it (MAP_OBJ_BREAKABLE, MAP_OBJ_CONTAINER) */
+    PORT_AUTOMAP_MARK_MECHANISM, /* worked by hand, by coming near or by a blow (MAP_OBJ_TRIGGER, MAP_OBJ_SWING_TRIGGER) */
     PORT_AUTOMAP_MARK_KINDS
 };
 #define PORT_AUTOMAP_MARK_DONE 1 /* searched, broken open */
@@ -149,6 +155,34 @@ typedef struct {
 void port_automap_set_markers(int map, const PortAutomapMarker *list, int count);
 /* the shown plan's markers: their count (0 when the markers are another area's) */
 int port_automap_markers(const PortAutomapMarker **list);
+
+/* What of the objects about the player stands in the way of its eye in area `map` now, besides the area's own walls: the
+   solid ones' walls (a closed door's leaves), as triangles in the area's frame */
+typedef struct {
+    float p[3][3];
+} PortAutomapBlock;
+#define PORT_AUTOMAP_BLOCKS 1024
+void port_automap_set_blocks(int map, const PortAutomapBlock *list, int count);
+
+/* ---- Places used ---------------------------------------------------------------------------------------------------
+   Where the player saved, traded, healed or repaired: the map script's request for that menu (MapCmd_RequestEvent) puts
+   it where the player stands. Only ever a place the player has used. Kept with the fog. */
+enum {
+    PORT_AUTOMAP_PLACE_SAVE,
+    PORT_AUTOMAP_PLACE_MERCHANT,
+    PORT_AUTOMAP_PLACE_HEAL,
+    PORT_AUTOMAP_PLACE_REPAIR,
+    PORT_AUTOMAP_PLACE_KINDS
+};
+#define PORT_AUTOMAP_PLACES 16         /* kept at most, an area */
+#define PORT_AUTOMAP_PLACE_NEAR 700.0f /* one of the same kind this near is the same */
+typedef struct {
+    int kind;
+    float x, y, z;
+} PortAutomapPlace;
+void port_automap_place_used(int kind);
+/* area `map`'s: their count */
+int port_automap_places_of(int map, const PortAutomapPlace **list);
 
 /* ---- Ways between areas ---------------------------------------------------------------------------------------------
    Holyland marks its doorways from the map's data; STA has none to mark (its links are wide stretches of floor), so a
@@ -169,6 +203,7 @@ typedef struct {
 void port_automap_crossed(int from_map, const float from[3], int to_map, const float to[3]);
 /* the shown plan's ways: their count */
 int port_automap_ways(const PortAutomapWay **list);
+int port_automap_ways_of(int map, const PortAutomapWay **list);
 
 /* ---- The player -------------------------------------------------------------------------------------------------- */
 /* the player, in the area's frame; heading: the yaw (ActorCtl.rot.y, radians) */
@@ -180,8 +215,14 @@ typedef struct {
 /* from the game's side each game frame: the cells about the player are seen, where it stands walked */
 void port_automap_set_player(const PortAutomapPlayer *player);
 void port_automap_player(PortAutomapPlayer *out);
-#define PORT_AUTOMAP_SIGHT 1500.0f /* how far about the player is seen, world units */
-#define PORT_AUTOMAP_SIGHT_UP 600  /* how far above or below the player's floor a layer is seen */
+/* The player as the picture shown at now_s (port_wall_seconds) has it. The game moves it 30 times a second and the
+   pictures between move the 3D from one game frame's place to the next's (docs/PACING.md); this moves the same way,
+   PORT_AUTOMAP_SHOWN_LATE vblanks behind the newest, and with instant mouse look (port/include/port/mouse_lead.h) is
+   turned to the hand, as the view is. Within one area; into another one, the newest. */
+void port_automap_player_shown(double now_s, PortAutomapPlayer *out);
+#define PORT_AUTOMAP_SHOWN_LATE 4.0
+#define PORT_AUTOMAP_SIGHT 3000.0f /* how far the player sees along the floor, to the first wall or closed door */
+#define PORT_AUTOMAP_SIGHT_UP 600  /* a floor this far below a ledge is seen from it; the player's own level's reach */
 
 /* ---- The fog kept (port/platform/automap.c) ----------------------------------------------------------------------
    What was seen of each area, and where the player walked, as bytes: the areas' sizes and their seen and walked

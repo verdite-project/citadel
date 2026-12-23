@@ -1,9 +1,9 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..c9642e5901230088167f97ec5c21dd9b320785fb
+index 0000000000000000000000000000000000000000..7aeb3c7f8f54bf4046ed1005014e2903d10f61e2
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,356 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
@@ -30,9 +30,10 @@ index 0000000000000000000000000000000000000000..c9642e5901230088167f97ec5c21dd9b
 +                           model->motion_count * sizeof(MdlMotion) + model->track_count * sizeof(s32));
 +}
 +
-+/* Each floor and wall triangle of the area's own mesh, in its frame (the world less its offset), to fn */
-+static void Automap_EachTriangle(MapObjArea *area, Automap_TriangleFn fn) {
-+    MdlInst *inst = *area->part_states->model;
++/* Each floor and wall triangle of a model's collision mesh as it stands now, in the area's frame (the world less its
++   offset), to fn. parts: the area's own model's parts, those not hit left out; NULL for an object's model */
++static void Automap_ModelTriangles(MapObjArea *area, MdlInst *inst, const MapPartState *parts, s32 first,
++        Automap_TriangleFn fn) {
 +    MdlRes *model = *inst->res;
 +    u8 *file = model->file->addr;
 +    MdlHitGroup *groups = Automap_HitGroups(model);
@@ -40,16 +41,15 @@ index 0000000000000000000000000000000000000000..c9642e5901230088167f97ec5c21dd9b
 +    s32 layer, part, i, t;
 +
 +    for (layer = 0; layer < COLL_GROUPS; layer++) {
-+        for (part = 0; part < inst->bone_count; part++) {
-+            MapPartState *state = &area->part_states[part];
++        for (part = first; part < inst->bone_count; part++) {
 +            u32 mesh = (frame->bones + 1)[part].coll_mesh;
 +            MdlHitGroup *group;
 +            CollMeshGroups *group_data;
 +            CollMeshStrip *strip;
 +            Mtx *m;
 +
-+            if (!state->flags.f.collidable || state->flags.f.no_collision || mesh == 0xFF ||
-+                    mesh >= model->hitg_count) {
++            if ((parts != NULL && (!parts[part].flags.f.collidable || parts[part].flags.f.no_collision)) ||
++                    mesh == 0xFF || mesh >= model->hitg_count) {
 +                continue;
 +            }
 +            group = &groups[mesh];
@@ -90,6 +90,10 @@ index 0000000000000000000000000000000000000000..c9642e5901230088167f97ec5c21dd9b
 +            }
 +        }
 +    }
++}
++
++static void Automap_EachTriangle(MapObjArea *area, Automap_TriangleFn fn) {
++    Automap_ModelTriangles(area, *area->part_states->model, area->part_states, 0, fn);
 +}
 +
 +static struct {
@@ -158,7 +162,25 @@ index 0000000000000000000000000000000000000000..c9642e5901230088167f97ec5c21dd9b
 +    }
 +}
 +
++/* Which of the area's parts are there to stand on and be stopped by (scripts take them away and put them back:
++   MapCmd_SetPartFlag), as a number never 0; the one each area was last built with */
++static u32 automap_built_parts[256];
++
++static u32 Automap_Parts(MapObjArea *area) {
++    MdlInst *inst = *area->part_states->model;
++    u32 hash = 2166136261u;
++    s32 i;
++
++    for (i = 0; i < inst->bone_count; i++) {
++        const MapPartState *state = &area->part_states[i];
++
++        hash = (hash ^ (state->flags.f.collidable && !state->flags.f.no_collision)) * 16777619u;
++    }
++    return hash | 1u;
++}
++
 +static void Automap_Build(MapObjArea *area) {
++    automap_built_parts[area->id & 0xFF] = Automap_Parts(area);
 +    automap_extent.floors = 0;
 +    Automap_EachTriangle(area, Automap_Extend);
 +    if (automap_extent.floors == 0) {
@@ -197,6 +219,10 @@ index 0000000000000000000000000000000000000000..c9642e5901230088167f97ec5c21dd9b
 +        m->kind = PORT_AUTOMAP_MARK_CONTAINER;
 +        m->flags = state->opened || state->finished || state->status != MAP_OBJ_STATUS_IDLE ? PORT_AUTOMAP_MARK_DONE
 +                                                                                          : 0;
++    } else if ((node->type == MAP_OBJ_TRIGGER && entry->flags.trigger_kind != MAP_OBJ_TRIGGER_NONE) ||
++               node->type == MAP_OBJ_SWING_TRIGGER) {
++        m->kind = PORT_AUTOMAP_MARK_MECHANISM;
++        m->flags = state->triggered || state->finished ? PORT_AUTOMAP_MARK_DONE : 0;
 +    } else {
 +        return 0;
 +    }
@@ -230,6 +256,44 @@ index 0000000000000000000000000000000000000000..c9642e5901230088167f97ec5c21dd9b
 +        }
 +    }
 +    port_automap_set_markers(area->id, automap_markers, count);
++}
++
++/* What of the area's objects the eye does not pass now: the walls of those that are solid (a door's leaves, where they
++   stand: once it has swung open they are out of the way) */
++static PortAutomapBlock automap_blocks[PORT_AUTOMAP_BLOCKS];
++static s32 automap_block_count;
++
++static void Automap_AddBlock(const float corners[3][3], s32 floor, s32 type) {
++    (void)type;
++    if (!floor && automap_block_count < PORT_AUTOMAP_BLOCKS) {
++        memcpy(automap_blocks[automap_block_count++].p, corners, sizeof(automap_blocks[0].p));
++    }
++}
++
++static void Automap_Blocks(MapObjArea *area, const Vec *pos) {
++    s32 i;
++
++    automap_block_count = 0;
++    for (i = 0; area->entries != NULL && area->states != NULL && i < area->entry_count; i++) {
++        MapObjNode *node = &area->nodes[area->entries[i].node_index];
++        MapObjState *state = &area->states[i];
++        float dx, dz, reach;
++        MdlInst *inst;
++
++        /* (as MapColl_RayCast's: what it does not hit is not there) */
++        if (!node->flags.f.collidable || state->status || state->finished || !state->visible || state->model == NULL ||
++                (inst = *state->model) == NULL || inst->res == NULL || *inst->res == NULL ||
++                (*inst->res)->hitg_count == 0) {
++            continue;
++        }
++        dx = state->collision_sphere.x - pos->x;
++        dz = state->collision_sphere.z - pos->z;
++        reach = PORT_AUTOMAP_SIGHT + state->collision_sphere.w;
++        if (dx * dx + dz * dz < reach * reach) {
++            Automap_ModelTriangles(area, inst, NULL, node->draw_mode.blend.skip_mesh_0 != 0, Automap_AddBlock);
++        }
++    }
++    port_automap_set_blocks(area->id, automap_blocks, automap_block_count);
 +}
 +
 +/* The player came into `area` from the area it was last in: the crossing told (a way between them), while that one is
@@ -277,14 +341,15 @@ index 0000000000000000000000000000000000000000..c9642e5901230088167f97ec5c21dd9b
 +    if (!area->flags.f.active || area->moved_frames != 0 || area->part_states == NULL) {
 +        return; /* (not placed yet, or moving: the next frame) */
 +    }
-+    if (!port_automap_show(area->id)) {
++    if (!port_automap_show(area->id) || automap_built_parts[area->id & 0xFF] != Automap_Parts(area)) {
 +        Automap_Build(area);
 +    }
++    ctl = &player_actor->body->ctl;
 +    if (automap_marker_area != area->id || ++automap_marker_polls >= MARKERS_EVERY) {
 +        automap_marker_polls = 0;
 +        Automap_Markers(area);
++        Automap_Blocks(area, &ctl->pos);
 +    }
-+    ctl = &player_actor->body->ctl;
 +    Automap_Crossing(area, &ctl->pos);
 +    automap_last_area = area->id;
 +    player.x = ctl->pos.x - area->offset.x;

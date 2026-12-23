@@ -317,6 +317,9 @@ int main(void) {
     s = port_settings_parse("{\"automap\": {\"enabled\": true, \"size\": 30, \"zoom\": 500, \"corner\": 2}}", defaults);
     CHECK(s.automap.enabled == 1 && s.automap.minimap_size == 30 && s.automap.minimap_zoom == 40 &&
           s.automap.minimap_corner == 2 && s.automap.opacity == 85);
+    CHECK(!s.automap.cheat_items && !s.automap.cheat_mechanisms && !s.automap.cheat_reveal);
+    s = port_settings_parse("{\"automap\": {\"name\": false, \"cheat_items\": true, \"cheat_reveal\": true}}", defaults);
+    CHECK(s.automap.cheat_items && !s.automap.cheat_mechanisms && s.automap.cheat_reveal && !s.automap.minimap_name);
     s = port_settings_parse("{\"automap\": true}", defaults);
     CHECK(memcmp(&s.automap, &defaults.automap, sizeof(s.automap)) == 0);
     s = port_settings_parse("{\"flicker_filter\": true}", defaults);

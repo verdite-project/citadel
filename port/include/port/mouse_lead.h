@@ -87,6 +87,10 @@ void port_mouse_lead_frame(const MouseLeadView *view, const float view_screen[2]
 /* The newest frame (posted with each vblank to the renderer) */
 MouseLeadFrame port_mouse_lead_newest_frame(void);
 
+/* The mouse's yaw spent in all: how much of the player's (ActorBody.rot.y) is the mouse's, by its last update (the
+   automap's arrow) */
+double port_mouse_lead_spent_yaw(void);
+
 /* ---- The window's thread ---- */
 
 /* The mouse moved by `moved` (port_mouse_look_turn of the same motion the game will spend), at at_s on the wall

@@ -1,5 +1,5 @@
-/* The automap's look (automap.rml): the overlays' palette (stats.rcss, menu.rcss). The plan's own colours are
-   automap_draw.cpp's. Laid out for 1260 x 780 dp (overlay.cpp fits the dp).
+/* The automap's look (automap.rml): the overlays' palette (stats.rcss, menu.rcss). The map's own colours are
+   automap_chart.cpp's, its signs' automap_draw.cpp's. Laid out for 1260 x 780 dp (overlay.cpp fits the dp).
 
    Colours:  glass #0b0d10   rule #2f3540   ice #a8c4e8   text #dde3ec   dim #8790a0 */
 
@@ -16,7 +16,7 @@ body {
 	height: 100%;
 }
 
-automap-plan {
+automap-plan, automap-sign, place {
 	display: block;
 }
 
@@ -28,6 +28,28 @@ automap-plan {
 	height: 28vh;
 	border: 1dp #2f3540;
 	border-radius: 4dp;
+}
+
+#mini-plan {
+	width: 100%;
+	height: 100%;
+}
+
+#mini-name {
+	display: none;
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	padding: 3dp 0 4dp 0;
+	text-align: center;
+	font-size: 13dp;
+	color: #a8c4e8;
+	background-color: #0b0d10a0;
+}
+
+#mini-name.shown {
+	display: block;
 }
 
 #mini.shown {
@@ -69,68 +91,101 @@ automap-plan {
 	display: block;
 }
 
+#full-plan, #names {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100%;
+}
+
 #heading {
 	position: absolute;
-	top: 16dp;
-	left: 24dp;
-	right: 24dp;
-	height: 24dp;
+	top: 0;
+	left: 0;
+	right: 0;
+	height: 46dp;
+	background-color: #0b0d10c0;
 	border-bottom: 1dp #2f3540;
 }
 
 #title {
 	display: inline-block;
+	position: absolute;
+	top: 11dp;
+	left: 24dp;
 	color: #a8c4e8;
-	font-size: 18dp;
+	font-size: 20dp;
 }
 
-/* the markers' colours (automap_draw.cpp's) */
-#legend {
-	display: inline-block;
+#title span.part {
+	display: inline;
+	font-size: 14dp;
+	color: #8790a0;
+	margin-left: 14dp;
+}
+
+#floor {
 	position: absolute;
-	left: 160dp;
+	top: 14dp;
+	right: 24dp;
+	color: #dde3ec;
+	font-size: 16dp;
+}
+
+#foot {
+	position: absolute;
+	bottom: 0;
+	left: 0;
+	right: 0;
+	height: 36dp;
+	background-color: #0b0d10c0;
+	border-top: 1dp #2f3540;
+}
+
+#legend {
+	position: absolute;
+	left: 24dp;
+	top: 9dp;
 	color: #b4bccb;
 }
 
-key {
+#legend span {
+	display: none;
+	margin-right: 18dp;
+}
+
+#legend span.shown {
 	display: inline-block;
-	width: 9dp;
-	height: 9dp;
-	margin: 0 6dp 0 16dp;
 }
 
-key.way {
-	box-sizing: border-box;
-	border: 2dp #7cc8e0;
-}
-
-key.item {
-	background-color: #e8c478;
-}
-
-key.remains {
-	background-color: #d8d0c0;
-}
-
-key.container {
-	background-color: #c46a4a;
-}
-
-key.done {
-	background-color: #d8d0c055;
+automap-sign {
+	display: inline-block;
+	width: 14dp;
+	height: 14dp;
+	margin-right: 6dp;
+	vertical-align: -2dp;
 }
 
 #keys {
-	display: inline-block;
 	position: absolute;
-	right: 0;
+	right: 24dp;
+	top: 9dp;
 	color: #8790a0;
 }
 
-#full-plan {
+/* a place's name, over what was explored of it */
+place {
+	display: none;
 	position: absolute;
-	top: 56dp;
-	left: 24dp;
-	right: 24dp;
-	bottom: 24dp;
+	width: 240dp;
+	margin-left: -120dp;
+	margin-top: -26dp;
+	text-align: center;
+	font-size: 15dp;
+	color: #a8c4e8;
+}
+
+place.shown {
+	display: block;
 }

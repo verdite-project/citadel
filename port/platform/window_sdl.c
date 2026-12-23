@@ -654,10 +654,14 @@ static void write_shot(void) {
     SDL_DestroySurface(read);
 }
 
+#define OVERLAYS_EVERY_S 0.0155 /* a vblank, less a picture's jitter */
+static double laid_out_s; /* when the overlays and the developer menu were last laid out (show) */
+
 /* the last picture (if any) 4:3 in the window, the overlays and the developer menu over it, shown */
 static void show(void) {
     SDL_FRect rect = picture_rect();
 
+    laid_out_s = port_wall_seconds();
     hold_queue();
     if (!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255) || !SDL_RenderClear(renderer) ||
         (shown != NULL && !SDL_RenderTexture(renderer, shown, &shown_part, &rect))) {
@@ -676,7 +680,7 @@ static void show(void) {
     free_queue();
 }
 
-/* A later picture shown: the overlays and the menu as last drawn over it */
+/* A later picture shown: the overlays and the menu as last laid out over it (the automap moved on) */
 static void show_again(void) {
     SDL_FRect rect = picture_rect();
 
@@ -700,21 +704,34 @@ static int game_held(void) {
     return dev_menu_holds_game() || port_overlay_holds_game();
 }
 
-/* While a menu holds the game: the picture and the menu shown about 60 times a second, the sound stopped where it
+/* While a menu holds the game: the picture and the menu shown about 60 times a second (the map at the screen's rate),
+   the sound stopped where it
    is. The kernel's pacing starts over once the game goes on (it fell behind). */
 static void hold_game(void) {
     if (!game_held()) {
         return;
     }
+    double mixed_s = 0.0, left_s;
+
     port_audio_out_pause(1);
     do {
+        const double now_s = port_wall_seconds();
+        /* (the map is dragged and zoomed: at the screen's rate) */
+        const double hz = port_automap_holds_game() ? port_window_refresh_hz() : 60.0;
+
         handle_events();
         if (window == NULL) {
             return;
         }
-        se_player_menu_mix(); /* (the menu's sounds play on: AUDIO_LINE_MENU) */
+        if (now_s - mixed_s >= 0.9 / 60.0) {
+            mixed_s = now_s;
+            se_player_menu_mix(); /* (the menu's sounds play on: AUDIO_LINE_MENU) */
+        }
         show();
-        port_sleep(1.0 / 60.0);
+        left_s = 1.0 / (hz >= 60.0 ? hz : 60.0) - (hz > 60.0 ? port_wall_seconds() - now_s : 0.0);
+        if (left_s > 0.0) {
+            port_sleep(left_s);
+        }
     } while (game_held());
     port_audio_out_pause(0);
 }
@@ -856,7 +873,14 @@ void port_window_present_later(const PortGsImage *image) {
     }
     read_current = 0;
     shown_at[shown_count++ % SHOWN_TIMES] = port_wall_seconds();
-    show_again();
+    /* The overlays laid out again once a vblank. Above 60 pictures a second a vblank's own picture (port_window_present)
+       is most often already taken as one of these by the time it is due, and until 2026-12-22 only that one laid them
+       out: the automap, the stats' panel and the notices changed about twice a second. */
+    if (port_wall_seconds() - laid_out_s >= OVERLAYS_EVERY_S) {
+        show();
+    } else {
+        show_again();
+    }
 }
 
 /* The shown picture's texture drawn at its own size into a target and read: into read_picture. 1 when it was. */

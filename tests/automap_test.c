@@ -1,6 +1,7 @@
 /* The automap's plan (port/platform/automap.c): floors into cells by height (one near another is one, the highest
    first), walls marking the floors they rise from, an area wider than the most cut to its middle, triangles that
-   are not numbers left out; the fog about the player and where it stood; areas kept and shown again; the full map's
+   are not numbers left out; what the player sees (to the walls and closed doors, down from a ledge) and where it
+   stood; its place and heading between the game's frames; an area's shape kept; the places used; areas kept and shown again; the full map's
    state and the game held under it; the ways between areas, walked or not, kept with the fog. */
 #include <math.h>
 #include <stdio.h>
@@ -8,9 +9,45 @@
 #include <string.h>
 
 #include "port/automap.h"
+#include "port/game_speed.h"
+#include "port/mouse_lead.h"
 #include "port/platform.h"
 
 static uint64_t vblank;
+
+/* a vblank is a second here, the newest due at its count */
+double port_vblank_due_s(void) {
+    return (double)vblank;
+}
+
+double port_vblank_wall_seconds(void) {
+    return 1.0;
+}
+
+/* instant mouse look: off until `led` */
+static int led;
+static double hand_yaw, spent_yaw;
+
+double port_mouse_lead_newest_s(void) {
+    return led ? 1.0 : -1.0;
+}
+
+MouseTurn port_mouse_lead_hand(double at_s) {
+    (void)at_s;
+    return (MouseTurn){hand_yaw, 0.0};
+}
+
+double port_mouse_lead_spent_yaw(void) {
+    return spent_yaw;
+}
+
+MouseLeadFrame port_mouse_lead_newest_frame(void) {
+    MouseLeadFrame frame;
+
+    memset(&frame, 0, sizeof(frame));
+    frame.valid = led;
+    return frame;
+}
 
 uint64_t port_vblank_count(void) {
     return vblank;
@@ -85,11 +122,11 @@ static void plans(void) {
     /* nothing seen yet */
     CHECK(plan->seen[0] == 0);
 
-    /* the player at (1000, 0, 1000): about it seen, both floors (within the height); far off not; it walked here */
+    /* the player at (1000, 0, 1000): the floor about it seen, not the one over its head; far off not; it walked here */
     version = plan->version;
     player_at(7, 1000, 0, 1000);
     CHECK(plan->version != version);
-    CHECK(plan->seen[10 * 51 + 10] == 3);
+    CHECK(plan->seen[10 * 51 + 10] == 2);
     CHECK(plan->seen[50 * 51 + 50] == 0);
     CHECK((layers_at(plan, 10, 10)[1].flags & PORT_AUTOMAP_WALKED) != 0);
     CHECK((layers_at(plan, 10, 10)[0].flags & PORT_AUTOMAP_WALKED) == 0);
@@ -113,7 +150,7 @@ static void plans(void) {
     CHECK(fabsf(plan->x0 + plan->width * PORT_AUTOMAP_CELL * 0.5f) < PORT_AUTOMAP_CELL * 2);
     CHECK(port_automap_show(7) == 1);
     plan = port_automap_plan();
-    CHECK(plan->map == 7 && plan->seen[10 * 51 + 10] == 3);
+    CHECK(plan->map == 7 && plan->seen[10 * 51 + 10] == 2);
     CHECK(port_automap_show(11) == 0);
     CHECK(port_automap_plan()->map == 7);
 
@@ -174,12 +211,12 @@ static void fog_kept(void) {
     free(again);
 
     /* read onto built plans: what they had is replaced (area 21's walked floor cleared when the bytes say so) */
-    player_at(21, 2500, 0, 2500);
-    CHECK(port_automap_plan()->seen[25 * 51 + 25] == 1);
+    player_at(21, 500, 0, 500);
+    CHECK(port_automap_plan()->seen[5 * 51 + 5] == 1);
     CHECK(port_automap_deserialize(data, size) == 1);
     plan = port_automap_plan();
-    CHECK(plan->map == 21 && plan->seen[25 * 51 + 25] == 0 && plan->seen[40 * 51 + 40] == 1);
-    CHECK((layers_at(plan, 25, 25)[0].flags & PORT_AUTOMAP_WALKED) == 0);
+    CHECK(plan->map == 21 && plan->seen[5 * 51 + 5] == 0 && plan->seen[40 * 51 + 40] == 1);
+    CHECK((layers_at(plan, 5, 5)[0].flags & PORT_AUTOMAP_WALKED) == 0);
 
     /* damaged or not ours: refused, nothing changed */
     fog = port_automap_fog_version();
@@ -305,7 +342,7 @@ static void ways(void) {
 
     /* kept with the fog: read back after forgetting, each area's own */
     size = port_automap_serialize(&data);
-    CHECK(data != NULL && data[8] == 2);
+    CHECK(data != NULL && data[8] == 3);
     port_automap_forget();
     CHECK(port_automap_deserialize(data, size) == 1);
     build_area(51);
@@ -313,7 +350,7 @@ static void ways(void) {
     build_area(50);
     CHECK(port_automap_ways(&got) == PORT_AUTOMAP_WAYS && got[1].z == 4500);
     /* damaged: a way's count past the most, refused */
-    data[size - (size_t)3 * 16 - 4] = PORT_AUTOMAP_WAYS + 1; /* (the last area's count: area 51, 3 ways) */
+    data[size - 4 - (size_t)3 * 16 - 4] = PORT_AUTOMAP_WAYS + 1; /* (the last area's: area 51, 3 ways, no places) */
     CHECK(port_automap_deserialize(data, size) == 0);
     free(data);
 
@@ -326,18 +363,224 @@ static void ways(void) {
     if (data != NULL) {
         data[8] = 1;
         port_automap_forget();
-        CHECK(port_automap_deserialize(data, size - 4) == 1);
+        CHECK(port_automap_deserialize(data, size - 8) == 1);
         build_area(60);
         CHECK(port_automap_plan()->seen[10 * 51 + 10] == 1 && port_automap_ways(&got) == 0);
-        data[8] = 3; /* (a later version: refused) */
+        data[8] = 2; /* (version 2: ways, no places) */
+        CHECK(port_automap_deserialize(data, size - 4) == 1);
+        CHECK(port_automap_plan()->seen[10 * 51 + 10] == 1);
+        data[8] = 4; /* (a later version: refused) */
         CHECK(port_automap_deserialize(data, size) == 0);
     }
     free(data);
 }
 
+/* 1 when the lowest floor of the cell at (i, j) was seen */
+static int seen(int i, int j) {
+    const PortAutomapPlan *plan = port_automap_plan();
+    return (plan->seen[(size_t)j * (size_t)plan->width + (size_t)i] & 1) != 0;
+}
+
+/* a wall along x, from z0 to z1, 300 high */
+static void wall_at_x(float x, float z0, float z1) {
+    const float a[3][3] = {{x, -300, z0}, {x, 0, z0}, {x, 0, z1}};
+    const float b[3][3] = {{x, -300, z0}, {x, 0, z1}, {x, -300, z1}};
+    port_automap_build_wall(a, 0);
+    port_automap_build_wall(b, 0);
+}
+
+static void sight(void) {
+    PortAutomapBlock door[2] = {{{{2050, -300, 2000}, {2050, 0, 2000}, {2050, 0, 3000}}},
+                                {{{2050, -300, 2000}, {2050, 0, 3000}, {2050, -300, 3000}}}};
+    unsigned version;
+
+    /* a wall across at x = 2050 but for a gap from z 2000 to 3000 */
+    port_automap_forget();
+    port_automap_build_begin(70, 0, 0, 5000, 5000);
+    square(0, 0, 5000, 5000, 0);
+    wall_at_x(2050, 0, 2000);
+    wall_at_x(2050, 3000, 5000);
+    port_automap_build_end();
+    port_automap_set_blocks(70, door, 2); /* a closed door in the gap */
+    player_at(70, 1000, 0, 2500);
+    CHECK(seen(10, 25) && seen(18, 5) && seen(19, 25));
+    CHECK(!seen(25, 25) && !seen(25, 5)); /* (behind the door, behind the wall) */
+    version = port_automap_plan()->version;
+    player_at(70, 1005, 0, 2500); /* (hardly moved: not looked again) */
+    CHECK(port_automap_plan()->version == version);
+    port_automap_set_blocks(70, NULL, 0); /* the door opens: what it hid is seen from where the player stands */
+    player_at(70, 1005, 0, 2500);
+    CHECK(seen(25, 25) && seen(38, 25));
+    CHECK(!seen(25, 5) && !seen(45, 25)); /* (still behind the wall; past SIGHT) */
+
+    /* a ledge: the floor 500 below its edge is seen from it, one 900 below is not, nor the ledge from below */
+    port_automap_forget();
+    port_automap_build_begin(71, 0, 0, 4000, 1000);
+    square(1000, 0, 2000, 1000, 0);
+    square(0, 0, 1000, 1000, 900);
+    square(2000, 0, 4000, 1000, 500);
+    port_automap_build_end();
+    player_at(71, 1500, 0, 500);
+    CHECK(seen(15, 5));
+    CHECK(seen(25, 5));
+    CHECK(!seen(5, 5));
+    port_automap_forget();
+    port_automap_build_begin(72, 0, 0, 4000, 1000);
+    square(1000, 0, 2000, 1000, 0);
+    square(2000, 0, 4000, 1000, 500);
+    port_automap_build_end();
+    player_at(72, 3000, 500, 500);
+    CHECK(seen(30, 5) && !seen(15, 5));
+}
+
+static void between_frames(void) {
+    PortAutomapPlayer out, turned = {200, 0, 0, 1.0f, 80, 1};
+
+    /* a game frame each 2 vblanks; shown PORT_AUTOMAP_SHOWN_LATE behind the newest */
+    port_automap_forget();
+    build_area(80);
+    build_area(81);
+    vblank = 5000;
+    player_at(80, 100, 0, 0);
+    vblank = 5002;
+    port_automap_set_player(&turned);
+    vblank = 5004;
+    turned.x = 300, turned.heading = -3.0f; /* (the short way round from 1.0 is up, through pi) */
+    port_automap_set_player(&turned);
+    vblank = 5005;
+    port_automap_player_shown(5005, &out); /* at 5001: half way from 100 to 200 */
+    CHECK(fabsf(out.x - 150) < 0.01f && fabsf(out.heading - 0.5f) < 0.001f);
+    port_automap_player_shown(5005.5, &out); /* a picture half a vblank on */
+    CHECK(fabsf(out.x - 175) < 0.01f && fabsf(out.heading - 0.75f) < 0.001f);
+    vblank = 5007;
+    port_automap_player_shown(5007, &out);
+    CHECK(fabsf(out.x - 250) < 0.01f);
+    CHECK(fabsf(out.heading - (float)remainder(1.0 + 0.5 * remainder(-4.0, 6.283185307179586), 6.283185307179586)) <
+          0.001f);
+    vblank = 5009;
+    port_automap_player_shown(5009, &out); /* (past the newest: there) */
+    CHECK(fabsf(out.x - 300) < 0.01f);
+
+    /* a warp within the area is not slid through */
+    turned.x = 4000;
+    vblank = 5010;
+    port_automap_set_player(&turned);
+    vblank = 5013;
+    port_automap_player_shown(5013, &out);
+    CHECK(fabsf(out.x - 4000) < 0.01f);
+
+    /* instant mouse look: turned to the hand, less the turns the frame already had */
+    led = 1;
+    spent_yaw = 0.2;
+    hand_yaw = 0.5;
+    vblank = 5020;
+    turned.heading = 1.0f;
+    port_automap_set_player(&turned);
+    vblank = 5022;
+    port_automap_set_player(&turned);
+    vblank = 5025;
+    port_automap_player_shown(5025, &out);
+    CHECK(fabsf(out.heading - 1.3f) < 0.001f);
+    led = 0;
+
+    /* over the border into an area whose place the one left tells: the way goes on in the new one's frame */
+    port_automap_forget();
+    port_automap_build_begin(82, 0, 0, 1000, 1000);
+    square(0, 0, 1000, 1000, 0);
+    port_automap_build_link(83, (const float[3]){1000, 0, 0});
+    port_automap_build_end();
+    vblank = 6000;
+    player_at(82, 950, 0, 500);
+    port_automap_build_begin(83, 0, 0, 1000, 1000);
+    square(0, 0, 1000, 1000, 0);
+    port_automap_build_end();
+    vblank = 6002;
+    player_at(83, 50, 0, 500);
+    vblank = 6005;
+    port_automap_player_shown(6005, &out);
+    CHECK(out.map == 83 && fabsf(out.x - 0) < 0.01f);
+}
+
+static void places(void) {
+    const PortAutomapPlace *got = NULL;
+    uint8_t *data = NULL;
+    size_t size;
+
+    port_automap = port_automap_defaults();
+    port_automap.enabled = 1;
+    port_automap_forget();
+    build_area(90);
+    vblank = 7000;
+    player_at(90, 1000, 0, 1000);
+    port_automap_place_used(PORT_AUTOMAP_PLACE_SAVE);
+    port_automap_place_used(PORT_AUTOMAP_PLACE_SAVE); /* (the same) */
+    port_automap_place_used(PORT_AUTOMAP_PLACE_HEAL);
+    port_automap_place_used(PORT_AUTOMAP_PLACE_KINDS); /* (no such kind) */
+    port_automap.enabled = 0;
+    port_automap_place_used(PORT_AUTOMAP_PLACE_REPAIR); /* (the automap off) */
+    port_automap.enabled = 1;
+    CHECK(port_automap_places_of(90, &got) == 2 && got[0].kind == PORT_AUTOMAP_PLACE_SAVE && got[0].x == 1000);
+    CHECK(port_automap_places_of(91, &got) == 0);
+    size = port_automap_serialize(&data);
+    port_automap_forget();
+    CHECK(port_automap_deserialize(data, size) == 1);
+    CHECK(port_automap_places_of(90, &got) == 2 && got[1].kind == PORT_AUTOMAP_PLACE_HEAL && got[1].z == 1000);
+    data[size - 32] = 9; /* (the first place's kind: none) */
+    CHECK(port_automap_deserialize(data, size) == 0);
+    free(data);
+    port_automap_forget();
+}
+
+static void shapes(void) {
+    const PortAutomapShape *shape;
+    uint8_t *data = NULL, *fog = NULL;
+    size_t size, fog_size;
+
+    port_automap_forget();
+    port_automap_build_begin(95, 0, 0, 1000, 1000);
+    square(0, 0, 1000, 1000, 0);
+    wall_at_x(500, 0, 1000);
+    port_automap_build_link(96, (const float[3]){1, 2, 3});
+    port_automap_build_end();
+    player_at(95, 250, 0, 500);
+    size = port_automap_shape_write(95, &data);
+    fog_size = port_automap_serialize(&fog);
+    CHECK(data != NULL && size > 24 && memcmp(data, "STASHAP", 8) == 0);
+    CHECK(port_automap_shape_write(96, &(uint8_t *){NULL}) == 0);
+
+    /* a later run: the fog, then the shape read back: built, seen, not shown */
+    port_automap_forget();
+    CHECK(port_automap_deserialize(fog, fog_size) == 1);
+    CHECK(port_automap_area_seen(95) == 1 && port_automap_shape(95) == NULL);
+    CHECK(port_automap_shape_read(data, size) == 1);
+    shape = port_automap_shape(95);
+    CHECK(port_automap_plan() == NULL && shape != NULL && shape->triangle_count == 4 && shape->link_count == 1);
+    if (shape != NULL) {
+        CHECK(shape->links[0].to == 96 && shape->links[0].z == 3 && !shape->triangles[2].floor);
+        CHECK(port_automap_plan_of(95)->seen[5 * 11 + 2] == 1 && port_automap_plan_of(95)->seen[5 * 11 + 8] == 0);
+    }
+    CHECK(port_automap_shape_read(data, size - 1) == 0 && port_automap_shape_read(data, 10) == 0);
+    data[0] = 'X';
+    CHECK(port_automap_shape_read(data, size) == 0);
+
+    /* a script puts another part of the floor there, to the west: what was seen stays where it was */
+    port_automap_build_begin(95, -500, 0, 1000, 1000);
+    square(-500, 0, 1000, 1000, 0);
+    wall_at_x(500, 0, 1000);
+    port_automap_build_end();
+    CHECK(port_automap_plan()->width == 16 && seen(7, 5) && !seen(13, 5) && !seen(1, 5));
+    /* ... and a fog saved before it did goes the same way */
+    CHECK(port_automap_deserialize(fog, fog_size) == 1);
+    CHECK(port_automap_plan()->width == 16 && seen(7, 5) && !seen(13, 5) && !seen(1, 5));
+    free(data);
+    free(fog);
+}
+
 static void full_map(void) {
     port_automap = port_automap_defaults();
     CHECK(port_automap.enabled == 0);
+    /* nothing is given away unless asked for */
+    CHECK(!port_automap.cheat_items && !port_automap.cheat_mechanisms && !port_automap.cheat_reveal);
     port_automap_toggle_full();
     CHECK(!port_automap_full_open()); /* (off) */
     port_automap_set_on(1);
@@ -365,6 +608,10 @@ int main(void) {
     fog_kept();
     markers();
     ways();
+    sight();
+    between_frames();
+    places();
+    shapes();
     full_map();
     if (failures != 0) {
         printf("automap: %d failed\n", failures);
