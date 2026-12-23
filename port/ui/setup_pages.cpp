@@ -44,7 +44,8 @@ constexpr SetupRowRef controls_rows[] = {
 
 constexpr SetupRowRef picture_rows[] = {
     {"graphics", "Frame Rate"},   {"display", "Widescreen"},     {"display", "HUD Placement"},
-    {"display", "Field of View"}, {"graphics", "Anti-Aliasing"}, own(SetupOwn::next),
+    {"display", "Field of View"}, {"graphics", "Anti-Aliasing"}, {"gameplay", "Game Language"},
+    own(SetupOwn::next),
 };
 
 constexpr SetupRowRef ready_rows[] = {own(SetupOwn::finish)};
@@ -55,7 +56,7 @@ const SetupPage pages[] = {
     {"controls", "Controls",
      "Keyboard, mouse and controller always work. The input device only filters the settings shown.", controls_rows,
      PreviewKind::controls},
-    {"picture", "Display", "Changes preview live in the background.", picture_rows, PreviewKind::screen},
+    {"picture", "Display and Language", "Changes preview live in the background.", picture_rows, PreviewKind::screen},
     {"ready", "Finish", "Press F1, or L3 + R3 on a controller, to open settings at any time.", ready_rows,
      PreviewKind::summary},
 };

@@ -112,3 +112,35 @@ index 64add1ff2a0d77049c61c4c8bc94ee4c40d9691d..af2fa52c6852cdc8a962e908327547e7
      for (i = LABEL_CACHE_SIZE - 1; i > 0; i--) {
          if (mgr->label_cache[i - 1].key) {
              mgr->label_cache[i] = mgr->label_cache[i - 1];
+diff --git a/src/game/script/map_command_map_message.c b/src/game/script/map_command_map_message.c
+index 9c4983c51229fe20a25c69aa6720b1ef58372060..9c556b1162a010e63900389b3fd23eca20537c4d 100644
+--- a/src/game/script/map_command_map_message.c
++++ b/src/game/script/map_command_map_message.c
+@@ -9,7 +9,7 @@ void MapCmd_ShowMapMessage(ScriptCmd *cmd) {
+     s32 result = 5;
+ 
+     if (text) {
+-        result = Msg_ShowWrap(text, 0);
++        result = Msg_ShowWrap(text, 0, id);
+     }
+ 
+     *out = result;
+diff --git a/src/game/script/map_command_message.c b/src/game/script/map_command_message.c
+index 41b48111a2054e1748867f360803a7bb77624069..61ee5179297a0584dae27e650e56ec60f848ff5f 100644
+--- a/src/game/script/map_command_message.c
++++ b/src/game/script/map_command_message.c
+@@ -3,11 +3,12 @@
+ 
+ void MapCmd_ShowMessage(ScriptCmd *cmd) {
+     char *out = Script_GetArgPtr(cmd, 1);
+-    const char *text = Msg_GetText(cmd->args[0].v.i);
++    s32 id = cmd->args[0].v.i;
++    const char *text = Msg_GetDiscText(id);
+     s32 result = 3;
+ 
+     if (text) {
+-        result = Msg_ShowWrap(text, 0);
++        result = Msg_ShowWrap(text, 0, id);
+     }
+ 
+     *out = result;

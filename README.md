@@ -6,7 +6,17 @@ It follows the design of [Holyland](https://github.com/Voicedrew11/holyland), th
 
 **Status:** early work in progress. Not playable yet.
 
-No game data is in this repository. Running the port needs your own disc image of the game.
+Running the port requires your own disc image of the game.
+
+## Game language
+
+Citadel includes the English translation by **Mord of Swoonlight**, used with permission.
+Use your original Japanese disc image for both languages. In first-time setup open **Display and Language**,
+or press **F1** and choose **Gameplay > Game Language** while playing. The choice is saved automatically.
+You can also pass `--language en` or `--language ja` for one run. Japanese is the default.
+
+The English option covers game text and the opening and prologue subtitles. The movies and Japanese text
+come from the disc. A disc with the 0.3 translation patch already applied stays in English.
 
 ## Where your files are
 

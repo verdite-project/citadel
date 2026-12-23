@@ -264,10 +264,79 @@ index 0000000000000000000000000000000000000000..6a9443ac4292f223c1ecf18033251068
 +    port_automap_set_player(&player);
 +}
 diff --git a/src/game/ui/databook.c b/src/game/ui/databook.c
-index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..9da5d09c4550d4e1d0a6501c01616b6c01792a25 100644
+index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..d6a8af3724e9a69da593e49e16d0ea55594733d3 100644
 --- a/src/game/ui/databook.c
 +++ b/src/game/ui/databook.c
-@@ -135,6 +135,13 @@ static const char *Databook_GetTab(s32 tab) {
+@@ -1,4 +1,5 @@
+ #include "game/ui.h"
++#include "port/language.h"
+ #include "game/sound.h"
+ #include "game/map.h"
+ #include "game/input_port.h"
+@@ -27,7 +28,7 @@ TextTable **dbmap_txm;
+ MemPool *volatile databook_pool;
+ s32 databook_tab;
+ 
+-static inline const char *Msg_GetTextInline(s32 id) {
++const char *Msg_GetDiscText(s32 id) {
+     u32 i;
+     MsgEntry *entry;
+     MsgTable *table;
+@@ -46,6 +47,11 @@ static inline const char *Msg_GetTextInline(s32 id) {
+     return NULL;
+ }
+ 
++static inline const char *Msg_GetTextInline(s32 id) {
++    const char *text = Msg_GetDiscText(id);
++    return text ? port_help_text(id, text) : NULL;
++}
++
+ static inline TextTable *DbMap_GetTableInline(void) {
+     if (dbmap_txm != NULL) {
+         return *dbmap_txm;
+@@ -62,6 +68,23 @@ static inline TextTable *DbChar_GetTableInline(void) {
+     return NULL;
+ }
+ 
++/* Identify the table by its current pool handle. A compaction can move the data. */
++static char *DbTable_String(TextTable *table, s32 id, s32 description, u32 offset) {
++    char *original = (char *)table + offset;
++    PortBook book;
++
++    if (dbitem_txm && table == *dbitem_txm) {
++        book = PORT_BOOK_ITEMS;
++    } else if (dbchar_txm && table == *dbchar_txm) {
++        book = PORT_BOOK_CREATURES;
++    } else if (dbmap_txm && table == *dbmap_txm) {
++        book = PORT_BOOK_LOCATIONS;
++    } else {
++        return original;
++    }
++    return (char *)port_book_text(book, id, description, original);
++}
++
+ static inline char *DbTable_GetNameInline(TextTable *table, s32 id) {
+     TextEntry *entry;
+     u32 i;
+@@ -73,7 +96,7 @@ static inline char *DbTable_GetNameInline(TextTable *table, s32 id) {
+     entry = table->entries;
+     for (i = 0; i < table->hdr.count; i++, entry++) {
+         if (entry->id == id) {
+-            return (char *)table + entry->name;
++            return DbTable_String(table, id, 0, entry->name);
+         }
+     }
+ 
+@@ -91,7 +114,7 @@ static inline char *DbTable_GetTextInline(TextTable *table, s32 id) {
+     entry = table->entries;
+     for (i = 0; i < table->hdr.count; i++, entry++) {
+         if (entry->id == id) {
+-            return (char *)table + entry->text;
++            return DbTable_String(table, id, 1, entry->text);
+         }
+     }
+ 
+@@ -135,6 +158,13 @@ static const char *Databook_GetTab(s32 tab) {
      return databook_tab_names[tab];
  }
  
@@ -281,7 +350,7 @@ index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..9da5d09c4550d4e1d0a6501c01616b6c
  static void Databook_Update(MenuEvent *ev) {
      UiAnimDraw draw;
      UiAnimList list;
-@@ -153,7 +160,11 @@ static void Databook_Update(MenuEvent *ev) {
+@@ -153,7 +183,11 @@ static void Databook_Update(MenuEvent *ev) {
              draw = databook_tab_draw;
              list.keys = databook_tab_ids;
              list.count = 3;
@@ -447,10 +516,16 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..556523dc5b01039a08fed798e19e0781
              list.place = DbItemProc_Place;
              list.elem_of = 0;
 diff --git a/src/game/ui/databook_map.c b/src/game/ui/databook_map.c
-index be737b8e4cea6e815b43ffa820f55356c2b1f669..4dbfe4e1b843771a187b03c0372346727d648c9c 100644
+index be737b8e4cea6e815b43ffa820f55356c2b1f669..de23708c63d19f5a6558708590c6ceaf2f78bee5 100644
 --- a/src/game/ui/databook_map.c
 +++ b/src/game/ui/databook_map.c
-@@ -28,6 +28,13 @@ s32 dbmap_areas[200];
+@@ -1,4 +1,5 @@
+ #include "game/item.h"
++#include "port/language.h"
+ #include "game/player.h"
+ #include "sdk/string.h"
+ #include "sdk/stdio.h"
+@@ -28,6 +29,13 @@ s32 dbmap_areas[200];
  s32 dbmap_count;
  u32 dbmap_visited_percent;
  
@@ -464,7 +539,7 @@ index be737b8e4cea6e815b43ffa820f55356c2b1f669..4dbfe4e1b843771a187b03c037234672
  void DbItem_SetupList(void) {
      UiAnimDraw draw;
      UiAnimList list;
-@@ -54,7 +61,11 @@ void DbItem_SetupList(void) {
+@@ -54,7 +62,11 @@ void DbItem_SetupList(void) {
  
          dbitem_found_percent = (u32)(found * 100) / total;
          draw = dbitem_list_draw;
@@ -476,7 +551,7 @@ index be737b8e4cea6e815b43ffa820f55356c2b1f669..4dbfe4e1b843771a187b03c037234672
          list.pos = -3.0f;
          list.place = DbItemProc_Place;
          list.elem_of = 0;
-@@ -148,6 +159,15 @@ void DbMap_Draw(MenuEvent *ev) {
+@@ -148,6 +160,15 @@ void DbMap_Draw(MenuEvent *ev) {
      Menu_DrawFrame(dbmap_angle, 1, dbmap_count, dbmap_page.cursor);
  }
  
@@ -492,7 +567,7 @@ index be737b8e4cea6e815b43ffa820f55356c2b1f669..4dbfe4e1b843771a187b03c037234672
  static void DbMap_DrawRing(s32 area, f32 angle) {
      u32 i;
      UiList *list;
-@@ -190,7 +210,11 @@ static void DbMap_DrawRing(s32 area, f32 angle) {
+@@ -190,7 +211,11 @@ static void DbMap_DrawRing(s32 area, f32 angle) {
                  elem.y = 129.0f + dist * cosf(rot);
              }
          }
@@ -504,7 +579,7 @@ index be737b8e4cea6e815b43ffa820f55356c2b1f669..4dbfe4e1b843771a187b03c037234672
      }
  }
  
-@@ -243,7 +267,7 @@ static void DbMapProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode) {
+@@ -243,7 +268,7 @@ static void DbMapProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode) {
              color.w = 0x30808080;
              xform.x = spr->left;
              xform.y = spr->top;
@@ -513,7 +588,25 @@ index be737b8e4cea6e815b43ffa820f55356c2b1f669..4dbfe4e1b843771a187b03c037234672
          }
  
          if (mode == 501) {
-@@ -379,6 +403,13 @@ static void DbMap_Update(MenuEvent *ev) {
+@@ -255,7 +280,7 @@ static void DbMapProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode) {
+         if (elem_id == 100) {
+             if (mode == 400) {
+                 color.w = 0x80808080;
+-                strcpy(buf, "\201@\201@\223G\237r\226\305\227\246"); /* 敵殲滅率 */
++                strcpy(buf, port_english() ? "\201@\201@Cleared" : "\201@\201@\223G\237r\226\305\227\246"); /* 敵殲滅率 */
+                 Text_Draw(spr->left, spr->top, buf, TEXT_ALIGN_LEFT, color, 0.9f);
+             }
+ 
+@@ -286,7 +311,7 @@ static void DbMapProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode) {
+         if (PlayerData_Get()->summary.new_game_plus != 0 && elem_id == 200) {
+             if (mode == 400) {
+                 color.w = 0x80808080;
+-                strcpy(buf, "\201@\215\305\215\202\237r\226\305\227\246"); /* 最高殲滅率 */
++                strcpy(buf, port_english() ? "\201@Max Cleared" : "\201@\215\305\215\202\237r\226\305\227\246"); /* 最高殲滅率 */
+                 Text_Draw(spr->left, spr->top, buf, TEXT_ALIGN_LEFT, color, 0.9f);
+             }
+ 
+@@ -379,6 +404,13 @@ static void DbMap_Update(MenuEvent *ev) {
      Ui_LoadAreaImage(dbmap_areas[dbmap_page.cursor] * 10);
  }
  
@@ -527,7 +620,7 @@ index be737b8e4cea6e815b43ffa820f55356c2b1f669..4dbfe4e1b843771a187b03c037234672
  static void DbMap_SetupList(void) {
      UiAnimDraw draw;
      UiAnimList list;
-@@ -408,7 +439,11 @@ static void DbMap_SetupList(void) {
+@@ -408,7 +440,11 @@ static void DbMap_SetupList(void) {
          dbmap_visited_percent = (u32)(visited * 100) / table->hdr.count;
          draw = dbmap_list_draw;
          list.keys = dbmap_areas;
@@ -2454,17 +2547,46 @@ diff --git a/src/game/ui/font_draw.c b/src/game/ui/font_draw.c
  
  const u8 debug_font_pixels[] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xf0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 diff --git a/src/game/ui/ui_draw.c b/src/game/ui/ui_draw.c
+index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..1487d1fe1e2fa63d080630099d5b28604f11b6c1 100644
 --- a/src/game/ui/ui_draw.c
 +++ b/src/game/ui/ui_draw.c
-@@ -4,6 +4,7 @@
+@@ -1,9 +1,35 @@
+ #include "game/gfx.h"
++#include "port/language.h"
++#include <stddef.h>
+ #include "game/texture.h"
+ #include "game/mdl.h"
  #include "game/ui_types.h"
  #include "sdk/math.h"
  #include "game/ui.h"
 +#include "port/ui_record.h"
++
++/* STFE_012 has small Japanese stat labels alongside the English ones. The translation
++   clears just those three rows, retaining Max and the symbols on the same sheet.
++   Omit their sprites so switching back never invalidates a texture. */
++static int Ui_HideStatLabel(const Texture *tex, const f32 *uv) {
++    const TtixTable *table;
++    const TtixEntry *entries;
++    f32 x, y;
++
++    if (!port_english() || !tex || tex->kind != TEX_KIND_FILE || tex->index != 3 ||
++            !tex->file || !tex->file->addr || tex->offset < 0 || (u32)tex->offset > tex->file->size ||
++            tex->file->size - (u32)tex->offset < offsetof(TtixTable, entries) + 4 * sizeof(TtixEntry)) {
++        return 0;
++    }
++    table = (const TtixTable *)(tex->file->addr + tex->offset);
++    entries = table->entries;
++    if (table->count <= 3 || entries[3].hash != 0x3231305F45465453ULL) { /* STFE_012 */
++        return 0;
++    }
++    x = uv[0] + 0.5f * uv[2];
++    y = uv[1] + 0.5f * uv[3];
++    return y < 28.0f || (y < 56.0f && x < 208.0f) || (y < 84.0f && x < 120.0f);
++}
  
  Qword ui_sprite_queue[17 * 9];
  s32 ui_sprite_count;
-@@ -38,6 +39,14 @@
+@@ -38,6 +64,14 @@ void Ui_FlushSprites(void) {
              out += 2;
          }
  
@@ -2479,7 +2601,16 @@ diff --git a/src/game/ui/ui_draw.c b/src/game/ui/ui_draw.c
          ui_sprite_tex = (Texture *)-1;
          for (i = 0; i < ui_sprite_count * 9; i++) {
              *out++ = ui_sprite_queue[i];
-@@ -137,46 +146,50 @@
+@@ -66,7 +100,7 @@ void Ui_DrawSprite(Texture *tex, const f32 *rect, const f32 *uv, const UiColor *
+     Qword q;
+     Qword *out;
+ 
+-    if (color->b[3] < 2) {
++    if (color->b[3] < 2 || Ui_HideStatLabel(tex, uv)) {
+         return;
+     }
+ 
+@@ -137,46 +171,50 @@ void Ui_DrawSprite(Texture *tex, const f32 *rect, const f32 *uv, const UiColor *
      q.w[2] = 1;
      q.w[3] = 0;
      out[0] = q;
@@ -2546,7 +2677,16 @@ diff --git a/src/game/ui/ui_draw.c b/src/game/ui/ui_draw.c
      ui_sprite_count++;
  }
  
-@@ -220,46 +233,55 @@
+@@ -198,7 +236,7 @@ void Ui_DrawSpriteRotated(
+     Qword *out;
+     Qword q;
+ 
+-    if (color->b[3] < 2) {
++    if (color->b[3] < 2 || Ui_HideStatLabel(tex, uv)) {
+         return;
+     }
+ 
+@@ -220,46 +258,55 @@ void Ui_DrawSpriteRotated(
      q.w[2] = 1;
      q.w[3] = 0;
      out[0] = q;
@@ -3165,3 +3305,62 @@ diff --git a/src/game/ui/hud_splatter.c b/src/game/ui/hud_splatter.c
 -}
 +    Draw_FileSprite(&rect, tex);
 +}
+diff --git a/src/game/ui/message.c b/src/game/ui/message.c
+index b26a68a5232745960d5da4d091be800beff6cf16..901adaad8897202d662ad0c93c6501cdcd1d9f79 100644
+--- a/src/game/ui/message.c
++++ b/src/game/ui/message.c
+@@ -2,17 +2,27 @@
+ #include "sdk/string.h"
+ #include "game/input_port.h"
+ 
+-static s32 Msg_Show(const char *text, s32 time);
++#include "port/language.h"
+ 
+-s32 Msg_ShowWrap(const char *text, s32 time) {
+-    return Msg_Show(text, time);
+-}
++/* Saved with the game's globals. Keep the original line in the box even when
++   English is active, so a language change also works after a map unload or
++   a state load. Script keys include the area, help keys are below 1000. */
++static s32 dialogue_id;
+ 
+ void Msg_Draw(void) {
+     UiColor timed_col;
+     UiColor wait_col;
+     UiColor hold_col;
+ 
++    if (msg_box.state != 0) {
++        const char *line = dialogue_id < 1000 ? port_help_text(dialogue_id, msg_box.text)
++                : port_area_text(dialogue_id / 1000, dialogue_id % 1000, msg_box.text);
++        if (msg_text.text != line) {
++            msg_text.text = line;
++            msg_text.len = (u16)strlen(line);
++        }
++    }
++
+     switch (msg_box.state) {
+     case 3:
+         if (msg_box.time > 0.0f) {
+@@ -52,10 +62,11 @@ void Msg_SetPool(MemPool *pool) {
+     msg_pool = pool;
+ }
+ 
+-static s32 Msg_Show(const char *text, s32 time) {
++s32 Msg_ShowWrap(const char *original, s32 time, s32 id) {
+     switch (msg_box.state) {
+     case 0:
+-        strcpy(msg_box.text, text);
++        dialogue_id = id;
++        strcpy(msg_box.text, original);
+         TextParam_Init(&msg_text, msg_box.text, strlen(msg_box.text));
+         msg_text.width_scale = 1.0f;
+         msg_text.x = 320.0f;
+@@ -113,7 +124,7 @@ s32 Msg_Close(void) {
+ }
+ 
+ void Msg_ShowById(s32 msg_id) {
+-    Msg_Show(Msg_GetText(msg_id), 0x3C);
++    Msg_ShowWrap(Msg_GetDiscText(msg_id), 0x3C, msg_id);
+ }
+ 
+ f32 MenuDialog_GetAlpha(void) {

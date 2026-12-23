@@ -36,6 +36,7 @@ static PortSettings now(void) {
     s.frame_rate = port_options.frame_rate;
     s.native_draw = port_options.native_draw;
     s.draw_native = port_options.draw_native;
+    s.english = port_options.english;
     s.ps2_scanout = port_options.ps2_scanout;
     s.flicker_filter = port_options.flicker_filter;
     s.fullscreen = port_window_is_open() ? port_window_fullscreen() : settings.kept.fullscreen;
@@ -207,7 +208,8 @@ void port_settings_load(void) {
                              port_options.quick_slot,
                              port_options.setup_version,
                              port_volumes_defaults(),
-                             port_options.draw_native};
+                             port_options.draw_native,
+                             port_options.english};
     char *text = read_file();
 
     settings.kept = port_settings_parse(text, defaults);
@@ -219,6 +221,7 @@ void port_settings_load(void) {
     port_options.frame_rate = settings.kept.frame_rate;
     port_options.native_draw = settings.kept.native_draw;
     port_options.draw_native = settings.kept.draw_native;
+    port_options.english = settings.kept.english;
     port_options.ps2_scanout = settings.kept.ps2_scanout;
     port_options.flicker_filter = settings.kept.flicker_filter;
     port_options.widescreen = settings.kept.widescreen;
@@ -286,6 +289,7 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.hud_fade, was->hud_fade, is->hud_fade);
     changed |= take(&settings.kept.extended_stats, was->extended_stats, is->extended_stats);
     changed |= take(&settings.kept.pause_when_open, was->pause_when_open, is->pause_when_open);
+    changed |= take(&settings.kept.english, was->english, is->english);
     changed |= take(&settings.kept.quick_slot, was->quick_slot, is->quick_slot);
     changed |= take(&settings.kept.setup_version, was->setup_version, is->setup_version);
     if (!port_controls_same(&was->controls, &is->controls)) {

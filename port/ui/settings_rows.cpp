@@ -19,6 +19,7 @@ extern "C" {
 #include "port/fov.h"
 #include "port/game_speed.h"
 #include "port/hud_fade.h"
+#include "port/language.h"
 #include "port/pacing.h"
 #include "port/platform.h"
 #include "port/play_controls.h"
@@ -682,7 +683,28 @@ const char *history_choice_note() {
 }
 void history_load() { port_quick_history_request_load(get_history_choice()); }
 
+const Choice languages[] = {{"Japanese", 0}, {"English", 1}};
 const SettingRow gameplay_rows[] = {
+    {"Game Language",
+     "Switch game text, dialogue and movie subtitles on the original Japanese disc.\n"
+     "English translation by Mord of Swoonlight.",
+     RowKind::toggle,
+     languages,
+     {},
+     port_english,
+     [](int english) {
+         if (!port_options.english_disc) {
+             port_options.english = english;
+         }
+     },
+     nullptr,
+     [](int, char *out, size_t size) {
+         if (port_options.english_disc) {
+             std::snprintf(out, size, "English (patched disc)");
+         }
+     },
+     nullptr,
+     [] { return !port_options.english_disc; }},
     {"Game Speed",
      "The game's clock while you are in control: everything moves that much faster.\nPauses, menus and "
      "movies, the music and the sounds keep their own speed.",

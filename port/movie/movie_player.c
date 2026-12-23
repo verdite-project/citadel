@@ -8,6 +8,8 @@
 #include <string.h>
 
 #include "mpeg2.h"
+#include "subtitles.h"
+#include "port/language.h"
 #include "port/ads.h"
 #include "port/audio_out.h"
 #include "port/host.h"
@@ -61,6 +63,8 @@ typedef struct {
     int volume;
 
     Mpeg2Decoder decoder;
+    MovieSubtitles *subtitles;
+    unsigned picture;
     uint8_t *rgba;     /* a picture, row by row */
     uint8_t *transfer; /* the GIF packet that uploads it */
 } Player;
@@ -271,6 +275,10 @@ static void show(Player *p, int index) {
         convert_line(p->rgba + (size_t)y * (size_t)d->width * 4, frame->y + (size_t)y * (size_t)stride,
                      frame->cb + chroma, frame->cr + chroma, d->width);
     }
+    if (port_english()) {
+        movie_subtitles_draw(p->subtitles, p->picture, p->rgba, d->width, d->height);
+    }
+    p->picture++;
     if (port_screen_movie(pixels, d->width, d->height)) {
         return;
     }
@@ -340,6 +348,7 @@ static int open_file(Player *p, const char *path) {
 }
 
 static void free_player(Player *p) {
+    movie_subtitles_close(p->subtitles);
     mpeg2_free(&p->decoder);
     free(p->video.bytes);
     free(p->audio.bytes);
@@ -380,6 +389,9 @@ PortMovieResult port_movie_play(const char *path, int (*cancel)(void), int volum
     if (!open_file(p, path)) {
         free_player(p);
         return PORT_MOVIE_FAILED;
+    }
+    if (!port_options.english_disc) {
+        p->subtitles = movie_subtitles_open(path);
     }
     mpeg2_init(&p->decoder, read_video, p);
     port_log("movie: %s", path);

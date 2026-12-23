@@ -123,6 +123,7 @@ static void usage(void) {
         "                     each way and a row lower, softening the picture (off)\n"
         "  --vu1 c|interp|check  (developers) VU1's programs in C (the default), interpreted, or both,\n"
         "                     compared run by run\n"
+        "  --language ja|en   original Japanese disc text or built-in English by Mord of Swoonlight\n"
         "  --draw native|ps2  experimental model records or the default VU1 path (--renderer scene)\n"
         "  --native-draw on|off  with --renderer scene: VU1's mesh batches drawn from their vertices and matrices\n"
         "                     by the GPU, not from the strips VU1 makes of them (on)\n"
@@ -340,6 +341,13 @@ static void parse_options(int argc, char **argv) {
                 usage();
                 exit(2);
             }
+        } else if (strcmp(arg, "--language") == 0 && i + 1 < argc) {
+            const char *value = argv[++i];
+            if (strcmp(value, "en") != 0 && strcmp(value, "ja") != 0) {
+                usage();
+                exit(2);
+            }
+            port_options.english = strcmp(value, "en") == 0;
         } else if (strcmp(arg, "--draw") == 0 && i + 1 < argc) {
             const char *value = argv[++i];
             if (strcmp(value, "native") != 0 && strcmp(value, "ps2") != 0) {
@@ -649,6 +657,11 @@ int main(int argc, char **argv) {
     ee_heap_reset();
     port_int_divide_init();
     port_disc_open(port_options.disc);
+    if (port_options.english_disc) {
+        port_log("game language: English patch detected. Use the original Japanese disc to switch languages.");
+    } else {
+        port_log("game language: %s", port_options.english ? "English (Mord of Swoonlight)" : "Japanese");
+    }
     port_sound_driver_init();
     const PortGsDevice *gpu = port_gs_init();
     if (audio_dump != NULL) {

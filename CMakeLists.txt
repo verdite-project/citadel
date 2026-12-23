@@ -233,6 +233,7 @@ add_library(sta_port STATIC
     port/platform/draw_record_check.c
     port/platform/ui_record.c
     port/platform/disc.c
+    port/platform/language.c
     port/platform/disc_image.c
     port/platform/iso9660.c
     port/platform/gs.c
@@ -459,6 +460,27 @@ if(WIN32)
 endif()
 # the window, keyboard and gamepad on SDL3 (without it: headless only)
 find_package(SDL3 CONFIG)
+# The movie player and the overlay share the bundled font, including in headless tests.
+include(cmake/freetype.cmake)
+set(STA_UI_RES ${CMAKE_SOURCE_DIR}/port/ui/res)
+if(SDL3_FOUND)
+    file(GLOB_RECURSE STA_UI_FILES CONFIGURE_DEPENDS RELATIVE ${STA_UI_RES} ${STA_UI_RES}/*.rml ${STA_UI_RES}/*.rcss
+         ${STA_UI_RES}/*.ttf)
+else()
+    set(STA_UI_FILES fonts/BarlowSemiCondensed-SemiBold.ttf)
+endif()
+list(TRANSFORM STA_UI_FILES PREPEND ${STA_UI_RES}/ OUTPUT_VARIABLE STA_UI_FILE_PATHS)
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/ui_assets.cpp
+    COMMAND ${CMAKE_COMMAND} -DROOT=${STA_UI_RES} "-DFILES=${STA_UI_FILES}" -DOUT=${CMAKE_BINARY_DIR}/ui_assets.cpp
+            -P ${CMAKE_SOURCE_DIR}/cmake/ui_assets.cmake
+    DEPENDS ${STA_UI_FILE_PATHS} ${CMAKE_SOURCE_DIR}/cmake/ui_assets.cmake
+    COMMENT "the overlays' files (port/ui/res)" VERBATIM)
+add_library(sta_subtitles STATIC port/movie/subtitles.cpp ${CMAKE_BINARY_DIR}/ui_assets.cpp)
+target_include_directories(sta_subtitles PRIVATE port/ui port/movie)
+target_link_libraries(sta_subtitles PRIVATE sta_freetype)
+set_target_properties(sta_subtitles PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_link_libraries(sta_port PRIVATE sta_subtitles)
+
 if(SDL3_FOUND)
     target_sources(sta_port PRIVATE port/platform/window_sdl.c port/platform/controls_sdl.c port/audio/audio_out_sdl.c)
     target_link_libraries(sta_port PRIVATE SDL3::SDL3)
@@ -484,15 +506,6 @@ if(SDL3_FOUND)
     # notices, in RmlUi
     # (third_party/rmlui, with FreeType) drawn on the window's SDL_Renderer, their files (port/ui/res) carried inside
     include(cmake/rmlui.cmake)
-    set(STA_UI_RES ${CMAKE_SOURCE_DIR}/port/ui/res)
-    file(GLOB_RECURSE STA_UI_FILES CONFIGURE_DEPENDS RELATIVE ${STA_UI_RES} ${STA_UI_RES}/*.rml ${STA_UI_RES}/*.rcss
-         ${STA_UI_RES}/*.ttf)
-    list(TRANSFORM STA_UI_FILES PREPEND ${STA_UI_RES}/ OUTPUT_VARIABLE STA_UI_FILE_PATHS)
-    add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/ui_assets.cpp
-        COMMAND ${CMAKE_COMMAND} -DROOT=${STA_UI_RES} "-DFILES=${STA_UI_FILES}" -DOUT=${CMAKE_BINARY_DIR}/ui_assets.cpp
-                -P ${CMAKE_SOURCE_DIR}/cmake/ui_assets.cmake
-        DEPENDS ${STA_UI_FILE_PATHS} ${CMAKE_SOURCE_DIR}/cmake/ui_assets.cmake
-        COMMENT "the overlays' files (port/ui/res)" VERBATIM)
     # The keyboard's keys and the mouse's buttons as pictures, as Holyland's (port/ui/key_pictures.h, key_glyphs.hpp)
     add_library(sta_key_pictures STATIC port/ui/key_pictures.cpp port/ui/key_letters.cpp port/ui/key_glyphs.cpp)
     target_include_directories(sta_key_pictures PUBLIC port/ui)
@@ -502,11 +515,10 @@ if(SDL3_FOUND)
         port/ui/player_menu.cpp port/ui/menu_model.cpp port/ui/settings_rows.cpp port/ui/setting_row.cpp
         port/ui/setup_model.cpp port/ui/setup_pages.cpp port/ui/setup_view.cpp
         port/ui/rows_rml.cpp port/ui/stats_overlay.cpp port/ui/stats_text.cpp
-        port/ui/automap_view.cpp port/ui/automap_draw.cpp port/ui/pad_glyphs.cpp port/ui/menu_hint.cpp
-        ${CMAKE_BINARY_DIR}/ui_assets.cpp)
+        port/ui/automap_view.cpp port/ui/automap_draw.cpp port/ui/pad_glyphs.cpp port/ui/menu_hint.cpp)
     target_include_directories(sta_overlay PRIVATE port/include port/ui)
     # (it calls back into the port: the host's load, the profile run, the log; CMake repeats the two static libraries)
-    target_link_libraries(sta_overlay PRIVATE sta_rmlui SDL3::SDL3 sta_zone_record sta_sampler sta_port sta_key_pictures)
+    target_link_libraries(sta_overlay PRIVATE sta_subtitles sta_rmlui SDL3::SDL3 sta_zone_record sta_sampler sta_port sta_key_pictures)
     set_target_properties(sta_overlay PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON) # (the menu's std::span)
     target_compile_options(sta_overlay PRIVATE -Wall -Wextra -Wshadow)
     target_link_libraries(sta_port PRIVATE sta_overlay)
@@ -802,6 +814,10 @@ else()
     target_sources(settings_test PRIVATE port/platform/controls_none.c)
 endif()
 add_test(NAME settings COMMAND settings_test)
+add_executable(language_test tests/language_test.c port/platform/language.c)
+target_include_directories(language_test PRIVATE port/include port/movie)
+target_link_libraries(language_test PRIVATE sta_subtitles)
+add_test(NAME language COMMAND language_test)
 if(SDL3_FOUND) # the play actions' presets (port/include/port/play_controls.h): each plays as the game's Control Type
     add_executable(play_controls_test tests/play_controls_test.c port/platform/play_controls.c
                    port/platform/controls_sdl.c)
