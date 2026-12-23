@@ -1,9 +1,9 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..6a9443ac4292f223c1ecf1803325106852263c42
+index 0000000000000000000000000000000000000000..c9642e5901230088167f97ec5c21dd9b320785fb
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,291 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
@@ -22,7 +22,7 @@ index 0000000000000000000000000000000000000000..6a9443ac4292f223c1ecf18033251068
 +
 +#define COLL_GROUPS 8
 +
-+typedef void (*Automap_TriangleFn)(const float corners[3][3], s32 floor);
++typedef void (*Automap_TriangleFn)(const float corners[3][3], s32 floor, s32 type);
 +
 +/* The area's hit groups: where Coll_QueryMapCells finds them (PC: after the meshes, motions and tracks) */
 +static MdlHitGroup *Automap_HitGroups(MdlRes *model) {
@@ -85,7 +85,7 @@ index 0000000000000000000000000000000000000000..6a9443ac4292f223c1ecf18033251068
 +                        corners[c][1] = tri[c].y - area->offset.y;
 +                        corners[c][2] = tri[c].z - area->offset.z;
 +                    }
-+                    fn(corners, vertex->kind == COLL_VERTEX_FLOOR);
++                    fn(corners, vertex->kind == COLL_VERTEX_FLOOR, vertex->type);
 +                }
 +            }
 +        }
@@ -97,9 +97,10 @@ index 0000000000000000000000000000000000000000..6a9443ac4292f223c1ecf18033251068
 +    s32 floors;
 +} automap_extent;
 +
-+static void Automap_Extend(const float corners[3][3], s32 floor) {
++static void Automap_Extend(const float corners[3][3], s32 floor, s32 type) {
 +    s32 c;
 +
++    (void)type;
 +    if (!floor) {
 +        return;
 +    }
@@ -120,11 +121,40 @@ index 0000000000000000000000000000000000000000..6a9443ac4292f223c1ecf18033251068
 +    }
 +}
 +
-+static void Automap_Add(const float corners[3][3], s32 floor) {
++static void Automap_Add(const float corners[3][3], s32 floor, s32 type) {
 +    if (floor) {
-+        port_automap_build_floor(corners);
++        port_automap_build_floor(corners, type);
 +    } else {
-+        port_automap_build_wall(corners);
++        port_automap_build_wall(corners, type);
++    }
++}
++
++/* The area's link table (MapSys.links): each area it leads to and where that one's frame begins in this one's, as
++   Map_LoadArea places it. Only those a part or an object names (the rest of the table is unused) */
++static void Automap_Links(MapObjArea *area) {
++    s32 used[16] = { 0 };
++    s32 i;
++
++    if (area->sys == NULL) {
++        return;
++    }
++    for (i = 0; area->parts != NULL && i < area->part_count; i++) {
++        if (area->parts[i].area_link >= 0 && area->parts[i].area_link < 16) {
++            used[area->parts[i].area_link] = 1;
++        }
++    }
++    for (i = 0; area->entries != NULL && i < area->entry_count; i++) {
++        if (area->entries[i].area_link >= 0 && area->entries[i].area_link < 16) {
++            used[area->entries[i].area_link] = 1;
++        }
++    }
++    for (i = 0; i < 16; i++) {
++        const MapAreaLink *link = &area->sys->links[i];
++        const float at[3] = { link->x, link->y, link->z };
++
++        if (used[i] && link->id != area->id) {
++            port_automap_build_link(link->id, at);
++        }
 +    }
 +}
 +
@@ -137,10 +167,12 @@ index 0000000000000000000000000000000000000000..6a9443ac4292f223c1ecf18033251068
 +    port_automap_build_begin(area->id, automap_extent.x_min, automap_extent.z_min, automap_extent.x_max,
 +            automap_extent.z_max);
 +    Automap_EachTriangle(area, Automap_Add);
++    Automap_Links(area);
 +    port_automap_build_end();
 +    port_log("[automap] area %d: %d floor corners, x %.0f to %.0f, z %.0f to %.0f", area->id,
 +            automap_extent.floors, automap_extent.x_min, automap_extent.x_max, automap_extent.z_min,
 +            automap_extent.z_max);
++    port_automap_shape_keep(area->id);
 +}
 +
 +/* ---- Markers ------------------------------------------------------------------------------------------------------ */

@@ -38,8 +38,8 @@ static const PortAutomapLayer *layers_at(const PortAutomapPlan *plan, int i, int
 static void square(float x0, float z0, float x1, float z1, float y) {
     const float a[3][3] = {{x0, y, z0}, {x1, y, z0}, {x1, y, z1}};
     const float b[3][3] = {{x0, y, z0}, {x1, y, z1}, {x0, y, z1}};
-    port_automap_build_floor(a);
-    port_automap_build_floor(b);
+    port_automap_build_floor(a, 0);
+    port_automap_build_floor(b, 0);
 }
 
 static void player_at(int map, float x, float y, float z) {
@@ -52,7 +52,7 @@ static void plans(void) {
     unsigned version;
 
     CHECK(port_automap_plan() == NULL);
-    port_automap_build_floor((const float[3][3]){{0, 0, 0}, {1, 0, 0}, {0, 0, 1}}); /* (no build begun) */
+    port_automap_build_floor((const float[3][3]){{0, 0, 0}, {1, 0, 0}, {0, 0, 1}}, 0); /* (no build begun) */
 
     /* 0 to 5000 a side: 51 cells; a floor over it all at 0, one over its west half at -500, one at 50 (the same) */
     port_automap_build_begin(7, 0, 0, 5000, 5000);
@@ -62,8 +62,8 @@ static void plans(void) {
     {
         const float wall[3][3] = {{1050, -300, 0}, {1050, 0, 0}, {1050, 0, 5000}}; /* along x = 1050 */
         const float nan_floor[3][3] = {{NAN, 0, 0}, {100, 0, 0}, {0, 0, 100}};
-        port_automap_build_wall(wall);
-        port_automap_build_floor(nan_floor);
+        port_automap_build_wall(wall, 0);
+        port_automap_build_floor(nan_floor, 0);
     }
     CHECK(port_automap_plan() == NULL); /* (not shown until the build ends) */
     port_automap_build_end();

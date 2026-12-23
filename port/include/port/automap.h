@@ -87,11 +87,42 @@ const PortAutomapPlan *port_automap_plan(void);
    extent (x, z in its frame), each floor and wall triangle (x, y, z corners), then end, which makes it the shown plan.
    An area built before is shown again by port_automap_show, with what of it was seen. */
 void port_automap_build_begin(int map, float x_min, float z_min, float x_max, float z_max);
-void port_automap_build_floor(const float corners[3][3]);
-void port_automap_build_wall(const float corners[3][3]);
+void port_automap_build_floor(const float corners[3][3], int type);
+void port_automap_build_wall(const float corners[3][3], int type);
+void port_automap_build_link(int to, const float at[3]);
 void port_automap_build_end(void);
+/* ... ended without being shown: an area read back from its shape file (port_automap_shape_read) */
+void port_automap_build_end_aside(void);
 /* 1: `map` was built and is now the shown plan; 0: not built yet */
 int port_automap_show(int map);
+/* An area's shape: the triangles its plan was built from, as they are (the view draws its floors and outlines from
+   them, port/ui/automap_chart.cpp; the plan's cells hold the fog), and where the areas it leads to lie. */
+typedef struct {
+    float p[3][3]; /* corners: x, y, z in the area's frame */
+    uint8_t floor; /* 1 a floor, 0 a wall */
+    uint8_t type;  /* its surface (CollMeshVertex.type: the sounds of steps on it) */
+} PortAutomapTriangle;
+typedef struct {
+    int to;        /* an area this one leads to */
+    float x, y, z; /* its frame's origin in this one's (the game's own table, MapSys.links) */
+} PortAutomapLink;
+#define PORT_AUTOMAP_LINKS 16
+typedef struct {
+    int map;
+    const PortAutomapTriangle *triangles;
+    int triangle_count;
+    const PortAutomapLink *links;
+    int link_count;
+    unsigned version; /* another each time it is built */
+} PortAutomapShape;
+/* the shape of area `map`, or NULL when it was never built (nor read back) */
+const PortAutomapShape *port_automap_shape(int map);
+/* its plan (its fog), NULL likewise */
+const PortAutomapPlan *port_automap_plan_of(int map);
+/* the shape as bytes for its file (the caller's to free; 0 when there is none), and read back: 1, the area then built
+   but not shown; 0 when they are not a shape's or are damaged */
+size_t port_automap_shape_write(int map, uint8_t **out);
+int port_automap_shape_read(const uint8_t *data, size_t size);
 /* every plan forgotten (a new game, the title) */
 void port_automap_forget(void);
 
@@ -160,6 +191,11 @@ size_t port_automap_serialize(uint8_t **out);
 /* every area's fog from the bytes, replacing what there was: 1; 0 when they are not this format or are damaged
    (nothing changed) */
 int port_automap_deserialize(const uint8_t *data, size_t size);
+/* the areas with a fog or a plan: their count, and the i-th's number (the full map's other areas) */
+int port_automap_area_count(void);
+int port_automap_area_at(int i);
+/* 1 when any of area `map` was seen */
+int port_automap_area_seen(int map);
 /* changes whenever any area's fog does (to know when to write it) */
 unsigned port_automap_fog_version(void);
 
@@ -168,6 +204,10 @@ unsigned port_automap_fog_version(void);
    automap first runs; a copy beside each quick save (its file's name and ".automap") and with each memory card save
    (automap/card<port>_<slot>.bin). Loading a save brings its copy back (a save made with the automap off has none:
    the fog stays as it is); a new game forgets every area's. All quietly nothing while the automap is off. */
+/* An area's shape kept in automap/shapes/area_NN.bin as the game's side builds it (its collision triangles, from the
+   player's own disc), so that a later run draws the areas explored before without going there again: read back one
+   a poll, for each area with something seen (port_automap_files_poll). */
+void port_automap_shape_keep(int map);
 void port_automap_files_poll(void);                     /* each game frame, from the game's side */
 void port_automap_new_game(void);                       /* Save_StartNewGame */
 void port_automap_card_saved(int port, int slot);       /* the save menu writes GAMEDATA<slot> */

@@ -21,6 +21,11 @@ typedef struct {
     uint8_t *walked; /* width * height: a bit a layer walked (PORT_AUTOMAP_WALKED, kept apart to outlast a rebuild) */
     PortAutomapWay ways[PORT_AUTOMAP_WAYS]; /* where the player walked into other areas (port_automap_crossed) */
     int way_count;
+    int seen_cells;         /* the cells with a bit in seen */
+    PortAutomapShape shape; /* what the plan was built from: its arrays are triangles and links */
+    PortAutomapTriangle *triangles;
+    int triangle_room;
+    PortAutomapLink links[PORT_AUTOMAP_LINKS];
 } Plan;
 
 static struct {
@@ -81,6 +86,7 @@ static void plan_free(Plan *plan) {
     free(plan->layers);
     free(plan->seen);
     free(plan->walked);
+    free(plan->triangles);
     memset(plan, 0, sizeof(*plan));
     plan->view.map = -1;
 }
@@ -104,6 +110,7 @@ static int fog_alloc(Plan *plan) {
 
     free(plan->seen);
     free(plan->walked);
+    plan->seen_cells = 0;
     plan->seen = calloc(cells, 1);
     plan->walked = calloc(cells, 1);
     plan->view.seen = plan->seen;
@@ -201,6 +208,7 @@ void port_automap_build_begin(int map, float x_min, float z_min, float x_max, fl
         plan->layers[i].flags = 0;
     }
     plan->view.layers = NULL; /* (until the build ends) */
+    plan->shape = (PortAutomapShape){map, NULL, 0, plan->links, 0, 0};
     automap.building = index;
 }
 
@@ -253,6 +261,44 @@ static int16_t height_of(float y) {
     return (int16_t)(y < -32000.0f ? -32000.0f : y > 32000.0f ? 32000.0f : y);
 }
 
+/* a triangle kept in the shape of the plan being built */
+static void shape_add(Plan *plan, const float corners[3][3], int floor, int type) {
+    PortAutomapTriangle *t;
+
+    if (plan->shape.triangle_count == plan->triangle_room) {
+        const int room = plan->triangle_room > 0 ? plan->triangle_room * 2 : 1024;
+        PortAutomapTriangle *more = realloc(plan->triangles, (size_t)room * sizeof(*more));
+
+        if (more == NULL) {
+            return; /* (the map without it) */
+        }
+        plan->triangles = more;
+        plan->triangle_room = room;
+    }
+    t = &plan->triangles[plan->shape.triangle_count++];
+    memset(t, 0, sizeof(*t));
+    memcpy(t->p, corners, sizeof(t->p));
+    t->floor = (uint8_t)(floor != 0);
+    t->type = (uint8_t)type;
+}
+
+void port_automap_build_link(int to, const float at[3]) {
+    Plan *plan;
+
+    if (automap.building < 0 || !isfinite(at[0]) || !isfinite(at[1]) || !isfinite(at[2])) {
+        return;
+    }
+    plan = &automap.plans[automap.building];
+    for (int i = 0; i < plan->shape.link_count; i++) {
+        if (plan->links[i].to == to) {
+            return;
+        }
+    }
+    if (plan->shape.link_count < PORT_AUTOMAP_LINKS) {
+        plan->links[plan->shape.link_count++] = (PortAutomapLink){to, at[0], at[1], at[2]};
+    }
+}
+
 static int finite3(const float corners[3][3]) {
     for (int c = 0; c < 3; c++) {
         for (int k = 0; k < 3; k++) {
@@ -264,7 +310,7 @@ static int finite3(const float corners[3][3]) {
     return 1;
 }
 
-void port_automap_build_floor(const float corners[3][3]) {
+void port_automap_build_floor(const float corners[3][3], int type) {
     Plan *plan;
     float ax, az, bx, bz, cx, cz, area;
     int i0, i1, j0, j1;
@@ -273,6 +319,7 @@ void port_automap_build_floor(const float corners[3][3]) {
         return;
     }
     plan = &automap.plans[automap.building];
+    shape_add(plan, corners, 1, type);
     ax = corners[0][0], az = corners[0][2];
     bx = corners[1][0], bz = corners[1][2];
     cx = corners[2][0], cz = corners[2][2];
@@ -324,7 +371,7 @@ static void cell_mark_wall(PortAutomapLayer *layers, float top, float bottom) {
     }
 }
 
-void port_automap_build_wall(const float corners[3][3]) {
+void port_automap_build_wall(const float corners[3][3], int type) {
     Plan *plan;
     float top, bottom;
 
@@ -332,6 +379,7 @@ void port_automap_build_wall(const float corners[3][3]) {
         return;
     }
     plan = &automap.plans[automap.building];
+    shape_add(plan, corners, 0, type);
     top = fminf(corners[0][1], fminf(corners[1][1], corners[2][1]));
     bottom = fmaxf(corners[0][1], fmaxf(corners[1][1], corners[2][1]));
     /* along each edge, a step under half a cell */
@@ -352,7 +400,7 @@ void port_automap_build_wall(const float corners[3][3]) {
     }
 }
 
-void port_automap_build_end(void) {
+static void build_end(int show) {
     Plan *plan;
     size_t cells;
 
@@ -369,9 +417,39 @@ void port_automap_build_end(void) {
         }
     }
     plan->view.layers = plan->layers;
-    automap.shown = automap.building;
+    plan->shape.triangles = plan->triangles;
     plan_changed(plan);
+    plan->shape.version = plan->view.version;
+    if (show) {
+        automap.shown = automap.building;
+    }
     automap.building = -1;
+}
+
+void port_automap_build_end(void) { build_end(1); }
+
+void port_automap_build_end_aside(void) { build_end(0); }
+
+const PortAutomapPlan *port_automap_plan_of(int map) {
+    const int index = plan_find(map);
+
+    return index >= 0 && automap.plans[index].view.layers != NULL ? &automap.plans[index].view : NULL;
+}
+
+int port_automap_area_count(void) { return automap.count; }
+
+int port_automap_area_at(int i) { return i >= 0 && i < automap.count ? automap.plans[i].view.map : -1; }
+
+int port_automap_area_seen(int map) {
+    const int index = plan_find(map);
+
+    return index >= 0 && automap.plans[index].seen_cells > 0;
+}
+
+const PortAutomapShape *port_automap_shape(int map) {
+    const int index = plan_find(map);
+
+    return index >= 0 && automap.plans[index].view.layers != NULL ? &automap.plans[index].shape : NULL;
 }
 
 int port_automap_show(int map) {
@@ -418,6 +496,7 @@ static int plan_see(Plan *plan, const PortAutomapPlayer *player) {
             seen = &plan->seen[(size_t)j * (size_t)plan->view.width + (size_t)i];
             for (int k = 0; k < PORT_AUTOMAP_LAYERS && layers[k].y != PORT_AUTOMAP_NO_Y; k++) {
                 if (!(*seen & (1u << k)) && fabsf((float)layers[k].y - player->y) <= PORT_AUTOMAP_SIGHT_UP) {
+                    plan->seen_cells += *seen == 0;
                     *seen |= (uint8_t)(1u << k);
                     changed = 1;
                 }
@@ -721,6 +800,10 @@ static void fog_take(FogRecord *r) {
     memcpy(plan->ways, r->ways, sizeof(plan->ways));
     plan->way_count = r->way_count;
     plan->view.seen = plan->seen;
+    plan->seen_cells = 0;
+    for (size_t c = 0; c < cells; c++) {
+        plan->seen_cells += plan->seen[c] != 0;
+    }
     for (size_t c = 0; plan->layers != NULL && c < cells; c++) {
         for (int k = 0; k < PORT_AUTOMAP_LAYERS; k++) {
             PortAutomapLayer *layer = &plan->layers[c * PORT_AUTOMAP_LAYERS + (size_t)k];
@@ -750,6 +833,7 @@ int port_automap_deserialize(const uint8_t *data, size_t size) {
         memset(plan->seen, 0, (size_t)plan->view.width * (size_t)plan->view.height);
         memset(plan->walked, 0, (size_t)plan->view.width * (size_t)plan->view.height);
         plan->way_count = 0;
+        plan->seen_cells = 0;
         for (size_t c = 0; c < (size_t)plan->view.width * (size_t)plan->view.height * PORT_AUTOMAP_LAYERS; c++) {
             plan->layers[c].flags &= (uint8_t)~PORT_AUTOMAP_WALKED;
         }
@@ -761,6 +845,112 @@ int port_automap_deserialize(const uint8_t *data, size_t size) {
     records_free(records, (uint32_t)count);
     automap.fog_version++;
     return 1;
+}
+
+/* ---- A shape kept ------------------------------------------------------------------------------------------------
+   "STASHAP\0", u32 version 1, s32 map, u32 triangles, u32 links; each link: s32 to, f32 x, y, z; each triangle: nine
+   f32 and u32 floor | type << 8. Little-endian. */
+static const uint8_t shape_magic[8] = {'S', 'T', 'A', 'S', 'H', 'A', 'P', 0};
+#define SHAPE_VERSION 1u
+#define SHAPE_HEADER 24
+#define SHAPE_TRIANGLE 40u
+#define SHAPE_TRIANGLES_MOST 200000u
+
+size_t port_automap_shape_write(int map, uint8_t **out) {
+    const PortAutomapShape *shape = port_automap_shape(map);
+    Bytes b = {NULL, 0, 0};
+    int ok;
+
+    *out = NULL;
+    if (shape == NULL) {
+        return 0;
+    }
+    ok = bytes_put(&b, shape_magic, 8) && bytes_put32(&b, SHAPE_VERSION) && bytes_put32(&b, (uint32_t)map) &&
+         bytes_put32(&b, (uint32_t)shape->triangle_count) && bytes_put32(&b, (uint32_t)shape->link_count);
+    for (int i = 0; ok && i < shape->link_count; i++) {
+        const PortAutomapLink *link = &shape->links[i];
+
+        ok = bytes_put32(&b, (uint32_t)link->to) && bytes_put32(&b, float_bits(link->x)) &&
+             bytes_put32(&b, float_bits(link->y)) && bytes_put32(&b, float_bits(link->z));
+    }
+    for (int i = 0; ok && i < shape->triangle_count; i++) {
+        const PortAutomapTriangle *t = &shape->triangles[i];
+
+        for (int k = 0; ok && k < 9; k++) {
+            ok = bytes_put32(&b, float_bits(t->p[k / 3][k % 3]));
+        }
+        ok = ok && bytes_put32(&b, t->floor | (uint32_t)t->type << 8);
+    }
+    if (!ok) {
+        free(b.data);
+        return 0;
+    }
+    *out = b.data;
+    return b.used;
+}
+
+static void read_corners(const uint8_t *data, float p[3][3]) {
+    for (int k = 0; k < 9; k++) {
+        p[k / 3][k % 3] = bits_float(get32(data + (size_t)k * 4));
+    }
+}
+
+int port_automap_shape_read(const uint8_t *data, size_t size) {
+    float low[2] = {0, 0}, high[2] = {0, 0};
+    const uint8_t *triangles;
+    uint32_t count, links;
+    int map, any = 0;
+
+    if (data == NULL || size < SHAPE_HEADER || memcmp(data, shape_magic, 8) != 0 || get32(data + 8) != SHAPE_VERSION) {
+        return 0;
+    }
+    map = (int)get32(data + 12);
+    count = get32(data + 16);
+    links = get32(data + 20);
+    if (count > SHAPE_TRIANGLES_MOST || links > PORT_AUTOMAP_LINKS ||
+        size != SHAPE_HEADER + (size_t)links * 16 + (size_t)count * SHAPE_TRIANGLE) {
+        return 0;
+    }
+    triangles = data + SHAPE_HEADER + (size_t)links * 16;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint8_t *at = triangles + (size_t)i * SHAPE_TRIANGLE;
+        float p[3][3];
+
+        read_corners(at, p);
+        if (!finite3(p)) {
+            return 0;
+        }
+        for (int c = 0; (get32(at + 36) & 1u) && c < 3; c++, any = 1) {
+            for (int k = 0; k < 2; k++) {
+                low[k] = !any || p[c][k * 2] < low[k] ? p[c][k * 2] : low[k];
+                high[k] = !any || p[c][k * 2] > high[k] ? p[c][k * 2] : high[k];
+            }
+        }
+    }
+    if (!any) {
+        return 0;
+    }
+    port_automap_build_begin(map, low[0], low[1], high[0], high[1]);
+    for (uint32_t i = 0; i < links; i++) {
+        const uint8_t *at = data + SHAPE_HEADER + (size_t)i * 16;
+        const float to[3] = {bits_float(get32(at + 4)), bits_float(get32(at + 8)), bits_float(get32(at + 12))};
+
+        port_automap_build_link((int)get32(at), to);
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        const uint8_t *at = triangles + (size_t)i * SHAPE_TRIANGLE;
+        const uint32_t kind = get32(at + 36);
+        float p[3][3];
+
+        read_corners(at, p);
+        if (kind & 1u) {
+            port_automap_build_floor(p, (int)(kind >> 8 & 0xffu));
+        } else {
+            port_automap_build_wall(p, (int)(kind >> 8 & 0xffu));
+        }
+    }
+    port_automap_build_end_aside();
+    return port_automap_shape(map) != NULL;
 }
 
 /* ---- Markers ----------------------------------------------------------------------------------------------------- */
