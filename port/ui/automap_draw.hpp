@@ -16,7 +16,10 @@ namespace ui {
 struct MapBounds {
     float x0 = 0, x1 = 0, z0 = 0, z1 = 0;
     bool any = false;
+    double sum_x = 0, sum_z = 0; // of what was added: its middle is theirs by count
+    int count = 0;
     void add(float x, float z, float half);
+    void add(const MapBounds &other);
 };
 
 // What was explored of the areas (everything with a floor, revealed)

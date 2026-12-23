@@ -35,6 +35,7 @@ constexpr float FLOOR_GRAIN = 25.0f;        // the heights' shades follow the pl
 constexpr float CLOSEST = 1200.0f;          // the full map's nearest: this many world units in the box's height
 constexpr float PAN_SPEED = 0.9f;           // of the box's height, a second
 constexpr float ZOOM_SPEED = 1.8f;          // e-folds a second, a key held
+constexpr float BARS = 96.0f; // what the title and the foot cover of its height, dp (automap.rcss)
 constexpr float WHEEL_STEP = 1.25f;
 constexpr int STICK_DEAD = 6000;
 
@@ -322,6 +323,12 @@ class MapPicture {
 };
 
 // ---- The full map's view ------------------------------------------------------------------------------------------------
+// a named part of the world on it, and the middle of what was explored of it
+struct Region {
+    int map; // an area of it
+    float x, z;
+};
+
 struct FullMap {
     bool placed = false; // the view is set (since it opened)
     int root = -1;       // the area whose frame it is in: the player's, or another part's that was explored
@@ -332,8 +339,10 @@ struct FullMap {
     float floor_y = 0;
     int floor = 0; // steps from the player's: up is positive
     Rml::Vector2f at{0, 0}, size{0, 0};
+    float dp = 1;
     float least = 0.001f, most = 1; // the scale's ends
     MapBounds bounds;
+    std::vector<Region> regions;
 };
 
 FullMap &full_map() {
@@ -389,6 +398,7 @@ class PlanElement final : public Rml::Element {
             FullMap &full = full_map();
             full.at = box.at;
             full.size = box.size;
+            full.dp = box.dp;
             if (!full.placed) {
                 return; // (its size was not known yet: the next picture)
             }
@@ -547,11 +557,24 @@ void AutomapView::State::look_at(int root) {
     PortAutomapPlayer player;
     port_automap_player(&player);
     map.root = root;
-    map.bounds = automap_explored(areas, port_automap.cheat_reveal != 0);
+    map.bounds = {};
+    map.regions.clear();
+    std::map<int, MapBounds> regions;
+    for (const ChartArea &area : areas) {
+        const MapBounds bounds = automap_explored(std::span(&area, 1), port_automap.cheat_reveal != 0);
+        map.bounds.add(bounds);
+        regions[area.chart->map / 10].add(bounds);
+    }
+    for (const auto &[region, bounds] : regions) {
+        if (bounds.count > 0) {
+            map.regions.push_back({region * 10, static_cast<float>(bounds.sum_x / bounds.count),
+                                   static_cast<float>(bounds.sum_z / bounds.count)});
+        }
+    }
     if (!map.bounds.any) {
         map.bounds.add(player.x, player.z, 1000);
     }
-    map.view = automap_fit(map.bounds, map.size.x, map.size.y);
+    map.view = automap_fit(map.bounds, map.size.x, std::max(map.size.y - BARS * map.dp, 1.0f));
     map.least = map.view.pixels_per_unit * 0.6f;
     map.most = std::max(map.size.y / CLOSEST, map.view.pixels_per_unit);
     map.floor = 0;
@@ -580,8 +603,13 @@ void AutomapView::State::open_full() {
     // (a wide part of the world: closer than all of it, about the player)
     const float closer = map.size.y / 14000.0f;
     if (player.map == map.root && map.view.pixels_per_unit < closer) {
-        map.view.x = map.hold_x = player.x;
-        map.view.z = map.hold_z = player.z;
+        // ... but no emptier than it must be: the box's edge no farther out than the explored part's
+        const auto within = [](float at, float from, float to, float half) {
+            return to - from <= 2 * half ? (from + to) / 2 : std::clamp(at, from + half, to - half);
+        };
+        const float half_x = map.size.x / 2 / closer - 800, half_z = map.size.y / 2 / closer - 1300; // (the bars)
+        map.view.x = map.hold_x = within(player.x, map.bounds.x0, map.bounds.x1, half_x);
+        map.view.z = map.hold_z = within(player.z, map.bounds.z0, map.bounds.z1, half_z);
         map.view.pixels_per_unit = map.zoom_to = closer;
     }
     map.placed = true;
@@ -701,43 +729,22 @@ void AutomapView::State::describe_full() {
         }
     }
 
-    // the places' names, each over the middle of what was explored of it, when there is more than one
-    struct Name {
-        int region;
-        MapBounds bounds;
-    };
-    std::vector<Name> found;
-    for (const ChartArea &area : areas) {
-        const MapBounds bounds = automap_explored(std::span(&area, 1), port_automap.cheat_reveal != 0);
-        const int region = area.chart->map / 10;
-        auto at = std::find_if(found.begin(), found.end(), [&](const Name &n) { return n.region == region; });
-        if (!bounds.any) {
-            continue;
-        }
-        if (at == found.end()) {
-            found.push_back({region, bounds});
-        } else {
-            at->bounds.x0 = std::min(at->bounds.x0, bounds.x0), at->bounds.x1 = std::max(at->bounds.x1, bounds.x1);
-            at->bounds.z0 = std::min(at->bounds.z0, bounds.z0), at->bounds.z1 = std::max(at->bounds.z1, bounds.z1);
-        }
-    }
+    // the places' names, when there is more than one
     for (size_t i = 0; i < names.size(); i++) {
         if (names[i] == nullptr) {
             continue;
         }
-        const bool named = found.size() > 1 && i < found.size();
-        names[i]->SetClass("shown", named);
-        if (!named) {
+        if (map.regions.size() < 2 || i >= map.regions.size()) {
+            names[i]->SetClass("shown", false);
             continue;
         }
-        const MapBounds &b = found[i].bounds;
-        put_text(names[i], escaped(automap_area_name(found[i].region * 10)));
-        const float x = map.size.x / 2 + ((b.x0 + b.x1) / 2 - map.view.x) * map.view.pixels_per_unit;
-        const float y = map.size.y / 2 + (b.z0 - map.view.z) * map.view.pixels_per_unit;
-        const bool inside = x > 0 && y > 0 && x < map.size.x && y < map.size.y;
+        const Region &region = map.regions[i];
+        put_text(names[i], escaped(automap_area_name(region.map)));
+        const float x = map.size.x / 2 + (region.x - map.view.x) * map.view.pixels_per_unit;
+        const float y = map.size.y / 2 + (region.z - map.view.z) * map.view.pixels_per_unit;
         names[i]->SetProperty(Rml::PropertyId::Left, Rml::Property(std::round(x), Rml::Unit::PX));
         names[i]->SetProperty(Rml::PropertyId::Top, Rml::Property(std::round(y), Rml::Unit::PX));
-        names[i]->SetClass("shown", inside);
+        names[i]->SetClass("shown", x > 0 && y > 0 && x < map.size.x && y < map.size.y);
     }
 }
 

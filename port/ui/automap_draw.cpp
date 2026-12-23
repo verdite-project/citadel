@@ -87,6 +87,19 @@ void MapBounds::add(float x, float z, float half) {
     x0 = any ? std::min(x0, x - half) : x - half, x1 = any ? std::max(x1, x + half) : x + half;
     z0 = any ? std::min(z0, z - half) : z - half, z1 = any ? std::max(z1, z + half) : z + half;
     any = true;
+    sum_x += static_cast<double>(x), sum_z += static_cast<double>(z);
+    count++;
+}
+
+void MapBounds::add(const MapBounds &other) {
+    if (!other.any) {
+        return;
+    }
+    x0 = any ? std::min(x0, other.x0) : other.x0, x1 = any ? std::max(x1, other.x1) : other.x1;
+    z0 = any ? std::min(z0, other.z0) : other.z0, z1 = any ? std::max(z1, other.z1) : other.z1;
+    any = true;
+    sum_x += other.sum_x, sum_z += other.sum_z;
+    count += other.count;
 }
 
 MapBounds automap_explored(std::span<const ChartArea> areas, bool reveal) {
