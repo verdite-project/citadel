@@ -152,6 +152,35 @@ The quick save in area 22, walking and turning, hidden window, `STA_OVERLAY_LOG`
 The heaviest found (area 61 whole, every cheat on, two runs at once): a picture's median 0.09 ms, 99 in 100 under
 0.8 ms, of a 240 Hz picture's 4.2.
 
+## Text that jittered
+
+Until 2026-12-23 the overlays' text (the area's name on the minimap, the numbers of the extended stats, notices) now
+and then lost its last letters, or all of them, for a picture, off and on: it looked as if it changed size. What RmlUi
+gave and what the port recorded was right. SDL's Vulkan renderer writes each picture's vertices into the same buffer,
+though the picture before may still wait for the GPU or the screen, so that one was drawn with its successor's. That
+shows only when the number of triangles changed between the two (the map made again: the player's height, ground newly
+seen, a sign more or less), and only in what is drawn after the map: the text. It needs a picture still waiting when the
+next is made, so it came and went with the load and VSync.
+
+The window now begins each picture with a few unseen flushes that bring SDL to a buffer none of its last pictures used
+(`port/include/port/vertex_slots.h`, with a model of SDL's buffers in `tests/vertex_slots_test.c`).
+
+`STA_OVERLAY_CHECK=FILE` (developers, with `STA_HIDDEN_WINDOW=1`: the window then shows no overlays) draws each
+picture's overlays into a texture, reads the text's places 48 pictures at a time, draws the same recordings again with
+the GPU idle, and writes a line for each picture (`port/ui/overlay_check.hpp`): the fifth number is how many pixels of
+its letters the GPU got wrong. `STA_OVERLAY_CHECK_PICTURES=FOLDER` keeps both pictures of each wrong text.
+
+The quick save in area 40 at 2560x1440, `--frame-rate screen --vsync` at 240 Hz, every cheat and the extended stats on:
+
+| | Pictures | With letters wrong |
+| --- | --- | --- |
+| walking and turning, before | 5472 | 30 |
+| after | 5232 | 0 |
+| walking and attacking, before | 6624 | 31 |
+| after | 6576 | 0 |
+
+The unseen flushes take 0.04 ms of a 240 Hz picture's 4.2; the pictures come as evenly as before.
+
 ## Limits
 
 - `MapPart.area_link` parts are wide stretches of floor that load the next area, not doorways: nothing in the data says

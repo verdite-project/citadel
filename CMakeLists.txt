@@ -516,7 +516,7 @@ if(SDL3_FOUND)
         port/ui/player_menu.cpp port/ui/menu_model.cpp port/ui/settings_rows.cpp port/ui/setting_row.cpp
         port/ui/setup_model.cpp port/ui/setup_pages.cpp port/ui/setup_view.cpp
         port/ui/rows_rml.cpp port/ui/stats_overlay.cpp port/ui/stats_text.cpp
-        port/ui/automap_view.cpp port/ui/automap_draw.cpp port/ui/automap_chart.cpp port/ui/pad_glyphs.cpp port/ui/menu_hint.cpp)
+        port/ui/automap_view.cpp port/ui/automap_draw.cpp port/ui/automap_chart.cpp port/ui/pad_glyphs.cpp port/ui/menu_hint.cpp port/ui/overlay_check.cpp)
     target_include_directories(sta_overlay PRIVATE port/include port/ui)
     # (it calls back into the port: the host's load, the profile run, the log; CMake repeats the two static libraries)
     target_link_libraries(sta_overlay PRIVATE sta_subtitles sta_rmlui SDL3::SDL3 sta_zone_record sta_sampler sta_port sta_key_pictures)

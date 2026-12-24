@@ -19,6 +19,7 @@
 
 #include "automap_view.hpp"
 #include "key_glyphs.hpp"
+#include "overlay_check.hpp"
 #include "player_menu.hpp"
 #include "profiler_charts.hpp"
 #include "profiler_overlay.hpp"
@@ -121,6 +122,7 @@ public:
 private:
     bool notice_showing();
     void draw_frame(const ui::Frame &frame);
+    void draw_picture(const ui::Frame &frame, bool again);
     void draw_triangles(const ui::Frame &frame);
     void log_picture(double began_s, bool again);
 
@@ -136,6 +138,7 @@ private:
     ui::PlayerMenu menu_;
     ui::StatsOverlay stats_;
     ui::AutomapView automap_;
+    ui::OverlayCheck check_;
     bool menu_for_tools_ = false;
     Rml::ElementDocument *notice_document_ = nullptr;
     std::string notice_text_;
@@ -254,7 +257,7 @@ void Overlays::draw_again() {
     const double began_s = port_wall_seconds();
     if (drew_) {
         automap_.follow(recorder_.frame_to_move());
-        draw_triangles(recorder_.frame());
+        draw_picture(recorder_.frame(), true);
         log_picture(began_s, true);
     }
 }
@@ -277,13 +280,24 @@ void Overlays::draw_frame(const ui::Frame &frame) {
         }
         textures_[upload.id] = texture;
     }
-    draw_triangles(frame);
+    draw_picture(frame, false);
+    if (check_.on()) {
+        return; // (it draws the frame again later)
+    }
     for (ui::TextureId id : frame.releases) {
         auto found = textures_.find(id);
         if (found != textures_.end()) {
             SDL_DestroyTexture(found->second);
             textures_.erase(found);
         }
+    }
+}
+
+void Overlays::draw_picture(const ui::Frame &frame, bool again) {
+    if (check_.on()) {
+        check_.picture(renderer_, frame, again, port_wall_seconds(), [this](const ui::Frame &f) { draw_triangles(f); });
+    } else {
+        draw_triangles(frame);
     }
 }
 
