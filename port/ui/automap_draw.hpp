@@ -39,9 +39,9 @@ constexpr float FULL_CLOSEST_FIT = 6000.0f; // world units the box's height show
 float automap_next_floor(std::span<const ChartArea> areas, float y, bool up, bool reveal);
 
 // What stands on the map
-enum class MapIcon { item, remains, container, mechanism, way, save, merchant, heal, repair };
-constexpr int MAP_ICONS = 9;
-MapIcon automap_marker_icon(int kind); // PORT_AUTOMAP_MARK_...
+enum class MapIcon { item, remains, container, mechanism, way, save, merchant, heal, repair, door, door_open, door_locked };
+constexpr int MAP_ICONS = 12;
+MapIcon automap_marker_icon(int kind, int flags); // PORT_AUTOMAP_MARK_..., a door's as it stands
 MapIcon automap_place_icon(int kind);  // PORT_AUTOMAP_PLACE_...
 // its sign about (x, y), `size` pixels wide; strength: 1, less when it is done with or on another floor
 void automap_icon(ChartMesh &mesh, MapIcon icon, float x, float y, float size, float strength);

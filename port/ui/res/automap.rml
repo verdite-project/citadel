@@ -25,6 +25,7 @@
 				<span id="legend-remains"><automap-sign icon="remains"/>Remains</span>
 				<span id="legend-container"><automap-sign icon="container"/>Holds something</span>
 				<span id="legend-mechanism"><automap-sign icon="mechanism"/>Mechanism</span>
+				<span id="legend-door"><automap-sign icon="door"/>Door</span>
 			</div>
 			<div id="keys"></div>
 		</div>

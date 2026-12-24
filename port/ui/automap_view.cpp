@@ -308,9 +308,10 @@ class MapPicture {
             const int marker_count = shown != nullptr && shown->map == area.plan->map ? port_automap_markers(&markers) : 0;
             for (int i = 0; i < marker_count; i++) {
                 const PortAutomapMarker &m = markers[i];
-                if (m.kind == PORT_AUTOMAP_MARK_MECHANISM ? port_automap.cheat_mechanisms != 0
+                if (m.kind == PORT_AUTOMAP_MARK_MECHANISM || m.kind == PORT_AUTOMAP_MARK_DOOR
+                        ? port_automap.cheat_mechanisms != 0
                                                           : port_automap.cheat_items != 0) {
-                    put(automap_marker_icon(m.kind), m.x, m.y, m.z, 0.9f, (m.flags & PORT_AUTOMAP_MARK_DONE) != 0,
+                    put(automap_marker_icon(m.kind, m.flags), m.x, m.y, m.z, 0.9f, (m.flags & PORT_AUTOMAP_MARK_DONE) != 0,
                         automap_marker_label(m));
                 }
             }
@@ -441,7 +442,7 @@ class PlanElement final : public Rml::Element {
 
 // The legend's signs: <automap-sign icon="save"/>
 constexpr std::array<const char *, MAP_ICONS> ICON_NAMES = {"item", "remains",  "container", "mechanism", "way",
-                                                             "save", "merchant", "heal",      "repair"};
+                                                             "save", "merchant", "heal",      "repair",    "door", "door-open", "door-locked"};
 
 class SignElement final : public Rml::Element {
   public:
@@ -734,7 +735,7 @@ void AutomapView::State::describe_full() {
         use(MapIcon::item), use(MapIcon::remains), use(MapIcon::container);
     }
     if (port_automap.cheat_mechanisms != 0) {
-        use(MapIcon::mechanism);
+        use(MapIcon::mechanism), use(MapIcon::door);
     }
     for (const ChartArea &area : areas) {
         const PortAutomapPlace *places = nullptr;

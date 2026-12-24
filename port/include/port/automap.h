@@ -143,10 +143,13 @@ enum {
     PORT_AUTOMAP_MARK_ITEM,      /* an item placed in the area, still lying there */
     PORT_AUTOMAP_MARK_REMAINS,   /* a corpse that can be searched (MAP_OBJ_CORPSE) */
     PORT_AUTOMAP_MARK_CONTAINER, /* something that breaks open with an item in it (MAP_OBJ_BREAKABLE, MAP_OBJ_CONTAINER) */
-    PORT_AUTOMAP_MARK_MECHANISM, /* something worked by hand or with an item that moves something: a door, a lever */
+    PORT_AUTOMAP_MARK_MECHANISM, /* something worked by hand or with an item that moves something: a lever, a lift */
+    PORT_AUTOMAP_MARK_DOOR,      /* a door the player opens: only one that is sure to be */
     PORT_AUTOMAP_MARK_KINDS
 };
-#define PORT_AUTOMAP_MARK_DONE 1 /* searched, broken open */
+#define PORT_AUTOMAP_MARK_DONE 1   /* searched, broken open */
+#define PORT_AUTOMAP_MARK_OPEN 2   /* a door that stands open now */
+#define PORT_AUTOMAP_MARK_LOCKED 4 /* a door that wants an item and has not had it */
 #define PORT_AUTOMAP_MARKERS 512 /* kept at most, an area */
 
 typedef struct {

@@ -1,9 +1,9 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..4a0a30b25d7917ecc90b86a721e40a0aa3114923
+index 0000000000000000000000000000000000000000..1e2d0ed3e4311257b2a2ccc80c5e04d2dd881ecc
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,644 @@
+@@ -0,0 +1,889 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
@@ -217,12 +217,12 @@ index 0000000000000000000000000000000000000000..4a0a30b25d7917ecc90b86a721e40a0a
 +    }
 +}
 +
-+static s32 Automap_IsWall(Automap_Breakable *out) {
++/* 1 when what was measured is as wide and high as a passage and flat, and has walls */
++static s32 Automap_IsFlat(Automap_Breakable *out) {
 +    float deep = 0, wide = 0;
 +    s32 k;
 +
-+    if (automap_size.walls == 0 || automap_size.floors != 0 ||
-+            automap_size.high[ANGLES] - automap_size.low[ANGLES] < BREAKABLE_HIGH) {
++    if (automap_size.walls == 0 || automap_size.high[ANGLES] - automap_size.low[ANGLES] < BREAKABLE_HIGH) {
 +        return 0;
 +    }
 +    for (k = 0; k < ANGLES; k++) {
@@ -240,6 +240,10 @@ index 0000000000000000000000000000000000000000..4a0a30b25d7917ecc90b86a721e40a0a
 +        }
 +    }
 +    return wide >= BREAKABLE_WIDE && deep <= wide * BREAKABLE_FLAT;
++}
++
++static s32 Automap_IsWall(Automap_Breakable *out) {
++    return automap_size.floors == 0 && Automap_IsFlat(out);
 +}
 +
 +/* an object's model when it can be bumped into, else NULL */
@@ -366,6 +370,18 @@ index 0000000000000000000000000000000000000000..4a0a30b25d7917ecc90b86a721e40a0a
 +static s32 automap_marker_area = -1; /* the area they were last looked at in */
 +static u8 automap_mechanisms[1024]; /* by object: Automap_IsMechanism, for that area */
 +
++/* The area's doors among those (Automap_IsDoorScript), by their number in automap_doors + 1 */
++#define DOORS 64
++typedef struct {
++    s16 object;
++    u8 measured; /* its shape as it stands closed is known: it is a door */
++    Automap_Breakable shape;
++    float across, y; /* its middle the other way than its width, and half way up */
++} Automap_Door;
++static u8 automap_door_of[1024];
++static Automap_Door automap_doors[DOORS];
++static s32 automap_door_count;
++
 +/* What an object does when it is worked is in the area's script: for an object with a script id, the label
 +   id % 100 + 100 * the event, for each event of id / 100 (Event_CheckTrigger). Read here only, never run, and without
 +   Script_FindLabel, which reorders the labels the game has looked up. */
@@ -419,53 +435,85 @@ index 0000000000000000000000000000000000000000..4a0a30b25d7917ecc90b86a721e40a0a
 +    return NULL;
 +}
 +
-+/* 1 when the script at the label, or one it calls, moves something of the area or the player: a door, a lever, a lift.
-+   Not one that only shows a message, and not a place to save, heal, trade or repair at (the map has those as places) */
-+static s32 Automap_ScriptMoves(ScriptMgr *mgr, u32 key) {
++/* a command's argument k when it is a number in the script itself, else -1 */
++static s32 Automap_ScriptNumber(const u32 *p, s32 k) {
++    if ((s32)(*p & 0xFFFF) <= k || (p[1 + k * 2] & 0xFF) != SCR_OPERAND_IMMEDIATE) {
++        return -1;
++    }
++    return (s32)p[2 + k * 2];
++}
++
++/* Each command of the script at the label, then of those it calls, to fn, until it returns other than 0: that, or 0 */
++typedef s32 (*Automap_CommandFn)(const u32 *command, void *with);
++
++static s32 Automap_ScriptEach(ScriptMgr *mgr, u32 key, Automap_CommandFn fn, void *with) {
 +    u32 keys[SCRIPT_LABELS];
-+    s32 count = 1, moves = 0, n, i, words;
++    s32 count = 1, n, i, words;
 +
 +    keys[0] = key;
 +    for (n = 0; n < count; n++) {
 +        const u32 *p = Automap_ScriptLabel(mgr, keys[n]);
 +
 +        for (words = 0; p != NULL && words < SCRIPT_WORDS; words++) {
-+            u32 op = *p >> 16, arg = *p & 0xFFFF;
++            u32 op = *p >> 16;
++            s32 done;
 +
 +            if (op == SCR_OP_LABEL) {
 +                break;
 +            }
-+            switch (op) {
-+            case SCR_CMD_BASE_MAP + 58: /* MapCmd_RequestEvent */
-+                return 0;
-+            case SCR_CMD_BASE_MAP + 12: /* MapCmd_ResetObject */
-+            case SCR_CMD_BASE_MAP + 13: /* MapCmd_TriggerObject */
-+            case SCR_CMD_BASE_MAP + 14: /* MapCmd_SetObjectAnimFrame */
-+            case SCR_CMD_BASE_MAP + 23: /* MapCmd_SetObjectPos */
-+            case SCR_CMD_BASE_MAP + 25: /* MapCmd_MoveObject */
-+            case SCR_CMD_BASE_MAP + 26: /* MapCmd_RotateObjectRel */
-+            case SCR_CMD_BASE_MAP + 27: /* MapCmd_RotateObject */
-+            case SCR_CMD_BASE_MAP + 28: /* MapCmd_SetObjectsAlpha */
-+            case SCR_CMD_BASE_MAP + 29: /* MapCmd_SetObjectAlpha */
-+            case SCR_CMD_BASE_MAP + 38: /* MapCmd_SetPlayerPos */
-+            case SCR_CMD_BASE_MAP + 76: /* MapCmd_SetPartFlag */
-+                moves = 1;
-+                break;
-+            case SCR_OP_CALL:
-+            case 6: /* ScrCmd_SendEvent */
-+                if (arg > 0 && (p[1] & 0xFF) == SCR_OPERAND_IMMEDIATE && (p[2] & 0xFFFF) != 0) {
-+                    for (i = 0; i < count && keys[i] != (p[2] & 0xFFFF); i++) {
++            if ((done = fn(p, with)) != 0) {
++                return done;
++            }
++            if (op == SCR_OP_CALL || op == 6 /* ScrCmd_SendEvent */) {
++                const s32 to = Automap_ScriptNumber(p, 0) & 0xFFFF;
++
++                if (to != 0 && to != 0xFFFF) {
++                    for (i = 0; i < count && keys[i] != (u32)to; i++) {
 +                    }
 +                    if (i == count && count < SCRIPT_LABELS) {
-+                        keys[count++] = p[2] & 0xFFFF;
++                        keys[count++] = (u32)to;
 +                    }
 +                }
-+                break;
 +            }
-+            p += 1 + Automap_ScriptOperands(op, (s32)arg);
++            p += 1 + Automap_ScriptOperands(op, (s32)(*p & 0xFFFF));
 +        }
 +    }
-+    return moves;
++    return 0;
++}
++
++/* a command that moves something of the area or the player */
++static s32 Automap_CommandMoves(const u32 *command) {
++    switch (*command >> 16) {
++    case SCR_CMD_BASE_MAP + 12: /* MapCmd_ResetObject */
++    case SCR_CMD_BASE_MAP + 13: /* MapCmd_TriggerObject */
++    case SCR_CMD_BASE_MAP + 14: /* MapCmd_SetObjectAnimFrame */
++    case SCR_CMD_BASE_MAP + 23: /* MapCmd_SetObjectPos */
++    case SCR_CMD_BASE_MAP + 25: /* MapCmd_MoveObject */
++    case SCR_CMD_BASE_MAP + 26: /* MapCmd_RotateObjectRel */
++    case SCR_CMD_BASE_MAP + 27: /* MapCmd_RotateObject */
++    case SCR_CMD_BASE_MAP + 28: /* MapCmd_SetObjectsAlpha */
++    case SCR_CMD_BASE_MAP + 29: /* MapCmd_SetObjectAlpha */
++    case SCR_CMD_BASE_MAP + 38: /* MapCmd_SetPlayerPos */
++    case SCR_CMD_BASE_MAP + 76: /* MapCmd_SetPartFlag */
++        return 1;
++    }
++    return 0;
++}
++
++/* 1 when the script at the label, or one it calls, moves something: a door, a lever, a lift. Not one that only shows a
++   message, and not a place to save, heal, trade or repair at (the map has those as places) */
++static s32 Automap_CommandWorks(const u32 *command, void *with) {
++    if (*command >> 16 == SCR_CMD_BASE_MAP + 58) { /* MapCmd_RequestEvent */
++        return 1;
++    }
++    *(s32 *)with |= Automap_CommandMoves(command);
++    return 0;
++}
++
++static s32 Automap_ScriptMoves(ScriptMgr *mgr, u32 key) {
++    s32 moves = 0;
++
++    return Automap_ScriptEach(mgr, key, Automap_CommandWorks, &moves) == 0 && moves;
 +}
 +
 +/* An object the player works that matters: by its script, or by itself (MAP_OBJ_TRIGGER) when it is solid. The rest are
@@ -474,10 +522,15 @@ index 0000000000000000000000000000000000000000..4a0a30b25d7917ecc90b86a721e40a0a
 +static s32 Automap_IsMechanism(MapObjArea *area, s32 i) {
 +    MapObjEntry *entry = &area->entries[i];
 +    MapObjNode *node = &area->nodes[entry->node_index];
-+    s32 events = entry->id / 100;
++    s32 events = entry->id / 100, k;
 +
 +    if (node->type == MAP_OBJ_TRIGGER && entry->flags.trigger_kind != MAP_OBJ_TRIGGER_NONE && node->flags.f.collidable) {
 +        return 1;
++    }
++    for (k = 0; k < automap_breakable_count; k++) {
++        if (automap_breakables[k].object == i) {
++            return 0; /* (a wall that breaks: nothing says that it is not one like any other) */
++        }
 +    }
 +    if (node->type == MAP_OBJ_SWING_TRIGGER || entry->id % 100 == 0 || area->script == NULL || *area->script == NULL ||
 +            (*area->script)->file == NULL) {
@@ -485,6 +538,183 @@ index 0000000000000000000000000000000000000000..4a0a30b25d7917ecc90b86a721e40a0a
 +    }
 +    return (events & EVENT_ITEM) != 0 ||
 +           ((events & EVENT_USE) != 0 && Automap_ScriptMoves(*area->script, entry->id % 100 + EVENT_USE * 100));
++}
++
++/* ---- Doors ---- */
++/* What a door's script does and a lever's does not: it plays its own object's motions, and moves no other but by an
++   event of that one's own (MapCmd_TriggerObject). A lever plays its own too, then moves the thing it works */
++typedef struct {
++    s32 area, id, own;
++} Automap_Own;
++
++static s32 Automap_CommandOwn(const u32 *command, void *with) {
++    Automap_Own *own = with;
++    const u32 op = *command >> 16;
++
++    if (op == SCR_CMD_BASE_MAP + 14 && Automap_ScriptNumber(command, 0) == own->area &&
++            Automap_ScriptNumber(command, 1) == own->id) { /* MapCmd_SetObjectAnimFrame: area, id, motion */
++        own->own = 1;
++        return 0;
++    }
++    return op != SCR_CMD_BASE_MAP + 13 && Automap_CommandMoves(command);
++}
++
++static s32 Automap_IsDoorScript(MapObjArea *area, s32 i) {
++    MapObjEntry *entry = &area->entries[i];
++    Automap_Own own;
++    s32 k;
++
++    own.area = area->id;
++    own.id = entry->id % 100;
++    own.own = 0;
++    if (area->nodes[entry->node_index].type != MAP_OBJ_STATIC || (entry->id / 100 & EVENT_USE) == 0) {
++        return 0;
++    }
++    for (k = 0; k < i; k++) { /* (a script's id is the first object's that has it) */
++        if (area->entries[k].id % 100 == own.id) {
++            return 0;
++        }
++    }
++    return Automap_ScriptEach(*area->script, (u32)own.id + EVENT_USE * 100, Automap_CommandOwn, &own) == 0 && own.own;
++}
++
++/* 1 while the last motion its script had it play is the one that opens it (every door's in the game: 10 opens it, 11
++   closes it) */
++#define DOOR_OPENS 10
++static s32 Automap_DoorOpened(MapObjArea *area, s32 i, const MdlInst *inst) {
++    const MapObjAnimationMap *map = area->animations != NULL ? &area->animations[area->entries[i].node_index] : NULL;
++
++    return map != NULL && map->motion_ids != NULL && (u32)DOOR_OPENS < map->count &&
++           map->motion_ids[DOOR_OPENS] == inst->motion && inst->frame != 0.0f; /* (0: it has not begun) */
++}
++
++/* It is a door when it also fills a passage as it stands closed: flat, and as wide and high. One that stands open as
++   the area is come into is measured once it has closed (until then it is a mechanism) */
++static void Automap_MeasureDoor(MapObjArea *area, Automap_Door *door) {
++    MdlInst *inst = Automap_SolidModel(area, door->object);
++    s32 k;
++
++    if (inst == NULL || (*inst->res)->motion_count < 2 || !Automap_Stands(area, door->object) ||
++            Automap_DoorOpened(area, door->object, inst)) {
++        return;
++    }
++    automap_size.walls = automap_size.floors = 0;
++    Automap_ObjectTriangles(area, door->object, inst, Automap_Measure);
++    if (!Automap_IsFlat(&door->shape)) {
++        return;
++    }
++    /* its middle a quarter turn on from its width */
++    for (k = 0; k < ANGLES; k++) {
++        const float a = (float)k * (3.14159265f / ANGLES);
++        const float same = cosf(a) * -door->shape.along[1] + sinf(a) * door->shape.along[0];
++
++        if (fabsf(same) > 0.999f) {
++            door->across = (automap_size.high[k] + automap_size.low[k]) * 0.5f * (same > 0 ? 1.0f : -1.0f);
++        }
++    }
++    door->y = (automap_size.high[ANGLES] + automap_size.low[ANGLES]) * 0.5f;
++    door->measured = 1;
++}
++
++/* Whether it is out of the way: nothing of it is met going through it at half its height, a little to either side of
++   its middle (its leaves meet there) */
++#define DOOR_ASIDE 0.15f /* of its width */
++#define DOOR_THROUGH 150.0f
++static const Automap_Door *automap_looking;
++static s32 automap_door_met;
++
++static void Automap_MeetDoor(const float corners[3][3], s32 floor, s32 type) {
++    const Automap_Door *door = automap_looking;
++    const float *u = door->shape.along;
++    float at[3], up[3], through[3], whole;
++    s32 c, side;
++
++    (void)floor;
++    (void)type;
++    for (c = 0; c < 3; c++) { /* along its width from its middle, down from half its height, through it */
++        at[c] = corners[c][0] * u[0] + corners[c][2] * u[1] - door->shape.middle;
++        up[c] = corners[c][1] - door->y;
++        through[c] = corners[c][0] * -u[1] + corners[c][2] * u[0] - door->across;
++    }
++    whole = (at[1] - at[0]) * (up[2] - up[0]) - (at[2] - at[0]) * (up[1] - up[0]);
++    if (whole == 0.0f) {
++        return; /* (met edge on) */
++    }
++    for (side = -1; side <= 1; side += 2) {
++        const float x = (float)side * DOOR_ASIDE * door->shape.wide - at[0], y = -up[0];
++        const float b = (x * (up[2] - up[0]) - (at[2] - at[0]) * y) / whole;
++        const float c2 = ((at[1] - at[0]) * y - x * (up[1] - up[0])) / whole;
++        const float way = through[0] + b * (through[1] - through[0]) + c2 * (through[2] - through[0]);
++
++        if (b >= 0.0f && c2 >= 0.0f && b + c2 <= 1.0f && fabsf(way) < DOOR_THROUGH) {
++            automap_door_met = 1;
++        }
++    }
++}
++
++static s32 Automap_DoorIsOpen(MapObjArea *area, const Automap_Door *door) {
++    MdlInst *inst = Automap_SolidModel(area, door->object);
++
++    if (inst == NULL) {
++        return 0;
++    }
++    automap_looking = door;
++    automap_door_met = 0;
++    Automap_ObjectTriangles(area, door->object, inst, Automap_MeetDoor);
++    return !automap_door_met;
++}
++
++/* A door an item opens is locked while none of the saved flags its script asks after is set (when one says something
++   else than that it was unlocked, "locked" is only left unsaid) */
++typedef struct {
++    s32 asked, set;
++} Automap_Flags;
++
++static s32 Automap_CommandFlags(const u32 *command, void *with) {
++    Automap_Flags *flags = with;
++
++    if (*command >> 16 == SCR_CMD_BASE_MAP + 95) { /* MapCmd_GetFlagByte: map, byte */
++        const s32 map = Automap_ScriptNumber(command, 0), byte = Automap_ScriptNumber(command, 1);
++
++        flags->asked = 1;
++        if (map < 0 || map > 200 || byte < 0 || byte > 32 ||
++                ((u32)MapState_GetWord(map, (s16)(byte / 4)) >> (byte % 4 * 8) & 0xFF) != 0) {
++            flags->set = 1;
++        }
++    }
++    return 0;
++}
++
++static s32 Automap_DoorIsLocked(MapObjArea *area, s32 i) {
++    MapObjEntry *entry = &area->entries[i];
++    Automap_Flags flags = { 0, 0 };
++
++    if ((entry->id / 100 & EVENT_ITEM) == 0) {
++        return 0;
++    }
++    Automap_ScriptEach(*area->script, entry->id % 100 + EVENT_USE * 100, Automap_CommandFlags, &flags);
++    return flags.asked && !flags.set;
++}
++
++/* The area's objects gone over once, as it is come into: which are mechanisms (their count), and which of those have a
++   door's script */
++static s32 Automap_FindMechanisms(MapObjArea *area) {
++    s32 count = 0, i;
++
++    automap_door_count = 0;
++    for (i = 0; i < (s32)sizeof(automap_mechanisms); i++) {
++        automap_mechanisms[i] = area->entries != NULL && i < area->entry_count && Automap_IsMechanism(area, i);
++        automap_door_of[i] = 0;
++        count += automap_mechanisms[i];
++        if (automap_mechanisms[i] && automap_door_count < DOORS && Automap_IsDoorScript(area, i)) {
++            Automap_Door *door = &automap_doors[automap_door_count++];
++
++            memset(door, 0, sizeof(*door));
++            door->object = (s16)i;
++            automap_door_of[i] = (u8)automap_door_count;
++        }
++    }
++    return count;
 +}
 +
 +/* a placed object as a marker: what it is and whether it is done, or 0 when it is none of the kinds shown */
@@ -504,8 +734,17 @@ index 0000000000000000000000000000000000000000..4a0a30b25d7917ecc90b86a721e40a0a
 +        m->flags = state->opened || state->finished || state->status != MAP_OBJ_STATUS_IDLE ? PORT_AUTOMAP_MARK_DONE
 +                                                                                          : 0;
 +    } else if (i < (s32)sizeof(automap_mechanisms) && automap_mechanisms[i] && state->visible) {
-+        m->kind = PORT_AUTOMAP_MARK_MECHANISM;
-+        m->flags = state->triggered || state->finished ? PORT_AUTOMAP_MARK_DONE : 0;
++        const Automap_Door *door = automap_door_of[i] != 0 ? &automap_doors[automap_door_of[i] - 1] : NULL;
++
++        if (door != NULL && door->measured) {
++            m->kind = PORT_AUTOMAP_MARK_DOOR;
++            m->flags = Automap_DoorIsOpen(area, door)  ? PORT_AUTOMAP_MARK_OPEN
++                       : Automap_DoorIsLocked(area, i) ? PORT_AUTOMAP_MARK_LOCKED
++                                                       : 0;
++        } else {
++            m->kind = PORT_AUTOMAP_MARK_MECHANISM;
++            m->flags = state->triggered || state->finished ? PORT_AUTOMAP_MARK_DONE : 0;
++        }
 +    } else {
 +        return 0;
 +    }
@@ -516,15 +755,21 @@ index 0000000000000000000000000000000000000000..4a0a30b25d7917ecc90b86a721e40a0a
 +}
 +
 +static void Automap_Markers(MapObjArea *area) {
-+    s32 count = 0, i;
++    const s32 came = automap_marker_area != area->id;
++    s32 count = 0, mechanisms = 0, doors = 0, i;
 +
-+    if (automap_marker_area != area->id) {
-+        for (i = 0; i < (s32)sizeof(automap_mechanisms); i++) {
-+            automap_mechanisms[i] = area->entries != NULL && i < area->entry_count && Automap_IsMechanism(area, i);
-+            count += automap_mechanisms[i];
++    if (came) {
++        mechanisms = Automap_FindMechanisms(area);
++    }
++    for (i = 0; i < automap_door_count; i++) {
++        if (!automap_doors[i].measured) {
++            Automap_MeasureDoor(area, &automap_doors[i]);
 +        }
-+        port_log("[automap] area %d: %d mechanisms, %d walls that break", area->id, count, automap_breakable_count);
-+        count = 0;
++        doors += automap_doors[i].measured;
++    }
++    if (came) {
++        port_log("[automap] area %d: %d mechanisms, %d of them doors, %d walls that break", area->id, mechanisms, doors,
++                automap_breakable_count);
 +    }
 +    automap_marker_area = area->id;
 +    for (i = 0; area->items != NULL && area->item_states != NULL && i < area->ite_count; i++) {

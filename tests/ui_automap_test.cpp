@@ -315,8 +315,11 @@ void signs() {
         automap_icon(faint, static_cast<MapIcon>(i), 50, 50, 10, 0.4f);
         CHECK(look_at(faint, 50, 50).a < look_at(mesh, 50, 50).a);
     }
-    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_REMAINS) == MapIcon::remains);
-    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_MECHANISM) == MapIcon::mechanism);
+    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_REMAINS, 0) == MapIcon::remains);
+    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_MECHANISM, 0) == MapIcon::mechanism);
+    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_DOOR, 0) == MapIcon::door);
+    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_DOOR, PORT_AUTOMAP_MARK_LOCKED) == MapIcon::door_locked);
+    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_DOOR, PORT_AUTOMAP_MARK_OPEN) == MapIcon::door_open);
     CHECK(automap_place_icon(PORT_AUTOMAP_PLACE_MERCHANT) == MapIcon::merchant);
 }
 
@@ -355,6 +358,9 @@ void labels() {
     CHECK(said(PORT_AUTOMAP_MARK_CONTAINER, 0, 4) == "Holds Healing Potion");
     CHECK(said(PORT_AUTOMAP_MARK_CONTAINER, PORT_AUTOMAP_MARK_DONE, 4) == "Opened");
     CHECK(said(PORT_AUTOMAP_MARK_REMAINS, PORT_AUTOMAP_MARK_DONE, 0) == "Remains, searched");
+    CHECK(said(PORT_AUTOMAP_MARK_MECHANISM, 0, 0) == "Mechanism" && said(PORT_AUTOMAP_MARK_DOOR, 0, 0) == "Door");
+    CHECK(said(PORT_AUTOMAP_MARK_DOOR, PORT_AUTOMAP_MARK_OPEN, 0) == "Door, open");
+    CHECK(said(PORT_AUTOMAP_MARK_DOOR, PORT_AUTOMAP_MARK_LOCKED, 0) == "Door, locked");
     CHECK(automap_way_label(22) == "Way to Quiet Shore");
     CHECK(automap_place_label(PORT_AUTOMAP_PLACE_MERCHANT) == "Merchant");
     english = false;

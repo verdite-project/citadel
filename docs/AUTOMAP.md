@@ -32,13 +32,13 @@ reads the game's state: on or off, the game plays the same.
   for the player to find, with every cheat on too. Broken, they are gone from the map. What an older map had seen
   through one is forgotten once, as its area is next visited.
 - **Names**: on the full map, point at a sign with the mouse: an item's name, what a container holds, remains searched or
-  not, a mechanism used or not, where a way leads, and whether it is above or below the level looked at. Items and
+  not, a mechanism used or not, a door open or locked, where a way leads, and whether it is above or below the level looked at. Items and
   contents only show at all with the items cheat. In Japanese an item is "Item" (the font has no such letters).
 - **Places used**: where the player has saved, traded, healed or repaired. Only ones already used.
 - **Ways elsewhere**: where the player walked into an area that is not drawn beside this one, a hollow sea-blue
   diamond. (Areas that join need none.)
 - **What would give the game away is a cheat, each off by default**, in the player menu: `"cheat_items"` (items lying
-  there, remains to search, things that hold an item), `"cheat_mechanisms"` (doors, levers and whatever else the player
+  there, remains to search, things that hold an item), `"cheat_mechanisms"` (doors, which have a sign of their own, levers and whatever else the player
   works by hand or with an item to move something; not what is for show, such as grass that rustles) and `"cheat_reveal"` (areas the player has been in, drawn whole; what was
   really seen is kept apart). The first two still show only where the player has been. For test pictures:
   `--automap-cheats items,mechanisms,reveal`.
@@ -68,6 +68,17 @@ reads the game's state: on or off, the game plays the same.
   - A mechanism (`Automap_IsMechanism`) is a solid `MAP_OBJ_TRIGGER`, an object an item is used on, or one whose script
     for the use button moves an object, a part or the player. The script is read, not run: the labels of
     `MapObjEntry.id` (`id % 100 + 400`) and those they call. `MAP_OBJ_SWING_TRIGGER` is grass and branches.
+    A wall that breaks is never one, not even with a script of its own.
+  - A door (`Automap_IsDoorScript`, `Automap_MeasureDoor`) is a mechanism whose script for the use button plays motions
+    of its own object and moves no other but by that one's own event (a lever moves what it works too), and that
+    closed fills a passage: flat, at least 390 wide and 340 high. In 27 areas (every one a run can begin in; area 52
+    cannot be begun in, and has no script for the use button) that is 153 of the 179 mechanisms; a picture of one or two
+    of each model was looked at: all are doors. The other 26 are levers, pedestals and the like. Some of the doors
+    look like the wall about them until they open, and nothing in the data tells those from the rest: so doors stay
+    behind the cheat.
+    It is open when nothing of it is met through its middle at half its height (checked every 10 frames; it shuts
+    itself again behind the player), and locked when an item opens it and none of the saved flags its script asks after
+    is set. Which item is not said. A door that is shut for another reason is only "Door".
   - A wall that breaks (`Automap_FindBreakables`) is a solid `MAP_OBJ_BREAKABLE` at least 390 wide and 340 high, flat,
     with no floor on top; it is given to the plan as `port_automap_build_breakable` while it stands.
 - `port/platform/automap.c`:
@@ -119,8 +130,8 @@ The heaviest found (area 61 whole, every cheat on, two runs at once): a picture'
 
 - `MapPart.area_link` parts are wide stretches of floor that load the next area, not doorways: nothing in the data says
   where a doorway is. The link table does say where the next area lies, exactly, which is why areas can be joined.
-- Doors are not told from levers (the scripts of both move an object), so both are "mechanisms", and closed doors
-  are not drawn.
+- A door that stands open as its area is come into is a "Mechanism" until it has closed once. Doors are signs, not
+  drawn as walls.
 - Things that move on the map are not: platforms and boats that are objects rather than parts of the area.
 - No hazard floors: STA's floor types (`CollMeshVertex.type`) are not named yet.
 - Parts of the world that lie over one another at the same height would be drawn over one another, the player's on

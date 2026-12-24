@@ -29,6 +29,9 @@ constexpr uint32_t ICON_COLOURS[MAP_ICONS] = {
     0xe8d890ff, // merchant (straw)
     0xe89098ff, // heal (rose)
     0xb0b8c8ff, // repair (steel)
+    0xc8a0e0ff, // door (violet, as the mechanisms)
+    0xc8a0e0ff, // ... open
+    0xc8a0e0ff, // ... locked
 };
 
 uint32_t faded(uint32_t rgba, float strength) {
@@ -149,8 +152,12 @@ float automap_next_floor(std::span<const ChartArea> areas, float y, bool up, boo
     return up ? y - past : y + past;
 }
 
-MapIcon automap_marker_icon(int kind) {
+MapIcon automap_marker_icon(int kind, int flags) {
     switch (kind) {
+    case PORT_AUTOMAP_MARK_DOOR:
+        return (flags & PORT_AUTOMAP_MARK_OPEN) != 0     ? MapIcon::door_open
+               : (flags & PORT_AUTOMAP_MARK_LOCKED) != 0 ? MapIcon::door_locked
+                                                         : MapIcon::door;
     case PORT_AUTOMAP_MARK_REMAINS: return MapIcon::remains;
     case PORT_AUTOMAP_MARK_CONTAINER: return MapIcon::container;
     case PORT_AUTOMAP_MARK_MECHANISM: return MapIcon::mechanism;
@@ -173,6 +180,9 @@ void automap_icon(ChartMesh &mesh, MapIcon icon, float x, float y, float size, f
     const auto cross = [&](float half, float arm, uint32_t c) {
         solid(mesh, std::array{x - half, y - arm, x + half, y - arm, x + half, y + arm, x - half, y + arm}, c);
         solid(mesh, std::array{x - arm, y - half, x + arm, y - half, x + arm, y + half, x - arm, y + half}, c);
+    };
+    const auto upright = [&](float half, float up, uint32_t c) {
+        solid(mesh, std::array{x - half, y - up, x + half, y - up, x + half, y + up, x - half, y + up}, c);
     };
     switch (icon) {
     case MapIcon::item: // a diamond
@@ -213,6 +223,22 @@ void automap_icon(ChartMesh &mesh, MapIcon icon, float x, float y, float size, f
         cross(r * 1.2f + 1, r * 0.4f + 1, dark);
         cross(r * 1.2f, r * 0.4f, colour);
         break;
+    case MapIcon::door: // a door leaf with its handle
+    case MapIcon::door_open: // ... the frame alone
+    case MapIcon::door_locked: // ... a bar across it
+        upright(r * 0.8f + 1.2f, r * 1.25f + 1.2f, dark);
+        upright(r * 0.8f, r * 1.25f, colour);
+        if (icon == MapIcon::door) {
+            solid(mesh, ring(6, x + r * 0.35f, y + r * 0.1f, r * 0.25f, 0), dark);
+        } else if (icon == MapIcon::door_open) {
+            upright(r * 0.4f, r * 0.85f, dark);
+        } else {
+            solid(mesh, std::array{x - r * 1.3f, y - r * 0.4f, x + r * 1.3f, y - r * 0.4f, x + r * 1.3f, y + r * 0.4f,
+                                   x - r * 1.3f, y + r * 0.4f}, dark);
+            solid(mesh, std::array{x - r * 1.3f, y - r * 0.12f, x + r * 1.3f, y - r * 0.12f, x + r * 1.3f,
+                                   y + r * 0.12f, x - r * 1.3f, y + r * 0.12f}, colour);
+        }
+        break;
     }
 }
 
@@ -249,6 +275,10 @@ std::string automap_marker_label(const PortAutomapMarker &marker) {
     case PORT_AUTOMAP_MARK_CONTAINER:
         return done ? "Opened" : name != nullptr ? std::string("Holds ") + name : "Holds something";
     case PORT_AUTOMAP_MARK_MECHANISM: return done ? "Mechanism, used" : "Mechanism";
+    case PORT_AUTOMAP_MARK_DOOR:
+        return (marker.flags & PORT_AUTOMAP_MARK_OPEN) != 0     ? "Door, open"
+               : (marker.flags & PORT_AUTOMAP_MARK_LOCKED) != 0 ? "Door, locked"
+                                                                : "Door";
     default: return name != nullptr ? name : "Item";
     }
 }
