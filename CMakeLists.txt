@@ -267,6 +267,7 @@ add_library(sta_port STATIC
     port/platform/quicksave.c
     port/platform/teleport.c
     port/platform/quick_info.c
+    port/platform/quick_load_rules.c
     port/platform/quick_history.c
     port/platform/quick_history_rules.c
     ${CMAKE_BINARY_DIR}/version.c
@@ -712,6 +713,12 @@ add_test(NAME quick_history COMMAND quick_history_test)
 add_executable(quick_info_test tests/quick_info_test.c port/platform/quick_info.c)
 target_include_directories(quick_info_test PRIVATE port/include)
 add_test(NAME quick_info COMMAND quick_info_test)
+add_executable(quick_load_rules_test tests/quick_load_rules_test.c port/platform/quick_load_rules.c)
+target_include_directories(quick_load_rules_test PRIVATE port/include)
+add_test(NAME quick_load_rules COMMAND quick_load_rules_test)
+add_executable(memory_card_test tests/memory_card_test.c port/sdk/libmc.c port/sdk/mc_path.c)
+target_include_directories(memory_card_test PRIVATE port/include ${STA_SRC}/include)
+add_test(NAME memory_card COMMAND memory_card_test)
 add_executable(data_dir_test tests/data_dir_test.c port/platform/data_dir.c)
 target_include_directories(data_dir_test PRIVATE port/include)
 add_test(NAME data_dir COMMAND data_dir_test)

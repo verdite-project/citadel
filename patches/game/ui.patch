@@ -1876,18 +1876,19 @@ diff --git a/src/game/ui/press_start.c b/src/game/ui/press_start.c
  
          return;
 diff --git a/src/game/ui/save_menu.c b/src/game/ui/save_menu.c
-index a2bd040248effb5f3cc6e4a3f553e825991590d4..503af16236b078302fbc9738e44f88bb7c47ccfe 100644
+index a2bd040248effb5f3cc6e4a3f553e825991590d4..fdf65313a353cbfe561f93151cb0a8a3ad73da45 100644
 --- a/src/game/ui/save_menu.c
 +++ b/src/game/ui/save_menu.c
-@@ -10,6 +10,7 @@
+@@ -10,6 +10,8 @@
  #include "game/sound.h"
  #include "game/math.h"
  #include "game/input_port.h"
 +#include "port/automap.h"
++#include "port/memory_card.h"
  
  Mtx2 save_slot_text_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
  CardMenuState save_card_menu;
-@@ -112,7 +113,7 @@ void SaveMenu_DrawSlotList(MenuEvent *ev) {
+@@ -112,7 +114,7 @@ void SaveMenu_DrawSlotList(MenuEvent *ev) {
                  }
              }
              row++;
@@ -1896,7 +1897,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..503af16236b078302fbc9738e44f88bb
          } while (row < list->count);
      }
  
-@@ -134,7 +135,7 @@ static void SaveMenu_ConfirmFormat(MenuEvent *ev);
+@@ -134,7 +136,7 @@ static void SaveMenu_ConfirmFormat(MenuEvent *ev);
  
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
  
@@ -1905,7 +1906,15 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..503af16236b078302fbc9738e44f88bb
      Mtx2 xform;
      UiColor color;
      PlayerSummary *summary;
-@@ -490,6 +491,7 @@ static void SaveMenu_WriteSlot(MenuEvent *ev) {
+@@ -447,6 +449,7 @@ static void SaveMenu_WriteSlot(MenuEvent *ev) {
+     s32 status;
+     PlayerData *player;
+ 
++    port_mc_writing(); /* PC: a load waits until the whole save is written (port/include/port/memory_card.h) */
+     port = SaveSys_GetPort();
+     SaveMenu_CheckCardRemoved(ev, 1);
+     save_slot_menu.flags.f.b1 = 0;
+@@ -490,6 +493,7 @@ static void SaveMenu_WriteSlot(MenuEvent *ev) {
          Save_WriteOptions();
          Save_StoreGame();
          if (SaveSys_StartWriteFile(save_slot_menu.slot, Save_GetData(), sizeof(SaveData)) == 0) {
@@ -1913,7 +1922,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..503af16236b078302fbc9738e44f88bb
              save_slot_menu.step++;
              break;
          }
-@@ -583,6 +585,15 @@ void SaveMenu_SetClearData(s32 clear) {
+@@ -583,6 +587,15 @@ void SaveMenu_SetClearData(s32 clear) {
      save_card_menu.flags.f.b1 = 1;
  }
  
@@ -1929,7 +1938,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..503af16236b078302fbc9738e44f88bb
  void SaveMenu_DrawCardSelect(MenuEvent *ev) {
      u32 i;
      UiList *list;
-@@ -598,8 +609,13 @@ void SaveMenu_DrawCardSelect(MenuEvent *ev) {
+@@ -598,8 +611,13 @@ void SaveMenu_DrawCardSelect(MenuEvent *ev) {
  
      Ui_SetAlphaClamped(save_card_menu.alpha);
      for (i = 0; i < list->count; i++) {
@@ -1943,7 +1952,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..503af16236b078302fbc9738e44f88bb
      }
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -680,7 +696,7 @@ static void SaveMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
+@@ -680,7 +698,7 @@ static void SaveMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
          *px = spr->left;
          *py = spr->top;
          color.w = (port == save_card_menu.port) ? 0x40808000 : 0x30808080;
@@ -1952,6 +1961,14 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..503af16236b078302fbc9738e44f88bb
          {
              char buf[16] = { 0 };
  
+@@ -808,6 +826,7 @@ static void SaveMenu_FinishFormat(MenuEvent *ev) {
+ static void SaveMenu_Format(MenuEvent *ev) {
+     s32 status = 0;
+ 
++    port_mc_writing(); /* PC: as SaveMenu_WriteSlot */
+     SaveMenu_UpdatePortFlags(0, &save_card_menu.card[0].flags);
+     SaveMenu_UpdatePortFlags(1, &save_card_menu.card[1].flags);
+     switch (save_card_menu.step) {
 diff --git a/src/game/ui/shop_draw.c b/src/game/ui/shop_draw.c
 index 3bf6fb37a258b429b3b927418cd08bce52b2d6b5..576d1a0ddd596965f40a67db16fa71aba4682d93 100644
 --- a/src/game/ui/shop_draw.c

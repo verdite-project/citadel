@@ -67,7 +67,8 @@ void StatsOverlay::update() {
     }
     const uint64_t now = port_vblank_count();
     const bool on = port_options.extended_stats != 0;
-    if (on && now >= s.read_vblank + READ_EVERY_VBLANKS) {
+    // (a load may put the count back)
+    if (on && (now >= s.read_vblank + READ_EVERY_VBLANKS || now < s.read_vblank)) {
         s.read_vblank = now;
         const bool panel = port_stats_panel_open() != 0;
         PortStatsSnapshot snapshot;

@@ -6,14 +6,17 @@ read back. **F5** saves to the quick slot, **F7** loads it. The game waits only 
 `<data folder>/states/slot<N>.stastate` (about 9 MB in the first area).
 
 A state loads only in the build that saved it (a hash of the program's code), with the same disc and the same
-renderer. It is taken at a vblank, with every EE thread parked in a kernel call; while a movie plays or a memory
-card file is open the request waits for the next vblank.
+renderer. It is saved at a vblank, with every EE thread parked in a kernel call; while a movie plays or a memory
+card file is open the save waits for the next vblank. It loads anywhere, a movie included: the movie is let go of, and
+only a memory card save being written holds the load back, until it is done
+(docs/QUICK_SAVES.md, "Where a load is taken").
 
 Each ends in a notice near the foot of the picture for 2.5 seconds (`port_overlay_notice`, logged too): **State
 saved to slot 0** once the writer has written the file (not when F5 is pressed), **State loaded from slot 0**, or
 why not: **No state in slot 0 to load**, **Can't load the state from slot 0: it was made by another build of
 Citadel** (or with another renderer, another disc; the file is damaged), **Can't save the state to slot 0: the
-native renderer has no save states yet**, **The state will be saved once the movie ends**. A quick save's exact
+native renderer has no save states yet**, **The state will be saved once the movie ends**, **The load waits until
+the memory card save is done**. A quick save's exact
 state (docs/QUICK_SAVES.md) says nothing of its own; its load says **Quick loaded slot N**.
 
 ## What a state holds

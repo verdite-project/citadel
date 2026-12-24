@@ -117,7 +117,8 @@ void port_dev_events_vblank(long long vblank) {
     place_vblank_due(vblank);
     if (port_options.trace_player_every > 0 && vblank % port_options.trace_player_every == 0 &&
         Player_GetPositionIfAny(xyz)) {
-        port_log("player at vblank %lld: %.0f %.0f %.0f", vblank, xyz[0], xyz[1], xyz[2]);
+        port_log("player at vblank %lld: %.0f %.0f %.0f, area %u, HP %d", vblank, xyz[0], xyz[1], xyz[2],
+                 player_area_id, (int)Player_GetHp());
     }
     for (int i = 0; i < event_count; i++) {
         if (events[i].vblank == vblank) {

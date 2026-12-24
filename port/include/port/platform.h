@@ -168,6 +168,9 @@ void port_kernel_init(void);
 int port_kernel_run(int (*game_main)(void));
 uint64_t port_ee_cycles(void);
 uint64_t port_vblank_count(void);
+/* The vblanks as the command line counts them (--press, --frames, --debug-at...): port_vblank_count, except that a
+   load that puts the game's count back does not put this one back, so no scripted press is given twice. */
+uint64_t port_script_vblank(void);
 /* Moves EE time on by that many bus cycles (and runs what comes due): for calls the game polls. */
 void port_kernel_spend(uint32_t cycles);
 /* Runs interrupt handlers that are due, without moving time. */

@@ -733,7 +733,7 @@ const SettingRow gameplay_rows[] = {
      nullptr,
      quick_save},
     {"Quick Load",
-     "Loads when the menu closes. Enemies come back as when entering an area.",
+     "Loads when the menu closes, wherever you are (in a movie or after dying too). Enemies come back as when entering an area.",
      RowKind::action,
      {},
      {},

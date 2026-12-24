@@ -331,7 +331,7 @@ void set_open(bool want);
 
 // the shot due opens the menu on its tab
 void shot_begin() {
-    if (shot_draws >= 0 || shot_next >= shot_count || port_vblank_count() < shots[shot_next].vblank) {
+    if (shot_draws >= 0 || shot_next >= shot_count || port_script_vblank() < shots[shot_next].vblank) {
         return;
     }
     tab_request = shots[shot_next].tab;
@@ -373,7 +373,7 @@ void shot_end() {
     shot_write();
     shot_draws = -1;
     shot_next++;
-    if (shot_next >= shot_count || shots[shot_next].vblank > port_vblank_count()) {
+    if (shot_next >= shot_count || shots[shot_next].vblank > port_script_vblank()) {
         set_open(false);
     }
 }
