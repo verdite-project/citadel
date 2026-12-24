@@ -1261,12 +1261,28 @@ static void test_model_draws() {
         CHECK(scene.draws[1].pipeline.model && scene.draws[1].vertex_count == 6 && scene.draws[1].model_index == 1);
         CHECK(scene.model_draws[1].setup == 0 && scene.model_draws[2].setup == 1);
         CHECK(scene.model_draws[1].pass == PORT_MODEL_LIGHT_MAPPED && scene.model_draws[2].offset[0] == 1);
+        CHECK(scene.model_draws[0].flags == (model_draw_flat | model_draw_over_map));
     }
     CHECK(scene.textures.size() == 1 && scene.textures[0].mips.size() == 1);
     CHECK(builder.stats().model_textures == 3 && builder.stats().model_images == 1);
     builder.draw(p, &a);
     builder.vblank(privileged, scene, scan);
     CHECK(scene.model_draws.size() == 1 && scene.model_setups.size() == 1 && scene.textures.empty());
+    // An area's own part, and an object in its plane (a wall that breaks): the object is over the map
+    record.flags = PORT_DRAW_MAP_PART;
+    m.serial++;
+    auto part = packets.capture(m);
+    record.flags = 0;
+    m.serial++;
+    auto object = packets.capture(m);
+    p.flags |= GS_PRIM_IIP;
+    builder.draw(p, &part);
+    builder.draw(p, &object);
+    builder.vblank(privileged, scene, scan);
+    CHECK(scene.model_draws.size() == 2);
+    if (scene.model_draws.size() == 2) {
+        CHECK(scene.model_draws[0].flags == 0 && scene.model_draws[1].flags == model_draw_over_map);
+    }
     p.ctx.tex0 ^= 1ull << 26;
     builder.draw(p, &a);
     CHECK(builder.stats().model_fallback == 1);
@@ -1373,6 +1389,7 @@ static void test_billboard_draws() {
     if (scene.draws.size() == 2) {
         CHECK(scene.draws[0].instances == 2 && scene.draws[0].vertex_count == 6);
         CHECK(scene.draws[1].instances == 1 && scene.draws[1].model_index == 2);
+        CHECK((scene.model_draws[0].flags & model_draw_over_map) == 0);
     }
 }
 

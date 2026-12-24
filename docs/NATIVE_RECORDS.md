@@ -92,6 +92,20 @@ the GS's. Faces that share a plane but not their three corners can still differ 
 The order also picks the diagonal of a face clipped at the picture's edge, which moves its light and fog by
 a few levels (15 at most over the 28 area starts, areas 70 and 91 as near to paraLLEl-GS as before).
 
+Objects set into the map lie in its planes too: a wall that breaks can cover the map's own wall and ceiling around
+the hole (area 43), cut into other triangles and placed by a matrix of its own. The game draws an area's parts
+first and its objects after them, so on the GS the object shows wherever both come to the same whole Z. One level
+of Z is distance^2 / 2^20 units, 0.18 at 430. In D32F the two depths differed by rounding alone,
+either way, and the ceiling came through the wall in patches that changed as the camera moved. Every native mesh
+that is not a map part (`model_draw_over_map`, from `PORT_DRAW_MAP_PART`) is therefore taken as half a level nearer
+(`nearer_levels` in `scn_model.vert`); particles keep their depth. Half, since whole numbers put a surface d levels
+behind another (0 <= d <= 1) at the same Z in a share 1 - d of the places: up to half a level the object shows more
+often than not. `STA_NATIVE_D16=1` ties by itself and gets none.
+
+Still left to rounding: two parts of the map that overlap without sharing their corners, and two objects that do.
+Where two areas are loaded, the second's parts are drawn after the first's objects and would win those ties on the
+GS; here the object does.
+
 The picture between two game frames uses the stable instance lifetime, mesh and layer to pair poses.
 Camera motion also applies to newly visible objects. The view-relative layer keeps weapons attached
 to the camera. Duplicated or reused IDs do not borrow another pose. Native shadow prisms use the

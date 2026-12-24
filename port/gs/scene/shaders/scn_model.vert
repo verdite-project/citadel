@@ -20,12 +20,13 @@ struct ModelDraw {
     uint setup;          // its record's ModelSetup
     uint pass;           // MODEL_INSIDE, MODEL_LIT, MODEL_LIGHT_MAPPED
     uint first_vertex;   // its batch's first vertex in model_vertices
-    uint flat_colour;
+    uint flags;          // DRAWN_*
     uint targets_first;  // its morph targets in model_targets
     uint targets_count;
     vec2 offset;         // the GS's offset (XYOFFSET), in pixels
     vec4 material[3];    // PortModelMaterial
 };
+const uint DRAWN_FLAT = 1u, DRAWN_OVER_MAP = 2u; // scn_model_draw.h's model_draw_*
 layout(std430, set = 0, binding = 3) readonly buffer ModelDraws { ModelDraw model_draws[]; };
 
 layout(location = 0) noperspective out vec4 v_rgba;
@@ -60,6 +61,16 @@ uint corner_in_order(uint first, uint corner) {
     uint rank_a = uint(ba) + uint(ca);
     uint rank_b = uint(!ba) + uint(cb);
     return rank_a == corner ? 0u : rank_b == corner ? 1u : 2u;
+}
+
+// How much nearer, in the GS's levels of Z, a draw's depth is taken to be. The game draws an area's own parts first,
+// then the objects standing in it (a wall that breaks lies in the very plane of the wall and ceiling around it), and
+// where the two came to the same whole Z on the GS the later one, the object, showed. In D32F they tie nowhere: the
+// two are cut into other triangles and come by other matrices, and the rounding chose between them pixel by pixel,
+// otherwise in each picture. Whole numbers put a surface less than a level behind another at the same Z, or not, as
+// the level's edge falls: the nearer half of a level more often than not. So half a level it is, everywhere alike.
+float nearer_levels(ModelDraw d) {
+    return (d.flags & DRAWN_OVER_MAP) != 0u ? 0.5 : 0.0;
 }
 
 void main() {
@@ -112,7 +123,7 @@ void main() {
         ModelPlaced last = model_place(d.setup, d.material, d.pass, model_vertices[d.first_vertex + closing],
                                        closing, targets);
         closing_flags = last.flags;
-        if (d.flat_colour != 0u) {
+        if ((d.flags & DRAWN_FLAT) != 0u) {
             p.colour = last.colour;
         }
     }
@@ -123,7 +134,8 @@ void main() {
     // Keep homogeneous coordinates through clipping, including a corner exactly at the eye.
     vec2 scale = vec2(pc.scale_x, pc.scale_y);
     vec2 window = p.screen.xy - (d.offset - 0.5 / scale) * p.screen.w;
-    gl_Position = vec4(window * (2.0 / pc.target_size) - p.screen.w, p.screen.z * pc.depth_scale, p.screen.w);
+    gl_Position = vec4(window * (2.0 / pc.target_size) - p.screen.w,
+                       (p.screen.z + nearer_levels(d) * p.screen.w) * pc.depth_scale, p.screen.w);
     bool clip_test = d.pass != MODEL_INSIDE && model_setups[d.setup].counts.z != 0u;
     if (clip_test) {
         gl_ClipDistance[0] = p.clip.w - p.clip.x;

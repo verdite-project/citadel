@@ -1655,8 +1655,10 @@ void Builder::draw_primitive(const GsPrim &prim, const ModelPacket *model, const
         uint32_t index = static_cast<uint32_t>(scene.model_draws.size());
         auto count = static_cast<uint32_t>(model->geometry->vertices.size());
         auto targets = static_cast<uint32_t>(model->geometry->targets.size());
+        const bool over_map = model->pass != model_billboard && !(pose.motion.record.flags & PORT_DRAW_MAP_PART);
+        const uint32_t draw_flags = (gouraud ? 0u : model_draw_flat) | (over_map ? model_draw_over_map : 0u);
         scene.model_draws.push_back({static_cast<uint32_t>(scene.model_setups.size() - 1),
-                                     model->pass, 0, gouraud ? 0u : 1u, 0, targets,
+                                     model->pass, 0, draw_flags, 0, targets,
                                      {p.xyoffset[0] / 16.0f, p.xyoffset[1] / 16.0f}, model->material});
         scene.model_geometry.push_back(model->geometry);
         s.end_batch();
