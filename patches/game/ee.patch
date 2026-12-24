@@ -1,8 +1,26 @@
 diff --git a/src/game/ee/credits_node.c b/src/game/ee/credits_node.c
-index 8526cc590255d93ecef47c83978f362a933e002d..db52a0b4cb94580d278808573acb435eadbd950e 100644
+index 8526cc590255d93ecef47c83978f362a933e002d..8d10c54db4f565a3a7bdca1c1c2c1aaa29c9926c 100644
 --- a/src/game/ee/credits_node.c
 +++ b/src/game/ee/credits_node.c
-@@ -242,7 +242,7 @@ s32 Credits_EvalAnim(u32 time, CreditsEntry *entry, CreditsVertex *v) {
+@@ -219,8 +219,7 @@ void CreditsCb_DrawText(CreditsNode *node) {
+             } else {
+                 /* trail[i] = trail[i - 1], spelled from the node: retail's loop steps one
+                  * pointer from the node */
+-                *(CreditsPointBytes *)((u8 *)node + i * 8 + 0x40) =
+-                        *(CreditsPointBytes *)((u8 *)node + i * 8 + 0x38);
++                node->u.text.trail[i] = node->u.text.trail[i - 1]; /* PC: retail's offsets are the PS2 node's */
+             }
+         }
+ 
+@@ -235,14 +234,14 @@ void CreditsCb_DrawText(CreditsNode *node) {
+ }
+ 
+ sptr AlignUpB(sptr value, s32 align) {
+-    return ((s32)((value + align) - 1) / align) * align;
++    return (((value + align) - 1) / align) * align; /* PC: a pointer, not cut to 32 bits */
+ }
+ 
+ s32 Credits_EvalAnim(u32 time, CreditsEntry *entry, CreditsVertex *v) {
      s32 i;
      s32 n;
      CreditsKey *key;
@@ -49,9 +67,36 @@ index 0886caa49ac14137ebb20e9286f9246f1f9395a6..acb44b82a74c4326d99c775d17bbf9a2
      } while (*GIF_STAT & 0xC00);
  }
 diff --git a/src/game/ee/gs_text.c b/src/game/ee/gs_text.c
-index d19dd0a4d599649945421052a77506fa5f1bec49..6b5570244e04233f28b8e504812058df3eea56ab 100644
+index d19dd0a4d599649945421052a77506fa5f1bec49..83811df91c194e7237ee8ff57dbc36e2b8418963 100644
 --- a/src/game/ee/gs_text.c
 +++ b/src/game/ee/gs_text.c
+@@ -20,7 +20,7 @@ void *GsText_Alloc(s32 size, s32 align) {
+ }
+ 
+ sptr AlignUp(sptr value, u32 align) {
+-    return ((u32)((value + align) - 1) / align) * align;
++    return (((uptr)value + align - 1) / align) * align; /* PC: a pointer, not cut to 32 bits */
+ }
+ 
+ void GsText_SetFont(GsFont *font) {
+@@ -64,7 +64,7 @@ void GsText_SetPacketBuf(sptr buf, u32 bytes) {
+ }
+ 
+ s32 GsText_GetWorkSize(s32 wide_len) {
+-    return (wide_len & 0xFFFF) * 2 + sizeof(GsTextState) + sizeof(GsTextStyle);
++    return (wide_len & 0xFFFF) * 2 + ((sizeof(GsTextState) + 0xF) & ~0xF) + sizeof(GsTextStyle); /* PC: the style starts aligned */
+ }
+ 
+ s32 GsText_GlyphSize(u16 glyph) {
+@@ -83,7 +83,7 @@ s32 GsText_GetCount(void) {
+ void GsText_Init(sptr heap, u8 auto_flush, u16 wide_len) {
+     gs_text_heap = heap;
+     gs_text = GsText_Alloc(sizeof(GsTextState), 0);
+-    gs_text_style = GsText_Alloc(sizeof(GsTextStyle), 0);
++    gs_text_style = GsText_Alloc(sizeof(GsTextStyle), 1); /* PC: its vectors need 16-byte alignment */
+     memset(gs_text, 0, sizeof(GsTextState));
+     memset(gs_text_style, 0, sizeof(GsTextStyle));
+     if (wide_len != 0) {
 @@ -129,7 +129,7 @@ void GsText_FlushPacket(void) {
  
          gs_text->cursor.q->q = 0;

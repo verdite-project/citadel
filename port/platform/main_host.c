@@ -146,6 +146,8 @@ static void usage(void) {
         "  --trace-player N   (developers) log the player's position every N vblanks\n"
         "  --place V:X,Y,Z[,YAW] (developers) the player put at X,Y,Z facing YAW at vblank V (an F8 recording's\n"
         "                     state.txt position)\n"
+        "  --kill V:ID        (developers) creature ID (its record's number) dies at vblank V, as from the player's\n"
+        "                     last blow, or as soon after as it is there and no scene is playing\n"
         "  --start-area N     (developers) a new game begins in map file N, at its start (10, the first area)\n"
         "  --audio-dump FILE[,PERIOD[,PPM]] (developers) the sound written to FILE (a WAV) as a device would play\n"
         "                     it, PERIOD frames at a time (480) on a clock PPM faster (0), each line's own beside it\n"
@@ -433,8 +435,8 @@ static void parse_options(int argc, char **argv) {
         } else if (strcmp(arg, "--start-area") == 0 && i + 1 < argc) {
             char *end;
             long id = strtol(argv[++i], &end, 10);
-            if (*end != '\0' || end == argv[i] || id < 0 || id > 99) {
-                fprintf(stderr, "--start-area %s: not a map file's number (0 to 99)\n", argv[i]);
+            if (*end != '\0' || end == argv[i] || id < 0 || id > 159) {
+                fprintf(stderr, "--start-area %s: not a map file's number (0 to 159)\n", argv[i]);
                 exit(2);
             }
             start_area = (int)id;
@@ -510,6 +512,11 @@ static void parse_options(int argc, char **argv) {
             port_options.record_from = strtoll(argv[++i], NULL, 10);
         } else if (strcmp(arg, "--trace-kernel") == 0) {
             port_options.trace_kernel = 1;
+        } else if (strcmp(arg, "--kill") == 0 && i + 1 < argc) {
+            if (!port_dev_kill_init(argv[++i])) {
+                fprintf(stderr, "--kill %s: not V:ID\n", argv[i]);
+                exit(2);
+            }
         } else if (strcmp(arg, "--place") == 0 && i + 1 < argc) {
             if (!port_dev_place_init(argv[++i])) {
                 fprintf(stderr, "--place %s: not V:X,Y,Z[,YAW]\n", argv[i]);

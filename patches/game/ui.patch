@@ -2484,6 +2484,22 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..5695b9b6f0a5926e9802f4f2477fdd3b
          }
  
          break;
+diff --git a/src/game/ui/ending_play.c b/src/game/ui/ending_play.c
+index 2f5e152b85d3280bd923e52a5793f3d7eb94fa78..049d79d13443730b2f4a4fc160994a830f22716f 100644
+--- a/src/game/ui/ending_play.c
++++ b/src/game/ui/ending_play.c
+@@ -8,9 +8,9 @@
+ static void Ending_PlayStaffRoll(void);
+ 
+ CreditsFile **staff_roll_file;
+-s32 *staff_roll_work;
++sptr *staff_roll_work; /* PC: the block holds a pointer, not 32 bits of one */
+ CreditsFile *staff_roll_data;
+-s32 staff_roll_buf;
++sptr staff_roll_buf; /* PC: pointer-sized */
+ 
+ void Ending_PlayMovie(MenuEvent *ev) {
+     if (ev->event == MENU_EV_READY) {
 diff --git a/src/game/ui/font_draw.c b/src/game/ui/font_draw.c
 --- a/src/game/ui/font_draw.c
 +++ b/src/game/ui/font_draw.c
