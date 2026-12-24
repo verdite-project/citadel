@@ -83,6 +83,15 @@ The GPU clips in homogeneous coordinates. A separate plane rejects triangles sup
 original draw or by fog carry. The GPU check treats a visibility mismatch as a failure even if the
 fog intensities match exactly.
 
+The maps draw many faces twice, in two meshes, one over the other: the same three corners, often in
+another order. The GS's whole-number Z ties there and the later mesh shows. In D32F the depth of the two
+differed in its last bits, by the order the corners were clipped and rasterised in, and the pair flashed as
+the idle view swayed (area 33's glowing cracks). `scn_model.vert` takes each triangle's corners in the order
+of their model positions (`corner_in_order`), so both faces have the same depth and the depth test ties as
+the GS's. Faces that share a plane but not their three corners can still differ by rounding.
+The order also picks the diagonal of a face clipped at the picture's edge, which moves its light and fog by
+a few levels (15 at most over the 28 area starts, areas 70 and 91 as near to paraLLEl-GS as before).
+
 The picture between two game frames uses the stable instance lifetime, mesh and layer to pair poses.
 Camera motion also applies to newly visible objects. The view-relative layer keeps weapons attached
 to the camera. Duplicated or reused IDs do not borrow another pose. Native shadow prisms use the
