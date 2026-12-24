@@ -164,6 +164,7 @@ The heaviest found (area 61 whole, every cheat on, two runs at once): a picture'
   top. Not looked for through the whole game.
 - No turning minimap, no notes or pins.
 
+- Someone out over water shows only within 300 units of ground that was seen, so not all the way along.
 - An enemy that has walked over ground not seen yet has neither its triangle nor a ring at the place it came from.
 
 ## Checked (2026-12-23: doors, people, enemies)

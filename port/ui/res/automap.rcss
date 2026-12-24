@@ -138,15 +138,15 @@ automap-plan, automap-sign, place {
 	bottom: 0;
 	left: 0;
 	right: 0;
-	height: 36dp;
+	padding: 8dp 24dp 8dp 24dp;
 	background-color: #0b0d10c0;
 	border-top: 1dp #2f3540;
 }
 
+/* (the legend takes as many lines as it needs, the keys have the last) */
 #legend {
-	position: absolute;
-	left: 24dp;
-	top: 9dp;
+	display: block;
+	line-height: 22dp;
 	color: #b4bccb;
 }
 
@@ -168,9 +168,9 @@ automap-sign {
 }
 
 #keys {
-	position: absolute;
-	right: 24dp;
-	top: 9dp;
+	display: block;
+	line-height: 22dp;
+	text-align: right;
 	color: #8790a0;
 }
 

@@ -35,8 +35,8 @@ constexpr float FLOOR_GRAIN = 25.0f;        // the heights' shades follow the pl
 constexpr float CLOSEST = 1200.0f;          // the full map's nearest: this many world units in the box's height
 constexpr float PAN_SPEED = 0.9f;           // of the box's height, a second
 constexpr float ZOOM_SPEED = 1.8f;          // e-folds a second, a key held
-constexpr float BARS = 96.0f; // what the title and the foot cover of its height, dp (automap.rcss)
-constexpr float TITLE_BAR = 47.0f; // ... the title of those
+constexpr float FOOT = 60.0f; // the foot with a line of signs and the keys, dp, until it is laid out (automap.rcss)
+constexpr float TITLE_BAR = 47.0f; // the title over it, dp
 constexpr float WHEEL_STEP = 1.25f;
 constexpr int STICK_DEAD = 6000;
 constexpr float POINT_REACH = 12.0f; // a sign's label shows with the mouse this near its middle, dp
@@ -652,6 +652,11 @@ struct AutomapView::State {
     void other_part(int step);
     void describe_full();
     void describe_pointed();
+    float foot_height() const { // (it grows with the legend)
+        Rml::Element *foot = keys != nullptr ? keys->GetParentNode() : nullptr;
+        const float high = foot != nullptr ? foot->GetOffsetHeight() : 0;
+        return high > 0 ? high : FOOT * full_map().dp;
+    }
     void point_at(float x, float y);
     bool point_at_a_sign();
     void act(std::string_view input);
@@ -712,7 +717,7 @@ void AutomapView::State::look_at(int root) {
     if (!map.bounds.any) {
         map.bounds.add(player.x, player.z, 1000);
     }
-    map.view = automap_fit(map.bounds, map.size.x, std::max(map.size.y - BARS * map.dp, 1.0f));
+    map.view = automap_fit(map.bounds, map.size.x, std::max(map.size.y - 2 * std::max(foot_height(), TITLE_BAR * map.dp), 1.0f));
     map.least = map.view.pixels_per_unit * 0.6f;
     map.most = std::max(map.size.y / CLOSEST, map.view.pixels_per_unit);
     map.floor = 0;
@@ -899,7 +904,7 @@ void AutomapView::State::describe_pointed() {
     std::vector<MapSign> signs;
     // (not through the bars)
     if (pointing && !dragging && x >= 0 && x < map.size.x && y >= TITLE_BAR * map.dp &&
-        y < map.size.y - (BARS - TITLE_BAR) * map.dp) {
+        y < map.size.y - foot_height()) {
         const auto add = [&](const PlacedSign &sign) {
             signs.push_back({map.size.x / 2 + map_right(sign.x - map.view.x) * map.view.pixels_per_unit,
                              map.size.y / 2 + (sign.z - map.view.z) * map.view.pixels_per_unit, sign.label});
