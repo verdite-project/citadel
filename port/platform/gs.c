@@ -735,9 +735,14 @@ void port_gs_mesh_frame_piece(const void *data, size_t bytes) {
     }
 }
 
+/* the vblank as --dump-at counts it (port_script_vblank) */
+static long long dump_vblank(void) {
+    return vblanks + (long long)(port_script_vblank() - port_vblank_count());
+}
+
 static void dump(const PortGsFrame *frame, const char *suffix) {
     char path[4096];
-    int n = snprintf(path, sizeof(path), "%s/frame_%06lld%s.png", port_options.dump_frames, vblanks, suffix);
+    int n = snprintf(path, sizeof(path), "%s/frame_%06lld%s.png", port_options.dump_frames, dump_vblank(), suffix);
 
     if (n < 0 || (size_t)n >= sizeof(path)) {
         PORT_FATAL("--dump-frames: the folder's name is too long");
@@ -899,16 +904,16 @@ void port_gs_vblank(void) {
         gs_stream_vsync(recording, privileged, field);
     }
     vblanks++;
-    port_debug_at_vblank(port_vblank_count());
+    port_debug_at_vblank(port_script_vblank());
     port_flash_vblank();
     if (renderer == NULL) {
         return;
     }
     take_scale();
     dumping = port_options.dump_frames != NULL &&
-              (port_options.dump_at != NULL ? vblank_list_has(port_options.dump_at, vblanks)
-                                            : port_options.dump_every > 0 && vblanks >= port_options.dump_from &&
-                                                  vblanks % port_options.dump_every == 0);
+              (port_options.dump_at != NULL ? vblank_list_has(port_options.dump_at, dump_vblank())
+                                            : port_options.dump_every > 0 && dump_vblank() >= port_options.dump_from &&
+                                                  dump_vblank() % port_options.dump_every == 0);
     showing = port_window_is_open();
     keeping = port_flash_wants_pictures();
     frame.want = wanted(dumping, showing, keeping);

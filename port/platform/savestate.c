@@ -7,6 +7,16 @@
    made to stand still by its state function. A state is not taken while a movie plays or a memory card file is
    open: the request waits for the next vblank.
 
+   A load is taken anywhere: a movie playing is ended and a file the game was reading is closed (both are the host's,
+   and the game that used them is gone after the load). Only a memory card save being written holds it back: it is
+   done as soon as that ends, and the player is told. The state's file is read and checked first, so a bad one leaves
+   the game, or the movie, as it was.
+
+   The start point. The game's first menu frame of a run is kept as a state in memory (port_state_start_here): a quick
+   load of a save image made where the game cannot take it (a movie, a menu, an event, the death screen) puts the game
+   back there first, so it always loads from the same clean place, as at the title (port/platform/quicksave.c). The
+   ranges the game names (its options, its random numbers) are carried over it.
+
    What. Everything the game's run depends on, in this order (sync_all): game RAM, the scratchpad, VU0 and the
    register pages; the program's image of the game's and the SDK's globals (between the markers
    port/platform/state_begin.c and state_end.c); the EE threads' fibers and stacks; the kernel; the game's heap; the
@@ -42,12 +52,16 @@
 #include "port/data_dir.h"
 #include "port/file_replace.h"
 #include "port/host.h"
+#include "port/hud_fade.h"
 #include "port/lz4_block.h"
+#include "port/memory_card.h"
+#include "port/movie.h"
 #include "port/overlay.h"
 #include "port/platform.h"
 #include "port/sanitize.h"
 #include "port/savestate.h"
 #include "port/settings.h"
+#include "port/stats.h"
 
 /* The parts hand over whole regions: with ASan, the globals' image holds the redzones between them, and a stack the
    redzones of its frames (port/include/port/sanitize.h) */
@@ -140,6 +154,19 @@ static uint64_t load_vblank; /* when (with load_at_vblank; else before the game 
 static int load_at_vblank;
 static int load_slot;
 
+/* The start point (port_state_start_here) */
+#define MAX_CARRIED 4
+#define CARRIED_BYTES 0x1000
+enum { START_COMING, START_ASKED, START_TAKEN, START_NEVER };
+static int start_point = START_COMING;
+static int start_load; /* asked: the game put back there at this vblank's end */
+static struct {
+    void *data;
+    size_t size;
+} carried[MAX_CARRIED];
+static int carried_count;
+
+static int load_told; /* the player was told that a load waits */
 static int started;
 static char message[512] = "no save state taken or loaded yet";
 
@@ -215,6 +242,9 @@ static void say_failed(const char *failed, const char *why) {
 }
 
 void port_state_request_save(int slot) {
+    if (__atomic_load_n(&request, __ATOMIC_ACQUIRE) == REQUEST_LOAD) {
+        return; /* (a load that waits is not forgotten for it) */
+    }
     __atomic_store_n(&request_slot, slot, __ATOMIC_RELAXED);
     __atomic_store_n(&request, REQUEST_SAVE, __ATOMIC_RELEASE);
 }
@@ -251,9 +281,10 @@ const char *port_state_message(void) {
 }
 
 int port_state_wanted(void) {
-    uint64_t vblank = port_vblank_count();
+    uint64_t vblank = port_script_vblank();
 
     return __atomic_load_n(&request, __ATOMIC_ACQUIRE) != REQUEST_NONE || file_request != REQUEST_NONE ||
+           start_point == START_ASKED || start_load ||
            (save_at_next < save_at_count && save_at[save_at_next].vblank <= vblank) ||
            (load_pending && load_at_vblank && load_vblank <= vblank);
 }
@@ -768,6 +799,111 @@ static void start_write(Write *w) {
 }
 
 /* ---- Saving and loading, on the host's fiber ------------------------------------------------------ */
+/* The game replaced by a state in memory, wherever it is: what of it is the host's is let go first */
+static void take_in(StateBuffer *buffer) {
+    buffer->io.bytes = buffer_bytes;
+    buffer->io.loading = 1;
+    buffer->at = 0;
+    port_movie_let_go();
+    port_mc_let_go();
+    sync_all(&buffer->io);
+    if (buffer->at != buffer->size) {
+        PORT_FATAL("the save state has %zu bytes more than this program reads", buffer->size - buffer->at);
+    }
+    for (int line = 0; line < AUDIO_LINES; line++) {
+        port_audio_out_clear((AudioLine)line); /* (the sound queued before the load is not the state's) */
+    }
+    /* the save points before the state's vblank have passed */
+    while (save_at_next < save_at_count && save_at[save_at_next].vblank < port_script_vblank()) {
+        save_at_next++;
+    }
+    /* what counts from a vblank of the game before the load */
+    port_hud_fade_wake();
+    port_stats_hits_clear();
+}
+
+/* ---- The start point ------------------------------------------------------------------------------ */
+static StateBuffer start_state;
+
+void port_state_start_here(void) {
+    if (start_point == START_COMING) {
+        start_point = START_ASKED;
+    }
+}
+
+void port_state_start_carries(void *data, size_t size) {
+    size_t total = size;
+
+    if (start_point != START_COMING) {
+        return; /* (known) */
+    }
+    for (int i = 0; i < carried_count; i++) {
+        total += carried[i].size;
+    }
+    if (carried_count == MAX_CARRIED || total > CARRIED_BYTES) {
+        PORT_FATAL("the start point carries too much over");
+    }
+    carried[carried_count].data = data;
+    carried[carried_count].size = size;
+    carried_count++;
+}
+
+PortStartPoint port_state_start_point(void) {
+    if (start_point == START_TAKEN) {
+        return PORT_START_READY;
+    }
+    if (start_point == START_NEVER || unavailable() != NULL || port_gs_state_busy() != NULL) {
+        return PORT_START_NONE;
+    }
+    return PORT_START_COMING;
+}
+
+void port_state_request_load_start(void) {
+    start_load = start_point == START_TAKEN;
+}
+
+static void take_start(void) {
+    double start = port_wall_seconds();
+    uint8_t *trimmed;
+
+    if (unavailable() != NULL || port_gs_state_busy() != NULL) {
+        start_point = START_NEVER;
+        return;
+    }
+    if (busy() != NULL) {
+        return; /* (at the next vblank) */
+    }
+    start_state.io.bytes = buffer_bytes;
+    sync_all(&start_state.io);
+    trimmed = realloc(start_state.data, start_state.size);
+    if (trimmed != NULL) {
+        start_state.data = trimmed;
+        start_state.capacity = start_state.size;
+    }
+    start_point = START_TAKEN;
+    port_log("state: the start point kept at vblank %llu (%.1f MB, %.0f ms)",
+             (unsigned long long)port_vblank_count(), (double)start_state.size / 1048576.0,
+             (port_wall_seconds() - start) * 1000.0);
+}
+
+static void load_start(void) {
+    static uint8_t kept[CARRIED_BYTES];
+    double start = port_wall_seconds();
+    size_t at = 0;
+
+    for (int i = 0; i < carried_count; i++) {
+        memcpy(kept + at, carried[i].data, carried[i].size);
+        at += carried[i].size;
+    }
+    take_in(&start_state);
+    at = 0;
+    for (int i = 0; i < carried_count; i++) {
+        memcpy(carried[i].data, kept + at, carried[i].size);
+        at += carried[i].size;
+    }
+    port_log("state: back at the start point (%.0f ms)", (port_wall_seconds() - start) * 1000.0);
+}
+
 /* 1 when done (or given up), 0 when it has to wait for a later vblank. path NULL: slot's. copy_path: "" or a copy
    made once written. */
 static int save(int slot, const char *path, const char *copy_path) {
@@ -833,13 +969,29 @@ static int save(int slot, const char *path, const char *copy_path) {
     return 1;
 }
 
-/* 1 when the state was loaded. file NULL: slot's. */
-static int load(int slot, const char *file) {
+/* why a load has to wait, as the player is told, or NULL; *told: whether the player is told at all */
+static const char *load_waits(int *told) {
+    *told = 1;
+    if (port_mc_write_under_way()) {
+        return "the memory card save is done";
+    }
+    if (port_state_start_point() == PORT_START_COMING) {
+        *told = 0; /* (a second or two, before the first picture) */
+        return "the game has started";
+    }
+    return NULL;
+}
+
+typedef enum { LOAD_FAILED, LOAD_DONE, LOAD_WAITS } LoadResult;
+
+/* file NULL: slot's */
+static LoadResult load(int slot, const char *file) {
     char path[PATH_BYTES], name[PATH_BYTES + 16], done[NOTICE_BYTES], failed[NOTICE_BYTES];
     const char *why = unavailable();
     double start = port_wall_seconds();
     StateHeader header;
     StateBuffer buffer;
+    int tell;
 
     if (file != NULL) {
         snprintf(name, sizeof(name), "%s", file);
@@ -850,27 +1002,33 @@ static int load(int slot, const char *file) {
         snprintf(done, sizeof(done), "State loaded from slot %d", slot);
         snprintf(failed, sizeof(failed), "Can't load the state from slot %d", slot);
     }
-    if (why != NULL) {
-        set_message("%s", why);
-        say_failed(failed, why);
-        return 0;
+    if (why == NULL) {
+        why = port_gs_state_busy();
     }
-    why = busy();
     if (why != NULL) {
-        set_message("cannot load %s now: %s", name, why);
+        set_message("cannot load %s: %s", name, why);
         say_failed(failed, why);
-        return 0;
+        return LOAD_FAILED;
     }
-    finish_write(1); /* (it may be this very file) */
     if ((file == NULL && !slot_path(path, sizeof(path), slot, 0)) ||
         (file != NULL && snprintf(path, sizeof(path), "%s", file) >= (int)sizeof(path))) {
         set_message("cannot load %s: the path is too long", name);
         say_failed(failed, "the path is too long");
-        return 0;
+        return LOAD_FAILED;
     }
+    why = load_waits(&tell);
+    /* (one that cannot be loaded says so now, below) */
+    if (why != NULL && read_header(path, &header) && header_refused(&header) == NULL) {
+        set_message("waiting to load %s until %s", name, why);
+        if (tell && !load_told) {
+            load_told = 1;
+            notice("The load waits until %s", why);
+        }
+        return LOAD_WAITS;
+    }
+    load_told = 0;
+    finish_write(1); /* (it may be this very file) */
     memset(&buffer, 0, sizeof(buffer));
-    buffer.io.bytes = buffer_bytes;
-    buffer.io.loading = 1;
     why = read_state(path, &header, &buffer);
     if (why != NULL) {
         set_message("cannot load %s: %s", name, why);
@@ -879,26 +1037,16 @@ static int load(int slot, const char *file) {
         } else {
             say_failed(failed, why);
         }
-        return 0;
+        return LOAD_FAILED;
     }
-    sync_all(&buffer.io);
-    if (buffer.at != buffer.size) {
-        PORT_FATAL("the save state has %zu bytes more than this program reads", buffer.size - buffer.at);
-    }
+    take_in(&buffer);
     free(buffer.data);
-    for (int line = 0; line < AUDIO_LINES; line++) {
-        port_audio_out_clear((AudioLine)line); /* (the sound queued before the load is not the state's) */
-    }
-    /* the save points before the state's vblank have passed */
-    while (save_at_next < save_at_count && save_at[save_at_next].vblank < port_vblank_count()) {
-        save_at_next++;
-    }
     set_message("loaded %s, saved at vblank %llu (%.0f ms)", name, (unsigned long long)header.vblank,
                 (port_wall_seconds() - start) * 1000.0);
     if (done[0] != 0) {
         notice("%s", done);
     }
-    return 1;
+    return LOAD_DONE;
 }
 
 const char *port_state_file_usable(const char *path, long long *time) {
@@ -924,31 +1072,40 @@ void port_state_host(void) {
         started = 1;
         if (load_pending && !load_at_vblank) {
             load_pending = 0;
-            if (!load(load_slot, NULL)) {
+            start_point = START_NEVER; /* (the game never comes by its first menu) */
+            if (load(load_slot, NULL) != LOAD_DONE) {
                 exit(2);
             }
         }
     }
-    if (load_pending && load_at_vblank && load_vblank <= port_vblank_count()) {
-        load_pending = 0;
-        load(load_slot, NULL);
+    if (start_point == START_ASKED) {
+        take_start();
+    }
+    if (start_load) {
+        start_load = 0;
+        load_start();
+    }
+    if (load_pending && load_at_vblank && load_vblank <= port_script_vblank()) {
+        load_pending = load(load_slot, NULL) == LOAD_WAITS;
     }
     if (file_request == REQUEST_LOAD) {
-        file_request = REQUEST_NONE;
-        load(0, file_request_path);
+        if (load(0, file_request_path) != LOAD_WAITS) {
+            file_request = REQUEST_NONE;
+        }
     } else if (file_request == REQUEST_SAVE && save(0, file_request_path, file_request_copy)) {
         file_request = REQUEST_NONE;
     }
     kind = __atomic_load_n(&request, __ATOMIC_ACQUIRE);
     if (kind == REQUEST_LOAD) {
-        __atomic_store_n(&request, REQUEST_NONE, __ATOMIC_RELEASE);
-        load(__atomic_load_n(&request_slot, __ATOMIC_RELAXED), NULL);
+        if (load(__atomic_load_n(&request_slot, __ATOMIC_RELAXED), NULL) != LOAD_WAITS) {
+            __atomic_store_n(&request, REQUEST_NONE, __ATOMIC_RELEASE);
+        }
     } else if (kind == REQUEST_SAVE) {
         if (save(__atomic_load_n(&request_slot, __ATOMIC_RELAXED), NULL, "")) {
             __atomic_compare_exchange_n(&request, &kind, REQUEST_NONE, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
         }
     }
-    while (save_at_next < save_at_count && save_at[save_at_next].vblank <= port_vblank_count()) {
+    while (save_at_next < save_at_count && save_at[save_at_next].vblank <= port_script_vblank()) {
         if (!save(save_at[save_at_next].slot, NULL, "")) {
             break;
         }

@@ -13,8 +13,11 @@
    Each quick save to a slot is also kept in the quick save history (port/include/port/quick_history.h).
 
    A quick save also takes an exact save state beside it (port/include/port/savestate.h), and a load uses that when
-   the build that made it loads it (port_quick_load_exact): everything comes back as it was, the enemies where they
-   stood, an event half played. After an update the state no longer loads, and the image is loaded instead. */
+   the build that made it loads it: everything comes back as it was, the enemies where they
+   stood, an event half played. After an update the state no longer loads, and the image is loaded instead.
+
+   A load is taken wherever the game is (movies, menus, events, loading and death screens): docs/QUICK_SAVES.md,
+   "Where a load is taken". */
 #ifndef PORT_QUICKSAVE_H
 #define PORT_QUICKSAVE_H
 
@@ -39,9 +42,9 @@ typedef struct {
     uint32_t play_seconds; /* the game's play time */
 } PortQuickInfo;
 
-/* Asks for a quick save to `slot`, or a load from it, taken where the game can (in play for a save; in play or on
-   the title screen for a load). Safe from the window's events. A request the game has not taken within a second is
-   dropped, with a message saying why. */
+/* Asks for a quick save to `slot`, or a load from it. Safe from the window's events. A save is taken in play; one the
+   game has not taken within a second is dropped, with a message saying why. A load is taken anywhere, and never
+   dropped: only a slot that is empty or damaged is refused, at once. */
 void port_quick_request_save(int slot);
 void port_quick_request_load(int slot);
 /* A quick load from a file (the history's: port/include/port/quick_history.h); path is copied. The game's thread. */
@@ -69,11 +72,15 @@ void port_quick_vblank(void);
 
 /* What is asked for now (PORT_QUICK_) */
 int port_quick_wanted(void);
-/* (PORT_QUICK_LOAD, before the game's own load) The slot's exact state (quick<N>.stastate), taken at the vblank
-   after its image: when this build made it, after the image, the load is handed to the save states (at this vblank's
-   end) and this returns 1; else 0, and the game loads the image. */
-int port_quick_load_exact(void);
-/* The game cannot do it now: why. A key's request is dropped; the command line's waits. */
+/* The game's save images' size and the headers of their chunks (`count`, each of chunk_bytes, in `image`): a file is
+   checked against them before the game is left for it. The game gives them at its first menu frame. */
+void port_quick_image_form(const void *image, size_t size, const void *const *chunks, int count, size_t chunk_bytes);
+/* 1 when the game is at its start point for the load asked for: it takes it wherever it stands there */
+int port_quick_from_start(void);
+/* (the movie player) 1 when a load waits for the game with no start point to go back to: the movie is to end */
+int port_quick_load_waits(void);
+/* The game cannot do it now: why. A key's save is dropped, the command line's waits. A load (which comes
+   here only without a start point) is never dropped: it waits until the game can. */
 void port_quick_refuse(const char *why);
 /* Writes the save image and its info as the requested slot: 1 when written */
 int port_quick_write(const uint8_t *image, size_t size, const PortQuickInfo *info);

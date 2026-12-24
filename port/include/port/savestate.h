@@ -1,6 +1,7 @@
 /* Save states (port/platform/savestate.c, Holyland's port/include/port/savestate.h): the whole running game written
    to a file and read back. F5 saves to the quick slot (0), F7 loads it. A request is taken at the next safe point (a
-   vblank, with every EE thread parked in the kernel), never in the middle of the game's code.
+   vblank, with every EE thread parked in the kernel), never in the middle of the game's code. A load is taken
+   anywhere, in a movie too (it ends); only a memory card save being written holds it back, until it is done.
 
    A state loads only in the build that saved it, with the same disc and the same renderer (a state holds the
    renderer's own picture of the GS).
@@ -13,6 +14,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+
+#include "port/quick_load_rules.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,6 +45,16 @@ long long port_state_time(int slot);
 
 /* The last thing a request did, for the developer menu and the log ("saved to slot 0", or why not). */
 const char *port_state_message(void);
+
+/* ---- The start point (port/platform/savestate.c): where a quick load of a save image starts from when the game
+   cannot take it where it is (port/platform/quicksave.c). The game's thread. */
+/* The game's first menu frame of the run: its state is kept in memory at the next safe point (later calls: nothing) */
+void port_state_start_here(void);
+/* (before it) `size` bytes at `data`, the game's, which going back to the start point leaves as they are */
+void port_state_start_carries(void *data, size_t size);
+PortStartPoint port_state_start_point(void);
+/* Puts the game back there at this vblank's end */
+void port_state_request_load_start(void);
 
 /* ---- The port's side ------------------------------------------------------------------------- */
 

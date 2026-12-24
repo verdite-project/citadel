@@ -22,6 +22,7 @@
 
 #include "port/host.h"
 #include "port/mc_path.h"
+#include "port/memory_card.h"
 #include "port/platform.h"
 #include "port/settings.h"
 #include "port/savestate.h"
@@ -55,7 +56,10 @@ static int result_command;
 
 static struct {
     FILE *file;
+    int writes; /* opened for writing */
 } open_files[MC_MAX_OPEN];
+
+static uint64_t written_at; /* port_script_vblank when the save menu last said it writes, plus 1 (0: never) */
 
 static int finish(int command, int value) {
     result_command = command;
@@ -204,6 +208,7 @@ int sceMcOpen(int port, int slot, char *name, int mode) {
         port_log("memory card: %s did not open: %s", host_path, strerror(errno));
         return finish(2, MC_NOT_FOUND);
     }
+    open_files[fd].writes = (mode & (MC_OPEN_WRITE | MC_OPEN_CREATE)) != 0;
     return finish(2, fd);
 }
 
@@ -455,6 +460,31 @@ const char *port_mc_state_busy(void) {
         }
     }
     return NULL;
+}
+
+void port_mc_writing(void) {
+    written_at = port_script_vblank() + 1;
+}
+
+int port_mc_write_under_way(void) {
+    if (written_at != 0 && port_script_vblank() < written_at + PORT_MC_WRITE_VBLANKS) {
+        return 1;
+    }
+    for (int i = 0; i < MC_MAX_OPEN; i++) {
+        if (open_files[i].file != NULL && open_files[i].writes) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void port_mc_let_go(void) {
+    for (int i = 0; i < MC_MAX_OPEN; i++) {
+        if (open_files[i].file != NULL && fclose(open_files[i].file) != 0) {
+            port_log("memory card: a file did not close: %s", strerror(errno));
+        }
+        open_files[i].file = NULL;
+    }
 }
 
 /* (a save state) the card's calls: the folder the game is in and a result not yet given */
