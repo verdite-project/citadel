@@ -112,6 +112,7 @@ static int in_interrupt;
 
 static uint64_t ee_cycle;
 static uint64_t vblank_count;
+static uint64_t script_ahead; /* (port_script_vblank) how far loads in this run have put vblank_count back */
 static uint64_t next_vblank_start;
 static uint64_t next_vblank_end;
 
@@ -394,8 +395,8 @@ static void vblank_start(void) {
     if (!port_options.fast) {
         pace();
     }
-    port_pad_poll(vblank_count);
-    port_dev_events_vblank(vblank_count);
+    port_pad_poll((long long)port_script_vblank());
+    port_dev_events_vblank((long long)port_script_vblank());
     port_settings_poll();
     port_report_vblank();
     port_quick_vblank();
@@ -462,6 +463,10 @@ uint64_t port_ee_cycles(void) {
 
 uint64_t port_vblank_count(void) {
     return vblank_count;
+}
+
+uint64_t port_script_vblank(void) {
+    return vblank_count + script_ahead;
 }
 
 /* ---- Threads --------------------------------------------------------------------------------- */
@@ -1105,7 +1110,7 @@ void scePrintf(char *fmt, ...) {
 
 /* ---- Once a frame ----------------------------------------------------------------------------- */
 static void frame_end(void) {
-    if (port_options.frames > 0 && vblank_count >= (uint64_t)port_options.frames) {
+    if (port_options.frames > 0 && port_script_vblank() >= (uint64_t)port_options.frames) {
         port_log("stop: %lld vblanks run", port_options.frames);
         port_gs_shutdown();
         exit(0);
@@ -1114,6 +1119,8 @@ static void frame_end(void) {
 
 /* (a save state, port/platform/savestate.c) */
 void port_kernel_state(PortStateIo *io) {
+    const uint64_t script = port_script_vblank();
+
     PORT_STATE(io, threads);
     PORT_STATE(io, semas);
     PORT_STATE(io, current);
@@ -1134,6 +1141,7 @@ void port_kernel_state(PortStateIo *io) {
     PORT_STATE(io, crt_omode);
     PORT_STATE(io, crt_ffmd);
     if (io->loading) {
+        script_ahead = script > vblank_count ? script - vblank_count : 0;
         /* the vblanks are paced from here on */
         pace_start_wall = port_wall_seconds() - host_seconds();
     }

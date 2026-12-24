@@ -17,10 +17,17 @@
      then the save image, exactly as Save_StoreGame made it (the bytes a save point's save holds).
 
    Beside it, quick<N>.stastate: the save state taken at the end of the vblank the image was taken in
-   (port/platform/savestate.c), which a load uses when this build made it (port_quick_load_exact). A save removes the
+   (port/platform/savestate.c), which a load uses when this build made it (load_exact). A save removes the
    old state first, so a state is never older than its image.
 
    Requests from the keys come from the window's thread: they are taken over at the next vblank, on the game's.
+
+   A load is taken wherever the game is (port_quick_vblank, by port/include/port/quick_load_rules.h). Its file is
+   checked first: a bad one, or none, changes nothing. Then its exact state, which replaces the whole game at this
+   vblank's end, in a movie too. Without one the image: the game takes it at its next frame where it can (in play, on
+   the title screen), as before; anywhere else the game is first put back to its start point (port/platform/savestate.c:
+   its first menu frame of the run, kept in memory), and takes the image there, so that nothing of a movie, a menu, an
+   event or a death is left over. A load waits only for a memory card save being written, and for the program's start.
 
    The player is told how each request ended in a notice (port/include/port/overlay.h: a line near the foot of the
    picture for a few seconds, logged too): saved, loaded (exactly, or from the save image), or why not. A save says
@@ -38,10 +45,13 @@
 #include "port/data_dir.h"
 #include "port/file_replace.h"
 #include "port/host.h"
+#include "port/memory_card.h"
+#include "port/movie.h"
 #include "port/overlay.h"
 #include "port/platform.h"
 #include "port/quick_history.h"
 #include "port/quick_info.h"
+#include "port/quick_load_rules.h"
 #include "port/quicksave.h"
 #include "port/savestate.h"
 #include "port/settings.h"
@@ -50,7 +60,9 @@
 #define QUICK_HEADER_SIZE 40u
 #define QUICK_IMAGE_TAG 0x61534350u /* "PCSa" */
 #define QUICK_IMAGE_MAX 0x40000u
-#define REQUEST_VBLANKS 60 /* a key's request that the game has not taken by then is dropped */
+#define REQUEST_VBLANKS 60 /* a key's save that the game has not taken by then is dropped */
+#define MAX_CHUNKS 8
+#define CHUNK_BYTES 32
 #define MAX_AT 16
 #define NOTICE_SECONDS 2.5
 
@@ -59,7 +71,12 @@ typedef struct {
     int slot;
     char path[1100]; /* a file's (slot -1), or "" for the slot's */
     int patient;       /* the command line's: waits until the game can, and is never dropped */
-    uint64_t asked_at; /* the vblank it was asked at */
+    uint64_t asked_at; /* the vblank it was asked at (port_script_vblank, which no load puts back) */
+    /* a load's: */
+    int checked;       /* its file is good */
+    int exact_tried;   /* it has no exact state this build can use */
+    int from_start;    /* the game is back at its start point for it: it takes it there */
+    int told;          /* the player was told that it waits */
 } Request;
 
 typedef struct {
@@ -78,6 +95,14 @@ static PortQuickInfo expected; /* what the last load should give */
 static char loaded_label[64], image_note[96];
 static At save_at[MAX_AT], load_at[MAX_AT];
 static int save_at_count, save_at_next, load_at_count, load_at_next;
+/* What the game's save images look like (port_quick_image_form): their size and their chunks' headers */
+static size_t form_size;
+static struct {
+    size_t offset;
+    uint8_t header[CHUNK_BYTES];
+} form_chunks[MAX_CHUNKS];
+static int form_count;
+static size_t form_chunk_bytes;
 
 static void set_message(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
@@ -310,11 +335,12 @@ int port_quick_file_info(const char *path, PortQuickInfo *info) {
 static void ask(int kind, int slot, const char *path, int patient) {
     char name[1100];
 
+    memset(&request, 0, sizeof(request));
     request.kind = kind;
     request.slot = path != NULL ? -1 : slot;
     snprintf(request.path, sizeof(request.path), "%s", path != NULL ? path : "");
     request.patient = patient;
-    request.asked_at = port_vblank_count();
+    request.asked_at = port_script_vblank();
     request_name(name, sizeof(name));
     set_message(kind == PORT_QUICK_SAVE ? "saving %s asked for" : "loading %s asked for", name);
 }
@@ -340,7 +366,36 @@ void port_quick_request_load_file(const char *path) {
 }
 
 int port_quick_wanted(void) {
+    if (request.kind == PORT_QUICK_LOAD) {
+        /* (not before its file is checked, nor while a memory card save is written) */
+        return request.checked && !port_mc_write_under_way() ? PORT_QUICK_LOAD : PORT_QUICK_NONE;
+    }
     return request.kind;
+}
+
+int port_quick_from_start(void) {
+    return request.kind == PORT_QUICK_LOAD && request.from_start;
+}
+
+int port_quick_load_waits(void) {
+    return request.kind == PORT_QUICK_LOAD && request.checked && !request.from_start &&
+           port_state_start_point() == PORT_START_NONE;
+}
+
+void port_quick_image_form(const void *image, size_t size, const void *const *chunks, int count, size_t chunk_bytes) {
+    if (form_size != 0) {
+        return; /* (known) */
+    }
+    if (count > MAX_CHUNKS || chunk_bytes > CHUNK_BYTES) {
+        PORT_FATAL("a save image of %d chunks with headers of %zu bytes", count, chunk_bytes);
+    }
+    for (int i = 0; i < count; i++) {
+        form_chunks[i].offset = (size_t)((const uint8_t *)chunks[i] - (const uint8_t *)image);
+        memcpy(form_chunks[i].header, chunks[i], chunk_bytes);
+    }
+    form_count = count;
+    form_chunk_bytes = chunk_bytes;
+    form_size = size;
 }
 
 void port_quick_refuse(const char *why) {
@@ -348,31 +403,175 @@ void port_quick_refuse(const char *why) {
     char name[1100];
 
     request_name(name, sizeof(name));
+    if (request.kind == PORT_QUICK_LOAD) {
+        /* (there is no start point to load it from: drive_load) never dropped: where the game next can */
+        set_message("waiting to load %s: %s", name, why);
+        if (!request.told) {
+            request.told = 1;
+            notice("The quick load waits until you are in play or on the title screen");
+        }
+        return;
+    }
     if (request.patient) {
         set_message("waiting to %s %s: %s", what, name, why);
         return;
     }
     set_message("cannot %s %s now: %s", what, name, why);
-    if (request.kind == PORT_QUICK_SAVE) {
-        say_refused("quick save", why);
+    say_refused("quick save", why);
+    request.kind = PORT_QUICK_NONE;
+}
+
+/* The request's exact state, beside its file, when this build made it, after the image: handed to the save states,
+   which load it at this vblank's end, and 1; else 0 (and why, in image_note), and the image is loaded */
+static int load_exact(void) {
+    char path[1024], state[1100], name[1100], label[64], done[128], failed[128];
+    PortQuickInfo info;
+    long long state_time;
+    const char *why;
+    static uint8_t probe[QUICK_IMAGE_MAX]; /* (the image is checked whole, then let go) */
+    size_t image_size;
+
+    image_note[0] = 0;
+    if (request.kind != PORT_QUICK_LOAD || !target_path(path, sizeof(path), 0) ||
+        !state_beside(state, sizeof(state), path)) {
+        return 0;
+    }
+    request_name(name, sizeof(name));
+    why = port_state_file_usable(state, &state_time);
+    if (why != NULL) {
+        port_log("quick: loading %s: no exact state (%s): the game loads its save image", name, why);
+        /* (none beside it: taken where states are not, or removed; else made by another build, renderer, disc) */
+        snprintf(image_note, sizeof(image_note), "%s",
+                 strcmp(why, "there is no state there") == 0 ? "it has no exact state"
+                                                             : "this build can't use its exact state");
+        return 0;
+    }
+    /* the quick save must be whole too, and not newer than the state */
+    why = image_size_of(path, &image_size);
+    if (why == NULL) {
+        why = read_file(path, probe, image_size, &info);
+    }
+    if (why != NULL || state_time < info.time) {
+        port_log("quick: loading %s: its exact state %s: the game loads its save image", name,
+                 why != NULL ? "has no good quick save beside it" : "is older than the quick save");
+        snprintf(image_note, sizeof(image_note), "its exact state is out of date");
+        return 0;
+    }
+    request.kind = PORT_QUICK_NONE;
+    port_state_request_load_file(state);
+    /* (the player is told once the state is loaded, or why not) */
+    request_label(label, sizeof(label));
+    snprintf(done, sizeof(done), "Quick loaded %s", label);
+    snprintf(failed, sizeof(failed), "Quick load of %s failed", label);
+    port_state_file_notices(done, failed);
+    port_automap_beside_loaded(path);
+    set_message("loaded %s exactly (its save state): area %d at %.0f,%.0f,%.0f, HP %d/%d", name, (int)info.area,
+                (double)info.position[0], (double)info.position[1], (double)info.position[2], (int)info.hp,
+                (int)info.hp_max);
+    return 1;
+}
+
+/* The request's file checked whole: NULL, or why it cannot be loaded. The image's size and its chunks' headers must
+   be the game's own, so that the game is not left for a load it would refuse. */
+static const char *check_file(void) {
+    static uint8_t image[QUICK_IMAGE_MAX];
+    PortQuickInfo info;
+    char path[1024];
+    size_t size = 0;
+    const char *why;
+
+    if (!target_path(path, sizeof(path), 0)) {
+        return "the path is too long";
+    }
+    why = image_size_of(path, &size);
+    if (why == NULL && form_size != 0 && size != form_size) {
+        why = "its save image is of another size than the game's";
+    }
+    if (why == NULL) {
+        why = read_file(path, image, size, &info);
+    }
+    for (int i = 0; why == NULL && i < form_count; i++) {
+        if (memcmp(image + form_chunks[i].offset, form_chunks[i].header, form_chunk_bytes) != 0) {
+            why = "its save is not the game's";
+        }
+    }
+    return why;
+}
+
+/* A load that cannot be: said, and done with */
+static void load_failed(const char *why) {
+    char name[1100], label[64];
+
+    request_name(name, sizeof(name));
+    request_label(label, sizeof(label));
+    set_message("cannot load %s: %s", name, why);
+    if (request.path[0] == 0 && strcmp(why, "there is no such quick save") == 0) {
+        notice("Nothing to quick load: %s is empty", label);
     } else {
-        notice("Can't quick load here (only in play or on the title screen)");
+        notice("Can't quick load %s: %s", label, why);
     }
     request.kind = PORT_QUICK_NONE;
 }
 
+/* The load asked for, moved on: once a vblank, on the game's thread, before the vblank's safe point */
+static void drive_load(void) {
+    PortQuickLoadView view;
+    const char *why;
+
+    if (!request.checked) {
+        why = check_file();
+        if (why != NULL) {
+            load_failed(why);
+            return;
+        }
+        request.checked = 1;
+    }
+    if (request.from_start) {
+        return; /* (the game takes it at its next frame) */
+    }
+    memset(&view, 0, sizeof(view));
+    view.card_writing = port_mc_write_under_way();
+    view.start = port_state_start_point();
+    view.exact_tried = request.exact_tried;
+    if (port_quick_load_step(&view) == PORT_QUICK_LOAD_EXACT) {
+        if (load_exact()) {
+            return;
+        }
+        request.exact_tried = view.exact_tried = 1;
+    }
+    switch (port_quick_load_step(&view)) {
+    case PORT_QUICK_LOAD_HOLD_CARD:
+        set_message("the load waits: a memory card save is being written");
+        if (!request.told) {
+            request.told = 1;
+            notice("The quick load waits until the memory card save is done");
+        }
+        break;
+    case PORT_QUICK_LOAD_HOLD_START:
+        set_message("the load waits: the game is starting");
+        break;
+    case PORT_QUICK_LOAD_FROM_START:
+        port_log("quick: the game goes back to its start point for the load");
+        request.from_start = 1;
+        port_state_request_load_start();
+        break;
+    case PORT_QUICK_LOAD_EXACT:
+    case PORT_QUICK_LOAD_ASK_GAME:
+        break;
+    }
+}
+
 void port_quick_vblank(void) {
-    uint64_t vblank = port_vblank_count();
+    uint64_t vblank = port_script_vblank();
     int kind = __atomic_exchange_n(&key_kind, PORT_QUICK_NONE, __ATOMIC_ACQUIRE);
 
-    if (kind != PORT_QUICK_NONE) {
+    if (kind == PORT_QUICK_SAVE && request.kind == PORT_QUICK_LOAD) {
+        notice("Can't quick save now: a quick load is under way");
+    } else if (kind != PORT_QUICK_NONE) {
         ask(kind, __atomic_load_n(&key_slot, __ATOMIC_RELAXED), NULL, 0);
     }
-    if (request.kind != PORT_QUICK_NONE && !request.patient && vblank - request.asked_at > REQUEST_VBLANKS) {
-        port_quick_refuse(request.kind == PORT_QUICK_SAVE
-                              ? "not in play (a menu, an event or a loading screen; quick saves are taken in play)"
-                              : "the game cannot load from here (quick loads are taken in play and on the title "
-                                "screen)");
+    if (request.kind == PORT_QUICK_SAVE && !request.patient && vblank - request.asked_at > REQUEST_VBLANKS) {
+        port_quick_refuse("not in play (a menu, an event or a loading screen; quick saves are taken in play)");
     }
     if (request.kind == PORT_QUICK_NONE && save_at_next < save_at_count && save_at[save_at_next].vblank <= vblank) {
         ask(PORT_QUICK_SAVE, save_at[save_at_next].slot, NULL, 1);
@@ -381,6 +580,9 @@ void port_quick_vblank(void) {
     if (request.kind == PORT_QUICK_NONE && load_at_next < load_at_count && load_at[load_at_next].vblank <= vblank) {
         ask(PORT_QUICK_LOAD, load_at[load_at_next].slot, load_at[load_at_next].path, 1);
         load_at_next++;
+    }
+    if (request.kind == PORT_QUICK_LOAD) {
+        drive_load();
     }
 }
 
@@ -486,76 +688,20 @@ int port_quick_write(const uint8_t *image, size_t size, const PortQuickInfo *gam
 }
 
 int port_quick_read(uint8_t *image, size_t size, PortQuickInfo *info) {
-    char path[1024], name[1100], label[64];
+    char path[1024];
     const char *why;
 
-    request_name(name, sizeof(name));
-    request_label(label, sizeof(label));
     if (!target_path(path, sizeof(path), 0)) {
         why = "the path is too long";
     } else {
         why = read_file(path, image, size, info);
     }
     if (why != NULL) {
-        set_message("cannot load %s: %s", name, why);
-        if (request.path[0] == 0 && strcmp(why, "there is no such quick save") == 0) {
-            notice("Nothing to quick load: %s is empty", label);
-        } else {
-            notice("Can't quick load %s: %s", label, why);
-        }
-        request.kind = PORT_QUICK_NONE;
+        load_failed(why);
         return 0;
     }
     expected = *info;
     port_automap_beside_loaded(path);
-    return 1;
-}
-
-int port_quick_load_exact(void) {
-    char path[1024], state[1100], name[1100], label[64], done[128], failed[128];
-    PortQuickInfo info;
-    long long state_time;
-    const char *why;
-    static uint8_t probe[QUICK_IMAGE_MAX]; /* (the image is checked whole, then let go) */
-    size_t image_size;
-
-    image_note[0] = 0;
-    if (request.kind != PORT_QUICK_LOAD || !target_path(path, sizeof(path), 0) ||
-        !state_beside(state, sizeof(state), path)) {
-        return 0;
-    }
-    request_name(name, sizeof(name));
-    why = port_state_file_usable(state, &state_time);
-    if (why != NULL) {
-        port_log("quick: loading %s: no exact state (%s): the game loads its save image", name, why);
-        /* (none beside it: taken where states are not, or removed; else made by another build, renderer, disc) */
-        snprintf(image_note, sizeof(image_note), "%s",
-                 strcmp(why, "there is no state there") == 0 ? "it has no exact state"
-                                                             : "this build can't use its exact state");
-        return 0;
-    }
-    /* the quick save must be whole too, and not newer than the state */
-    why = image_size_of(path, &image_size);
-    if (why == NULL) {
-        why = read_file(path, probe, image_size, &info);
-    }
-    if (why != NULL || state_time < info.time) {
-        port_log("quick: loading %s: its exact state %s: the game loads its save image", name,
-                 why != NULL ? "has no good quick save beside it" : "is older than the quick save");
-        snprintf(image_note, sizeof(image_note), "its exact state is out of date");
-        return 0;
-    }
-    request.kind = PORT_QUICK_NONE;
-    port_state_request_load_file(state);
-    /* (the player is told once the state is loaded, or why not) */
-    request_label(label, sizeof(label));
-    snprintf(done, sizeof(done), "Quick loaded %s", label);
-    snprintf(failed, sizeof(failed), "Quick load of %s failed", label);
-    port_state_file_notices(done, failed);
-    port_automap_beside_loaded(path);
-    set_message("loaded %s exactly (its save state): area %d at %.0f,%.0f,%.0f, HP %d/%d", name, (int)info.area,
-                (double)info.position[0], (double)info.position[1], (double)info.position[2], (int)info.hp,
-                (int)info.hp_max);
     return 1;
 }
 

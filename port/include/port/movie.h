@@ -10,4 +10,10 @@ typedef enum { PORT_MOVIE_ENDED, PORT_MOVIE_CANCELLED, PORT_MOVIE_FAILED } PortM
    checks once a picture. volume: the SPU's, 0 to 0x3FFF. It says why when it fails. */
 PortMovieResult port_movie_play(const char *path, int (*cancel)(void), int volume);
 
+/* 1 while a movie plays */
+int port_movie_playing(void);
+/* (a state is about to replace the game: port/platform/savestate.c) Ends the movie playing, if any: its decoder,
+   its buffers and its sound are let go. port_movie_play does not return: the thread it ran on is the state's. */
+void port_movie_let_go(void);
+
 #endif

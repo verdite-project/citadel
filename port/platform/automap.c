@@ -456,7 +456,9 @@ void port_automap_set_player(const PortAutomapPlayer *player) {
 void port_automap_player(PortAutomapPlayer *out) {
     if (out != NULL) {
         *out = automap.player;
-        if (port_vblank_count() > automap.polled_vblank + STALE_VBLANKS) {
+        /* (a count before the poll's: a load put it back) */
+        if (port_vblank_count() > automap.polled_vblank + STALE_VBLANKS ||
+            port_vblank_count() < automap.polled_vblank) {
             out->in_play = 0;
         }
     }

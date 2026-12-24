@@ -75,7 +75,7 @@ int port_teleport_init(const char *spec) {
 }
 
 void port_teleport_vblank(void) {
-    if (command_vblank >= 0 && (long long)port_vblank_count() >= command_vblank) {
+    if (command_vblank >= 0 && (long long)port_script_vblank() >= command_vblank) {
         command_vblank = -1;
         port_teleport_request(command_map);
     }
