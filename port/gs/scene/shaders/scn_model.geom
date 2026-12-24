@@ -3,7 +3,11 @@
 // crosses the game's frustum it first acquires a new lit corner in 3D.
 // Vulkan's noperspective alone would extrapolate through the original
 // corner, even when it is behind the camera. Keep texture coordinates
-// perspective-correct and retain the original fan's diagonal.
+// perspective-correct. The corners come in the order of their places in the
+// model (scn_model.vert's corner_in_order), so a face drawn twice is clipped
+// and cut into the same fan both times, and has the same depth. The fan's
+// diagonal can differ from the original strip's: light and fog across a
+// clipped face then differ by a few levels.
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 21) out;
 

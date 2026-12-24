@@ -4,7 +4,8 @@
 // (port/platform/model_maths.c, checked against VU1 vertex by vertex), from the record's set-up.
 //
 // The batch's strip as a list of triangles, drawn without an index buffer: triangle t (from 2) is the strip's
-// vertices t-2, t-1, t, so draw d's gl_VertexIndex starts at zero and is 3 (t - 2) + corner. A triangle is not drawn where
+// vertices t-2, t-1, t, so draw d's gl_VertexIndex starts at zero and is 3 (t - 2) + corner (the corners in an order
+// of their own: corner_in_order). A triangle is not drawn where
 // its last vertex (t) says so (VU1: XYZF2's ADC): its own kick bit, or its fog's carry (scn_model.glsl); all three
 // corners then cull it, each working out that vertex's fog. The GPU clips: by the clip test's six planes (VU1's clip
 // matrix; without the test, by the eye's), and divides. Depth as the screen's z / w, unrounded (D32F). The
@@ -41,6 +42,25 @@ out gl_PerVertex {
     vec4 gl_Position;
     float gl_ClipDistance[7];
 };
+
+bool placed_before(vec3 a, vec3 b) {
+    return a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z;
+}
+
+// Which of the strip's three vertices from `first` is the triangle's corner'th, in the order of their places in the
+// model. The maps draw some faces twice, in two meshes (area 33: a dark floor and the glow over it), the same three
+// corners in another order: the GS's whole Z ties and the later one shows. The clipping and the rasteriser's depth
+// round by the corners' order, and D32F keeps the last bit, so the two faces came apart by it, pixel by pixel, and
+// flashed as the view swayed. In one order both have the same depth to the bit, and GREATER_OR_EQUAL ties as the GS.
+uint corner_in_order(uint first, uint corner) {
+    vec3 a = model_vertices[first].position, b = model_vertices[first + 1u].position,
+         c = model_vertices[first + 2u].position;
+    // how many of the others come before each (of two in one place, the strip's first)
+    bool ba = placed_before(b, a), ca = placed_before(c, a), cb = placed_before(c, b);
+    uint rank_a = uint(ba) + uint(ca);
+    uint rank_b = uint(!ba) + uint(cb);
+    return rank_a == corner ? 0u : rank_b == corner ? 1u : 2u;
+}
 
 void main() {
     ModelDraw d = model_draws[gl_InstanceIndex];
@@ -84,6 +104,7 @@ void main() {
         v_whole_fog = v_fog = 255.0;
         return;
     }
+    index = closing - 2u + corner_in_order(d.first_vertex + closing - 2u, local % 3u);
     ModelTargetsAt targets = ModelTargetsAt(d.targets_first, d.targets_count);
     ModelPlaced p = model_place(d.setup, d.material, d.pass, model_vertices[d.first_vertex + index], index, targets);
     uint closing_flags = p.flags;
