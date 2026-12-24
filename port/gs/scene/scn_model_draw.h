@@ -59,10 +59,14 @@ struct ModelPacket {
     PortDrawMaterial surface{};
 };
 
+// ModelDraw.flags (scn_model.vert): flat-shaded; a mesh drawn over the map (not one of its own parts), which wins the
+// ties of the GS's whole-number depth against it
+inline constexpr uint32_t model_draw_flat = 1, model_draw_over_map = 2;
+
 // std430 layout of scn_model.vert's ModelDraw. Vertex and target offsets are
 // resolved at recording time, when the backing buffer is known.
 struct ModelDraw {
-    uint32_t setup, pass, first_vertex, flat_colour;
+    uint32_t setup, pass, first_vertex, flags;
     uint32_t targets_first, targets_count;
     float offset[2];
     PortModelMaterial material;
