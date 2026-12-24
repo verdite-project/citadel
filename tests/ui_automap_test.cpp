@@ -1,7 +1,7 @@
 // The automap's drawing (port/ui/automap_chart.cpp, automap_draw.cpp): an area's lines and light rim from its
 // triangles, only what was seen drawn and softly at its edge, other floors dimmer and under the player's, a border
 // between two explored areas not drawn; the full map fitted to what was seen; the floors to step through; the signs;
-// the arrow the way the player faces (north up); the names.
+// the arrow the way the player faces (-z up), its left the player's left; the names.
 #include "automap_chart.hpp"
 #include "automap_draw.hpp"
 
@@ -119,6 +119,9 @@ Seen look_at(const ChartMesh &mesh, float x, float y) {
     return out;
 }
 
+// ... over a place in the world, a tenth of its units from the mesh's (0, 0)
+Seen look_at_world(const ChartMesh &mesh, float x, float z) { return look_at(mesh, map_right(x), z); }
+
 float lines_length(const AreaChart &chart, bool wall, bool inner) {
     float sum = 0;
     for (const ChartLine &line : chart.lines) {
@@ -193,24 +196,24 @@ void drawing() {
     ChartLook all = look();
     all.reveal = true;
     chart_mesh(areas, all, mesh);
-    CHECK(look_at(mesh, 200, 100).a > 0.99f && look_at(mesh, 350, 50).a > 0.99f);
+    CHECK(look_at_world(mesh, 200, 100).a > 0.99f && look_at_world(mesh, 350, 50).a > 0.99f);
 
     // the west half seen: there whole, softly gone a cell past it
     t.see(0, 0, 2000, 2000);
     chart_mesh(areas, look(), mesh);
-    const Seen level = look_at(mesh, 100, 100);
+    const Seen level = look_at_world(mesh, 100, 100);
     CHECK(level.a > 0.99f && std::fabs(level.r - 0x74) < 2 && std::fabs(level.b - 0x86) < 2);
-    CHECK(look_at(mesh, 200.3f, 71.3f).a > 0.2f && look_at(mesh, 200.3f, 71.3f).a < 0.8f);
-    CHECK(look_at(mesh, 230, 100).a == 0);
+    CHECK(look_at_world(mesh, 200.3f, 71.3f).a > 0.2f && look_at_world(mesh, 200.3f, 71.3f).a < 0.8f);
+    CHECK(look_at_world(mesh, 230, 100).a == 0);
     CHECK(chart_seen(t.plan, 1000, 1000, 0) == 1 && chart_seen(t.plan, 3000, 1000, 0) == 0);
 
     // looked at from another height: dimmer; half as opaque when asked
     chart_mesh(areas, look(2000), mesh);
-    CHECK(look_at(mesh, 100, 100).r < level.r * 0.7f && look_at(mesh, 100, 100).a > 0.99f);
+    CHECK(look_at_world(mesh, 100, 100).r < level.r * 0.7f && look_at_world(mesh, 100, 100).a > 0.99f);
     ChartLook thin = look();
     thin.opacity = 0.5f;
     chart_mesh(areas, thin, mesh);
-    CHECK(std::fabs(look_at(mesh, 103.7f, 71.3f).a - 0.5f) < 0.02f);
+    CHECK(std::fabs(look_at_world(mesh, 103.7f, 71.3f).a - 0.5f) < 0.02f);
 
     // only what is about the place asked for
     ChartLook far = look();
@@ -227,9 +230,9 @@ void drawing() {
     two.make();
     ChartArea both[] = {two.at()};
     chart_mesh(both, look(0), mesh);
-    CHECK(std::fabs(look_at(mesh, 100, 100).r - level.r) < 2);
+    CHECK(std::fabs(look_at_world(mesh, 100, 100).r - level.r) < 2);
     chart_mesh(both, look(1000), mesh);
-    CHECK(std::fabs(look_at(mesh, 100, 100).r - level.r) < 2);
+    CHECK(std::fabs(look_at_world(mesh, 100, 100).r - level.r) < 2);
 }
 
 void borders() {
@@ -241,12 +244,12 @@ void borders() {
     a.make(), b.make();
     ChartArea areas[] = {a.at(), b.at(2000, 0, 0)};
     ChartMesh mesh;
-    const auto line_there = [&] { return look_at(mesh, 200, 50).b > 0x86 + 15; };
+    const auto line_there = [&] { return look_at_world(mesh, 200, 50).b > 0x86 + 15; };
     chart_mesh(areas, look(), mesh);
     CHECK(line_there());
     b.see(0, 0, 2000, 1000);
     chart_mesh(areas, look(), mesh);
-    CHECK(!line_there() && look_at(mesh, 300, 50).a > 0.99f);
+    CHECK(!line_there() && look_at_world(mesh, 300, 50).a > 0.99f);
 }
 
 void views() {
@@ -294,12 +297,32 @@ void signs() {
 }
 
 void arrow() {
-    ChartMesh north, east;
-    automap_arrow(north, 0, 20); // yaw 0 faces -z: up
-    automap_arrow(east, -1.5707963f, 20); // yaw -pi/2: forward (1, 0): east, right
-    CHECK(north.vertices.size() == east.vertices.size() && north.indices == east.indices);
-    CHECK(look_at(north, 0, -9).a > 0.9f && look_at(north, 0, 14).a == 0 && look_at(north, -9, -9).a == 0);
-    CHECK(look_at(east, 9, 0).a > 0.9f && look_at(east, -14, 0).a == 0);
+    ChartMesh ahead, right, left;
+    automap_arrow(ahead, 0, 20);            // yaw 0 faces -z: up
+    automap_arrow(right, 1.5707963f, 20);   // the game's turn right adds to the yaw (PLAYER_AXIS_TURN_RIGHT)
+    automap_arrow(left, -1.5707963f, 20);
+    CHECK(ahead.vertices.size() == right.vertices.size() && ahead.indices == right.indices);
+    CHECK(look_at(ahead, 0, -9).a > 0.9f && look_at(ahead, 0, 14).a == 0 && look_at(ahead, -9, -9).a == 0);
+    CHECK(look_at(right, 9, 0).a > 0.9f && look_at(right, -14, 0).a == 0);
+    CHECK(look_at(left, -9, 0).a > 0.9f && look_at(left, 14, 0).a == 0);
+}
+
+// The map is not the world's mirror image: what is ahead after a turn right is on the right of the picture, where the
+// arrow then points
+void handed() {
+    TestArea t(1);
+    t.floor(0, 0, 4000, 4000, 0);
+    t.make();
+    ChartArea areas[] = {t.at()};
+    ChartLook about = look();
+    about.reveal = true;
+    // the player at the +x end of the floor, so that all of it is ahead once it has turned to face -x
+    about.x = 3900, about.z = 2000;
+    const float yaw = 1.5707963f, ahead_x = about.x - 1000 * std::sin(yaw); // Player_GetForwardVector
+    CHECK(ahead_x < about.x && t.chart.floor_at(ahead_x, 2000, 0, 10));
+    ChartMesh mesh;
+    chart_mesh(areas, about, mesh);
+    CHECK(look_at(mesh, 100, 0).a > 0.99f && look_at(mesh, -100, 0).a == 0);
 }
 
 void names() {
@@ -317,6 +340,7 @@ int main() {
     views();
     signs();
     arrow();
+    handed();
     names();
     if (failures != 0) {
         std::printf("ui_automap: %d failed\n", failures);

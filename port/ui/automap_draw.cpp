@@ -227,7 +227,7 @@ bool automap_seen_at(const PortAutomapPlan &plan, float x, float z) {
 
 void automap_arrow(ChartMesh &mesh, float heading, float size) {
     // the game's forward: (-sin yaw, -cos yaw) in x and z (Player_GetForwardVector); z is down on the map
-    const float dx = -std::sin(heading), dy = -std::cos(heading);
+    const float dx = map_right(-std::sin(heading)), dy = -std::cos(heading);
     const auto shape = [&](float tip, float back, float wide, float notch) {
         return std::array{dx * tip,  dy * tip,  -dx * back - dy * wide, -dy * back + dx * wide,
                           -dx * notch, -dy * notch, -dx * back + dy * wide, -dy * back - dx * wide};

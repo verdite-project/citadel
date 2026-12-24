@@ -1,7 +1,7 @@
 // The automap's view and signs (automap_draw.cpp), for automap_view.cpp: where a box looks, how far the explored part
 // reaches, the floors to step through, the icons and the player's arrow (as triangles, automap_chart.hpp's ChartMesh),
-// and an area's name. Only arithmetic: no RmlUi, no game; the tests call them alone. North is -z (up), east +x
-// (right). The game's thread.
+// and an area's name. Only arithmetic: no RmlUi, no game; the tests call them alone. -z is up, -x is
+// right (map_right). The game's thread.
 #pragma once
 
 #include <span>

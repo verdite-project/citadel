@@ -622,7 +622,7 @@ class Painter {
 
   private:
     static int cell(float d) { return static_cast<int>(std::floor(d / PORT_AUTOMAP_CELL)); }
-    float px(float x) const { return (x + area_.x - look_.x) * look_.pixels_per_unit; }
+    float px(float x) const { return map_right(x + area_.x - look_.x) * look_.pixels_per_unit; }
     float py(float z) const { return (z + area_.z - look_.z) * look_.pixels_per_unit; }
     // 0 on the player's level, 1 on another
     float away(float y) const { return smooth(LEVEL, OTHER, std::fabs(y + area_.y - look_.floor_y)); }

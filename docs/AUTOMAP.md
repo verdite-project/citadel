@@ -24,7 +24,8 @@ reads the game's state: on or off, the game plays the same.
   F1 closes it and opens the player menu. There is no controller button for opening it by default (`bindings`).
 - The floors at the player's height are bright, with a lighter rim along the walls and ice blue lines where a wall
   stands; from 300 to 700 units above or below they dim to the greys of another level. A floor that ends without a
-  wall (a drop) has a fainter line. The arrow is the player; north (-z) is up.
+  wall (a drop) has a fainter line. The arrow is the player. -z is up and -x is right, as the
+  game's world is handed (with +x on the right the map would be its mirror image: `map_right`).
 - **What is seen**: the floor out to 3000 units, to the first wall or closed door, up and down slopes and steps, and
   a floor up to 600 below a ledge. Never one overhead. The edge of what was seen is soft.
 - **Places used**: where the player has saved, traded, healed or repaired. Only ones already used.

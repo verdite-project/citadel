@@ -213,7 +213,7 @@ class MapPicture {
         const float mx = box_.at.x + box_.size.x * 0.5f, my = box_.at.y + box_.size.y * 0.5f;
         const float scale = box_.view.pixels_per_unit;
         if (Draw *draw = recorded(frame, map_draw_)) {
-            draw->translate_x = mx + (x_ - box_.view.x) * scale;
+            draw->translate_x = mx + map_right(x_ - box_.view.x) * scale;
             draw->translate_y = my + (z_ - box_.view.z) * scale;
             draw->clipped = true;
             draw->clip = clip;
@@ -221,7 +221,7 @@ class MapPicture {
         if (Draw *draw = recorded(frame, arrow_draw_)) {
             float x, z;
             const bool here = place_of(player, &x, &z);
-            draw->translate_x = here ? mx + (x - box_.view.x) * scale : -1000.0f;
+            draw->translate_x = here ? mx + map_right(x - box_.view.x) * scale : -1000.0f;
             draw->translate_y = here ? my + (z - box_.view.z) * scale : -1000.0f;
             draw->clipped = true;
             draw->clip = clip;
@@ -278,7 +278,7 @@ class MapPicture {
                     return;
                 }
                 const bool other_floor = std::fabs(y + area.y - look.floor_y) > PORT_AUTOMAP_SIGHT_UP;
-                automap_icon(mesh_, icon, (x + area.x - look.x) * look.pixels_per_unit,
+                automap_icon(mesh_, icon, map_right(x + area.x - look.x) * look.pixels_per_unit,
                              (z + area.z - look.z) * look.pixels_per_unit, size * grow,
                              look.opacity * (other_floor ? 0.35f : 1.0f) * (done ? 0.4f : 1.0f));
             };
@@ -619,7 +619,7 @@ void AutomapView::State::open_full() {
 void AutomapView::State::zoom(float factor, float px, float py) {
     FullMap &map = full_map();
     map.hold_px = px, map.hold_py = py;
-    map.hold_x = map.view.x + px / map.view.pixels_per_unit;
+    map.hold_x = map.view.x + map_right(px) / map.view.pixels_per_unit;
     map.hold_z = map.view.z + py / map.view.pixels_per_unit;
     map.zoom_to = std::clamp(map.zoom_to * factor, map.least, map.most);
 }
@@ -659,12 +659,12 @@ void AutomapView::State::move_full(float dt) {
         const float to = std::log(map.zoom_to), was = std::log(map.view.pixels_per_unit);
         const float next = was + (to - was) * (1 - std::exp(-18 * dt));
         map.view.pixels_per_unit = std::fabs(to - next) < 0.002f ? map.zoom_to : std::exp(next);
-        map.view.x = map.hold_x - map.hold_px / map.view.pixels_per_unit;
+        map.view.x = map.hold_x - map_right(map.hold_px) / map.view.pixels_per_unit;
         map.view.z = map.hold_z - map.hold_py / map.view.pixels_per_unit;
     }
     float x = (held[RIGHT] ? 1.0f : 0.0f) - (held[LEFT] ? 1.0f : 0.0f) + stick_x;
     float z = (held[DOWN] ? 1.0f : 0.0f) - (held[UP] ? 1.0f : 0.0f) + stick_y;
-    x = std::clamp(x, -1.0f, 1.0f), z = std::clamp(z, -1.0f, 1.0f);
+    x = map_right(std::clamp(x, -1.0f, 1.0f)), z = std::clamp(z, -1.0f, 1.0f);
     const float speed = PAN_SPEED * map.size.y / map.view.pixels_per_unit * dt;
     map.view.x += x * speed, map.hold_x += x * speed;
     map.view.z += z * speed, map.hold_z += z * speed;
@@ -740,7 +740,7 @@ void AutomapView::State::describe_full() {
         }
         const Region &region = map.regions[i];
         put_text(names[i], escaped(automap_area_name(region.map)));
-        const float x = map.size.x / 2 + (region.x - map.view.x) * map.view.pixels_per_unit;
+        const float x = map.size.x / 2 + map_right(region.x - map.view.x) * map.view.pixels_per_unit;
         const float y = map.size.y / 2 + (region.z - map.view.z) * map.view.pixels_per_unit;
         names[i]->SetProperty(Rml::PropertyId::Left, Rml::Property(std::round(x), Rml::Unit::PX));
         names[i]->SetProperty(Rml::PropertyId::Top, Rml::Property(std::round(y), Rml::Unit::PX));
@@ -940,7 +940,8 @@ bool AutomapView::event(const SDL_Event &event) {
     case SDL_EVENT_MOUSE_MOTION:
         if (s.dragging && map.placed) {
             const float d = State::density(event) / map.view.pixels_per_unit;
-            map.view.x -= event.motion.xrel * d, map.hold_x -= event.motion.xrel * d;
+            const float x = map_right(event.motion.xrel) * d;
+            map.view.x -= x, map.hold_x -= x;
             map.view.z -= event.motion.yrel * d, map.hold_z -= event.motion.yrel * d;
         }
         return true;

@@ -1,6 +1,6 @@
 // The automap's drawing as triangles (automap_chart.cpp): each area's floors as the collision mesh has them, a light
 // rim along their walls, and lines where the floor ends or a wall stands on it, soft at the edge of what was seen.
-// Only arithmetic: no RmlUi, no game; the tests call it alone. North is -z (up), east +x (right). y grows downward.
+// Only arithmetic: no RmlUi, no game; the tests call it alone. -z is up and -x is right (map_right). y grows downward.
 //
 // Two steps. AreaChart is what follows from an area's shape alone (once an area). chart_mesh draws the areas about a
 // place at a scale (when the fog, the height or the scale changes); between, the mesh is only moved.
@@ -15,6 +15,11 @@ extern "C" {
 }
 
 namespace ui {
+
+// A world x as the map has it, growing to the right. The game's world has -x on the right of one who faces -z: turning
+// right adds to the yaw, whose forward is (-sin, -cos) in x and z, and a step right goes to -x. With +x on the right the
+// map would be the world's mirror image. Its own inverse.
+constexpr float map_right(float x) { return -x; }
 
 struct ChartPoint {
     float x, y, z;
