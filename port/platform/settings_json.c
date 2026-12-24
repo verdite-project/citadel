@@ -97,6 +97,7 @@ static PortAutomapSettings read_automap(const cJSON *object, PortAutomapSettings
     s.cheat_items = read_bool(object, "cheat_items", fallback.cheat_items);
     s.cheat_mechanisms = read_bool(object, "cheat_mechanisms", fallback.cheat_mechanisms);
     s.cheat_reveal = read_bool(object, "cheat_reveal", fallback.cheat_reveal);
+    s.cheat_enemies = read_bool(object, "cheat_enemies", fallback.cheat_enemies);
     return s;
 }
 
@@ -112,7 +113,8 @@ static int write_automap(cJSON *root, const PortAutomapSettings *automap) {
            cJSON_AddBoolToObject(object, "name", automap->minimap_name) != NULL &&
            cJSON_AddBoolToObject(object, "cheat_items", automap->cheat_items) != NULL &&
            cJSON_AddBoolToObject(object, "cheat_mechanisms", automap->cheat_mechanisms) != NULL &&
-           cJSON_AddBoolToObject(object, "cheat_reveal", automap->cheat_reveal) != NULL;
+           cJSON_AddBoolToObject(object, "cheat_reveal", automap->cheat_reveal) != NULL &&
+           cJSON_AddBoolToObject(object, "cheat_enemies", automap->cheat_enemies) != NULL;
 }
 
 /* "audio": its own object, each volume 0 to 100 and "mute", the others the fallback's */

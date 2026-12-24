@@ -1,15 +1,16 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..1e2d0ed3e4311257b2a2ccc80c5e04d2dd881ecc
+index 0000000000000000000000000000000000000000..37747d229cc036bf29a63a78f6e64d8a30768d3f
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,889 @@
+@@ -0,0 +1,1000 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
 +   game's state; it changes nothing. */
 +#include "actor.h"
 +#include "game/collision_mesh.h"
++#include "game/enemy.h"
 +#include "game/gfx.h"
 +#include "game/map.h"
 +#include "game/save.h"
@@ -795,6 +796,115 @@ index 0000000000000000000000000000000000000000..1e2d0ed3e4311257b2a2ccc80c5e04d2
 +    port_automap_set_markers(area->id, automap_markers, count);
 +}
 +
++/* ---- Who is there ------------------------------------------------------------------------------------------------- */
++/* Nothing in an actor says that it is a person and not an enemy: those are the creatures below, in the places below where
++   the creature is an enemy elsewhere (-1: anywhere), from reading every creature's script. (Of all scripts only theirs
++   ever call SetTalkable or show the words of someone speaking to the player and go on living at peace.) */
++typedef struct {
++    s16 creature, area, spawn;
++    s16 fights; /* it can turn on the player: its script leaves its peace as it is hit */
++} Automap_Person;
++static const Automap_Person automap_people[] = {
++    { 25, -1, -1, 1 }, { 26, -1, -1, 0 }, { 92, -1, -1, 1 }, { 94, -1, -1, 0 },  { 95, -1, -1, 0 },
++    { 98, -1, -1, 0 }, { 119, -1, -1, 1 }, { 33, 50, 0, 1 }, { 33, 52, 0, 1 },   { 37, 60, 6, 1 },
++    { 37, 62, 3, 1 },  { 37, 62, 4, 1 },  { 37, 62, 5, 1 },  { 37, 63, 9, 1 },   { 37, 63, 40, 1 },
++    { 38, 60, 8, 1 },  { 38, 62, 7, 1 },
++};
++
++static const Automap_Person *Automap_PersonAt(s32 creature, s32 area, s32 spawn) {
++    s32 i;
++
++    for (i = 0; i < (s32)(sizeof(automap_people) / sizeof(automap_people[0])); i++) {
++        const Automap_Person *p = &automap_people[i];
++
++        if (p->creature == creature && (p->area < 0 || (p->area == area && p->spawn == spawn))) {
++            return p;
++        }
++    }
++    return NULL;
++}
++
++/* by actor slot: the one hit there (the game forgets the count now and then; the map does not, while it lives) */
++static struct {
++    s16 creature, area, spawn;
++    u8 hit;
++} automap_met[ACTOR_MAX];
++
++/* what the map calls the actor: an enemy, someone to talk to, someone else, or -1: not there to be seen */
++static s32 Automap_ActorKind(s32 slot, const Actor *actor, s32 area, s32 spawn) {
++    const EnemyState *state = &actor->enemy;
++    const Automap_Person *person = Automap_PersonAt(actor->id, area, spawn);
++
++    if (automap_met[slot].creature != (s16)actor->id || automap_met[slot].area != (s16)area ||
++            automap_met[slot].spawn != (s16)spawn) {
++        automap_met[slot].creature = (s16)actor->id;
++        automap_met[slot].area = (s16)area;
++        automap_met[slot].spawn = (s16)spawn;
++        automap_met[slot].hit = 0;
++    }
++    automap_met[slot].hit |= state->hits_taken != 0;
++    /* (its script keeps a person at peace from being pushed about, and lets go of that as it turns to fight) */
++    if (person == NULL || (person->fights && (automap_met[slot].hit || !state->immovable))) {
++        return PORT_AUTOMAP_ACTOR_ENEMY;
++    }
++    /* (not one that is hidden, or yet to appear: as Enemies_DrawAll and Enemy_CanAct leave it out) */
++    if (actor->busy || state->out_of_range || state->alpha * state->fade <= 0.0f ||
++            (state->visibility == 0.0f && actor->def->move.base_visibility == 0.0f)) {
++        return -1;
++    }
++    return state->talkable && state->alt_events ? PORT_AUTOMAP_ACTOR_TALKER : PORT_AUTOMAP_ACTOR_PERSON;
++}
++
++static PortAutomapActor automap_actors[PORT_AUTOMAP_ACTORS];
++
++/* the living actors of the areas loaded, each in its area's frame */
++static void Automap_Actors(MapObjArea *player_area) {
++    s32 count = 0, i;
++
++    for (i = 0; i < 2; i++) {
++        MapObjArea *area = map_areas[i] != NULL ? *map_areas[i] : NULL;
++
++        if (area != NULL && area->flags.f.active && area->moved_frames != 0) {
++            return; /* (moving: they are where they were) */
++        }
++    }
++    for (i = 0; i < ACTOR_MAX && count < PORT_AUTOMAP_ACTORS; i++) {
++        Actor *actor = actor_list.handles[i] != NULL ? *actor_list.handles[i] : NULL;
++        PortAutomapActor *out = &automap_actors[count];
++        MapObjArea *area;
++        s32 spawn, kind;
++
++        if (actor == NULL || actor->id == 0) {
++            continue;
++        }
++        if (!actor->spawned || !actor->active || actor->body == NULL || actor->def == NULL || actor->enemy.removed ||
++                actor->enemy.remove_pending || actor->enemy.dying || actor->body->ctl.base == NULL ||
++                actor->body->ctl.base->dead) {
++            automap_met[i].creature = 0;
++            continue;
++        }
++        area = actor->area != NULL ? *actor->area : player_area; /* (one a script made: about the player) */
++        if (area == NULL || !area->flags.f.active) {
++            continue;
++        }
++        spawn = actor->area != NULL && area->spawns != NULL && actor->spawn_index < area->spawn_count
++                        ? area->spawns[actor->spawn_index].id % 100
++                        : actor->spawn_id % 100;
++        if ((kind = Automap_ActorKind(i, actor, area->id, spawn)) < 0) {
++            continue;
++        }
++        out->id = (i + 1) | spawn << 8 | area->id << 16;
++        out->kind = kind;
++        out->creature = actor->id;
++        out->map = area->id;
++        out->x = actor->body->ctl.pos.x - area->offset.x;
++        out->y = actor->body->ctl.pos.y - area->offset.y;
++        out->z = actor->body->ctl.pos.z - area->offset.z;
++        count++;
++    }
++    port_automap_set_actors(automap_actors, count);
++}
++
 +/* What of the area's objects the eye does not pass now: the walls of those that are solid (a door's leaves, where they
 +   stand: once it has swung open they are out of the way) */
 +static PortAutomapBlock automap_blocks[PORT_AUTOMAP_BLOCKS];
@@ -884,6 +994,7 @@ index 0000000000000000000000000000000000000000..1e2d0ed3e4311257b2a2ccc80c5e04d2
 +        Automap_Blocks(area, &ctl->pos);
 +    }
 +    Automap_Crossing(area, &ctl->pos);
++    Automap_Actors(area);
 +    automap_last_area = area->id;
 +    player.x = ctl->pos.x - area->offset.x;
 +    player.y = ctl->pos.y - area->offset.y;

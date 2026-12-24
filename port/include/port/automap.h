@@ -36,6 +36,7 @@ typedef struct {
     int cheat_items;      /* items lying in the area, remains to search, things that hold an item */
     int cheat_mechanisms; /* what is worked by hand, by coming near or by a blow: doors, levers, switches */
     int cheat_reveal;     /* everything as if seen (what was seen is kept as it is) */
+    int cheat_enemies;    /* the living enemies, where they are now */
 } PortAutomapSettings;
 extern PortAutomapSettings port_automap;
 
@@ -229,6 +230,25 @@ void port_automap_player(PortAutomapPlayer *out);
    turned to the hand, as the view is. Within one area; into another one, the newest. */
 void port_automap_player_shown(double now_s, PortAutomapPlayer *out);
 #define PORT_AUTOMAP_SHOWN_LATE 4.0
+
+/* The living creatures of the areas loaded, each game frame before port_automap_set_player: enemies, which the view
+   shows with a cheat only, and people, shown where the player has been. One gone from the list is gone from the map. */
+enum {
+    PORT_AUTOMAP_ACTOR_ENEMY,
+    PORT_AUTOMAP_ACTOR_TALKER, /* someone who has something to say now */
+    PORT_AUTOMAP_ACTOR_PERSON, /* someone who has not */
+};
+#define PORT_AUTOMAP_ACTORS 128
+typedef struct {
+    int id;       /* the same from frame to frame */
+    int kind;
+    int creature; /* its number in the game's book of creatures */
+    int map;      /* the area its frame is of */
+    float x, y, z;
+} PortAutomapActor;
+void port_automap_set_actors(const PortAutomapActor *list, int count);
+/* as the picture shown at now_s has them, moved as port_automap_player_shown moves the player: their count */
+int port_automap_actors_shown(double now_s, const PortAutomapActor **list);
 #define PORT_AUTOMAP_SIGHT 3000.0f /* how far the player sees along the floor, to the first wall or closed door */
 #define PORT_AUTOMAP_SIGHT_UP 600  /* a floor this far below a ledge is seen from it; the player's own level's reach */
 

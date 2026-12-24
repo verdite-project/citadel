@@ -32,6 +32,9 @@ constexpr uint32_t ICON_COLOURS[MAP_ICONS] = {
     0xc8a0e0ff, // door (violet, as the mechanisms)
     0xc8a0e0ff, // ... open
     0xc8a0e0ff, // ... locked
+    0xe04c44ff, // enemy (red)
+    0xf4f0e6ff, // someone to talk to (white)
+    0xf4f0e6ff, // someone else
 };
 
 uint32_t faded(uint32_t rgba, float strength) {
@@ -174,6 +177,14 @@ MapIcon automap_place_icon(int kind) {
     }
 }
 
+MapIcon automap_actor_icon(int kind) {
+    switch (kind) {
+    case PORT_AUTOMAP_ACTOR_TALKER: return MapIcon::talker;
+    case PORT_AUTOMAP_ACTOR_PERSON: return MapIcon::person;
+    default: return MapIcon::enemy;
+    }
+}
+
 void automap_icon(ChartMesh &mesh, MapIcon icon, float x, float y, float size, float strength) {
     const uint32_t colour = faded(ICON_COLOURS[static_cast<int>(icon)], strength), dark = faded(DARK, strength);
     const float r = size / 2;
@@ -239,6 +250,36 @@ void automap_icon(ChartMesh &mesh, MapIcon icon, float x, float y, float size, f
                                    y + r * 0.12f, x - r * 1.3f, y + r * 0.12f}, colour);
         }
         break;
+    case MapIcon::enemy: // a triangle on its point
+        solid(mesh, ring(3, x, y - r * 0.2f, r * 1.35f + 2.2f, 1.5707963f), dark);
+        solid(mesh, ring(3, x, y - r * 0.2f, r * 1.35f, 1.5707963f), colour);
+        break;
+    case MapIcon::talker: { // a speech bubble
+        const auto bubble = [&](float more, uint32_t c) {
+            const float wide = r * 1.35f + more, high = r * 0.85f + more, cut = r * 0.4f, top = y - r * 0.3f;
+            solid(mesh, std::array{x - r * 0.7f - more, top, x + r * 0.2f + more, top, x - r * 0.7f - more * 0.5f,
+                                   y + r * 1.35f + more * 1.6f}, c);
+            solid(mesh, std::array{x - wide + cut, top - high, x + wide - cut, top - high, x + wide, top - high + cut,
+                                   x + wide, top + high - cut, x + wide - cut, top + high, x - wide + cut, top + high,
+                                   x - wide, top + high - cut, x - wide, top - high + cut}, c);
+        };
+        bubble(1.2f, dark);
+        bubble(0, colour);
+        for (float dot = -1; dot <= 1; dot++) {
+            solid(mesh, ring(6, x + dot * r * 0.65f, y - r * 0.3f, r * 0.17f, 0), dark);
+        }
+        break;
+    }
+    case MapIcon::person: { // a head over shoulders
+        const auto figure = [&](float more, uint32_t c) {
+            solid(mesh, std::array{x - r * 0.45f - more, y - more, x + r * 0.45f + more, y - more, x + r * 0.95f + more,
+                                   y + r * 1.2f + more, x - r * 0.95f - more, y + r * 1.2f + more}, c);
+            solid(mesh, ring(10, x, y - r * 0.65f, r * 0.55f + more, 0), c);
+        };
+        figure(1.2f, dark);
+        figure(0, colour);
+        break;
+    }
     }
 }
 
@@ -249,6 +290,30 @@ bool automap_seen_at(const PortAutomapPlan &plan, float x, float z) {
     const float i = std::floor((x - plan.x0) / PORT_AUTOMAP_CELL), j = std::floor((z - plan.z0) / PORT_AUTOMAP_CELL);
     return i >= 0 && j >= 0 && i < static_cast<float>(plan.width) && j < static_cast<float>(plan.height) &&
            plan.seen[static_cast<size_t>(j) * static_cast<size_t>(plan.width) + static_cast<size_t>(i)] != 0;
+}
+
+bool automap_seen_about(const PortAutomapPlan &plan, float x, float z, int cells) {
+    if (automap_seen_at(plan, x, z)) {
+        return true;
+    }
+    if (plan.layers == nullptr || !std::isfinite(x) || !std::isfinite(z)) {
+        return false;
+    }
+    const float i = std::floor((x - plan.x0) / PORT_AUTOMAP_CELL), j = std::floor((z - plan.z0) / PORT_AUTOMAP_CELL);
+    if (i >= 0 && j >= 0 && i < static_cast<float>(plan.width) && j < static_cast<float>(plan.height) &&
+        plan.layers[(static_cast<size_t>(j) * static_cast<size_t>(plan.width) + static_cast<size_t>(i)) *
+                    PORT_AUTOMAP_LAYERS].y != PORT_AUTOMAP_NO_Y) {
+        return false; // (a floor of its own, not seen)
+    }
+    for (int dj = -cells; dj <= cells; dj++) {
+        for (int di = -cells; di <= cells; di++) {
+            if (automap_seen_at(plan, x + static_cast<float>(di) * PORT_AUTOMAP_CELL,
+                                z + static_cast<float>(dj) * PORT_AUTOMAP_CELL)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 void automap_arrow(ChartMesh &mesh, float heading, float size) {
@@ -284,6 +349,14 @@ std::string automap_marker_label(const PortAutomapMarker &marker) {
 }
 
 std::string automap_way_label(int to) { return "Way to " + automap_area_name(to); }
+
+std::string automap_actor_label(const PortAutomapActor &actor) {
+    if (actor.kind != PORT_AUTOMAP_ACTOR_ENEMY) {
+        return actor.kind == PORT_AUTOMAP_ACTOR_TALKER ? "Someone to talk to" : "Someone";
+    }
+    const char *name = port_book_text(PORT_BOOK_CREATURES, actor.creature, 0, nullptr);
+    return name != nullptr ? name : "Enemy";
+}
 
 std::string automap_place_label(int kind) {
     switch (kind) {

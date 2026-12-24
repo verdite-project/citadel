@@ -39,7 +39,7 @@ typedef struct {
     int hud_fade;       /* PORT_HUD_FADE_* (port/include/port/hud_fade.h): "hud_fade" "off", "dim", "hide" */
     int game_speed_q;   /* the game's clock in play, in quarters: "game_speed" 1 to 2 (port/include/port/game_speed.h) */
     PortAutomapSettings automap; /* "automap": {"enabled", "minimap", "corner", "size", "zoom", "opacity", "name",
-                                    "cheat_items", "cheat_mechanisms", "cheat_reveal"}
+                                    "cheat_items", "cheat_mechanisms", "cheat_reveal", "cheat_enemies"}
                                     (port/include/port/automap.h) */
     PortControls controls; /* "controls" (port/include/port/controls.h): from the start */
     int pause_when_open;   /* "pause_when_open": the player menu holds the game while open (Holyland's name) */

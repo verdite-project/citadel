@@ -59,7 +59,7 @@ static int clamp_int(int value, int low, int high) {
 }
 
 PortAutomapSettings port_automap_defaults(void) {
-    PortAutomapSettings settings = {0, 1, 0, 28, 40, 85, 1, 0, 0, 0};
+    PortAutomapSettings settings = {0, 1, 0, 28, 40, 85, 1, 0, 0, 0, 0};
     return settings;
 }
 
@@ -763,6 +763,8 @@ int port_automap_show(int map) {
     return 1;
 }
 
+static void actors_forget(void);
+
 void port_automap_forget(void) {
     for (int i = 0; i < automap.count; i++) {
         plan_free(&automap.plans[i]);
@@ -772,6 +774,7 @@ void port_automap_forget(void) {
     automap.building = -1;
     automap.full_open = 0;
     automap.fog_version++;
+    actors_forget();
 }
 
 /* ---- The player -------------------------------------------------------------------------------------------------- */
@@ -1009,6 +1012,10 @@ typedef struct {
     int led;            /* the view was turned to the hand then (instant mouse look) */
 } Pose;
 static Pose poses[POSES];
+static PortAutomapActor pose_actors[POSES][PORT_AUTOMAP_ACTORS]; /* who was there, with each pose */
+static int pose_actor_count[POSES];
+static PortAutomapActor actors_next[PORT_AUTOMAP_ACTORS]; /* ... with the next one */
+static int actor_next_count;
 static int pose_count; /* handed over in all: the newest is poses[(pose_count - 1) % POSES] */
 
 static double wrapped(double a) { return remainder(a, 6.283185307179586); }
@@ -1016,6 +1023,8 @@ static double wrapped(double a) { return remainder(a, 6.283185307179586); }
 static void pose_add(const PortAutomapPlayer *player) {
     Pose *pose = &poses[pose_count % POSES];
 
+    memcpy(pose_actors[pose_count % POSES], actors_next, (size_t)actor_next_count * sizeof(actors_next[0]));
+    pose_actor_count[pose_count % POSES] = actor_next_count;
     pose->vblank = (double)port_vblank_count();
     pose->player = *player;
     pose->mouse_yaw = port_mouse_lead_spent_yaw();
@@ -1055,16 +1064,14 @@ static void poses_carry(int map) {
     }
 }
 
-void port_automap_player_shown(double now_s, PortAutomapPlayer *out) {
+/* The two poses about the picture shown at now_s and how far from the first to the second it is, 0 to 1; the newest
+   twice when it is past that */
+static double poses_about(double now_s, const Pose **before_out, const Pose **after_out) {
     const double due_s = port_vblank_due_s();
-    double at = (double)port_vblank_count() - PORT_AUTOMAP_SHOWN_LATE, past, t = 1.0, yaw, spent;
+    double at = (double)port_vblank_count() - PORT_AUTOMAP_SHOWN_LATE, past, t = 1.0;
     const Pose *newest, *after, *before;
     const int kept = pose_count < POSES ? pose_count : POSES;
 
-    port_automap_player(out);
-    if (kept == 0 || !out->in_play) {
-        return;
-    }
     past = (now_s - due_s) / port_vblank_wall_seconds();
     at += past < -1.0 ? -1.0 : past > 1.0 ? 1.0 : past;
     newest = &poses[(pose_count - 1) % POSES];
@@ -1085,6 +1092,20 @@ void port_automap_player_shown(double now_s, PortAutomapPlayer *out) {
         t = (at - before->vblank) / (after->vblank - before->vblank);
         t = t < 0.0 ? 0.0 : t > 1.0 ? 1.0 : t;
     }
+    *before_out = before;
+    *after_out = after;
+    return t;
+}
+
+void port_automap_player_shown(double now_s, PortAutomapPlayer *out) {
+    double t, yaw, spent;
+    const Pose *after, *before;
+
+    port_automap_player(out);
+    if (pose_count == 0 || !out->in_play) {
+        return;
+    }
+    t = poses_about(now_s, &before, &after);
     if (fabsf(after->player.x - before->player.x) + fabsf(after->player.z - before->player.z) > 1000.0f) {
         t = 1.0; /* (a warp within the area) */
     }
@@ -1097,6 +1118,59 @@ void port_automap_player_shown(double now_s, PortAutomapPlayer *out) {
         yaw += wrapped(port_mouse_lead_hand(now_s).yaw_rad - spent);
     }
     out->heading = (float)wrapped(yaw);
+}
+
+/* ---- Who is there ---- */
+static void actors_forget(void) {
+    actor_next_count = 0;
+    memset(pose_actor_count, 0, sizeof(pose_actor_count));
+}
+
+void port_automap_set_actors(const PortAutomapActor *list, int count) {
+    actor_next_count = 0;
+    for (int i = 0; list != NULL && i < count && actor_next_count < PORT_AUTOMAP_ACTORS; i++) {
+        if (isfinite(list[i].x) && isfinite(list[i].y) && isfinite(list[i].z)) {
+            actors_next[actor_next_count++] = list[i];
+        }
+    }
+}
+
+int port_automap_actors_shown(double now_s, const PortAutomapActor **list) {
+    static PortAutomapActor shown[PORT_AUTOMAP_ACTORS];
+    const Pose *before, *after;
+    PortAutomapPlayer player;
+    double t = 1.0;
+    int b, a;
+
+    *list = shown;
+    if (pose_count == 0) {
+        return 0;
+    }
+    port_automap_player(&player);
+    before = after = &poses[(pose_count - 1) % POSES];
+    if (player.in_play) {
+        t = poses_about(now_s, &before, &after);
+    }
+    b = (int)(before - poses), a = (int)(after - poses);
+    memcpy(shown, pose_actors[a], (size_t)pose_actor_count[a] * sizeof(shown[0]));
+    for (int i = 0; i < pose_actor_count[a]; i++) {
+        PortAutomapActor *to = &shown[i];
+
+        for (int k = 0; k < pose_actor_count[b]; k++) {
+            const PortAutomapActor *from = &pose_actors[b][k];
+
+            if (from->id != to->id) {
+                continue;
+            }
+            if (fabsf(to->x - from->x) + fabsf(to->z - from->z) <= 1000.0f) { /* (else it was put there) */
+                to->x = from->x + (to->x - from->x) * (float)t;
+                to->y = from->y + (to->y - from->y) * (float)t;
+                to->z = from->z + (to->z - from->z) * (float)t;
+            }
+            break;
+        }
+    }
+    return pose_actor_count[a];
 }
 
 void port_automap_set_player(const PortAutomapPlayer *player) {

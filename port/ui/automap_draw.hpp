@@ -39,14 +39,19 @@ constexpr float FULL_CLOSEST_FIT = 6000.0f; // world units the box's height show
 float automap_next_floor(std::span<const ChartArea> areas, float y, bool up, bool reveal);
 
 // What stands on the map
-enum class MapIcon { item, remains, container, mechanism, way, save, merchant, heal, repair, door, door_open, door_locked };
-constexpr int MAP_ICONS = 12;
+enum class MapIcon { item, remains, container, mechanism, way, save, merchant, heal, repair, door, door_open, door_locked,
+                     enemy, talker, person };
+constexpr int MAP_ICONS = 15;
 MapIcon automap_marker_icon(int kind, int flags); // PORT_AUTOMAP_MARK_..., a door's as it stands
 MapIcon automap_place_icon(int kind);  // PORT_AUTOMAP_PLACE_...
-// its sign about (x, y), `size` pixels wide; strength: 1, less when it is done with or on another floor
+MapIcon automap_actor_icon(int kind);  // PORT_AUTOMAP_ACTOR_...
+// its sign about (x, y), `size` pixels wide; strength: 1, less when it is done with or on another floor. A sign's
+// vertices are as many whatever its size and strength
 void automap_icon(ChartMesh &mesh, MapIcon icon, float x, float y, float size, float strength);
 // Whether anything of the cell where (x, z) is was seen
 bool automap_seen_at(const PortAutomapPlan &plan, float x, float z);
+// ... or, where the cell has no floor (over a pit, over water), of a cell within `cells` of it
+bool automap_seen_about(const PortAutomapPlan &plan, float x, float z, int cells);
 
 // The player's arrow about (0, 0), `size` pixels from tip to back, pointing the way it faces (heading: radians, the
 // game's yaw). Always as many vertices, so that a later one can be written over it.
@@ -56,6 +61,8 @@ void automap_arrow(ChartMesh &mesh, float heading, float size);
 // Shore", "Save point". An item is named when the overlays' font can show its name (as automap_area_name), else "Item".
 std::string automap_marker_label(const PortAutomapMarker &marker);
 std::string automap_way_label(int to);
+// an enemy by its name in the game's book of creatures, else "Enemy"; a person's is not given away
+std::string automap_actor_label(const PortAutomapActor &actor);
 std::string automap_place_label(int kind); // PORT_AUTOMAP_PLACE_...
 
 // A sign on the map that can be pointed at

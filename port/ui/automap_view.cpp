@@ -40,6 +40,8 @@ constexpr float TITLE_BAR = 47.0f; // ... the title of those
 constexpr float WHEEL_STEP = 1.25f;
 constexpr int STICK_DEAD = 6000;
 constexpr float POINT_REACH = 12.0f; // a sign's label shows with the mouse this near its middle, dp
+constexpr int OVER_NOTHING = 10; // an enemy over no floor shows with a floor seen this many cells from it
+constexpr int OVER_WATER = 3;    // ... a person
 constexpr size_t HINT_LINES = 5;     // signs one over another named at most
 
 Recorder *recorder = nullptr;
@@ -147,6 +149,15 @@ std::vector<PlacedSign> &placed_signs() {
     static std::vector<PlacedSign> all;
     return all;
 }
+// ... and those that move, as last shown
+struct PlacedActor {
+    PlacedSign sign;
+    MapIcon icon;
+};
+std::vector<PlacedActor> &placed_actors() {
+    static std::vector<PlacedActor> all;
+    return all;
+}
 
 // ---- A map in a box ----------------------------------------------------------------------------------------------------
 // What its triangles were made from: made again when any of it changes, or when the box has moved past what they cover
@@ -212,6 +223,23 @@ class MapPicture {
             arrow_geometry_ = manager.MakeGeometry(rml_mesh(mesh_));
         }
         map_draw_ = draw(geometry_);
+        actor_draws_.clear();
+        const PortAutomapActor *actors = nullptr;
+        const int actor_count = port_automap_actors_shown(port_wall_seconds(), &actors);
+        for (int i = 0; i < actor_count; i++) {
+            const MapIcon icon = automap_actor_icon(actors[i].kind);
+            Rml::Geometry &geometry = actor_geometry_[static_cast<size_t>(icon)];
+            float x, z;
+            if (shown_at(actors[i], &x, &z) <= 0) {
+                continue;
+            }
+            if (!geometry) {
+                mesh_.clear();
+                automap_icon(mesh_, icon, 0, 0, icon_size_, 1);
+                geometry = manager.MakeGeometry(rml_mesh(mesh_));
+            }
+            actor_draws_.push_back({actors[i].id, icon, draw(geometry)});
+        }
         arrow_draw_ = player.in_play != 0 || !box.mini ? draw(arrow_geometry_) : -1;
         player_map_ = player.map;
     }
@@ -232,6 +260,33 @@ class MapPicture {
             draw->clipped = true;
             draw->clip = clip;
         }
+        const PortAutomapActor *actors = nullptr;
+        const int actor_count = port_automap_actors_shown(port_wall_seconds(), &actors);
+        if (!box_.mini) {
+            placed_actors().clear();
+        }
+        for (const ActorDraw &drawn : actor_draws_) {
+            Draw *draw = recorded(frame, drawn.draw);
+            if (draw == nullptr) {
+                continue;
+            }
+            const PortAutomapActor *actor =
+                std::find_if(actors, actors + actor_count, [&](const PortAutomapActor &a) { return a.id == drawn.id; });
+            float x = 0, z = 0;
+            const float strength = actor != actors + actor_count && automap_actor_icon(actor->kind) == drawn.icon
+                                       ? shown_at(*actor, &x, &z)
+                                       : 0;
+            draw->translate_x = strength > 0 ? mx + map_right(x - box_.view.x) * scale : -1000.0f;
+            draw->translate_y = strength > 0 ? my + (z - box_.view.z) * scale : -1000.0f;
+            draw->clipped = true;
+            draw->clip = clip;
+            mesh_.clear();
+            automap_icon(mesh_, drawn.icon, 0, 0, icon_size_, strength * made_.opacity);
+            rewrite(frame, *draw);
+            if (!box_.mini && strength > 0) {
+                placed_actors().push_back({{x, z, automap_actor_label(*actor) + level_of(*actor)}, drawn.icon});
+            }
+        }
         if (Draw *draw = recorded(frame, arrow_draw_)) {
             float x, z;
             const bool here = place_of(player, &x, &z);
@@ -241,19 +296,53 @@ class MapPicture {
             draw->clip = clip;
             mesh_.clear();
             automap_arrow(mesh_, player.heading, arrow_size());
-            for (size_t i = 0; i < mesh_.vertices.size() && draw->vertex_offset + i < frame.vertices.size(); i++) {
-                const ChartVertex &v = mesh_.vertices[i];
-                Vertex &to = frame.vertices[draw->vertex_offset + i];
-                to.x = v.x, to.y = v.y;
-                to.r = v.r, to.g = v.g, to.b = v.b, to.a = v.a;
-            }
+            rewrite(frame, *draw);
         }
     }
 
-    void forget_draws() { map_draw_ = arrow_draw_ = -1; }
+    void forget_draws() {
+        map_draw_ = arrow_draw_ = -1;
+        actor_draws_.clear();
+    }
 
   private:
     float arrow_size() const { return (box_.mini ? 13.0f : 17.0f) * std::max(1.0f, box_.dp); }
+
+    // the mesh's vertices written over those of a recorded draw (as many: automap_arrow, automap_icon)
+    void rewrite(Frame &frame, const Draw &draw) const {
+        for (size_t i = 0; i < mesh_.vertices.size() && draw.vertex_offset + i < frame.vertices.size(); i++) {
+            const ChartVertex &v = mesh_.vertices[i];
+            Vertex &to = frame.vertices[draw.vertex_offset + i];
+            to.x = v.x, to.y = v.y;
+            to.r = v.r, to.g = v.g, to.b = v.b, to.a = v.a;
+        }
+    }
+
+    // how strongly an actor shows and where in the box's frame; 0: not at all (an enemy without the cheat, or where the
+    // player has not been: any area drawn may be the one it stands in now)
+    float shown_at(const PortAutomapActor &actor, float *x, float *z) const {
+        const bool enemy = actor.kind == PORT_AUTOMAP_ACTOR_ENEMY;
+        const auto home = std::find_if(offsets_.begin(), offsets_.end(), [&](const Offset &o) { return o.map == actor.map; });
+        if (home == offsets_.end() || (enemy && port_automap.cheat_enemies == 0)) {
+            return 0;
+        }
+        *x = actor.x + home->x, *z = actor.z + home->z;
+        const bool seen = std::any_of(offsets_.begin(), offsets_.end(), [&](const Offset &o) {
+            const PortAutomapPlan *plan = port_automap_plan_of(o.map);
+            return plan != nullptr &&
+                   automap_seen_about(*plan, *x - o.x, *z - o.z, enemy ? OVER_NOTHING : OVER_WATER);
+        });
+        if (!seen && port_automap.cheat_reveal == 0) {
+            return 0;
+        }
+        return level_of(actor).empty() ? 1.0f : 0.35f;
+    }
+
+    std::string level_of(const PortAutomapActor &actor) const {
+        const auto home = std::find_if(offsets_.begin(), offsets_.end(), [&](const Offset &o) { return o.map == actor.map; });
+        const float past = actor.y + (home != offsets_.end() ? home->y : 0) - box_.floor_y;
+        return std::fabs(past) <= PORT_AUTOMAP_SIGHT_UP ? "" : past < 0 ? " (above)" : " (below)";
+    }
 
     // the player in the box's frame; false when its area is not among those drawn
     bool place_of(const PortAutomapPlayer &player, float *x, float *z) const {
@@ -283,11 +372,12 @@ class MapPicture {
 
     void add_icons(std::span<const ChartArea> areas, const ChartLook &look, float size) {
         offsets_.clear();
+        icon_size_ = size * 1.15f;
         if (!box_.mini) {
             placed_signs().clear();
         }
         for (const ChartArea &area : areas) {
-            offsets_.push_back({area.chart->map, area.x, area.z});
+            offsets_.push_back({area.chart->map, area.x, area.y, area.z});
         }
         for (const ChartArea &area : areas) {
             const auto put = [&](MapIcon icon, float x, float y, float z, float grow, bool done, std::string label) {
@@ -335,7 +425,12 @@ class MapPicture {
 
     struct Offset {
         int map;
-        float x, z;
+        float x, y, z;
+    };
+    struct ActorDraw {
+        int id;
+        MapIcon icon;
+        int draw;
     };
     Box box_;
     Made made_;
@@ -343,6 +438,9 @@ class MapPicture {
     ChartMesh mesh_;
     std::vector<Offset> offsets_; // the areas drawn
     Rml::Geometry geometry_, arrow_geometry_;
+    std::array<Rml::Geometry, MAP_ICONS> actor_geometry_;
+    std::vector<ActorDraw> actor_draws_; // the actors drawn, a draw each
+    float icon_size_ = 10;               // theirs
     int map_draw_ = -1, arrow_draw_ = -1, player_map_ = -1;
 };
 
@@ -442,7 +540,8 @@ class PlanElement final : public Rml::Element {
 
 // The legend's signs: <automap-sign icon="save"/>
 constexpr std::array<const char *, MAP_ICONS> ICON_NAMES = {"item", "remains",  "container", "mechanism", "way",
-                                                             "save", "merchant", "heal",      "repair",    "door", "door-open", "door-locked"};
+                                                             "save", "merchant", "heal",      "repair",    "door", "door-open", "door-locked",
+                                                             "enemy", "talker", "person"};
 
 class SignElement final : public Rml::Element {
   public:
@@ -737,6 +836,12 @@ void AutomapView::State::describe_full() {
     if (port_automap.cheat_mechanisms != 0) {
         use(MapIcon::mechanism), use(MapIcon::door);
     }
+    if (port_automap.cheat_enemies != 0) {
+        use(MapIcon::enemy);
+    }
+    for (const PlacedActor &actor : placed_actors()) { // (people: only when one is on the map)
+        use(actor.icon);
+    }
     for (const ChartArea &area : areas) {
         const PortAutomapPlace *places = nullptr;
         const int count = port_automap_places_of(area.chart->map, &places);
@@ -785,9 +890,15 @@ void AutomapView::State::describe_pointed() {
     // (not through the bars)
     if (pointing && !dragging && x >= 0 && x < map.size.x && y >= TITLE_BAR * map.dp &&
         y < map.size.y - (BARS - TITLE_BAR) * map.dp) {
-        for (const PlacedSign &sign : placed_signs()) {
+        const auto add = [&](const PlacedSign &sign) {
             signs.push_back({map.size.x / 2 + map_right(sign.x - map.view.x) * map.view.pixels_per_unit,
                              map.size.y / 2 + (sign.z - map.view.z) * map.view.pixels_per_unit, sign.label});
+        };
+        for (const PlacedActor &actor : placed_actors()) {
+            add(actor.sign);
+        }
+        for (const PlacedSign &sign : placed_signs()) {
+            add(sign);
         }
     }
     const std::vector<const MapSign *> near = automap_signs_at(signs, x, y, POINT_REACH * map.dp);
@@ -836,6 +947,11 @@ bool AutomapView::State::point_at_a_sign() {
     for (const PlacedSign &sign : placed_signs()) {
         if (best == nullptr || away(sign) < away(*best)) {
             best = &sign;
+        }
+    }
+    for (const PlacedActor &actor : placed_actors()) {
+        if (best == nullptr || away(actor.sign) < away(*best)) {
+            best = &actor.sign;
         }
     }
     if (best == nullptr) {
@@ -904,6 +1020,7 @@ void AutomapView::update() {
         std::fill(std::begin(s.held), std::end(s.held), false);
         s.dragging = s.pointing = false;
         placed_signs().clear();
+        placed_actors().clear();
         s.stick_x = s.stick_y = s.pad_zoom_in = s.pad_zoom_out = 0;
     }
     if (port_automap.minimap_corner != s.corner) {

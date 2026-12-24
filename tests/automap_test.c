@@ -567,6 +567,44 @@ static void between_frames(void) {
     CHECK(out.map == 83 && fabsf(out.x - 0) < 0.01f);
 }
 
+static void who_is_there(void) {
+    PortAutomapPlayer player = {100, 0, 100, 0, 84, 1};
+    PortAutomapActor list[3] = {{7, PORT_AUTOMAP_ACTOR_ENEMY, 21, 84, 100, 10, 200},
+                                {8, PORT_AUTOMAP_ACTOR_TALKER, 25, 85, 500, 0, 500},
+                                {9, PORT_AUTOMAP_ACTOR_ENEMY, 21, 84, 0, 0, 0}};
+    const PortAutomapActor *shown = NULL;
+
+    port_automap_forget();
+    build_area(84);
+    CHECK(port_automap_actors_shown(7000, &shown) == 0);
+    vblank = 7000;
+    port_automap_set_actors(list, 3);
+    port_automap_set_player(&player);
+    vblank = 7002;
+    list[0].x = 200;          /* it walks */
+    list[1].x = 4000;         /* put elsewhere */
+    port_automap_set_actors(list, 2); /* (the third is dead) */
+    port_automap_set_player(&player);
+    vblank = 7005;
+    CHECK(port_automap_actors_shown(7005, &shown) == 2); /* at 7001: half way, as the player is */
+    CHECK(shown[0].id == 7 && fabsf(shown[0].x - 150) < 0.01f && shown[0].z == 200 && shown[0].kind == 0);
+    CHECK(shown[1].id == 8 && shown[1].x == 4000 && shown[1].map == 85 && shown[1].creature == 25);
+    /* the game held (the full map open): as they were last */
+    vblank = 7100;
+    CHECK(port_automap_actors_shown(7100, &shown) == 2 && shown[0].x == 200);
+    port_automap_set_actors(NULL, 3);
+    port_automap_set_player(&player);
+    vblank = 7110;
+    CHECK(port_automap_actors_shown(7110, &shown) == 0);
+    list[0].x = NAN;
+    port_automap_set_actors(list, 2);
+    port_automap_set_player(&player);
+    vblank = 7116;
+    CHECK(port_automap_actors_shown(7116, &shown) == 1);
+    port_automap_forget();
+    CHECK(port_automap_actors_shown(7116, &shown) == 0);
+}
+
 static void places(void) {
     const PortAutomapPlace *got = NULL;
     uint8_t *data = NULL;
@@ -646,7 +684,8 @@ static void full_map(void) {
     port_automap = port_automap_defaults();
     CHECK(port_automap.enabled == 0);
     /* nothing is given away unless asked for */
-    CHECK(!port_automap.cheat_items && !port_automap.cheat_mechanisms && !port_automap.cheat_reveal);
+    CHECK(!port_automap.cheat_items && !port_automap.cheat_mechanisms && !port_automap.cheat_reveal &&
+          !port_automap.cheat_enemies);
     port_automap_toggle_full();
     CHECK(!port_automap_full_open()); /* (off) */
     port_automap_set_on(1);
@@ -677,6 +716,7 @@ int main(void) {
     sight();
     breakable();
     between_frames();
+    who_is_there();
     places();
     shapes();
     full_map();

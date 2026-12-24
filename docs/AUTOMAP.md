@@ -35,13 +35,18 @@ reads the game's state: on or off, the game plays the same.
   not, a mechanism used or not, a door open or locked, where a way leads, and whether it is above or below the level looked at. Items and
   contents only show at all with the items cheat. In Japanese an item is "Item" (the font has no such letters).
 - **Places used**: where the player has saved, traded, healed or repaired. Only ones already used.
+- **People**: those who live at peace, where they are now, on any map without a cheat, but only over a floor the player
+  has seen: a speech bubble for someone who has something to say now ("Someone to talk to"), a figure for someone who
+  has not ("Someone"). No name. One who has been attacked and fights back is an enemy from then on, and so is gone from
+  the map without that cheat.
 - **Ways elsewhere**: where the player walked into an area that is not drawn beside this one, a hollow sea-blue
   diamond. (Areas that join need none.)
 - **What would give the game away is a cheat, each off by default**, in the player menu: `"cheat_items"` (items lying
   there, remains to search, things that hold an item), `"cheat_mechanisms"` (doors, which have a sign of their own, levers and whatever else the player
-  works by hand or with an item to move something; not what is for show, such as grass that rustles) and `"cheat_reveal"` (areas the player has been in, drawn whole; what was
-  really seen is kept apart). The first two still show only where the player has been. For test pictures:
-  `--automap-cheats items,mechanisms,reveal`.
+  works by hand or with an item to move something; not what is for show, such as grass that rustles) `"cheat_enemies"` (the living enemies as they move, named as the game's own book of creatures names them, those
+  hidden or waiting in ambush too; gone as they die) and `"cheat_reveal"` (areas the player has been in, drawn whole; what was
+  really seen is kept apart). The first three still show only where the player has been. For test pictures:
+  `--automap-cheats items,mechanisms,enemies,reveal`.
 - **Names**: in English (`port_book_text`), the parts of the world are named as the
   game's own book of places names them, by the area's number over ten. In Japanese the overlays' font cannot draw them,
   and the map says "Area 22".
@@ -72,13 +77,20 @@ reads the game's state: on or off, the game plays the same.
   - A door (`Automap_IsDoorScript`, `Automap_MeasureDoor`) is a mechanism whose script for the use button plays motions
     of its own object and moves no other but by that one's own event (a lever moves what it works too), and that
     closed fills a passage: flat, at least 390 wide and 340 high. In 27 areas (every one a run can begin in; area 52
-    cannot be begun in, and has no script for the use button) that is 153 of the 179 mechanisms; a picture of one or two
-    of each model was looked at: all are doors. The other 26 are levers, pedestals and the like. Some of the doors
+    cannot be begun in, and has no script for the use button) that is 153 of the 182 mechanisms; a picture of one or two
+    of each model was looked at: all are doors. The other 29 are levers, pedestals and the like. Some of the doors
     look like the wall about them until they open, and nothing in the data tells those from the rest: so doors stay
     behind the cheat.
     It is open when nothing of it is met through its middle at half its height (checked every 10 frames; it shuts
     itself again behind the player), and locked when an item opens it and none of the saved flags its script asks after
     is set. Which item is not said. A door that is shut for another reason is only "Door".
+  - Actors (`Automap_Actors`), each game frame: those of the areas loaded that are spawned, not removed and not dead
+    (`ActorBody.dead`, `EnemyState.dying`). Nothing in an actor's data says that it is a person, so `automap_people`
+    lists them, by creature and for some by place, from reading every creature's script: a new one would be an enemy,
+    which shows less, not more. Whether a person has something to say is read as `Event_CheckTrigger` reads it
+    (`talkable` and `alt_events`, which their scripts turn on and off). One has turned on the player when it was hit
+    (`hits_taken`, remembered while it lives) or its script has let go of the peace it keeps (`immovable`); the ones
+    with no attack never do. A person hidden, faded out or not drawn (`busy`) is not handed over at all.
   - A wall that breaks (`Automap_FindBreakables`) is a solid `MAP_OBJ_BREAKABLE` at least 390 wide and 340 high, flat,
     with no floor on top; it is given to the plan as `port_automap_build_breakable` while it stands.
 - `port/platform/automap.c`:
@@ -86,14 +98,15 @@ reads the game's state: on or off, the game plays the same.
   - sight (`plan_see`), as the player moves 20 units or a door moves: 256 rays along the floor in steps of 50, each
     against the walls of the cells it crosses, at 160 units over the floor. 0.06 to 0.23 ms;
   - the player as a picture shows it (`port_automap_player_shown`): its places at the last game frames, mixed for the
-    picture's time 4 vblanks back, where the 3D is; with instant mouse look turned to the hand as the view is.
+    picture's time 4 vblanks back, where the 3D is; with instant mouse look turned to the hand as the view is. The actors
+    are kept with each place and move the same way (`port_automap_actors_shown`).
 - `port/ui/automap_chart.cpp`: the drawing, no RmlUi and no game. `AreaChart::build`, once an area, on a thread of its
   own (1 to 19 ms): the edges of the floor triangles with no floor beyond (a wall's line or a drop's), the walls
   standing on a floor that runs on behind them, and the rim (small pieces of floor, each corner as light as it is near
   a wall). `chart_mesh`: the triangles of the areas about a place, the farthest in height first.
 - `port/ui/automap_view.cpp`: the elements. A map's triangles are made again when the fog, the height (in steps of
   25), the scale or the settings change, or the player nears the edge of what they cover; every other picture only
-  moves them and turns the arrow (`AutomapView::follow`, from `port_overlay_draw_again` too).
+  moves them, the arrow and the creatures' signs (`AutomapView::follow`, from `port_overlay_draw_again` too).
 - Places used: `MapCmd_RequestEvent` (script.patch) tells `port_automap_place_used` which menu a map's script asks for.
 - Ways: when the player's area changes and the one left is still loaded and still, `port_automap_crossed` gets the
   player's place in each area's frame. Taken only when that is a step from where the player was last seen there (a

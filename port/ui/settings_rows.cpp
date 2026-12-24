@@ -830,6 +830,8 @@ int get_map_mechanisms() { return port_automap.cheat_mechanisms; }
 void set_map_mechanisms(int on) { port_automap.cheat_mechanisms = on != 0; }
 int get_map_reveal() { return port_automap.cheat_reveal; }
 void set_map_reveal(int on) { port_automap.cheat_reveal = on != 0; }
+int get_map_enemies() { return port_automap.cheat_enemies; }
+void set_map_enemies(int on) { port_automap.cheat_enemies = on != 0; }
 void describe_reach(int hundreds, char *out, size_t size) { std::snprintf(out, size, "%d00", hundreds); }
 constexpr Choice corners[] = {{"Top right", 0}, {"Bottom right", 1}, {"Top left", 2}, {"Bottom left", 3}};
 
@@ -871,6 +873,10 @@ const SettingRow interface_rows[] = {
      "The map also shows, where you have been, what can be worked: doors, levers, switches and the like. It gives "
      "away what the game leaves you to find.",
      RowKind::toggle, off_on, {}, get_map_mechanisms, set_map_mechanisms, nullptr, nullptr, nullptr, automap_on},
+    {"Cheat: Enemies on Map",
+     "The map also shows, where you have been, the enemies that live there, where they are as they move. It gives away "
+     "what lies in wait. (People who mean you no harm are on the map without this.)",
+     RowKind::toggle, off_on, {}, get_map_enemies, set_map_enemies, nullptr, nullptr, nullptr, automap_on},
     {"Cheat: Whole Map",
      "The areas you have been in are drawn whole, seen or not. What you have really seen is kept, and is shown "
      "again once this is off.",

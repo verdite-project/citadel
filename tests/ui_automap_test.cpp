@@ -301,6 +301,9 @@ void views() {
     CHECK(automap_next_floor(areas, 1200, false, true) == 1200);
     CHECK(automap_seen_at(t.plan, 1050, 1050) && !automap_seen_at(t.plan, 50, 50) && !automap_seen_at(t.plan, -50, 0) &&
           !automap_seen_at(t.plan, NAN, 0));
+    // over a floor not seen, over no floor near what was seen, and far from it
+    CHECK(automap_seen_about(t.plan, 1050, 1050, 3) && !automap_seen_about(t.plan, 50, 50, 3));
+    CHECK(!automap_seen_about(t.plan, -9000, 1050, 3) && !automap_seen_about(t.plan, NAN, 0, 3));
 }
 
 void signs() {
@@ -314,6 +317,9 @@ void signs() {
         ChartMesh faint;
         automap_icon(faint, static_cast<MapIcon>(i), 50, 50, 10, 0.4f);
         CHECK(look_at(faint, 50, 50).a < look_at(mesh, 50, 50).a);
+        ChartMesh bigger;
+        automap_icon(bigger, static_cast<MapIcon>(i), 0, 0, 23, 0.2f);
+        CHECK(bigger.vertices.size() == mesh.vertices.size() && bigger.indices == mesh.indices); // (written over it)
     }
     CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_REMAINS, 0) == MapIcon::remains);
     CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_MECHANISM, 0) == MapIcon::mechanism);
@@ -321,6 +327,9 @@ void signs() {
     CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_DOOR, PORT_AUTOMAP_MARK_LOCKED) == MapIcon::door_locked);
     CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_DOOR, PORT_AUTOMAP_MARK_OPEN) == MapIcon::door_open);
     CHECK(automap_place_icon(PORT_AUTOMAP_PLACE_MERCHANT) == MapIcon::merchant);
+    CHECK(automap_actor_icon(PORT_AUTOMAP_ACTOR_ENEMY) == MapIcon::enemy);
+    CHECK(automap_actor_icon(PORT_AUTOMAP_ACTOR_TALKER) == MapIcon::talker);
+    CHECK(automap_actor_icon(PORT_AUTOMAP_ACTOR_PERSON) == MapIcon::person);
 }
 
 void arrow() {
@@ -362,6 +371,9 @@ void labels() {
     CHECK(said(PORT_AUTOMAP_MARK_DOOR, PORT_AUTOMAP_MARK_OPEN, 0) == "Door, open");
     CHECK(said(PORT_AUTOMAP_MARK_DOOR, PORT_AUTOMAP_MARK_LOCKED, 0) == "Door, locked");
     CHECK(automap_way_label(22) == "Way to Quiet Shore");
+    const auto who = [](int kind, int creature) { return automap_actor_label({1, kind, creature, 0, 0, 0, 0}); };
+    CHECK(who(PORT_AUTOMAP_ACTOR_ENEMY, 3) == "Enemy" && who(PORT_AUTOMAP_ACTOR_TALKER, 3) == "Someone to talk to");
+    CHECK(who(PORT_AUTOMAP_ACTOR_PERSON, 3) == "Someone");
     CHECK(automap_place_label(PORT_AUTOMAP_PLACE_MERCHANT) == "Merchant");
     english = false;
     CHECK(said(PORT_AUTOMAP_MARK_ITEM, 0, 4) == "Item" && said(PORT_AUTOMAP_MARK_CONTAINER, 0, 4) == "Holds something");
