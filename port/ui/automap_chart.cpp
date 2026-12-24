@@ -122,6 +122,81 @@ bool tall(const PortAutomapTriangle &t) {
     return !t.floor && bottom - top >= WALL_HIGH;
 }
 
+// The walls that break, and the floors under them cut along them (so that what was seen ends there)
+void find_breakables(AreaChart &chart) {
+    chart.breakables.clear();
+    for (const PortAutomapTriangle &t : chart.triangles) {
+        const float top = std::min({t.p[0][1], t.p[1][1], t.p[2][1]}), bottom = std::max({t.p[0][1], t.p[1][1], t.p[2][1]});
+        ChartPoint a, b;
+        // (low down and high up: a triangle standing on its point is narrow at one of them)
+        for (float at : {0.02f, 0.98f}) {
+            if (t.breakable && tall(t) && slice(t, top + (bottom - top) * at, &a, &b) &&
+                std::hypot(b.x - a.x, b.z - a.z) > 4.0f) {
+                chart.breakables.push_back({a.x, a.z, b.x, b.z, top, bottom});
+            }
+        }
+    }
+    std::vector<PortAutomapTriangle> out;
+    Polygon sides[2], spare;
+    for (const ChartBreakable &w : chart.breakables) {
+        const float length = std::hypot(w.bx - w.ax, w.bz - w.az), nx = (w.bz - w.az) / length, nz = (w.ax - w.bx) / length;
+        const float c = -(nx * w.ax + nz * w.az);
+        out.clear();
+        for (const PortAutomapTriangle &t : chart.triangles) {
+            const float (*p)[3] = t.p;
+            float least = 0, most = 0;
+            for (int k = 0; k < 3; k++) {
+                const float d = nx * p[k][0] + nz * p[k][2] + c;
+                least = std::min(least, d), most = std::max(most, d);
+            }
+            if (!t.floor || least > -1 || most < 1 ||
+                std::max({p[0][0], p[1][0], p[2][0]}) < std::min(w.ax, w.bx) - 1 ||
+                std::min({p[0][0], p[1][0], p[2][0]}) > std::max(w.ax, w.bx) + 1 ||
+                std::max({p[0][2], p[1][2], p[2][2]}) < std::min(w.az, w.bz) - 1 ||
+                std::min({p[0][2], p[1][2], p[2][2]}) > std::max(w.az, w.bz) + 1) {
+                out.push_back(t);
+                continue;
+            }
+            for (int side = 0; side < 2; side++) {
+                const float sign = side == 0 ? 1.0f : -1.0f;
+                Polygon &piece = sides[side];
+                piece.clear();
+                for (int k = 0; k < 3; k++) {
+                    piece.push_back({p[k][0], p[k][2], p[k][1], 0});
+                }
+                cut(piece, spare, sign * nx, sign * nz, sign * c);
+                for (size_t n = 2; n < piece.size(); n++) {
+                    PortAutomapTriangle part = t;
+                    int k = 0;
+                    for (const Corner *q : {&piece[0], &piece[n - 1], &piece[n]}) {
+                        part.p[k][0] = q->x, part.p[k][1] = q->y, part.p[k][2] = q->z;
+                        k++;
+                    }
+                    out.push_back(part);
+                }
+            }
+        }
+        chart.triangles.swap(out);
+    }
+}
+
+// a wall that breaks stands between two places on the floor at y
+bool breakable_between(std::span<const ChartBreakable> breakables, float x0, float z0, float x1, float z1, float y) {
+    for (const ChartBreakable &w : breakables) {
+        if (y <= w.top || y >= w.bottom + SAME_HEIGHT) {
+            continue;
+        }
+        const auto side = [](float ax, float az, float bx, float bz, float x, float z) {
+            return (bx - ax) * (z - az) - (bz - az) * (x - ax);
+        };
+        if ((side(w.ax, w.az, w.bx, w.bz, x0, z0) > 0) != (side(w.ax, w.az, w.bx, w.bz, x1, z1) > 0) &&
+            (side(x0, z0, x1, z1, w.ax, w.az) > 0) != (side(x0, z0, x1, z1, w.bx, w.bz) > 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // A wall rising past (x, z) from the floor at y, within `near` of it
 bool wall_at(const AreaChart &chart, float x, float z, float y, float near) {
     for (uint32_t n : chart.walls.at(x, z)) {
@@ -300,7 +375,7 @@ void add_rims(AreaChart &chart, float side, std::vector<ChartRim> &rims) {
     for (const ChartLine &line : chart.lines) {
         if (line.wall) {
             flat.push_back({{{line.a.x, line.a.y, line.a.z}, {line.b.x, line.b.y, line.b.z}, {line.b.x, line.b.y, line.b.z}},
-                            1, 0});
+                            1, 0, 0});
             of.push_back(&line);
         }
     }
@@ -435,6 +510,7 @@ void AreaChart::build(const PortAutomapShape &shape) {
     map = shape.map;
     version = shape.version;
     triangles.assign(shape.triangles, shape.triangles + shape.triangle_count);
+    find_breakables(*this);
     lines.clear();
     rims.clear();
     coarse_rims.clear();
@@ -479,11 +555,11 @@ int cell_seen(const PortAutomapPlan &plan, int i, int j, float y) {
 
 } // namespace
 
-float chart_seen(const PortAutomapPlan &plan, float x, float z, float y) {
+float chart_seen(const PortAutomapPlan &plan, float x, float z, float y, std::span<const ChartBreakable> breakables) {
     if (plan.layers == nullptr || plan.seen == nullptr) {
         return 0;
     }
-    // between the middles of the four cells about it; a cell without this floor has no say
+    // between the middles of the four cells about it; a cell without this floor, or past a wall that breaks, has no say
     const float fi = (x - plan.x0) / PORT_AUTOMAP_CELL - 0.5f, fj = (z - plan.z0) / PORT_AUTOMAP_CELL - 0.5f;
     const int i = static_cast<int>(std::floor(fi)), j = static_cast<int>(std::floor(fj));
     const float u = fi - static_cast<float>(i), v = fj - static_cast<float>(j);
@@ -491,7 +567,8 @@ float chart_seen(const PortAutomapPlan &plan, float x, float z, float y) {
     for (int n = 0; n < 4; n++) {
         const int seen = cell_seen(plan, i + (n & 1), j + (n >> 1), y);
         const float w = ((n & 1) != 0 ? u : 1 - u) * ((n >> 1) != 0 ? v : 1 - v) + 1e-3f;
-        if (seen >= 0) {
+        if (seen >= 0 && !breakable_between(breakables, x, z, plan.x0 + (static_cast<float>(i + (n & 1)) + 0.5f) * PORT_AUTOMAP_CELL,
+                                            plan.z0 + (static_cast<float>(j + (n >> 1)) + 0.5f) * PORT_AUTOMAP_CELL, y)) {
             weight += w;
             sum += seen != 0 ? w : 0;
         }
@@ -546,7 +623,15 @@ class Painter {
         return x1 + area_.x >= look_.x - look_.reach_x && x0 + area_.x <= look_.x + look_.reach_x &&
                z1 + area_.z >= look_.z - look_.reach_z && z0 + area_.z <= look_.z + look_.reach_z;
     }
-    float seen(float x, float z, float y) const { return look_.reveal ? 1.0f : chart_seen(*area_.plan, x, z, y); }
+    float seen(float x, float z, float y) const {
+        return look_.reveal ? 1.0f : chart_seen(*area_.plan, x, z, y, area_.chart->breakables);
+    }
+    // ... at a corner of something whose middle is (mx, mz): a corner on a wall that breaks goes by its own side of it
+    float seen_from(float mx, float mz, float x, float z, float y) const {
+        const float d = std::hypot(mx - x, mz - z);
+        const float k = area_.chart->breakables.empty() || d < 1e-3f ? 0.0f : std::min(4.0f / d, 0.5f);
+        return seen(x + (mx - x) * k, z + (mz - z) * k, y);
+    }
 
     void floor(const PortAutomapTriangle &t) {
         const float x0 = std::min({t.p[0][0], t.p[1][0], t.p[2][0]}), x1 = std::max({t.p[0][0], t.p[1][0], t.p[2][0]});
@@ -591,11 +676,12 @@ class Painter {
 
     void rim(const ChartRim &rim) {
         const int first = static_cast<int>(mesh_.vertices.size());
+        const float mx = (rim.p[0].x + rim.p[1].x + rim.p[2].x) / 3, mz = (rim.p[0].z + rim.p[1].z + rim.p[2].z) / 3;
         float most = 0;
         for (int k = 0; k < 3; k++) {
             const ChartPoint &p = rim.p[k];
             const float level = 1 - away(p.y);
-            const float alpha = rim.strength[k] * level * seen(p.x, p.z, p.y) * look_.opacity;
+            const float alpha = rim.strength[k] * level * seen_from(mx, mz, p.x, p.z, p.y) * look_.opacity;
             most = std::max(most, alpha);
             mesh_.vertices.push_back(vertex(px(p.x), py(p.z), rgb(WALLED), alpha));
         }
@@ -607,7 +693,21 @@ class Painter {
     }
 
     void line(const ChartLine &line) {
-        float sa = seen(line.a.x, line.a.z, line.a.y), sb = seen(line.b.x, line.b.z, line.b.y);
+        float sa = 0, sb = 0;
+        if (area_.chart->breakables.empty()) {
+            sa = seen(line.a.x, line.a.z, line.a.y), sb = seen(line.b.x, line.b.z, line.b.y);
+        } else {
+            // from just beside it, on its floor's side, or on either when it stands on the floor
+            const float dx = line.b.x - line.a.x, dz = line.b.z - line.a.z, length = std::max(std::hypot(dx, dz), 1e-3f);
+            const bool inner = line.nx == 0 && line.nz == 0;
+            const float nx = inner ? dz / length : -line.nx, nz = inner ? -dx / length : -line.nz;
+            const float mx = (line.a.x + line.b.x) / 2, mz = (line.a.z + line.b.z) / 2;
+            for (float side : {4.0f, inner ? -4.0f : 4.0f}) {
+                const float ox = nx * side, oz = nz * side;
+                sa = std::max(sa, seen_from(mx + ox, mz + oz, line.a.x + ox, line.a.z + oz, line.a.y));
+                sb = std::max(sb, seen_from(mx + ox, mz + oz, line.b.x + ox, line.b.z + oz, line.b.y));
+            }
+        }
         if (sa + sb <= 0.01f) {
             return;
         }
@@ -634,7 +734,7 @@ class Painter {
         const float y = (line.a.y + line.b.y) / 2 + area_.y;
         for (const ChartArea &other : all_) {
             if (other.chart != area_.chart && other.chart->floor_at(x - other.x, z - other.z, y - other.y, SAME_HEIGHT) &&
-                (look_.reveal || chart_seen(*other.plan, x - other.x, z - other.z, y - other.y) > 0.3f)) {
+                (look_.reveal || chart_seen(*other.plan, x - other.x, z - other.z, y - other.y, other.chart->breakables) > 0.3f)) {
                 return true;
             }
         }
@@ -646,11 +746,14 @@ class Painter {
             return;
         }
         const int first = static_cast<int>(mesh_.vertices.size());
-        float most = 0;
+        float most = 0, mx = 0, mz = 0;
+        for (const Corner &c : shape) {
+            mx += c.x / static_cast<float>(shape.size()), mz += c.z / static_cast<float>(shape.size());
+        }
         for (const Corner &c : shape) {
             const float dy = c.y + area_.y - look_.floor_y;
             const Rgb colour = mix(rgb(FLOOR), rgb(dy < 0 ? ABOVE : BELOW), away(c.y));
-            const float alpha = seen(c.x, c.z, c.y) * look_.opacity;
+            const float alpha = seen_from(mx, mz, c.x, c.z, c.y) * look_.opacity;
             most = std::max(most, alpha);
             mesh_.vertices.push_back(vertex(px(c.x), py(c.z), colour, alpha));
         }

@@ -94,6 +94,9 @@ const PortAutomapPlan *port_automap_plan(void);
 void port_automap_build_begin(int map, float x_min, float z_min, float x_max, float z_max);
 void port_automap_build_floor(const float corners[3][3], int type);
 void port_automap_build_wall(const float corners[3][3], int type);
+/* a wall that breaks and stands whole: drawn and seen as any other, and nothing past it given away (the floor goes on
+   behind it, which no other wall's does) */
+void port_automap_build_breakable(const float corners[3][3]);
 void port_automap_build_link(int to, const float at[3]);
 void port_automap_build_end(void);
 /* ... ended without being shown: an area read back from its shape file (port_automap_shape_read) */
@@ -106,6 +109,7 @@ typedef struct {
     float p[3][3]; /* corners: x, y, z in the area's frame */
     uint8_t floor; /* 1 a floor, 0 a wall */
     uint8_t type;  /* its surface (CollMeshVertex.type: the sounds of steps on it) */
+    uint8_t breakable; /* 1 a wall that breaks (port_automap_build_breakable) */
 } PortAutomapTriangle;
 typedef struct {
     int to;        /* an area this one leads to */
@@ -139,7 +143,7 @@ enum {
     PORT_AUTOMAP_MARK_ITEM,      /* an item placed in the area, still lying there */
     PORT_AUTOMAP_MARK_REMAINS,   /* a corpse that can be searched (MAP_OBJ_CORPSE) */
     PORT_AUTOMAP_MARK_CONTAINER, /* something that breaks open with an item in it (MAP_OBJ_BREAKABLE, MAP_OBJ_CONTAINER) */
-    PORT_AUTOMAP_MARK_MECHANISM, /* worked by hand, by coming near or by a blow (MAP_OBJ_TRIGGER, MAP_OBJ_SWING_TRIGGER) */
+    PORT_AUTOMAP_MARK_MECHANISM, /* something worked by hand or with an item that moves something: a door, a lever */
     PORT_AUTOMAP_MARK_KINDS
 };
 #define PORT_AUTOMAP_MARK_DONE 1 /* searched, broken open */

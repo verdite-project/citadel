@@ -342,7 +342,7 @@ static void ways(void) {
 
     /* kept with the fog: read back after forgetting, each area's own */
     size = port_automap_serialize(&data);
-    CHECK(data != NULL && data[8] == 3);
+    CHECK(data != NULL && data[8] == 4);
     port_automap_forget();
     CHECK(port_automap_deserialize(data, size) == 1);
     build_area(51);
@@ -350,7 +350,7 @@ static void ways(void) {
     build_area(50);
     CHECK(port_automap_ways(&got) == PORT_AUTOMAP_WAYS && got[1].z == 4500);
     /* damaged: a way's count past the most, refused */
-    data[size - 4 - (size_t)3 * 16 - 4] = PORT_AUTOMAP_WAYS + 1; /* (the last area's: area 51, 3 ways, no places) */
+    data[size - 8 - (size_t)3 * 16 - 4] = PORT_AUTOMAP_WAYS + 1; /* (the last area's: area 51, 3 ways, no places) */
     CHECK(port_automap_deserialize(data, size) == 0);
     free(data);
 
@@ -363,13 +363,13 @@ static void ways(void) {
     if (data != NULL) {
         data[8] = 1;
         port_automap_forget();
-        CHECK(port_automap_deserialize(data, size - 8) == 1);
+        CHECK(port_automap_deserialize(data, size - 12) == 1);
         build_area(60);
         CHECK(port_automap_plan()->seen[10 * 51 + 10] == 1 && port_automap_ways(&got) == 0);
         data[8] = 2; /* (version 2: ways, no places) */
-        CHECK(port_automap_deserialize(data, size - 4) == 1);
+        CHECK(port_automap_deserialize(data, size - 8) == 1);
         CHECK(port_automap_plan()->seen[10 * 51 + 10] == 1);
-        data[8] = 4; /* (a later version: refused) */
+        data[8] = 5; /* (a later version: refused) */
         CHECK(port_automap_deserialize(data, size) == 0);
     }
     free(data);
@@ -431,6 +431,72 @@ static void sight(void) {
     port_automap_build_end();
     player_at(72, 3000, 500, 500);
     CHECK(seen(30, 5) && !seen(15, 5));
+}
+
+/* a wall that breaks across a passage (x 0 to 4000, z 0 to 500), its faces at x = 2020 and 2260 */
+static void passage(int map, int stands) {
+    port_automap_build_begin(map, 0, 0, 4000, 500);
+    square(0, 0, 4000, 500, 0);
+    for (int n = 0; stands && n < 2; n++) {
+        const float x = n == 0 ? 2020.0f : 2260.0f;
+        const float a[3][3] = {{x, -400, 0}, {x, 0, 0}, {x, 0, 500}}, b[3][3] = {{x, -400, 0}, {x, 0, 500}, {x, -400, 500}};
+
+        port_automap_build_breakable(a);
+        port_automap_build_breakable(b);
+    }
+    port_automap_build_end();
+}
+
+static void breakable(void) {
+    uint8_t *shape = NULL, *fog = NULL;
+    size_t size, fog_size;
+
+    /* it stands: seen up to it, and not the cells it is in, nor from right up against it */
+    port_automap_forget();
+    passage(75, 1);
+    player_at(75, 1000, 0, 250);
+    CHECK(seen(10, 2) && seen(19, 2) && !seen(20, 2) && !seen(21, 2) && !seen(23, 2) && !seen(30, 2));
+    player_at(75, 1990, 0, 250);
+    CHECK(seen(19, 2) && !seen(20, 2) && !seen(21, 2) && !seen(23, 2));
+    /* its file keeps that it breaks */
+    size = port_automap_shape_write(75, &shape);
+    port_automap_forget();
+    CHECK(port_automap_shape_read(shape, size) == 1);
+    CHECK(port_automap_shape(75)->triangles[2].breakable && !port_automap_shape(75)->triangles[0].breakable);
+
+    /* broken: seen past */
+    passage(75, 0);
+    player_at(75, 1600, 0, 250);
+    CHECK(seen(20, 2) && seen(23, 2) && seen(30, 2));
+    fog_size = port_automap_serialize(&fog);
+    /* a map of now: all of it is kept, whatever stands there */
+    passage(75, 1);
+    CHECK(seen(16, 2) && seen(30, 2));
+    /* a map from before it was known to be one: what lies past it is forgotten, the larger piece is not */
+    fog[8] = 3;
+    port_automap_forget();
+    CHECK(port_automap_deserialize(fog, fog_size) == 1);
+    CHECK(port_automap_shape_read(shape, size) == 1); /* (its shape read back tells nothing yet) */
+    CHECK((port_automap_plan_of(75)->seen[2 * 41 + 30] & 1) != 0);
+    passage(75, 1);
+    CHECK(seen(16, 2) && seen(19, 2) && !seen(23, 2) && !seen(30, 2) && port_automap_area_seen(75));
+    /* the same with the area built first; once: what is seen there later stays */
+    CHECK(port_automap_deserialize(fog, fog_size) == 1);
+    CHECK(seen(16, 2) && seen(19, 2) && !seen(23, 2) && !seen(30, 2));
+    player_at(75, 3000, 0, 250);
+    passage(75, 1);
+    CHECK(seen(16, 2) && seen(30, 2));
+    /* walked on both sides: kept, from an old map too */
+    free(fog);
+    fog_size = port_automap_serialize(&fog);
+    fog[8] = 3;
+    CHECK(port_automap_deserialize(fog, fog_size) == 1);
+    CHECK(seen(16, 2) && seen(30, 2));
+    /* the player's place is its middle, some 200 over its floor: walked there */
+    player_at(75, 850, -205, 250);
+    CHECK((layers_at(port_automap_plan(), 8, 2)[0].flags & PORT_AUTOMAP_WALKED) != 0);
+    free(shape);
+    free(fog);
 }
 
 static void between_frames(void) {
@@ -525,7 +591,7 @@ static void places(void) {
     port_automap_forget();
     CHECK(port_automap_deserialize(data, size) == 1);
     CHECK(port_automap_places_of(90, &got) == 2 && got[1].kind == PORT_AUTOMAP_PLACE_HEAL && got[1].z == 1000);
-    data[size - 32] = 9; /* (the first place's kind: none) */
+    data[size - 36] = 9; /* (the first place's kind: none) */
     CHECK(port_automap_deserialize(data, size) == 0);
     free(data);
     port_automap_forget();
@@ -609,6 +675,7 @@ int main(void) {
     markers();
     ways();
     sight();
+    breakable();
     between_frames();
     places();
     shapes();

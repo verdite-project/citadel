@@ -50,6 +50,12 @@ struct ChartRim {
     float strength[3];
 };
 
+// a wall that breaks and stands whole, from above: what was seen this side of it does not show past it
+struct ChartBreakable {
+    float ax, az, bx, bz;
+    float top, bottom;
+};
+
 struct AreaChart {
     int map = -1;
     unsigned version = 0; // PortAutomapShape::version
@@ -58,6 +64,7 @@ struct AreaChart {
     std::vector<ChartLine> lines;
     std::vector<ChartRim> rims;        // in small pieces, for a close look
     std::vector<ChartRim> coarse_rims; // in a quarter as many, for the minimap and the whole map
+    std::vector<ChartBreakable> breakables;
     ChartGrid floors, walls;
 
     void build(const PortAutomapShape &shape);
@@ -101,7 +108,8 @@ struct ChartMesh {
 // same height
 void chart_mesh(std::span<const ChartArea> areas, const ChartLook &look, ChartMesh &mesh);
 
-// How much of the floor at (x, z), height y, was seen: 0 to 1, soft over a cell
-float chart_seen(const PortAutomapPlan &plan, float x, float z, float y);
+// How much of the floor at (x, z), height y, was seen: 0 to 1, soft over a cell, but sharp at a wall that breaks
+float chart_seen(const PortAutomapPlan &plan, float x, float z, float y,
+                 std::span<const ChartBreakable> breakables = {});
 
 } // namespace ui

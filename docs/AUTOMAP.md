@@ -28,6 +28,9 @@ reads the game's state: on or off, the game plays the same.
   game's world is handed (with +x on the right the map would be its mirror image: `map_right`).
 - **What is seen**: the floor out to 3000 units, to the first wall or closed door, up and down slopes and steps, and
   a floor up to 600 below a ledge. Never one overhead. The edge of what was seen is soft.
+- **Walls that break** are drawn as any other wall while they stand, and nothing past them is seen: that they break is
+  for the player to find, with every cheat on too. Broken, they are gone from the map. What an older map had seen
+  through one is forgotten once, as its area is next visited.
 - **Names**: on the full map, point at a sign with the mouse: an item's name, what a container holds, remains searched or
   not, a mechanism used or not, where a way leads, and whether it is above or below the level looked at. Items and
   contents only show at all with the items cheat. In Japanese an item is "Item" (the font has no such letters).
@@ -35,8 +38,8 @@ reads the game's state: on or off, the game plays the same.
 - **Ways elsewhere**: where the player walked into an area that is not drawn beside this one, a hollow sea-blue
   diamond. (Areas that join need none.)
 - **What would give the game away is a cheat, each off by default**, in the player menu: `"cheat_items"` (items lying
-  there, remains to search, things that hold an item), `"cheat_mechanisms"` (doors, levers and whatever else is worked
-  by hand, by coming near or by a blow) and `"cheat_reveal"` (areas the player has been in, drawn whole; what was
+  there, remains to search, things that hold an item), `"cheat_mechanisms"` (doors, levers and whatever else the player
+  works by hand or with an item to move something; not what is for show, such as grass that rustles) and `"cheat_reveal"` (areas the player has been in, drawn whole; what was
   really seen is kept apart). The first two still show only where the player has been. For test pictures:
   `--automap-cheats items,mechanisms,reveal`.
 - **Names**: in English (`port_book_text`), the parts of the world are named as the
@@ -62,6 +65,11 @@ reads the game's state: on or off, the game plays the same.
   `MapObjArea.offset`), and the area's link table: `MapSys.links`, each area it leads to and where that one's frame
   lies in this one's, as `Map_LoadArea` places it. Each game frame, the player's place and yaw; every 10, the markers
   and the walls of the solid objects near the player as they stand (a closed door's leaves).
+  - A mechanism (`Automap_IsMechanism`) is a solid `MAP_OBJ_TRIGGER`, an object an item is used on, or one whose script
+    for the use button moves an object, a part or the player. The script is read, not run: the labels of
+    `MapObjEntry.id` (`id % 100 + 400`) and those they call. `MAP_OBJ_SWING_TRIGGER` is grass and branches.
+  - A wall that breaks (`Automap_FindBreakables`) is a solid `MAP_OBJ_BREAKABLE` at least 390 wide and 340 high, flat,
+    with no floor on top; it is given to the plan as `port_automap_build_breakable` while it stands.
 - `port/platform/automap.c`:
   - the plan, 100 units a cell with up to four floors one over another: the fog only (a bit a floor a cell);
   - sight (`plan_see`), as the player moves 20 units or a door moves: 256 rays along the floor in steps of 50, each
@@ -111,7 +119,7 @@ The heaviest found (area 61 whole, every cheat on, two runs at once): a picture'
 
 - `MapPart.area_link` parts are wide stretches of floor that load the next area, not doorways: nothing in the data says
   where a doorway is. The link table does say where the next area lies, exactly, which is why areas can be joined.
-- Doors cannot be told from levers in the data (`MAP_OBJ_TRIGGER` is both), so both are "mechanisms", and closed doors
+- Doors are not told from levers (the scripts of both move an object), so both are "mechanisms", and closed doors
   are not drawn.
 - Things that move on the map are not: platforms and boats that are objects rather than parts of the area.
 - No hazard floors: STA's floor types (`CollMeshVertex.type`) are not named yet.

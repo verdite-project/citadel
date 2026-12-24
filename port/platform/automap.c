@@ -26,6 +26,9 @@ typedef struct {
     int seen_cells;         /* the cells with a bit in seen */
     PortAutomapShape shape; /* what the plan was built from: its arrays are triangles and links */
     PortAutomapTriangle *triangles;
+    int breakables; /* those of them that are walls that break */
+    int from_game;  /* built from the game, not from its shape file (which may be older than those) */
+    int old;        /* what was seen of it is from a version before 4 (forget_behind) */
     int triangle_room;
     PortAutomapLink links[PORT_AUTOMAP_LINKS];
     PortAutomapPlace places[PORT_AUTOMAP_PLACES]; /* where the player used a save point, a merchant... */
@@ -253,6 +256,7 @@ void port_automap_build_begin(int map, float x_min, float z_min, float x_max, fl
     }
     plan->view.layers = NULL; /* (until the build ends) */
     plan->shape = (PortAutomapShape){map, NULL, 0, plan->links, 0, 0};
+    plan->breakables = 0;
     automap.building = index;
 }
 
@@ -306,7 +310,7 @@ static int16_t height_of(float y) {
 }
 
 /* a triangle kept in the shape of the plan being built */
-static void shape_add(Plan *plan, const float corners[3][3], int floor, int type) {
+static void shape_add(Plan *plan, const float corners[3][3], int floor, int type, int breakable) {
     PortAutomapTriangle *t;
 
     if (plan->shape.triangle_count == plan->triangle_room) {
@@ -324,6 +328,8 @@ static void shape_add(Plan *plan, const float corners[3][3], int floor, int type
     memcpy(t->p, corners, sizeof(t->p));
     t->floor = (uint8_t)(floor != 0);
     t->type = (uint8_t)type;
+    t->breakable = (uint8_t)(breakable != 0);
+    plan->breakables += t->breakable;
 }
 
 void port_automap_build_link(int to, const float at[3]) {
@@ -363,7 +369,7 @@ void port_automap_build_floor(const float corners[3][3], int type) {
         return;
     }
     plan = &automap.plans[automap.building];
-    shape_add(plan, corners, 1, type);
+    shape_add(plan, corners, 1, type, 0);
     ax = corners[0][0], az = corners[0][2];
     bx = corners[1][0], bz = corners[1][2];
     cx = corners[2][0], cz = corners[2][2];
@@ -415,7 +421,7 @@ static void cell_mark_wall(PortAutomapLayer *layers, float top, float bottom) {
     }
 }
 
-void port_automap_build_wall(const float corners[3][3], int type) {
+static void build_wall(const float corners[3][3], int type, int breakable) {
     Plan *plan;
     float top, bottom;
 
@@ -423,7 +429,7 @@ void port_automap_build_wall(const float corners[3][3], int type) {
         return;
     }
     plan = &automap.plans[automap.building];
-    shape_add(plan, corners, 0, type);
+    shape_add(plan, corners, 0, type, breakable);
     top = fminf(corners[0][1], fminf(corners[1][1], corners[2][1]));
     bottom = fmaxf(corners[0][1], fmaxf(corners[1][1], corners[2][1]));
     /* along each edge, a step under half a cell */
@@ -443,6 +449,10 @@ void port_automap_build_wall(const float corners[3][3], int type) {
         }
     }
 }
+
+void port_automap_build_wall(const float corners[3][3], int type) { build_wall(corners, type, 0); }
+
+void port_automap_build_breakable(const float corners[3][3]) { build_wall(corners, 0, 1); }
 
 /* the floor of a cell nearest y, -1: none within `most` of it */
 static int layer_near(const PortAutomapLayer *layers, float y, float most) {
@@ -517,6 +527,172 @@ static void walls_index(Plan *plan) {
     plan->wall_from[0] = 0;
 }
 
+/* how a ray of plan_see goes: up and down slopes by RAY_CLIMB a step, RAY_HEIGHT over the floor (what is lower is seen
+   over) */
+#define RAY_CLIMB 130.0f
+#define RAY_HEIGHT 160.0f
+
+/* 1 when the segment from a to b goes through triangle p */
+static int segment_hits(const float a[3], const float b[3], const float p[3][3]) {
+    const float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const float e1[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]};
+    const float e2[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
+    const float h[3] = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
+    const float det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
+    float s[3], q[3], u, v, t;
+
+    if (fabsf(det) < 1e-3f) {
+        return 0;
+    }
+    for (int k = 0; k < 3; k++) {
+        s[k] = a[k] - p[0][k];
+    }
+    u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) / det;
+    if (u < 0.0f || u > 1.0f) {
+        return 0;
+    }
+    q[0] = s[1] * e1[2] - s[2] * e1[1];
+    q[1] = s[2] * e1[0] - s[0] * e1[2];
+    q[2] = s[0] * e1[1] - s[1] * e1[0];
+    v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det;
+    t = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
+    return v >= 0.0f && u + v <= 1.0f && t >= 0.0f && t <= 1.0f;
+}
+
+/* one of the shape's walls stands between a and b, looked for among those of cell (i, j) */
+static int shape_between(const Plan *plan, int i, int j, const float a[3], const float b[3]) {
+    const size_t c = (size_t)j * (size_t)plan->view.width + (size_t)i;
+
+    for (uint32_t w = plan->wall_from[c]; w < plan->wall_from[c + 1]; w++) {
+        if (segment_hits(a, b, plan->triangles[plan->wall_of[w]].p)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* over the middle of a cell's floor, as high as an eye's ray goes */
+static void cell_middle(const Plan *plan, int i, int j, int layer, float out[3]) {
+    out[0] = plan->view.x0 + ((float)i + 0.5f) * PORT_AUTOMAP_CELL;
+    out[1] = (float)plan->layers[((size_t)j * (size_t)plan->view.width + (size_t)i) * PORT_AUTOMAP_LAYERS + (size_t)layer].y -
+             RAY_HEIGHT;
+    out[2] = plan->view.z0 + ((float)j + 0.5f) * PORT_AUTOMAP_CELL;
+}
+
+/* All that was seen in one piece with floor `at` (cell * PORT_AUTOMAP_LAYERS + layer) with no wall between, into
+   `list`, each marked in `found`: how many; *walked: 1 when the player has walked on any of it */
+static size_t seen_piece(const Plan *plan, uint32_t at, uint8_t *found, uint32_t *list, int *walked) {
+    static const int beside[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    const int width = plan->view.width;
+    size_t count = 0;
+
+    *walked = 0;
+    list[count++] = at;
+    found[at] = 1;
+    for (size_t n = 0; n < count; n++) {
+        const size_t c = list[n] / PORT_AUTOMAP_LAYERS;
+        const int k = (int)(list[n] % PORT_AUTOMAP_LAYERS), i = (int)(c % (size_t)width), j = (int)(c / (size_t)width);
+        float here[3];
+
+        *walked |= (plan->walked[c] >> k) & 1;
+        cell_middle(plan, i, j, k, here);
+        for (int d = 0; d < 4; d++) {
+            const int ni = i + beside[d][0], nj = j + beside[d][1];
+            float there[3];
+            size_t nc;
+            uint32_t next;
+            int nk;
+
+            if (ni < 0 || nj < 0 || ni >= width || nj >= plan->view.height) {
+                continue;
+            }
+            nc = (size_t)nj * (size_t)width + (size_t)ni;
+            nk = layer_near(&plan->layers[nc * PORT_AUTOMAP_LAYERS], here[1] + RAY_HEIGHT, RAY_CLIMB);
+            if (nk < 0 || !(plan->seen[nc] & (1u << nk))) {
+                continue;
+            }
+            next = (uint32_t)(nc * PORT_AUTOMAP_LAYERS + (size_t)nk);
+            cell_middle(plan, ni, nj, nk, there);
+            if (!found[next] && !shape_between(plan, i, j, here, there) && !shape_between(plan, ni, nj, here, there)) {
+                found[next] = 1;
+                list[count++] = next;
+            }
+        }
+    }
+    return count;
+}
+
+#define BEHIND_MOST 200 /* cells: no more than these are taken for what was seen past one */
+#define BEHIND_NEAR 3 /* cells from the wall: what it hid in part was seen in bits */
+
+/* The pieces of what was seen that lie at a wall that breaks and stands: the most cells of any; those of at most
+   `least` cells and none walked on are forgotten. (found and list: seen_piece's) */
+static size_t pieces_behind(Plan *plan, size_t least, uint8_t *found, uint32_t *list) {
+    size_t most = 0;
+
+    memset(found, 0, (size_t)plan->view.width * (size_t)plan->view.height * PORT_AUTOMAP_LAYERS);
+    for (int n = 0; n < plan->shape.triangle_count; n++) {
+        const PortAutomapTriangle *t = &plan->triangles[n];
+        const float (*p)[3] = t->p;
+        int i0, i1, j0, j1;
+
+        if (!t->breakable) {
+            continue;
+        }
+        i0 = clamp_int(cell_i(plan, fminf(p[0][0], fminf(p[1][0], p[2][0]))) - BEHIND_NEAR, 0, plan->view.width - 1);
+        i1 = clamp_int(cell_i(plan, fmaxf(p[0][0], fmaxf(p[1][0], p[2][0]))) + BEHIND_NEAR, 0, plan->view.width - 1);
+        j0 = clamp_int(cell_j(plan, fminf(p[0][2], fminf(p[1][2], p[2][2]))) - BEHIND_NEAR, 0, plan->view.height - 1);
+        j1 = clamp_int(cell_j(plan, fmaxf(p[0][2], fmaxf(p[1][2], p[2][2]))) + BEHIND_NEAR, 0, plan->view.height - 1);
+        for (int at = 0; at < (i1 - i0 + 1) * (j1 - j0 + 1) * PORT_AUTOMAP_LAYERS; at++) {
+            const int k = at % PORT_AUTOMAP_LAYERS, cell = at / PORT_AUTOMAP_LAYERS;
+            const size_t c = (size_t)(j0 + cell / (i1 - i0 + 1)) * (size_t)plan->view.width + (size_t)(i0 + cell % (i1 - i0 + 1));
+            const uint32_t first = (uint32_t)(c * PORT_AUTOMAP_LAYERS + (size_t)k);
+            size_t count;
+            int walked;
+
+            if (plan->layers[first].y == PORT_AUTOMAP_NO_Y || !(plan->seen[c] & (1u << k)) || found[first]) {
+                continue;
+            }
+            count = seen_piece(plan, first, found, list, &walked);
+            most = count > most ? count : most;
+            for (size_t m = 0; !walked && count <= least && m < count; m++) {
+                uint8_t *seen = &plan->seen[list[m] / PORT_AUTOMAP_LAYERS];
+
+                *seen &= (uint8_t)~(1u << list[m] % PORT_AUTOMAP_LAYERS);
+                plan->seen_cells -= *seen == 0;
+            }
+        }
+    }
+    return most;
+}
+
+/* A map from before walls that break were known (its file older than version 4) had what lies past them seen through
+   them: forgotten, once, as the area is next built from the game. Only a small piece, never the largest: those maps do
+   not tell where the player walked, and what it explored is worth more than the hint. */
+static void forget_behind(Plan *plan) {
+    const size_t cells = (size_t)plan->view.width * (size_t)plan->view.height;
+    uint8_t *found;
+    uint32_t *list;
+
+    if (!plan->old || !plan->from_game || plan->layers == NULL || plan->seen == NULL || plan->walked == NULL ||
+        plan->wall_from == NULL) {
+        return;
+    }
+    found = malloc(cells * PORT_AUTOMAP_LAYERS);
+    list = malloc(cells * PORT_AUTOMAP_LAYERS * sizeof(*list));
+    if (found != NULL && list != NULL) {
+        const size_t most = plan->breakables > 0 ? pieces_behind(plan, 0, found, list) : 0;
+
+        if (most > 1) {
+            pieces_behind(plan, most - 1 < BEHIND_MOST ? most - 1 : BEHIND_MOST, found, list);
+        }
+        plan->old = 0;
+        fog_changed(plan);
+    }
+    free(found);
+    free(list);
+}
+
 static void build_end(int show) {
     Plan *plan;
     size_t cells;
@@ -538,6 +714,8 @@ static void build_end(int show) {
     plan_changed(plan);
     plan->shape.version = plan->view.version;
     walls_index(plan);
+    plan->from_game = show;
+    forget_behind(plan);
     automap.look = 1;
     if (show) {
         automap.shown = automap.building;
@@ -629,14 +807,31 @@ void port_automap_set_blocks(int map, const PortAutomapBlock *list, int count) {
    and down by CLIMB a step; past an edge it sees the floor below and goes on over the gap for GAP steps. */
 #define RAYS 256
 #define RAY_STEP 50.0f
-#define RAY_CLIMB 130.0f
+#define STANDS 350.0f /* the player is told this far over the floor it stands on, at most (its middle: about 200) */
 #define RAY_GAP 16
-#define RAY_HEIGHT 160.0f /* over the floor: what is lower is seen over */
+
+static float looking_from[3]; /* the eye of plan_see */
+
+/* 1 when the middle of a cell is past a wall that breaks: the cell is not seen, though what is this side of the wall is */
+static int past_breakable(const Plan *plan, int i, int j, int layer) {
+    float middle[3];
+
+    if (plan->breakables == 0) {
+        return 0;
+    }
+    cell_middle(plan, i, j, layer, middle);
+    for (int n = 0; n < plan->shape.triangle_count; n++) {
+        if (plan->triangles[n].breakable && segment_hits(looking_from, middle, plan->triangles[n].p)) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static int see_cell(Plan *plan, int i, int j, int layer) {
     uint8_t *seen = &plan->seen[(size_t)j * (size_t)plan->view.width + (size_t)i];
 
-    if (*seen & (1u << layer)) {
+    if ((*seen & (1u << layer)) || past_breakable(plan, i, j, layer)) {
         return 0;
     }
     plan->seen_cells += *seen == 0;
@@ -669,45 +864,16 @@ static int see_floor(Plan *plan, int i, int j, int layer) {
     return 1;
 }
 
-/* 1 when the segment from a to b goes through triangle p */
-static int segment_hits(const float a[3], const float b[3], const float p[3][3]) {
-    const float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
-    const float e1[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]};
-    const float e2[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
-    const float h[3] = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
-    const float det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
-    float s[3], q[3], u, v, t;
-
-    if (fabsf(det) < 1e-3f) {
-        return 0;
-    }
-    for (int k = 0; k < 3; k++) {
-        s[k] = a[k] - p[0][k];
-    }
-    u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) / det;
-    if (u < 0.0f || u > 1.0f) {
-        return 0;
-    }
-    q[0] = s[1] * e1[2] - s[2] * e1[1];
-    q[1] = s[2] * e1[0] - s[0] * e1[2];
-    q[2] = s[0] * e1[1] - s[1] * e1[0];
-    v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det;
-    t = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
-    return v >= 0.0f && u + v <= 1.0f && t >= 0.0f && t <= 1.0f;
-}
-
 static int wall_between(const Plan *plan, int i, int j, const float a[3], const float b[3]) {
     size_t c;
 
     if (plan->wall_from == NULL || i < 0 || j < 0 || i >= plan->view.width || j >= plan->view.height) {
         return 0;
     }
-    c = (size_t)j * (size_t)plan->view.width + (size_t)i;
-    for (uint32_t w = plan->wall_from[c]; w < plan->wall_from[c + 1]; w++) {
-        if (segment_hits(a, b, plan->triangles[plan->wall_of[w]].p)) {
-            return 1;
-        }
+    if (shape_between(plan, i, j, a, b)) {
+        return 1;
     }
+    c = (size_t)j * (size_t)plan->view.width + (size_t)i;
     if (blocks.cells[c]) {
         for (int n = 0; n < blocks.count; n++) {
             if (segment_hits(a, b, blocks.list[n].p)) {
@@ -803,6 +969,7 @@ static int plan_see(Plan *plan, const PortAutomapPlayer *player) {
     if (under >= 0) {
         from[1] = (float)layers[under].y;
     }
+    looking_from[0] = from[0], looking_from[1] = from[1] - RAY_HEIGHT, looking_from[2] = from[2];
     if (!blocks_mark(plan)) {
         return 0;
     }
@@ -822,7 +989,7 @@ static int plan_see(Plan *plan, const PortAutomapPlayer *player) {
 
         changed |= ray_see(plan, from, cosf(a) * RAY_STEP, sinf(a) * RAY_STEP);
     }
-    if (under >= 0 && fabsf((float)layers[under].y - player->y) < PORT_AUTOMAP_SAME_FLOOR &&
+    if (under >= 0 && player->y - (float)layers[under].y < PORT_AUTOMAP_SAME_FLOOR && (float)layers[under].y - player->y < STANDS &&
         !(layers[under].flags & PORT_AUTOMAP_WALKED)) {
         layers[under].flags |= PORT_AUTOMAP_WALKED;
         plan->walked[(size_t)pj * (size_t)plan->view.width + (size_t)pi] |= (uint8_t)(1u << under);
@@ -1008,7 +1175,7 @@ void port_automap_place_used(int kind) {
    u32 count (at most PORT_AUTOMAP_PLACES), each s32 kind, f32 x, y, z. Little-endian. Version 1 had no ways, version 2
    no places. */
 static const uint8_t fog_magic[8] = {'S', 'T', 'A', 'A', 'M', 'A', 'P', 0};
-#define FOG_VERSION 3u /* (1: no ways, 2: no places; still read) */
+#define FOG_VERSION 4u /* (1: no ways, 2: no places, 3: seen through walls that break; still read) */
 #define FOG_HEADER 16
 
 typedef struct {
@@ -1111,6 +1278,7 @@ size_t port_automap_serialize(uint8_t **out) {
             ok = bytes_put32(&b, (uint32_t)place->kind) && bytes_put32(&b, float_bits(place->x)) &&
                  bytes_put32(&b, float_bits(place->y)) && bytes_put32(&b, float_bits(place->z));
         }
+        ok = ok && bytes_put32(&b, (uint32_t)plan->old);
     }
     if (!ok) {
         free(b.data);
@@ -1153,6 +1321,7 @@ typedef struct {
     int way_count;
     PortAutomapPlace places[PORT_AUTOMAP_PLACES];
     int place_count;
+    int old;
 } FogRecord;
 
 /* a record's ways at data[*at...] (version 2): 1, or 0 when damaged */
@@ -1268,6 +1437,15 @@ static long records_read(const uint8_t *data, size_t size, FogRecord **out) {
             records_free(records, count);
             return -1;
         }
+        r->old = 1;
+        if (version >= 4u) {
+            if (size - at < 4) {
+                records_free(records, count);
+                return -1;
+            }
+            r->old = get32(data + at) != 0;
+            at += 4;
+        }
     }
     *out = records;
     return (long)count;
@@ -1309,6 +1487,7 @@ static void fog_take(FogRecord *r) {
     plan->place_count = r->place_count;
     memcpy(plan->ways, r->ways, sizeof(plan->ways));
     plan->way_count = r->way_count;
+    plan->old = r->old;
     plan->view.seen = plan->seen;
     plan->seen_cells = 0;
     for (size_t c = 0; c < cells; c++) {
@@ -1322,6 +1501,7 @@ static void fog_take(FogRecord *r) {
                                      ((plan->walked[c] & (1u << k)) ? PORT_AUTOMAP_WALKED : 0));
         }
     }
+    forget_behind(plan);
     plan_changed(plan);
 }
 
@@ -1344,6 +1524,7 @@ int port_automap_deserialize(const uint8_t *data, size_t size) {
         memset(plan->walked, 0, (size_t)plan->view.width * (size_t)plan->view.height);
         plan->way_count = 0;
         plan->place_count = 0;
+        plan->old = 0;
         plan->seen_cells = 0;
         for (size_t c = 0; c < (size_t)plan->view.width * (size_t)plan->view.height * PORT_AUTOMAP_LAYERS; c++) {
             plan->layers[c].flags &= (uint8_t)~PORT_AUTOMAP_WALKED;
@@ -1391,7 +1572,7 @@ size_t port_automap_shape_write(int map, uint8_t **out) {
         for (int k = 0; ok && k < 9; k++) {
             ok = bytes_put32(&b, float_bits(t->p[k / 3][k % 3]));
         }
-        ok = ok && bytes_put32(&b, t->floor | (uint32_t)t->type << 8);
+        ok = ok && bytes_put32(&b, t->floor | (uint32_t)t->type << 8 | (uint32_t)t->breakable << 16);
     }
     if (!ok) {
         free(b.data);
@@ -1458,7 +1639,7 @@ int port_automap_shape_read(const uint8_t *data, size_t size) {
         if (kind & 1u) {
             port_automap_build_floor(p, (int)(kind >> 8 & 0xffu));
         } else {
-            port_automap_build_wall(p, (int)(kind >> 8 & 0xffu));
+            build_wall(p, (int)(kind >> 8 & 0xffu), (kind >> 16 & 1u) != 0);
         }
     }
     port_automap_build_end_aside();

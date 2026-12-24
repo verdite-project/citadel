@@ -61,7 +61,7 @@ struct TestArea {
 
     void quad(const ChartPoint &a, const ChartPoint &b, const ChartPoint &c, const ChartPoint &d, bool floor) {
         for (const auto &[p, q, r] : {std::array{a, b, c}, std::array{a, c, d}}) {
-            triangles.push_back({{{p.x, p.y, p.z}, {q.x, q.y, q.z}, {r.x, r.y, r.z}}, uint8_t(floor), 0});
+            triangles.push_back({{{p.x, p.y, p.z}, {q.x, q.y, q.z}, {r.x, r.y, r.z}}, uint8_t(floor), 0, 0});
         }
     }
     // a floor over whole cells
@@ -238,6 +238,27 @@ void drawing() {
     CHECK(std::fabs(look_at_world(mesh, 100, 100).r - level.r) < 2);
 }
 
+// a wall that breaks across a floor that goes on behind it: a wall's line there, the floor whole up to it, none past it
+void breakable() {
+    TestArea t(1);
+    t.floor(0, 0, 4000, 500, 0);
+    t.wall(2030, 0, 2030, 500, 0, 400);
+    for (PortAutomapTriangle &w : t.triangles) {
+        w.breakable = w.floor == 0;
+    }
+    t.see(0, 0, 2000, 500);
+    t.make();
+    CHECK(t.chart.breakables.size() >= 2);
+    ChartMesh mesh;
+    const std::array areas{t.at()};
+    chart_mesh(areas, look(), mesh);
+    CHECK(look_at_world(mesh, 150.3f, 21.3f).a > 0.99f && look_at_world(mesh, 201.7f, 21.3f).a > 0.99f);
+    CHECK(look_at_world(mesh, 205.3f, 21.3f).a < 0.02f && look_at_world(mesh, 209, 41.3f).a < 0.02f);
+    CHECK(look_at_world(mesh, 203, 21.3f).b > 200); // (the line)
+    // the edges of the floor beside it end there too
+    CHECK(look_at_world(mesh, 198, 0.2f).a > 0.9f && look_at_world(mesh, 206, 0.2f).a < 0.02f);
+}
+
 void borders() {
     // two areas side by side, the second's frame 2000 east of the first's: a line between them until both are explored
     TestArea a(1), b(2);
@@ -357,6 +378,7 @@ void names() {
 int main() {
     lines();
     drawing();
+    breakable();
     borders();
     views();
     signs();
