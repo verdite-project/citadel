@@ -191,7 +191,7 @@ class MapPicture {
                  std::round(box.floor_y / FLOOR_GRAIN) * FLOOR_GRAIN,
                  box.mini ? static_cast<float>(port_automap.opacity) / 100.0f : 1.0f,
                  (port_automap.cheat_items != 0) | (port_automap.cheat_mechanisms != 0) << 1 |
-                     (port_automap.cheat_reveal != 0) << 2,
+                     (port_automap.cheat_reveal != 0) << 2 | (port_automap.cheat_enemies != 0) << 3,
                  box.size};
         for (const ChartArea &area : areas) {
             now.fogs = now.fogs * 31 + area.plan->version;
@@ -380,8 +380,9 @@ class MapPicture {
             offsets_.push_back({area.chart->map, area.x, area.y, area.z});
         }
         for (const ChartArea &area : areas) {
-            const auto put = [&](MapIcon icon, float x, float y, float z, float grow, bool done, std::string label) {
-                if (!look.reveal && !automap_seen_at(*area.plan, x, z)) {
+            const auto put = [&](MapIcon icon, float x, float y, float z, float grow, bool done, std::string label,
+                                 int over = 0) {
+                if (!look.reveal && !automap_seen_about(*area.plan, x, z, over)) {
                     return;
                 }
                 const bool other_floor = std::fabs(y + area.y - look.floor_y) > PORT_AUTOMAP_SIGHT_UP;
@@ -403,6 +404,15 @@ class MapPicture {
                                                           : port_automap.cheat_items != 0) {
                     put(automap_marker_icon(m.kind, m.flags), m.x, m.y, m.z, 0.9f, (m.flags & PORT_AUTOMAP_MARK_DONE) != 0,
                         automap_marker_label(m));
+                }
+            }
+            const PortAutomapSpawn *spawns = nullptr;
+            const int spawn_count =
+                port_automap.cheat_enemies != 0 ? port_automap_spawns_of(area.chart->map, &spawns) : 0;
+            for (int i = 0; i < spawn_count; i++) {
+                if (automap_spawn_shows(spawns[i])) {
+                    put(MapIcon::spawn, spawns[i].x, spawns[i].y, spawns[i].z, 1.0f, false,
+                        automap_spawn_label(spawns[i]), OVER_NOTHING);
                 }
             }
             // (a way to an area drawn beside it needs no sign)
@@ -541,7 +551,7 @@ class PlanElement final : public Rml::Element {
 // The legend's signs: <automap-sign icon="save"/>
 constexpr std::array<const char *, MAP_ICONS> ICON_NAMES = {"item", "remains",  "container", "mechanism", "way",
                                                              "save", "merchant", "heal",      "repair",    "door", "door-open", "door-locked",
-                                                             "enemy", "talker", "person"};
+                                                             "enemy", "talker", "person", "spawn"};
 
 class SignElement final : public Rml::Element {
   public:
@@ -837,7 +847,7 @@ void AutomapView::State::describe_full() {
         use(MapIcon::mechanism), use(MapIcon::door);
     }
     if (port_automap.cheat_enemies != 0) {
-        use(MapIcon::enemy);
+        use(MapIcon::enemy), use(MapIcon::spawn);
     }
     for (const PlacedActor &actor : placed_actors()) { // (people: only when one is on the map)
         use(actor.icon);

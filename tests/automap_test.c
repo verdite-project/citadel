@@ -680,6 +680,49 @@ static void shapes(void) {
     free(fog);
 }
 
+static void spawns(void) {
+    const PortAutomapSpawn list[2] = {{12, 3, 9, 9, 100, 5, 200}, {63, 1, 0, 0, 700, 0, 200}};
+    const PortAutomapSpawn *got = NULL;
+    uint8_t *data = NULL;
+    size_t size;
+    unsigned version;
+
+    port_automap_forget();
+    CHECK(port_automap_spawns_of(97, &got) == 0);
+    port_automap_set_spawns(97, list, 2); /* (no such area: nothing) */
+    CHECK(port_automap_spawns_of(97, &got) == 0);
+    build_area(97);
+    port_automap_set_spawns(97, list, 2);
+    CHECK(port_automap_spawns_of(97, &got) == 2 && got[0].id == 12 && got[0].left == 0 && got[0].out == 0);
+    version = port_automap_plan()->version;
+    port_automap_spawn_now(97, 0, 3, 0);
+    CHECK(got[0].left == 3 && port_automap_plan()->version != version); /* (drawn again) */
+    version = port_automap_plan()->version;
+    port_automap_spawn_now(97, 0, 3, 0);
+    port_automap_spawn_now(97, 2, 3, 0);
+    port_automap_spawn_now(98, 0, 3, 0);
+    CHECK(port_automap_plan()->version == version); /* (the same: not) */
+    port_automap_spawn_now(97, 0, 2, 1);
+    CHECK(got[0].left == 2 && got[0].out == 1);
+
+    /* kept in the shape's file, how many are left not */
+    size = port_automap_shape_write(97, &data);
+    port_automap_forget();
+    CHECK(port_automap_shape_read(data, size) == 1);
+    CHECK(port_automap_spawns_of(97, &got) == 2 && got[0].most == 3 && got[1].id == 63 && got[1].x == 700);
+    CHECK(got[0].left == 0 && got[0].out == 0);
+    CHECK(port_automap_shape_read(data, 40) == 0 && port_automap_shape_read(data, size - 4) == 0);
+    /* a file of version 1 had none: the same without them */
+    memmove(data + 24, data + 28 + 2 * 20, size - 28 - 2 * 20);
+    data[8] = 1;
+    port_automap_forget();
+    CHECK(port_automap_shape_read(data, size - 4 - 2 * 20) == 1 && port_automap_shape(97) != NULL);
+    CHECK(port_automap_spawns_of(97, &got) == 0);
+    data[8] = 3;
+    CHECK(port_automap_shape_read(data, size - 4 - 2 * 20) == 0);
+    free(data);
+}
+
 static void full_map(void) {
     port_automap = port_automap_defaults();
     CHECK(port_automap.enabled == 0);
@@ -718,6 +761,7 @@ int main(void) {
     between_frames();
     who_is_there();
     places();
+    spawns();
     shapes();
     full_map();
     if (failures != 0) {

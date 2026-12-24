@@ -33,6 +33,8 @@ typedef struct {
     PortAutomapLink links[PORT_AUTOMAP_LINKS];
     PortAutomapPlace places[PORT_AUTOMAP_PLACES]; /* where the player used a save point, a merchant... */
     int place_count;
+    PortAutomapSpawn spawns[PORT_AUTOMAP_SPAWNS]; /* where its enemies come from */
+    int spawn_count;
     /* the walls crossing each cell: cell c's are wall_of[wall_from[c]] to wall_of[wall_from[c + 1] - 1], indices of
        triangles */
     uint32_t *wall_from, *wall_of;
@@ -1618,13 +1620,16 @@ int port_automap_deserialize(const uint8_t *data, size_t size) {
    "STASHAP\0", u32 version 1, s32 map, u32 triangles, u32 links; each link: s32 to, f32 x, y, z; each triangle: nine
    f32 and u32 floor | type << 8. Little-endian. */
 static const uint8_t shape_magic[8] = {'S', 'T', 'A', 'S', 'H', 'A', 'P', 0};
-#define SHAPE_VERSION 1u
+#define SHAPE_VERSION 2u /* 1 had no spawns */
 #define SHAPE_HEADER 24
+#define SHAPE_SPAWN 20
 #define SHAPE_TRIANGLE 40u
 #define SHAPE_TRIANGLES_MOST 200000u
 
 size_t port_automap_shape_write(int map, uint8_t **out) {
     const PortAutomapShape *shape = port_automap_shape(map);
+    const PortAutomapSpawn *spawns = NULL;
+    int spawn_count;
     Bytes b = {NULL, 0, 0};
     int ok;
 
@@ -1634,6 +1639,13 @@ size_t port_automap_shape_write(int map, uint8_t **out) {
     }
     ok = bytes_put(&b, shape_magic, 8) && bytes_put32(&b, SHAPE_VERSION) && bytes_put32(&b, (uint32_t)map) &&
          bytes_put32(&b, (uint32_t)shape->triangle_count) && bytes_put32(&b, (uint32_t)shape->link_count);
+    spawn_count = port_automap_spawns_of(map, &spawns);
+    ok = ok && bytes_put32(&b, (uint32_t)spawn_count);
+    for (int i = 0; ok && i < spawn_count; i++) {
+        ok = bytes_put32(&b, (uint32_t)spawns[i].id) && bytes_put32(&b, (uint32_t)spawns[i].most) &&
+             bytes_put32(&b, float_bits(spawns[i].x)) && bytes_put32(&b, float_bits(spawns[i].y)) &&
+             bytes_put32(&b, float_bits(spawns[i].z));
+    }
     for (int i = 0; ok && i < shape->link_count; i++) {
         const PortAutomapLink *link = &shape->links[i];
 
@@ -1665,15 +1677,41 @@ static void read_corners(const uint8_t *data, float p[3][3]) {
 int port_automap_shape_read(const uint8_t *data, size_t size) {
     float low[2] = {0, 0}, high[2] = {0, 0};
     const uint8_t *triangles;
-    uint32_t count, links;
+    PortAutomapSpawn spawns[PORT_AUTOMAP_SPAWNS] = {{0}};
+    uint32_t count, links, version, spawn_count = 0;
     int map, any = 0;
 
-    if (data == NULL || size < SHAPE_HEADER || memcmp(data, shape_magic, 8) != 0 || get32(data + 8) != SHAPE_VERSION) {
+    if (data == NULL || size < SHAPE_HEADER || memcmp(data, shape_magic, 8) != 0) {
+        return 0;
+    }
+    version = get32(data + 8);
+    if (version < 1u || version > SHAPE_VERSION) {
         return 0;
     }
     map = (int)get32(data + 12);
     count = get32(data + 16);
     links = get32(data + 20);
+    if (version >= 2u) { /* (its spawns, which come before the rest: taken off its front, and read as the first) */
+        const uint8_t *at = data + SHAPE_HEADER + 4;
+
+        if (size < SHAPE_HEADER + 4 || (spawn_count = get32(data + SHAPE_HEADER)) > PORT_AUTOMAP_SPAWNS ||
+            size < SHAPE_HEADER + 4 + (size_t)spawn_count * SHAPE_SPAWN) {
+            return 0;
+        }
+        for (uint32_t i = 0; i < spawn_count; i++, at += SHAPE_SPAWN) {
+            spawns[i].id = (int)get32(at);
+            spawns[i].most = (int)get32(at + 4);
+            spawns[i].x = bits_float(get32(at + 8));
+            spawns[i].y = bits_float(get32(at + 12));
+            spawns[i].z = bits_float(get32(at + 16));
+            if (spawns[i].id < 0 || spawns[i].id > 99 || !isfinite(spawns[i].x) || !isfinite(spawns[i].y) ||
+                !isfinite(spawns[i].z)) {
+                return 0;
+            }
+        }
+        data += 4 + (size_t)spawn_count * SHAPE_SPAWN;
+        size -= 4 + (size_t)spawn_count * SHAPE_SPAWN;
+    }
     if (count > SHAPE_TRIANGLES_MOST || links > PORT_AUTOMAP_LINKS ||
         size != SHAPE_HEADER + (size_t)links * 16 + (size_t)count * SHAPE_TRIANGLE) {
         return 0;
@@ -1717,7 +1755,49 @@ int port_automap_shape_read(const uint8_t *data, size_t size) {
         }
     }
     port_automap_build_end_aside();
+    port_automap_set_spawns(map, spawns, (int)spawn_count);
     return port_automap_shape(map) != NULL;
+}
+
+/* ---- Where enemies may still come --------------------------------------------------------------------------------- */
+void port_automap_set_spawns(int map, const PortAutomapSpawn *list, int count) {
+    const int index = plan_find(map);
+    Plan *plan;
+
+    if (index < 0) {
+        return;
+    }
+    plan = &automap.plans[index];
+    plan->spawn_count = 0;
+    for (int i = 0; list != NULL && i < count && plan->spawn_count < PORT_AUTOMAP_SPAWNS; i++) {
+        PortAutomapSpawn *spawn = &plan->spawns[plan->spawn_count++];
+
+        *spawn = list[i];
+        spawn->left = spawn->out = 0;
+    }
+    plan_changed(plan);
+}
+
+int port_automap_spawns_of(int map, const PortAutomapSpawn **list) {
+    const int index = plan_find(map);
+
+    *list = index >= 0 ? automap.plans[index].spawns : NULL;
+    return index >= 0 ? automap.plans[index].spawn_count : 0;
+}
+
+void port_automap_spawn_now(int map, int i, int left, int out) {
+    const int index = plan_find(map);
+    PortAutomapSpawn *spawn;
+
+    if (index < 0 || i < 0 || i >= automap.plans[index].spawn_count) {
+        return;
+    }
+    spawn = &automap.plans[index].spawns[i];
+    if (spawn->left != left || spawn->out != out) {
+        spawn->left = left;
+        spawn->out = out;
+        plan_changed(&automap.plans[index]);
+    }
 }
 
 /* ---- Markers ----------------------------------------------------------------------------------------------------- */

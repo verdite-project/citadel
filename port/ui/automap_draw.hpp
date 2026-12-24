@@ -40,8 +40,8 @@ float automap_next_floor(std::span<const ChartArea> areas, float y, bool up, boo
 
 // What stands on the map
 enum class MapIcon { item, remains, container, mechanism, way, save, merchant, heal, repair, door, door_open, door_locked,
-                     enemy, talker, person };
-constexpr int MAP_ICONS = 15;
+                     enemy, talker, person, spawn };
+constexpr int MAP_ICONS = 16;
 MapIcon automap_marker_icon(int kind, int flags); // PORT_AUTOMAP_MARK_..., a door's as it stands
 MapIcon automap_place_icon(int kind);  // PORT_AUTOMAP_PLACE_...
 MapIcon automap_actor_icon(int kind);  // PORT_AUTOMAP_ACTOR_...
@@ -63,6 +63,9 @@ std::string automap_marker_label(const PortAutomapMarker &marker);
 std::string automap_way_label(int to);
 // an enemy by its name in the game's book of creatures, else "Enemy"; a person's is not given away
 std::string automap_actor_label(const PortAutomapActor &actor);
+// a spot an enemy may still come from: whether it shows (one is left and none is out), and what it says
+bool automap_spawn_shows(const PortAutomapSpawn &spawn);
+std::string automap_spawn_label(const PortAutomapSpawn &spawn);
 std::string automap_place_label(int kind); // PORT_AUTOMAP_PLACE_...
 
 // A sign on the map that can be pointed at

@@ -1,9 +1,9 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..37747d229cc036bf29a63a78f6e64d8a30768d3f
+index 0000000000000000000000000000000000000000..c7acdcb9bd4df0148a385beb7f0c962fbca967bd
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,1000 @@
+@@ -0,0 +1,1070 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
@@ -335,6 +335,101 @@ index 0000000000000000000000000000000000000000..37747d229cc036bf29a63a78f6e64d8a
 +    return hash | 1u;
 +}
 +
++/* ---- People ------------------------------------------------------------------------------------------------------- */
++/* Nothing in an actor says that it is a person and not an enemy: those are the creatures below, in the places below where
++   the creature is an enemy elsewhere (-1: anywhere), from reading every creature's script. (Of all scripts only theirs
++   ever call SetTalkable or show the words of someone speaking to the player and go on living at peace.) */
++typedef struct {
++    s16 creature, area, spawn;
++    s16 fights; /* it can turn on the player: its script leaves its peace as it is hit */
++} Automap_Person;
++static const Automap_Person automap_people[] = {
++    { 25, -1, -1, 1 }, { 26, -1, -1, 0 }, { 92, -1, -1, 1 }, { 94, -1, -1, 0 },  { 95, -1, -1, 0 },
++    { 98, -1, -1, 0 }, { 119, -1, -1, 1 }, { 33, 50, 0, 1 }, { 33, 52, 0, 1 },   { 37, 60, 6, 1 },
++    { 37, 62, 3, 1 },  { 37, 62, 4, 1 },  { 37, 62, 5, 1 },  { 37, 63, 9, 1 },   { 37, 63, 40, 1 },
++    { 38, 60, 8, 1 },  { 38, 62, 7, 1 },
++};
++
++static const Automap_Person *Automap_PersonAt(s32 creature, s32 area, s32 spawn) {
++    s32 i;
++
++    for (i = 0; i < (s32)(sizeof(automap_people) / sizeof(automap_people[0])); i++) {
++        const Automap_Person *p = &automap_people[i];
++
++        if (p->creature == creature && (p->area < 0 || (p->area == area && p->spawn == spawn))) {
++            return p;
++        }
++    }
++    return NULL;
++}
++
++/* ---- Where enemies may still come --------------------------------------------------------------------------------- */
++/* Each MapSpawn brings its enemy as the player comes near (Map_UpdateEnemySpawns), until as many as its max_count have
++   been killed there: Enemy_RecordDefeat counts them in the save (MapState), where the count of an area not loaded can be
++   read too. One that only went out of reach is not counted. Left out: people (one who is not there yet would be given
++   away), and a spot for more than the 15 the save's four bits can count, which never runs out */
++#define SPAWN_COUNT_MOST 15
++static void Automap_Spawns(MapObjArea *area) {
++    PortAutomapSpawn list[PORT_AUTOMAP_SPAWNS];
++    s32 count = 0, i;
++
++    for (i = 0; area->spawns != NULL && i < area->spawn_count && count < PORT_AUTOMAP_SPAWNS; i++) {
++        const MapSpawn *spawn = &area->spawns[i];
++        PortAutomapSpawn *out = &list[count];
++
++        if (spawn->max_count == 0 || spawn->max_count > SPAWN_COUNT_MOST ||
++                Automap_PersonAt(spawn->enemy_id, area->id, spawn->id % 100) != NULL) {
++            continue;
++        }
++        memset(out, 0, sizeof(*out));
++        out->id = spawn->id % 100;
++        out->most = spawn->max_count;
++        out->x = spawn->pos[0];
++        out->y = spawn->pos[1];
++        out->z = spawn->pos[2];
++        count++;
++    }
++    port_automap_set_spawns(area->id, list, count);
++}
++
++/* 1 while the enemy of the area's spot `id` is there, dead or alive (its body still lies there) */
++static s32 Automap_SpawnIsOut(MapObjArea *area, s32 id) {
++    s32 i;
++
++    for (i = 0; area->spawns != NULL && area->spawn_states != NULL && i < area->spawn_count; i++) {
++        Actor **enemy = area->spawn_states[i].enemy;
++
++        if (area->spawns[i].id % 100 == id && enemy != NULL && *enemy != NULL && (*enemy)->spawned && (*enemy)->active) {
++            return 1;
++        }
++    }
++    return 0;
++}
++
++/* how many each spot of every area known has left now */
++static void Automap_SpawnsNow(void) {
++    s32 i, k, n;
++
++    for (i = 0; i < port_automap_area_count(); i++) {
++        const s32 map = port_automap_area_at(i);
++        const PortAutomapSpawn *list = NULL;
++        const s32 count = port_automap_spawns_of(map, &list);
++        MapObjArea *area = NULL;
++
++        for (k = 0; k < 2; k++) {
++            if (map_areas[k] != NULL && *map_areas[k] != NULL && (*map_areas[k])->id == map &&
++                    (*map_areas[k])->flags.f.active) {
++                area = *map_areas[k];
++            }
++        }
++        for (n = 0; n < count; n++) {
++            const s32 left = list[n].most - (s32)MapState_GetCounter(map, (s16)list[n].id);
++
++            port_automap_spawn_now(map, n, left > 0 ? left : 0, area != NULL && Automap_SpawnIsOut(area, list[n].id));
++        }
++    }
++}
++
 +static void Automap_Build(MapObjArea *area) {
 +    s32 i;
 +
@@ -360,6 +455,7 @@ index 0000000000000000000000000000000000000000..37747d229cc036bf29a63a78f6e64d8a
 +    port_log("[automap] area %d: %d floor corners, x %.0f to %.0f, z %.0f to %.0f", area->id,
 +            automap_extent.floors, automap_extent.x_min, automap_extent.x_max, automap_extent.z_min,
 +            automap_extent.z_max);
++    Automap_Spawns(area);
 +    port_automap_shape_keep(area->id);
 +}
 +
@@ -796,34 +892,7 @@ index 0000000000000000000000000000000000000000..37747d229cc036bf29a63a78f6e64d8a
 +    port_automap_set_markers(area->id, automap_markers, count);
 +}
 +
-+/* ---- Who is there ------------------------------------------------------------------------------------------------- */
-+/* Nothing in an actor says that it is a person and not an enemy: those are the creatures below, in the places below where
-+   the creature is an enemy elsewhere (-1: anywhere), from reading every creature's script. (Of all scripts only theirs
-+   ever call SetTalkable or show the words of someone speaking to the player and go on living at peace.) */
-+typedef struct {
-+    s16 creature, area, spawn;
-+    s16 fights; /* it can turn on the player: its script leaves its peace as it is hit */
-+} Automap_Person;
-+static const Automap_Person automap_people[] = {
-+    { 25, -1, -1, 1 }, { 26, -1, -1, 0 }, { 92, -1, -1, 1 }, { 94, -1, -1, 0 },  { 95, -1, -1, 0 },
-+    { 98, -1, -1, 0 }, { 119, -1, -1, 1 }, { 33, 50, 0, 1 }, { 33, 52, 0, 1 },   { 37, 60, 6, 1 },
-+    { 37, 62, 3, 1 },  { 37, 62, 4, 1 },  { 37, 62, 5, 1 },  { 37, 63, 9, 1 },   { 37, 63, 40, 1 },
-+    { 38, 60, 8, 1 },  { 38, 62, 7, 1 },
-+};
-+
-+static const Automap_Person *Automap_PersonAt(s32 creature, s32 area, s32 spawn) {
-+    s32 i;
-+
-+    for (i = 0; i < (s32)(sizeof(automap_people) / sizeof(automap_people[0])); i++) {
-+        const Automap_Person *p = &automap_people[i];
-+
-+        if (p->creature == creature && (p->area < 0 || (p->area == area && p->spawn == spawn))) {
-+            return p;
-+        }
-+    }
-+    return NULL;
-+}
-+
++/* ---- Who is there now ---- */
 +/* by actor slot: the one hit there (the game forgets the count now and then; the map does not, while it lives) */
 +static struct {
 +    s16 creature, area, spawn;
@@ -991,6 +1060,7 @@ index 0000000000000000000000000000000000000000..37747d229cc036bf29a63a78f6e64d8a
 +    if (automap_marker_area != area->id || ++automap_marker_polls >= MARKERS_EVERY) {
 +        automap_marker_polls = 0;
 +        Automap_Markers(area);
++        Automap_SpawnsNow();
 +        Automap_Blocks(area, &ctl->pos);
 +    }
 +    Automap_Crossing(area, &ctl->pos);

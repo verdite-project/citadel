@@ -874,8 +874,8 @@ const SettingRow interface_rows[] = {
      "away what the game leaves you to find.",
      RowKind::toggle, off_on, {}, get_map_mechanisms, set_map_mechanisms, nullptr, nullptr, nullptr, automap_on},
     {"Cheat: Enemies on Map",
-     "The map also shows, where you have been, the enemies that live there, where they are as they move. It gives away "
-     "what lies in wait. (People who mean you no harm are on the map without this.)",
+     "The map also shows, where you have been, the enemies that live there, where they are as they move, and a faint "
+     "ring where more may still appear, until those are killed too. It gives away what lies in wait. (People who mean you no harm are on the map without this.)",
      RowKind::toggle, off_on, {}, get_map_enemies, set_map_enemies, nullptr, nullptr, nullptr, automap_on},
     {"Cheat: Whole Map",
      "The areas you have been in are drawn whole, seen or not. What you have really seen is kept, and is shown "

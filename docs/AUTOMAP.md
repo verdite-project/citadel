@@ -32,8 +32,9 @@ reads the game's state: on or off, the game plays the same.
   for the player to find, with every cheat on too. Broken, they are gone from the map. What an older map had seen
   through one is forgotten once, as its area is next visited.
 - **Names**: on the full map, point at a sign with the mouse: an item's name, what a container holds, remains searched or
-  not, a mechanism used or not, a door open or locked, where a way leads, and whether it is above or below the level looked at. Items and
-  contents only show at all with the items cheat. In Japanese an item is "Item" (the font has no such letters).
+  not, a mechanism used or not, a door open or locked, where a way leads, and whether it is above or below the level
+  looked at. Items and contents only show at all with the items cheat. In Japanese an item is "Item" (the font has no
+  such letters).
 - **Places used**: where the player has saved, traded, healed or repaired. Only ones already used.
 - **People**: those who live at peace, where they are now, on any map without a cheat, but only over a floor the player
   has seen: a speech bubble for someone who has something to say now ("Someone to talk to"), a figure for someone who
@@ -42,11 +43,15 @@ reads the game's state: on or off, the game plays the same.
 - **Ways elsewhere**: where the player walked into an area that is not drawn beside this one, a hollow sea-blue
   diamond. (Areas that join need none.)
 - **What would give the game away is a cheat, each off by default**, in the player menu: `"cheat_items"` (items lying
-  there, remains to search, things that hold an item), `"cheat_mechanisms"` (doors, which have a sign of their own, levers and whatever else the player
-  works by hand or with an item to move something; not what is for show, such as grass that rustles) `"cheat_enemies"` (the living enemies as they move, named as the game's own book of creatures names them, those
-  hidden or waiting in ambush too; gone as they die) and `"cheat_reveal"` (areas the player has been in, drawn whole; what was
-  really seen is kept apart). The first three still show only where the player has been. For test pictures:
+  there, remains to search, things that hold an item), `"cheat_mechanisms"` (doors, which have a sign of their own,
+  levers and whatever else the player works by hand or with an item to move something; not what is for show, such as
+  grass that rustles), `"cheat_enemies"` (below) and `"cheat_reveal"` (areas the player has been in, drawn whole; what
+  was really seen is kept apart). The first three still show only where the player has been. For test pictures:
   `--automap-cheats items,mechanisms,enemies,reveal`.
+- **Enemies** (`"cheat_enemies"`): the living ones as they move, red triangles, named as the game's own book of creatures
+  names them, those hidden or waiting in ambush too; gone as they die. And the places they come from: each lets out a
+  set number in a whole game, and while none of them is about and some are left there is a red ring, "Not here now;
+  may appear (up to 2 more)". No ring: that place is cleared. Rings show in areas not loaded now too.
 - **Names**: in English (`port_book_text`), the parts of the world are named as the
   game's own book of places names them, by the area's number over ten. In Japanese the overlays' font cannot draw them,
   and the map says "Area 22".
@@ -91,6 +96,13 @@ reads the game's state: on or off, the game plays the same.
     (`talkable` and `alt_events`, which their scripts turn on and off). One has turned on the player when it was hit
     (`hits_taken`, remembered while it lives) or its script has let go of the peace it keeps (`immovable`); the ones
     with no attack never do. A person hidden, faded out or not drawn (`busy`) is not handed over at all.
+  - The places enemies come from: `Automap_Spawns` hands over an area's as it is built, less the people's.
+    `Automap_SpawnsNow`, with the markers, reads for every area known how many are left (the most it lets out less
+    `MapState_GetCounter`, which the save keeps and which counts the killed only, not one that vanished for being far
+    away) and, of the loaded ones, whether one is out (`MapObjArea.spawn_states`; one lying dead still is). Of 587
+    places, 417 let out one, 99 two, 56 three, 13 four, one five. The last one says 16, which the counter of four bits
+    never reaches: it can never be cleared, and has no ring (`SPAWN_COUNT_MOST`). A place some script holds back has
+    its ring although nothing comes until then.
   - A wall that breaks (`Automap_FindBreakables`) is a solid `MAP_OBJ_BREAKABLE` at least 390 wide and 340 high, flat,
     with no floor on top; it is given to the plan as `port_automap_build_breakable` while it stands.
 - `port/platform/automap.c`:
@@ -112,7 +124,8 @@ reads the game's state: on or off, the game plays the same.
   player's place in each area's frame. Taken only when that is a step from where the player was last seen there (a
   load or a warp is not a way).
 - `port/platform/automap_files.c`: the files. The fog's bytes are version 3 (2 had no places, 1 no ways; both are
-  still read); an area whose floors changed since moves its fog to the new cells.
+  still read); an area whose floors changed since moves its fog to the new cells. The shapes are version 2, with the
+  places enemies come from (1 is still read: no rings there until the area is visited again).
 - `--debug-at automap@V` opens or closes the full map without holding the game; `map-in`, `map-out`, `map-up`,
   `map-down`, `map-fit` and `map-next` press its inputs; `map-point` moves the mouse to a sign. `STA_OVERLAY_LOG=FILE` writes a line for each picture: its
   time, whether the overlays were laid out or drawn again, their microseconds, and a number that changes with them.
@@ -150,6 +163,16 @@ The heaviest found (area 61 whole, every cheat on, two runs at once): a picture'
 - Parts of the world that lie over one another at the same height would be drawn over one another, the player's on
   top. Not looked for through the whole game.
 - No turning minimap, no notes or pins.
+
+- An enemy that has walked over ground not seen yet has neither its triangle nor a ring at the place it came from.
+
+## Checked (2026-12-23: doors, people, enemies)
+
+- Doors: above; one opened in a run (its sign changed, and back as it shut), and the area it was reported in.
+- People in seven areas, in pictures; one shot at: gone without the cheat, an enemy with it.
+- Enemies shot in two runs (a temporary build that aimed for the player and kept both sides' health where it was
+  wanted; the deaths the game's own): each death took one off its place's count, the ring came once the body was gone,
+  and none came at the place that lets out only one.
 
 ## Checked (2026-12-22)
 

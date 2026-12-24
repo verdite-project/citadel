@@ -35,6 +35,7 @@ constexpr uint32_t ICON_COLOURS[MAP_ICONS] = {
     0xe04c44ff, // enemy (red)
     0xf4f0e6ff, // someone to talk to (white)
     0xf4f0e6ff, // someone else
+    0xe04c44d8, // where an enemy may come (the enemies' red, fainter)
 };
 
 uint32_t faded(uint32_t rgba, float strength) {
@@ -270,6 +271,20 @@ void automap_icon(ChartMesh &mesh, MapIcon icon, float x, float y, float size, f
         }
         break;
     }
+    case MapIcon::spawn: { // a thin ring about a point
+        const std::vector<float> xy = ring(14, x, y, r * 1.2f, 0);
+        const float wide = std::max(size * 0.16f, 1.6f);
+        const auto around = [&](float width, uint32_t c) {
+            for (size_t i = 0; i < xy.size(); i += 2) {
+                const size_t n = (i + 2) % xy.size();
+                mesh.line(xy[i], xy[i + 1], xy[n], xy[n + 1], width, c, c);
+            }
+        };
+        around(wide + 2, dark);
+        around(wide, colour);
+        solid(mesh, ring(8, x, y, r * 0.4f, 0), colour);
+        break;
+    }
     case MapIcon::person: { // a head over shoulders
         const auto figure = [&](float more, uint32_t c) {
             solid(mesh, std::array{x - r * 0.45f - more, y - more, x + r * 0.45f + more, y - more, x + r * 0.95f + more,
@@ -356,6 +371,12 @@ std::string automap_actor_label(const PortAutomapActor &actor) {
     }
     const char *name = port_book_text(PORT_BOOK_CREATURES, actor.creature, 0, nullptr);
     return name != nullptr ? name : "Enemy";
+}
+
+bool automap_spawn_shows(const PortAutomapSpawn &spawn) { return spawn.left > 0 && spawn.out == 0; }
+
+std::string automap_spawn_label(const PortAutomapSpawn &spawn) {
+    return "Not here now; may appear (" + (spawn.left > 1 ? "up to " + std::to_string(spawn.left) : "1") + " more)";
 }
 
 std::string automap_place_label(int kind) {

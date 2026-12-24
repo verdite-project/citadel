@@ -36,7 +36,7 @@ typedef struct {
     int cheat_items;      /* items lying in the area, remains to search, things that hold an item */
     int cheat_mechanisms; /* what is worked by hand, by coming near or by a blow: doors, levers, switches */
     int cheat_reveal;     /* everything as if seen (what was seen is kept as it is) */
-    int cheat_enemies;    /* the living enemies, where they are now */
+    int cheat_enemies;    /* the living enemies, where they are now, and where more may come */
 } PortAutomapSettings;
 extern PortAutomapSettings port_automap;
 
@@ -164,6 +164,22 @@ typedef struct {
 void port_automap_set_markers(int map, const PortAutomapMarker *list, int count);
 /* the shown plan's markers: their count (0 when the markers are another area's) */
 int port_automap_markers(const PortAutomapMarker **list);
+
+/* ---- Where enemies may still come -----------------------------------------------------------------------------------
+   The spots an area's enemies come from, kept with its shape (and in its shape file); how many each has left, and
+   whether its enemy is out now, from the game's side a few times a second, for every area known */
+#define PORT_AUTOMAP_SPAWNS 64 /* kept at most, an area */
+typedef struct {
+    int id;        /* its counter's number in the save (MapSpawn.id % 100) */
+    int most;      /* how many it ever brings */
+    int left;      /* how many of those are not killed yet (0 until told) */
+    int out;       /* 1: one is there now */
+    float x, y, z; /* in the area's frame */
+} PortAutomapSpawn;
+/* the spots of area `map`, once built (their left and out are not taken) */
+void port_automap_set_spawns(int map, const PortAutomapSpawn *list, int count);
+int port_automap_spawns_of(int map, const PortAutomapSpawn **list);
+void port_automap_spawn_now(int map, int i, int left, int out);
 
 /* What of the objects about the player stands in the way of its eye in area `map` now, besides the area's own walls: the
    solid ones' walls (a closed door's leaves), as triangles in the area's frame */

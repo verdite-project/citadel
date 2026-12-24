@@ -374,6 +374,11 @@ void labels() {
     const auto who = [](int kind, int creature) { return automap_actor_label({1, kind, creature, 0, 0, 0, 0}); };
     CHECK(who(PORT_AUTOMAP_ACTOR_ENEMY, 3) == "Enemy" && who(PORT_AUTOMAP_ACTOR_TALKER, 3) == "Someone to talk to");
     CHECK(who(PORT_AUTOMAP_ACTOR_PERSON, 3) == "Someone");
+    // where an enemy may come: while one is left and none is out
+    const auto spot = [](int left, int out) { return PortAutomapSpawn{1, 3, left, out, 0, 0, 0}; };
+    CHECK(automap_spawn_shows(spot(1, 0)) && !automap_spawn_shows(spot(2, 1)) && !automap_spawn_shows(spot(0, 0)));
+    CHECK(automap_spawn_label(spot(2, 0)) == "Not here now; may appear (up to 2 more)");
+    CHECK(automap_spawn_label(spot(1, 0)) == "Not here now; may appear (1 more)");
     CHECK(automap_place_label(PORT_AUTOMAP_PLACE_MERCHANT) == "Merchant");
     english = false;
     CHECK(said(PORT_AUTOMAP_MARK_ITEM, 0, 4) == "Item" && said(PORT_AUTOMAP_MARK_CONTAINER, 0, 4) == "Holds something");
