@@ -24,14 +24,15 @@ int port_overlay_event(const void *sdl_event);
 
 /* After the picture was drawn into the window's renderer, before the developer menu and the present */
 void port_overlay_draw(void);
-/* For a later picture: the overlays drawn again as port_overlay_draw last drew them */
+/* For a later picture: the overlays drawn again as port_overlay_draw last drew them, but the automap where the player
+   is by now */
 void port_overlay_draw_again(void);
 
 /* A notice: text (a line, or two split by '\n') near the foot of the picture for that many seconds, in place of the one
    showing. Logged as well, with or without a window. */
 void port_overlay_notice(const char *text, double seconds);
 
-/* While the player menu is open the game sees no input (port_input_host_state) and, opened by the player, stands
+/* While the player menu or the full map is open the game sees no input (port_input_host_state) and, opened by the player, stands
    still (the window's hold_game; opened by port_overlay_menu_show it goes on, for --debug-at's pictures) */
 int port_overlay_holds_input(void);
 int port_overlay_holds_game(void);
@@ -42,6 +43,10 @@ void port_overlay_menu_show(const char *tab_id);
 void port_overlay_menu_press(const char *input);
 /* The first-start setup opened on its first page, as at a first start (--debug-at's; the game goes on) */
 void port_overlay_menu_setup(void);
+
+/* The full map's inputs by name while it is open (close, zoom-in, zoom-out, floor-up, floor-down, fit, next, previous):
+   --debug-at's */
+void port_overlay_automap_press(const char *input);
 
 /* The profiler: shown or not */
 int port_overlay_profiler_shown(void);

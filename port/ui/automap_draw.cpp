@@ -1,272 +1,411 @@
-// The automap as shapes (automap_draw.hpp). Each seen cell shows its floor nearest the player's height: that floor
-// bright when it is about the player's own (within PORT_AUTOMAP_SIGHT_UP), dim above or below; a bright floor's side
-// with no floor like it beyond is its edge, drawn as a thin line. The look is the overlays' palette (stats.rcss).
+// The automap's view and signs (automap_draw.hpp)
 #include "automap_draw.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <cstdlib>
+
+extern "C" {
+#include "port/language.h"
+}
 
 namespace ui {
 namespace {
 
-constexpr uint32_t FLOOR = 0x8c93a0d0;                 // the player's floor
-constexpr uint32_t WALLED = 0xb4bccbe0;                // a wall rises from it
-constexpr uint32_t ABOVE = 0x5a606b90;                 // a floor higher than the player's
-constexpr uint32_t BELOW = 0x3a404a90;                 // a floor lower
-constexpr uint32_t EDGE = 0xa8c4e8f0;                  // a floor's edge (ice)
-constexpr float MARGIN_CELLS = 3;                      // the full map's margin about the explored part
-constexpr int SAME_EDGE = 2 * PORT_AUTOMAP_SAME_FLOOR; // a neighbour's floor this near in height continues this one
+constexpr float MARGIN = 500.0f;     // about the explored part, world units
+constexpr float FLOOR_APART = 400.0f; // floors this far apart are two
+constexpr float FLOOR_BIN = 100.0f;
 
-const PortAutomapLayer *cell_layers(const PortAutomapPlan &plan, int i, int j) {
-    return &plan.layers[(static_cast<size_t>(j) * static_cast<size_t>(plan.width) + static_cast<size_t>(i)) *
-                        PORT_AUTOMAP_LAYERS];
-}
+constexpr uint32_t DARK = 0x0b0d10ff; // about each sign, so that it stands off the floor
+constexpr uint32_t ARROW = 0xe8c478ff; // the player (amber)
 
-uint8_t cell_seen(const PortAutomapPlan &plan, int i, int j) {
-    return plan.seen[static_cast<size_t>(j) * static_cast<size_t>(plan.width) + static_cast<size_t>(i)];
-}
-
-// The seen layer of cell (i, j) nearest y, -1: none (or outside the plan)
-int nearest_seen(const PortAutomapPlan &plan, int i, int j, float y) {
-    if (i < 0 || j < 0 || i >= plan.width || j >= plan.height) {
-        return -1;
-    }
-    const PortAutomapLayer *layers = cell_layers(plan, i, j);
-    const uint8_t seen = cell_seen(plan, i, j);
-    int best = -1;
-    float best_d = 0;
-    for (int k = 0; k < PORT_AUTOMAP_LAYERS && layers[k].y != PORT_AUTOMAP_NO_Y; k++) {
-        const float d = std::fabs(static_cast<float>(layers[k].y) - y);
-        if ((seen & (1u << k)) != 0 && (best < 0 || d < best_d)) {
-            best = k;
-            best_d = d;
-        }
-    }
-    return best;
-}
-
-// A floor near y in the neighbour (i, j), seen
-bool continues(const PortAutomapPlan &plan, int i, int j, int y) {
-    const int k = nearest_seen(plan, i, j, static_cast<float>(y));
-    return k >= 0 && std::abs(cell_layers(plan, i, j)[k].y - y) <= SAME_EDGE;
-}
-
-// Rectangles clipped to the box; a row's runs of one colour joined
-class Shapes {
-  public:
-    explicit Shapes(const MapView &view) : view_(view) {}
-    void add(float x, float y, float w, float h, uint32_t rgba) {
-        const float x0 = std::max(x, 0.0f), y0 = std::max(y, 0.0f);
-        const float x1 = std::min(x + w, view_.width), y1 = std::min(y + h, view_.height);
-        if (x1 <= x0 || y1 <= y0) {
-            return;
-        }
-        if (!rects_.empty()) {
-            MapRect &last = rects_.back();
-            if (last.rgba == rgba && last.y == y0 && last.h == y1 - y0 && std::fabs(last.x + last.w - x0) < 0.01f) {
-                last.w = x1 - last.x;
-                return;
-            }
-        }
-        rects_.push_back({x0, y0, x1 - x0, y1 - y0, rgba});
-    }
-    std::vector<MapRect> take() { return std::move(rects_); }
-
-  private:
-    const MapView &view_;
-    std::vector<MapRect> rects_;
-};
-
-float to_px(const MapView &view, float x) { return view.width * 0.5f + (x - view.centre_x) * view.pixels_per_unit; }
-
-float to_py(const MapView &view, float z) { return view.height * 0.5f + (z - view.centre_z) * view.pixels_per_unit; }
-
-} // namespace
-
-MapView automap_full_view(const PortAutomapPlan &plan, const PortAutomapPlayer &player, float width, float height) {
-    int i0 = plan.width, i1 = -1, j0 = plan.height, j1 = -1;
-    for (int j = 0; j < plan.height; j++) {
-        for (int i = 0; i < plan.width; i++) {
-            if (cell_seen(plan, i, j) != 0) {
-                i0 = std::min(i0, i), i1 = std::max(i1, i);
-                j0 = std::min(j0, j), j1 = std::max(j1, j);
-            }
-        }
-    }
-    if (i1 < 0) {
-        i0 = 0, i1 = plan.width - 1, j0 = 0, j1 = plan.height - 1;
-    }
-    const float cells_w = static_cast<float>(i1 - i0 + 1) + 2 * MARGIN_CELLS;
-    const float cells_h = static_cast<float>(j1 - j0 + 1) + 2 * MARGIN_CELLS;
-    MapView view;
-    view.width = width;
-    view.height = height;
-    view.centre_x = plan.x0 + (static_cast<float>(i0 + i1) + 1) * 0.5f * PORT_AUTOMAP_CELL;
-    view.centre_z = plan.z0 + (static_cast<float>(j0 + j1) + 1) * 0.5f * PORT_AUTOMAP_CELL;
-    view.pixels_per_unit = std::min(width / cells_w, height / cells_h) / PORT_AUTOMAP_CELL;
-    view.floor_y = player.y;
-    return view;
-}
-
-MapView automap_mini_view(const PortAutomapPlayer &player, float side, float reach) {
-    MapView view;
-    view.width = view.height = side;
-    view.centre_x = player.x;
-    view.centre_z = player.z;
-    view.pixels_per_unit = reach > 0 ? side * 0.5f / reach : 0.01f;
-    view.floor_y = player.y;
-    return view;
-}
-
-std::vector<MapRect> automap_rects(const PortAutomapPlan &plan, const MapView &view) {
-    Shapes fills(view), edges(view);
-    if (plan.width <= 0 || plan.height <= 0 || plan.layers == nullptr || plan.seen == nullptr ||
-        !(view.pixels_per_unit > 0)) {
-        return {};
-    }
-    const float cell = PORT_AUTOMAP_CELL * view.pixels_per_unit;
-    const float line = std::max(1.0f, std::min(2.0f, cell * 0.2f));
-    // the cells inside the box
-    const float half_w = view.width * 0.5f / view.pixels_per_unit, half_h = view.height * 0.5f / view.pixels_per_unit;
-    const int i0 = std::max(0, static_cast<int>(std::floor((view.centre_x - half_w - plan.x0) / PORT_AUTOMAP_CELL)));
-    const int i1 =
-        std::min(plan.width - 1, static_cast<int>(std::floor((view.centre_x + half_w - plan.x0) / PORT_AUTOMAP_CELL)));
-    const int j0 = std::max(0, static_cast<int>(std::floor((view.centre_z - half_h - plan.z0) / PORT_AUTOMAP_CELL)));
-    const int j1 =
-        std::min(plan.height - 1, static_cast<int>(std::floor((view.centre_z + half_h - plan.z0) / PORT_AUTOMAP_CELL)));
-    for (int j = j0; j <= j1; j++) {
-        const float y = to_py(view, plan.z0 + static_cast<float>(j) * PORT_AUTOMAP_CELL);
-        for (int i = i0; i <= i1; i++) {
-            const int k = nearest_seen(plan, i, j, view.floor_y);
-            if (k < 0) {
-                continue;
-            }
-            const PortAutomapLayer &layer = cell_layers(plan, i, j)[k];
-            const float x = to_px(view, plan.x0 + static_cast<float>(i) * PORT_AUTOMAP_CELL);
-            const float dy = static_cast<float>(layer.y) - view.floor_y;
-            if (std::fabs(dy) > PORT_AUTOMAP_SIGHT_UP) {
-                fills.add(x, y, cell, cell, dy < 0 ? ABOVE : BELOW); // (y grows downward: less is higher)
-                continue;
-            }
-            fills.add(x, y, cell, cell, (layer.flags & PORT_AUTOMAP_WALL) != 0 ? WALLED : FLOOR);
-            if (!continues(plan, i, j - 1, layer.y)) {
-                edges.add(x, y, cell, line, EDGE);
-            }
-            if (!continues(plan, i, j + 1, layer.y)) {
-                edges.add(x, y + cell - line, cell, line, EDGE);
-            }
-            if (!continues(plan, i - 1, j, layer.y)) {
-                edges.add(x, y, line, cell, EDGE);
-            }
-            if (!continues(plan, i + 1, j, layer.y)) {
-                edges.add(x + cell - line, y, line, cell, EDGE);
-            }
-        }
-    }
-    std::vector<MapRect> rects = fills.take();
-    std::vector<MapRect> lines = edges.take();
-    rects.insert(rects.end(), lines.begin(), lines.end());
-    return rects;
-}
-
-namespace {
-
-constexpr uint32_t MARK_COLOURS[PORT_AUTOMAP_MARK_KINDS] = {
+constexpr uint32_t ICON_COLOURS[MAP_ICONS] = {
     0xe8c478ff, // item (amber, as the arrow)
     0xd8d0c0ff, // remains (bone)
     0xc46a4aff, // container (ember)
+    0xc8a0e0ff, // mechanism (violet)
+    0x7cc8e0ff, // way (sea blue)
+    0x8ed6a0ff, // save (green)
+    0xe8d890ff, // merchant (straw)
+    0xe89098ff, // heal (rose)
+    0xb0b8c8ff, // repair (steel)
+    0xc8a0e0ff, // door (violet, as the mechanisms)
+    0xc8a0e0ff, // ... open
+    0xc8a0e0ff, // ... locked
+    0xe04c44ff, // enemy (red)
+    0xf4f0e6ff, // someone to talk to (white)
+    0xf4f0e6ff, // someone else
+    0xe04c44d8, // where an enemy may come (the enemies' red, fainter)
 };
 
-// a colour made faint: its alpha a third
-uint32_t faint(uint32_t rgba) { return (rgba & 0xffffff00u) | ((rgba & 0xffu) / 3); }
+uint32_t faded(uint32_t rgba, float strength) {
+    return (rgba & 0xffffff00u) |
+           static_cast<uint32_t>(static_cast<float>(rgba & 0xffu) * std::clamp(strength, 0.0f, 1.0f) + 0.5f);
+}
 
-// any floor of the cell where (x, z) is was seen
-bool seen_at(const PortAutomapPlan &plan, float x, float z) {
-    const int i = static_cast<int>(std::floor((x - plan.x0) / PORT_AUTOMAP_CELL));
-    const int j = static_cast<int>(std::floor((z - plan.z0) / PORT_AUTOMAP_CELL));
-    return i >= 0 && j >= 0 && i < plan.width && j < plan.height && cell_seen(plan, i, j) != 0;
+// A filled polygon with soft edges
+void solid(ChartMesh &mesh, std::span<const float> xy, uint32_t rgba) {
+    mesh.polygon(xy, rgba);
+    for (size_t i = 0; i < xy.size(); i += 2) {
+        const size_t n = (i + 2) % xy.size();
+        mesh.line(xy[i], xy[i + 1], xy[n], xy[n + 1], 1.0f, rgba, rgba);
+    }
+}
+
+// a regular polygon's corners
+std::vector<float> ring(int corners, float x, float y, float radius, float turn) {
+    std::vector<float> xy;
+    for (int i = 0; i < corners; i++) {
+        const float a = turn + static_cast<float>(i) * 6.2831853f / static_cast<float>(corners);
+        xy.push_back(x + std::cos(a) * radius);
+        xy.push_back(y + std::sin(a) * radius);
+    }
+    return xy;
+}
+
+template <typename Fn> void each_seen(std::span<const ChartArea> areas, bool reveal, Fn &&fn) {
+    for (const ChartArea &area : areas) {
+        const PortAutomapPlan &plan = *area.plan;
+        if (plan.layers == nullptr || plan.seen == nullptr) {
+            continue;
+        }
+        for (int j = 0; j < plan.height; j++) {
+            for (int i = 0; i < plan.width; i++) {
+                const size_t c = static_cast<size_t>(j) * static_cast<size_t>(plan.width) + static_cast<size_t>(i);
+                for (int k = 0; k < PORT_AUTOMAP_LAYERS; k++) {
+                    const PortAutomapLayer &layer = plan.layers[c * PORT_AUTOMAP_LAYERS + static_cast<size_t>(k)];
+                    if (layer.y == PORT_AUTOMAP_NO_Y) {
+                        break;
+                    }
+                    if (reveal || (plan.seen[c] >> k & 1) != 0) {
+                        fn(plan.x0 + (static_cast<float>(i) + 0.5f) * PORT_AUTOMAP_CELL + area.x,
+                           static_cast<float>(layer.y) + area.y,
+                           plan.z0 + (static_cast<float>(j) + 0.5f) * PORT_AUTOMAP_CELL + area.z);
+                    }
+                }
+            }
+        }
+    }
 }
 
 } // namespace
 
-std::vector<MapRect> automap_marker_rects(const PortAutomapPlan &plan, const MapView &view,
-                                          std::span<const PortAutomapMarker> markers) {
-    Shapes shapes(view);
-    if (plan.seen == nullptr || plan.width <= 0 || plan.height <= 0 || !(view.pixels_per_unit > 0)) {
-        return {};
-    }
-    const float side = std::clamp(PORT_AUTOMAP_CELL * view.pixels_per_unit * 0.8f, 5.0f, 9.0f);
-    for (const PortAutomapMarker &m : markers) {
-        if (m.kind < 0 || m.kind >= PORT_AUTOMAP_MARK_KINDS || !std::isfinite(m.x) || !std::isfinite(m.z)) {
-            continue;
-        }
-        const bool other_floor = std::fabs(m.y - view.floor_y) > PORT_AUTOMAP_SIGHT_UP;
-        const bool dim = other_floor || (m.flags & PORT_AUTOMAP_MARK_DONE) != 0;
-        if (!seen_at(plan, m.x, m.z)) {
-            continue;
-        }
-        const uint32_t colour = MARK_COLOURS[m.kind];
-        shapes.add(to_px(view, m.x) - side / 2, to_py(view, m.z) - side / 2, side, side, dim ? faint(colour) : colour);
-    }
-    return shapes.take();
+void MapBounds::add(float x, float z, float half) {
+    x0 = any ? std::min(x0, x - half) : x - half, x1 = any ? std::max(x1, x + half) : x + half;
+    z0 = any ? std::min(z0, z - half) : z - half, z1 = any ? std::max(z1, z + half) : z + half;
+    any = true;
+    sum_x += static_cast<double>(x), sum_z += static_cast<double>(z);
+    count++;
 }
 
-namespace {
-constexpr uint32_t WAY_COLOUR = 0x7cc8e0ffu; // the ways between areas (sea blue: none of the markers')
-} // namespace
-
-std::vector<MapRect> automap_way_rects(const PortAutomapPlan &plan, const MapView &view,
-                                       std::span<const PortAutomapWay> ways) {
-    Shapes shapes(view);
-    if (plan.seen == nullptr || plan.width <= 0 || plan.height <= 0 || !(view.pixels_per_unit > 0)) {
-        return {};
+void MapBounds::add(const MapBounds &other) {
+    if (!other.any) {
+        return;
     }
-    const float side = std::clamp(PORT_AUTOMAP_CELL * view.pixels_per_unit * 1.4f, 9.0f, 15.0f);
-    const float line = 2.0f;
-    for (const PortAutomapWay &way : ways) {
-        if (!std::isfinite(way.x) || !std::isfinite(way.y) || !std::isfinite(way.z) || !seen_at(plan, way.x, way.z)) {
-            continue;
-        }
-        const bool other_floor = std::fabs(way.y - view.floor_y) > PORT_AUTOMAP_SIGHT_UP;
-        const uint32_t colour = other_floor ? faint(WAY_COLOUR) : WAY_COLOUR;
-        const float left = to_px(view, way.x) - side / 2, top = to_py(view, way.z) - side / 2;
-        shapes.add(left, top, side, line, colour);
-        shapes.add(left, top + side - line, side, line, colour);
-        shapes.add(left, top + line, line, side - 2 * line, colour);
-        shapes.add(left + side - line, top + line, line, side - 2 * line, colour);
-    }
-    return shapes.take();
+    x0 = any ? std::min(x0, other.x0) : other.x0, x1 = any ? std::max(x1, other.x1) : other.x1;
+    z0 = any ? std::min(z0, other.z0) : other.z0, z1 = any ? std::max(z1, other.z1) : other.z1;
+    any = true;
+    sum_x += other.sum_x, sum_z += other.sum_z;
+    count += other.count;
 }
 
-std::string automap_title(const PortAutomapPlan &plan, std::span<const PortAutomapWay> ways) {
-    std::string title = "Area " + std::to_string(plan.map);
-    std::vector<int> to;
-    for (const PortAutomapWay &way : ways) {
-        if (plan.seen != nullptr && seen_at(plan, way.x, way.z) &&
-            std::find(to.begin(), to.end(), way.to) == to.end()) {
-            to.push_back(way.to);
-        }
-    }
-    std::sort(to.begin(), to.end());
-    for (size_t i = 0; i < to.size(); i++) {
-        title += (i == 0 ? "  \u00b7  ways to " : ", ") + std::to_string(to[i]);
-    }
-    return title;
+MapBounds automap_explored(std::span<const ChartArea> areas, bool reveal) {
+    MapBounds bounds;
+    each_seen(areas, reveal, [&](float x, float, float z) { bounds.add(x, z, PORT_AUTOMAP_CELL / 2); });
+    return bounds;
 }
 
-MapArrow automap_arrow(const MapView &view, const PortAutomapPlayer &player, float size) {
+MapView automap_fit(const MapBounds &bounds, float width, float height) {
+    MapView view;
+    view.x = (bounds.x0 + bounds.x1) / 2;
+    view.z = (bounds.z0 + bounds.z1) / 2;
+    view.pixels_per_unit = std::min({width / (bounds.x1 - bounds.x0 + 2 * MARGIN),
+                                     height / (bounds.z1 - bounds.z0 + 2 * MARGIN), height / FULL_CLOSEST_FIT});
+    return view;
+}
+
+float automap_next_floor(std::span<const ChartArea> areas, float y, bool up, bool reveal) {
+    // how much of each height past the one shown; its nearest, then the fullest of those about it
+    std::vector<int> bins;
+    each_seen(areas, reveal, [&](float, float at, float) {
+        const float past = (up ? y - at : at - y) - FLOOR_APART;
+        if (past >= 0) {
+            const size_t bin = static_cast<size_t>(past / FLOOR_BIN);
+            if (bin >= bins.size() && bin < 4096) {
+                bins.resize(bin + 1);
+            }
+            if (bin < bins.size()) {
+                bins[bin]++;
+            }
+        }
+    });
+    size_t first = 0;
+    while (first < bins.size() && bins[first] == 0) {
+        first++;
+    }
+    if (first == bins.size()) {
+        return y;
+    }
+    size_t best = first;
+    for (size_t b = first; b < bins.size() && b < first + static_cast<size_t>(FLOOR_APART / FLOOR_BIN); b++) {
+        if (bins[b] > bins[best]) {
+            best = b;
+        }
+    }
+    const float past = FLOOR_APART + (static_cast<float>(best) + 0.5f) * FLOOR_BIN;
+    return up ? y - past : y + past;
+}
+
+MapIcon automap_marker_icon(int kind, int flags) {
+    switch (kind) {
+    case PORT_AUTOMAP_MARK_DOOR:
+        return (flags & PORT_AUTOMAP_MARK_OPEN) != 0     ? MapIcon::door_open
+               : (flags & PORT_AUTOMAP_MARK_LOCKED) != 0 ? MapIcon::door_locked
+                                                         : MapIcon::door;
+    case PORT_AUTOMAP_MARK_REMAINS: return MapIcon::remains;
+    case PORT_AUTOMAP_MARK_CONTAINER: return MapIcon::container;
+    case PORT_AUTOMAP_MARK_MECHANISM: return MapIcon::mechanism;
+    default: return MapIcon::item;
+    }
+}
+
+MapIcon automap_place_icon(int kind) {
+    switch (kind) {
+    case PORT_AUTOMAP_PLACE_MERCHANT: return MapIcon::merchant;
+    case PORT_AUTOMAP_PLACE_HEAL: return MapIcon::heal;
+    case PORT_AUTOMAP_PLACE_REPAIR: return MapIcon::repair;
+    default: return MapIcon::save;
+    }
+}
+
+MapIcon automap_actor_icon(int kind) {
+    switch (kind) {
+    case PORT_AUTOMAP_ACTOR_TALKER: return MapIcon::talker;
+    case PORT_AUTOMAP_ACTOR_PERSON: return MapIcon::person;
+    default: return MapIcon::enemy;
+    }
+}
+
+void automap_icon(ChartMesh &mesh, MapIcon icon, float x, float y, float size, float strength) {
+    const uint32_t colour = faded(ICON_COLOURS[static_cast<int>(icon)], strength), dark = faded(DARK, strength);
+    const float r = size / 2;
+    const auto cross = [&](float half, float arm, uint32_t c) {
+        solid(mesh, std::array{x - half, y - arm, x + half, y - arm, x + half, y + arm, x - half, y + arm}, c);
+        solid(mesh, std::array{x - arm, y - half, x + arm, y - half, x + arm, y + half, x - arm, y + half}, c);
+    };
+    const auto upright = [&](float half, float up, uint32_t c) {
+        solid(mesh, std::array{x - half, y - up, x + half, y - up, x + half, y + up, x - half, y + up}, c);
+    };
+    switch (icon) {
+    case MapIcon::item: // a diamond
+        solid(mesh, ring(4, x, y, r * 1.25f + 1.2f, 0), dark);
+        solid(mesh, ring(4, x, y, r * 1.25f, 0), colour);
+        break;
+    case MapIcon::remains: // a disc
+        solid(mesh, ring(12, x, y, r + 1, 0), dark);
+        solid(mesh, ring(12, x, y, r, 0), colour);
+        break;
+    case MapIcon::container: // a square
+        solid(mesh, ring(4, x, y, r * 1.25f + 1.4f, 0.7853982f), dark);
+        solid(mesh, ring(4, x, y, r * 1.25f, 0.7853982f), colour);
+        break;
+    case MapIcon::mechanism: // a hexagon with a hole
+    case MapIcon::repair:
+        solid(mesh, ring(6, x, y, r * 1.2f + 1.2f, 0), dark);
+        solid(mesh, ring(6, x, y, r * 1.2f, 0), colour);
+        solid(mesh, ring(8, x, y, r * 0.45f, 0), dark);
+        break;
+    case MapIcon::way: // a hollow diamond
+        solid(mesh, ring(4, x, y, r * 1.35f + 1.2f, 0), dark);
+        solid(mesh, ring(4, x, y, r * 1.35f, 0), colour);
+        solid(mesh, ring(4, x, y, r * 0.7f, 0), dark);
+        break;
+    case MapIcon::save: // a ring with a dot
+        solid(mesh, ring(16, x, y, r * 1.2f + 1, 0), dark);
+        solid(mesh, ring(16, x, y, r * 1.2f, 0), colour);
+        solid(mesh, ring(16, x, y, r * 0.8f, 0), dark);
+        solid(mesh, ring(10, x, y, r * 0.4f, 0), colour);
+        break;
+    case MapIcon::merchant: // a coin
+        solid(mesh, ring(16, x, y, r * 1.2f + 1, 0), dark);
+        solid(mesh, ring(16, x, y, r * 1.2f, 0), colour);
+        solid(mesh, ring(4, x, y, r * 0.5f, 0.7853982f), dark);
+        break;
+    case MapIcon::heal: // a cross
+        cross(r * 1.2f + 1, r * 0.4f + 1, dark);
+        cross(r * 1.2f, r * 0.4f, colour);
+        break;
+    case MapIcon::door: // a door leaf with its handle
+    case MapIcon::door_open: // ... the frame alone
+    case MapIcon::door_locked: // ... a bar across it
+        upright(r * 0.8f + 1.2f, r * 1.25f + 1.2f, dark);
+        upright(r * 0.8f, r * 1.25f, colour);
+        if (icon == MapIcon::door) {
+            solid(mesh, ring(6, x + r * 0.35f, y + r * 0.1f, r * 0.25f, 0), dark);
+        } else if (icon == MapIcon::door_open) {
+            upright(r * 0.4f, r * 0.85f, dark);
+        } else {
+            solid(mesh, std::array{x - r * 1.3f, y - r * 0.4f, x + r * 1.3f, y - r * 0.4f, x + r * 1.3f, y + r * 0.4f,
+                                   x - r * 1.3f, y + r * 0.4f}, dark);
+            solid(mesh, std::array{x - r * 1.3f, y - r * 0.12f, x + r * 1.3f, y - r * 0.12f, x + r * 1.3f,
+                                   y + r * 0.12f, x - r * 1.3f, y + r * 0.12f}, colour);
+        }
+        break;
+    case MapIcon::enemy: // a triangle on its point
+        solid(mesh, ring(3, x, y - r * 0.2f, r * 1.35f + 2.2f, 1.5707963f), dark);
+        solid(mesh, ring(3, x, y - r * 0.2f, r * 1.35f, 1.5707963f), colour);
+        break;
+    case MapIcon::talker: { // a speech bubble
+        const auto bubble = [&](float more, uint32_t c) {
+            const float wide = r * 1.35f + more, high = r * 0.85f + more, cut = r * 0.4f, top = y - r * 0.3f;
+            solid(mesh, std::array{x - r * 0.7f - more, top, x + r * 0.2f + more, top, x - r * 0.7f - more * 0.5f,
+                                   y + r * 1.35f + more * 1.6f}, c);
+            solid(mesh, std::array{x - wide + cut, top - high, x + wide - cut, top - high, x + wide, top - high + cut,
+                                   x + wide, top + high - cut, x + wide - cut, top + high, x - wide + cut, top + high,
+                                   x - wide, top + high - cut, x - wide, top - high + cut}, c);
+        };
+        bubble(1.2f, dark);
+        bubble(0, colour);
+        for (float dot = -1; dot <= 1; dot++) {
+            solid(mesh, ring(6, x + dot * r * 0.65f, y - r * 0.3f, r * 0.17f, 0), dark);
+        }
+        break;
+    }
+    case MapIcon::spawn: { // a thin ring about a point
+        const std::vector<float> xy = ring(14, x, y, r * 1.2f, 0);
+        const float wide = std::max(size * 0.16f, 1.6f);
+        const auto around = [&](float width, uint32_t c) {
+            for (size_t i = 0; i < xy.size(); i += 2) {
+                const size_t n = (i + 2) % xy.size();
+                mesh.line(xy[i], xy[i + 1], xy[n], xy[n + 1], width, c, c);
+            }
+        };
+        around(wide + 2, dark);
+        around(wide, colour);
+        solid(mesh, ring(8, x, y, r * 0.4f, 0), colour);
+        break;
+    }
+    case MapIcon::person: { // a head over shoulders
+        const auto figure = [&](float more, uint32_t c) {
+            solid(mesh, std::array{x - r * 0.45f - more, y - more, x + r * 0.45f + more, y - more, x + r * 0.95f + more,
+                                   y + r * 1.2f + more, x - r * 0.95f - more, y + r * 1.2f + more}, c);
+            solid(mesh, ring(10, x, y - r * 0.65f, r * 0.55f + more, 0), c);
+        };
+        figure(1.2f, dark);
+        figure(0, colour);
+        break;
+    }
+    }
+}
+
+bool automap_seen_at(const PortAutomapPlan &plan, float x, float z) {
+    if (plan.seen == nullptr || !std::isfinite(x) || !std::isfinite(z)) {
+        return false;
+    }
+    const float i = std::floor((x - plan.x0) / PORT_AUTOMAP_CELL), j = std::floor((z - plan.z0) / PORT_AUTOMAP_CELL);
+    return i >= 0 && j >= 0 && i < static_cast<float>(plan.width) && j < static_cast<float>(plan.height) &&
+           plan.seen[static_cast<size_t>(j) * static_cast<size_t>(plan.width) + static_cast<size_t>(i)] != 0;
+}
+
+bool automap_seen_about(const PortAutomapPlan &plan, float x, float z, int cells) {
+    if (automap_seen_at(plan, x, z)) {
+        return true;
+    }
+    if (plan.layers == nullptr || !std::isfinite(x) || !std::isfinite(z)) {
+        return false;
+    }
+    const float i = std::floor((x - plan.x0) / PORT_AUTOMAP_CELL), j = std::floor((z - plan.z0) / PORT_AUTOMAP_CELL);
+    if (i >= 0 && j >= 0 && i < static_cast<float>(plan.width) && j < static_cast<float>(plan.height) &&
+        plan.layers[(static_cast<size_t>(j) * static_cast<size_t>(plan.width) + static_cast<size_t>(i)) *
+                    PORT_AUTOMAP_LAYERS].y != PORT_AUTOMAP_NO_Y) {
+        return false; // (a floor of its own, not seen)
+    }
+    for (int dj = -cells; dj <= cells; dj++) {
+        for (int di = -cells; di <= cells; di++) {
+            if (automap_seen_at(plan, x + static_cast<float>(di) * PORT_AUTOMAP_CELL,
+                                z + static_cast<float>(dj) * PORT_AUTOMAP_CELL)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void automap_arrow(ChartMesh &mesh, float heading, float size) {
     // the game's forward: (-sin yaw, -cos yaw) in x and z (Player_GetForwardVector); z is down on the map
-    const float dx = -std::sin(player.heading), dy = -std::cos(player.heading);
-    const float px = to_px(view, player.x), py = to_py(view, player.z);
-    MapArrow arrow;
-    arrow.x[0] = px + dx * size * 0.6f;
-    arrow.y[0] = py + dy * size * 0.6f;
-    arrow.x[1] = px - dx * size * 0.4f - dy * size * 0.35f;
-    arrow.y[1] = py - dy * size * 0.4f + dx * size * 0.35f;
-    arrow.x[2] = px - dx * size * 0.4f + dy * size * 0.35f;
-    arrow.y[2] = py - dy * size * 0.4f - dx * size * 0.35f;
-    return arrow;
+    const float dx = map_right(-std::sin(heading)), dy = -std::cos(heading);
+    const auto shape = [&](float tip, float back, float wide, float notch) {
+        return std::array{dx * tip,  dy * tip,  -dx * back - dy * wide, -dy * back + dx * wide,
+                          -dx * notch, -dy * notch, -dx * back + dy * wide, -dy * back - dx * wide};
+    };
+    // (two halves, each convex: the back is notched)
+    const auto draw = [&](const std::array<float, 8> &p, uint32_t rgba) {
+        solid(mesh, std::array{p[0], p[1], p[2], p[3], p[4], p[5]}, rgba);
+        solid(mesh, std::array{p[0], p[1], p[4], p[5], p[6], p[7]}, rgba);
+    };
+    draw(shape(size * 0.6f + 2.4f, size * 0.42f + 1.6f, size * 0.38f + 1.8f, size * 0.22f + 1.6f), DARK);
+    draw(shape(size * 0.6f, size * 0.42f, size * 0.38f, size * 0.22f), ARROW);
+}
+
+std::string automap_marker_label(const PortAutomapMarker &marker) {
+    const char *name = marker.item > 0 ? port_book_text(PORT_BOOK_ITEMS, marker.item, 0, nullptr) : nullptr;
+    const bool done = (marker.flags & PORT_AUTOMAP_MARK_DONE) != 0;
+    switch (marker.kind) {
+    case PORT_AUTOMAP_MARK_REMAINS: return done ? "Remains, searched" : "Remains";
+    case PORT_AUTOMAP_MARK_CONTAINER:
+        return done ? "Opened" : name != nullptr ? std::string("Holds ") + name : "Holds something";
+    case PORT_AUTOMAP_MARK_MECHANISM: return done ? "Mechanism, used" : "Mechanism";
+    case PORT_AUTOMAP_MARK_DOOR:
+        return (marker.flags & PORT_AUTOMAP_MARK_OPEN) != 0     ? "Door, open"
+               : (marker.flags & PORT_AUTOMAP_MARK_LOCKED) != 0 ? "Door, locked"
+                                                                : "Door";
+    default: return name != nullptr ? name : "Item";
+    }
+}
+
+std::string automap_way_label(int to) { return "Way to " + automap_area_name(to); }
+
+std::string automap_actor_label(const PortAutomapActor &actor) {
+    if (actor.kind != PORT_AUTOMAP_ACTOR_ENEMY) {
+        return actor.kind == PORT_AUTOMAP_ACTOR_TALKER ? "Someone to talk to" : "Someone";
+    }
+    const char *name = port_book_text(PORT_BOOK_CREATURES, actor.creature, 0, nullptr);
+    return name != nullptr ? name : "Enemy";
+}
+
+bool automap_spawn_shows(const PortAutomapSpawn &spawn) { return spawn.left > 0 && spawn.out == 0; }
+
+std::string automap_spawn_label(const PortAutomapSpawn &spawn) {
+    const char *name = spawn.creature >= 0 ? port_book_text(PORT_BOOK_CREATURES, spawn.creature, 0, nullptr) : nullptr;
+    return (name != nullptr ? name : std::string("Enemy")) + ", not here now (" +
+           (spawn.left > 1 ? "up to " + std::to_string(spawn.left) : "1") + " more)";
+}
+
+std::string automap_place_label(int kind) {
+    switch (kind) {
+    case PORT_AUTOMAP_PLACE_MERCHANT: return "Merchant";
+    case PORT_AUTOMAP_PLACE_HEAL: return "Healing";
+    case PORT_AUTOMAP_PLACE_REPAIR: return "Repairs";
+    default: return "Save point";
+    }
+}
+
+std::vector<const MapSign *> automap_signs_at(std::span<const MapSign> signs, float x, float y, float reach) {
+    std::vector<const MapSign *> near;
+    const auto away = [&](const MapSign *sign) { return std::hypot(sign->x - x, sign->y - y); };
+    for (const MapSign &sign : signs) {
+        if (away(&sign) <= reach) {
+            near.push_back(&sign);
+        }
+    }
+    std::stable_sort(near.begin(), near.end(),
+                     [&](const MapSign *a, const MapSign *b) { return away(a) < away(b); });
+    return near;
+}
+
+std::string automap_area_name(int map) {
+    const char *name = map >= 0 ? port_book_text(PORT_BOOK_LOCATIONS, map / 10, 0, nullptr) : nullptr;
+    return name != nullptr ? name : "Area " + std::to_string(map);
 }
 
 } // namespace ui

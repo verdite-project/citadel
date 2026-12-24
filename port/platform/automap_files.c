@@ -39,16 +39,13 @@ static int beside(char *out, size_t size, const char *quick_path) {
     return n >= 0 && (size_t)n < size;
 }
 
-static int write_fog(const char *path) {
+static int write_bytes(const char *path, const uint8_t *data, size_t size) {
     char temp[PATH_SIZE + 8];
-    uint8_t *data = NULL;
-    size_t size = port_automap_serialize(&data);
     FILE *file;
     int ok;
 
     if (data == NULL || snprintf(temp, sizeof(temp), "%s.part", path) >= (int)sizeof(temp)) {
-        free(data);
-        port_log("[automap] cannot keep the explored maps in %s", path);
+        port_log("[automap] cannot keep %s", path);
         return 0;
     }
     file = fopen(temp, "wb");
@@ -56,12 +53,20 @@ static int write_fog(const char *path) {
     if (file != NULL) {
         ok = fclose(file) == 0 && ok;
     }
-    free(data);
     ok = ok && port_replace_file(temp, path);
     if (!ok) {
         remove(temp);
         port_log("[automap] cannot write %s", path);
     }
+    return ok;
+}
+
+static int write_fog(const char *path) {
+    uint8_t *data = NULL;
+    const size_t size = port_automap_serialize(&data);
+    const int ok = write_bytes(path, data, size);
+
+    free(data);
     return ok;
 }
 
@@ -106,6 +111,72 @@ static int read_fog(const char *path) {
     return ok;
 }
 
+/* ---- The areas' shapes: automap/shapes/area_NN.bin ---- */
+#define SHAPES 256 /* an area's number is below this */
+static uint8_t shape_tried[SHAPES]; /* read back, or found missing, this run */
+
+static int shape_file(char *out, size_t size, int map) {
+    char folder[PATH_SIZE];
+    int n = snprintf(folder, sizeof(folder), "%s/automap/shapes", port_data_dir());
+
+    if (map < 0 || map >= SHAPES || n < 0 || (size_t)n >= sizeof(folder) || !data_dir_make_folders(folder)) {
+        return 0;
+    }
+    n = snprintf(out, size, "%s/area_%02d.bin", folder, map);
+    return n >= 0 && (size_t)n < size;
+}
+
+void port_automap_shape_keep(int map) {
+    char path[PATH_SIZE];
+    uint8_t *data, *kept = NULL;
+    size_t size, kept_size = 0;
+    FILE *file;
+
+    if (!shape_file(path, sizeof(path), map)) {
+        return;
+    }
+    shape_tried[map] = 1;
+    size = port_automap_shape_write(map, &data);
+    file = fopen(path, "rb");
+    if (file != NULL) {
+        kept = read_whole(file, &kept_size);
+        fclose(file);
+    }
+    if (size > 0 && (kept == NULL || kept_size != size || memcmp(kept, data, size) != 0)) {
+        write_bytes(path, data, size);
+    }
+    free(kept);
+    free(data);
+}
+
+/* the first area seen, or beside one that is, whose shape is neither built nor looked for yet: looked for */
+static void shape_poll(void) {
+    for (int i = 0; i < port_automap_area_count(); i++) {
+        const int map = port_automap_area_at(i);
+        char path[PATH_SIZE];
+        uint8_t *data;
+        size_t size = 0;
+        FILE *file;
+
+        if (map < 0 || map >= SHAPES || shape_tried[map] || !port_automap_area_seen(map) ||
+            port_automap_shape(map) != NULL) {
+            continue;
+        }
+        shape_tried[map] = 1;
+        file = shape_file(path, sizeof(path), map) ? fopen(path, "rb") : NULL;
+        if (file == NULL) {
+            return;
+        }
+        data = read_whole(file, &size);
+        fclose(file);
+        if (data == NULL || !port_automap_shape_read(data, size)) {
+            port_log("[automap] %s is not an area's shape, or is damaged: left alone", path);
+        }
+        free(data);
+        return;
+    }
+}
+
 static void write_live(void) {
     char path[PATH_SIZE];
 
@@ -147,6 +218,7 @@ void port_automap_files_poll(void) {
         files_start(1);
         return;
     }
+    shape_poll();
     if (files.written == port_automap_fog_version()) {
         return;
     }
@@ -163,6 +235,7 @@ void port_automap_new_game(void) {
     }
     files_start(0);
     port_automap_forget();
+    memset(shape_tried, 0, sizeof(shape_tried));
     port_log("[automap] a new game: nothing explored");
 }
 

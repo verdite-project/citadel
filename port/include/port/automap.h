@@ -31,6 +31,12 @@ typedef struct {
     int minimap_size;   /* its side, percent of the picture's height (10 to 45) */
     int minimap_zoom;   /* world units from its centre to its edge, in hundreds (20 to 120) */
     int opacity;        /* the minimap's opacity, percent (20 to 100) */
+    int minimap_name;   /* the area's name in the minimap */
+    /* what the map gives away, each off by default */
+    int cheat_items;      /* items lying in the area, remains to search, things that hold an item */
+    int cheat_mechanisms; /* what is worked by hand, by coming near or by a blow: doors, levers, switches */
+    int cheat_reveal;     /* everything as if seen (what was seen is kept as it is) */
+    int cheat_enemies;    /* the living enemies, where they are now, and where more may come */
 } PortAutomapSettings;
 extern PortAutomapSettings port_automap;
 
@@ -87,11 +93,46 @@ const PortAutomapPlan *port_automap_plan(void);
    extent (x, z in its frame), each floor and wall triangle (x, y, z corners), then end, which makes it the shown plan.
    An area built before is shown again by port_automap_show, with what of it was seen. */
 void port_automap_build_begin(int map, float x_min, float z_min, float x_max, float z_max);
-void port_automap_build_floor(const float corners[3][3]);
-void port_automap_build_wall(const float corners[3][3]);
+void port_automap_build_floor(const float corners[3][3], int type);
+void port_automap_build_wall(const float corners[3][3], int type);
+/* a wall that breaks and stands whole: drawn and seen as any other, and nothing past it given away (the floor goes on
+   behind it, which no other wall's does) */
+void port_automap_build_breakable(const float corners[3][3]);
+void port_automap_build_link(int to, const float at[3]);
 void port_automap_build_end(void);
+/* ... ended without being shown: an area read back from its shape file (port_automap_shape_read) */
+void port_automap_build_end_aside(void);
 /* 1: `map` was built and is now the shown plan; 0: not built yet */
 int port_automap_show(int map);
+/* An area's shape: the triangles its plan was built from, as they are (the view draws its floors and outlines from
+   them, port/ui/automap_chart.cpp; the plan's cells hold the fog), and where the areas it leads to lie. */
+typedef struct {
+    float p[3][3]; /* corners: x, y, z in the area's frame */
+    uint8_t floor; /* 1 a floor, 0 a wall */
+    uint8_t type;  /* its surface (CollMeshVertex.type: the sounds of steps on it) */
+    uint8_t breakable; /* 1 a wall that breaks (port_automap_build_breakable) */
+} PortAutomapTriangle;
+typedef struct {
+    int to;        /* an area this one leads to */
+    float x, y, z; /* its frame's origin in this one's (the game's own table, MapSys.links) */
+} PortAutomapLink;
+#define PORT_AUTOMAP_LINKS 16
+typedef struct {
+    int map;
+    const PortAutomapTriangle *triangles;
+    int triangle_count;
+    const PortAutomapLink *links;
+    int link_count;
+    unsigned version; /* another each time it is built */
+} PortAutomapShape;
+/* the shape of area `map`, or NULL when it was never built (nor read back) */
+const PortAutomapShape *port_automap_shape(int map);
+/* its plan (its fog), NULL likewise */
+const PortAutomapPlan *port_automap_plan_of(int map);
+/* the shape as bytes for its file (the caller's to free; 0 when there is none), and read back: 1, the area then built
+   but not shown; 0 when they are not a shape's or are damaged */
+size_t port_automap_shape_write(int map, uint8_t **out);
+int port_automap_shape_read(const uint8_t *data, size_t size);
 /* every plan forgotten (a new game, the title) */
 void port_automap_forget(void);
 
@@ -103,14 +144,19 @@ enum {
     PORT_AUTOMAP_MARK_ITEM,      /* an item placed in the area, still lying there */
     PORT_AUTOMAP_MARK_REMAINS,   /* a corpse that can be searched (MAP_OBJ_CORPSE) */
     PORT_AUTOMAP_MARK_CONTAINER, /* something that breaks open with an item in it (MAP_OBJ_BREAKABLE, MAP_OBJ_CONTAINER) */
+    PORT_AUTOMAP_MARK_MECHANISM, /* something worked by hand or with an item that moves something: a lever, a lift */
+    PORT_AUTOMAP_MARK_DOOR,      /* a door the player opens: only one that is sure to be */
     PORT_AUTOMAP_MARK_KINDS
 };
-#define PORT_AUTOMAP_MARK_DONE 1 /* searched, broken open */
+#define PORT_AUTOMAP_MARK_DONE 1   /* searched, broken open */
+#define PORT_AUTOMAP_MARK_OPEN 2   /* a door that stands open now */
+#define PORT_AUTOMAP_MARK_LOCKED 4 /* a door that wants an item and has not had it */
 #define PORT_AUTOMAP_MARKERS 512 /* kept at most, an area */
 
 typedef struct {
     int kind;
     int flags;
+    int item;      /* the item lying there or inside (ItemDefinition's id), 0 none or not known */
     float x, y, z; /* where, in the area's frame */
 } PortAutomapMarker;
 
@@ -118,6 +164,51 @@ typedef struct {
 void port_automap_set_markers(int map, const PortAutomapMarker *list, int count);
 /* the shown plan's markers: their count (0 when the markers are another area's) */
 int port_automap_markers(const PortAutomapMarker **list);
+
+/* ---- Where enemies may still come -----------------------------------------------------------------------------------
+   The spots an area's enemies come from, kept with its shape (and in its shape file); how many each has left, and
+   whether its enemy is out now, from the game's side a few times a second, for every area known */
+#define PORT_AUTOMAP_SPAWNS 64 /* kept at most, an area */
+typedef struct {
+    int id;        /* its counter's number in the save (MapSpawn.id % 100) */
+    int most;      /* how many it ever brings */
+    int left;      /* how many of those are not killed yet (0 until told) */
+    int out;       /* 1: one is there now */
+    float x, y, z; /* in the area's frame */
+    int creature;  /* always the same one: its number in the game's book of creatures, -1 not known */
+} PortAutomapSpawn;
+/* the spots of area `map`, once built (their left and out are not taken) */
+void port_automap_set_spawns(int map, const PortAutomapSpawn *list, int count);
+int port_automap_spawns_of(int map, const PortAutomapSpawn **list);
+void port_automap_spawn_now(int map, int i, int left, int out);
+
+/* What of the objects about the player stands in the way of its eye in area `map` now, besides the area's own walls: the
+   solid ones' walls (a closed door's leaves), as triangles in the area's frame */
+typedef struct {
+    float p[3][3];
+} PortAutomapBlock;
+#define PORT_AUTOMAP_BLOCKS 1024
+void port_automap_set_blocks(int map, const PortAutomapBlock *list, int count);
+
+/* ---- Places used ---------------------------------------------------------------------------------------------------
+   Where the player saved, traded, healed or repaired: the map script's request for that menu (MapCmd_RequestEvent) puts
+   it where the player stands. Only ever a place the player has used. Kept with the fog. */
+enum {
+    PORT_AUTOMAP_PLACE_SAVE,
+    PORT_AUTOMAP_PLACE_MERCHANT,
+    PORT_AUTOMAP_PLACE_HEAL,
+    PORT_AUTOMAP_PLACE_REPAIR,
+    PORT_AUTOMAP_PLACE_KINDS
+};
+#define PORT_AUTOMAP_PLACES 16         /* kept at most, an area */
+#define PORT_AUTOMAP_PLACE_NEAR 700.0f /* one of the same kind this near is the same */
+typedef struct {
+    int kind;
+    float x, y, z;
+} PortAutomapPlace;
+void port_automap_place_used(int kind);
+/* area `map`'s: their count */
+int port_automap_places_of(int map, const PortAutomapPlace **list);
 
 /* ---- Ways between areas ---------------------------------------------------------------------------------------------
    Holyland marks its doorways from the map's data; STA has none to mark (its links are wide stretches of floor), so a
@@ -138,6 +229,7 @@ typedef struct {
 void port_automap_crossed(int from_map, const float from[3], int to_map, const float to[3]);
 /* the shown plan's ways: their count */
 int port_automap_ways(const PortAutomapWay **list);
+int port_automap_ways_of(int map, const PortAutomapWay **list);
 
 /* ---- The player -------------------------------------------------------------------------------------------------- */
 /* the player, in the area's frame; heading: the yaw (ActorCtl.rot.y, radians) */
@@ -149,8 +241,33 @@ typedef struct {
 /* from the game's side each game frame: the cells about the player are seen, where it stands walked */
 void port_automap_set_player(const PortAutomapPlayer *player);
 void port_automap_player(PortAutomapPlayer *out);
-#define PORT_AUTOMAP_SIGHT 1500.0f /* how far about the player is seen, world units */
-#define PORT_AUTOMAP_SIGHT_UP 600  /* how far above or below the player's floor a layer is seen */
+/* The player as the picture shown at now_s (port_wall_seconds) has it. The game moves it 30 times a second and the
+   pictures between move the 3D from one game frame's place to the next's (docs/PACING.md); this moves the same way,
+   PORT_AUTOMAP_SHOWN_LATE vblanks behind the newest, and with instant mouse look (port/include/port/mouse_lead.h) is
+   turned to the hand, as the view is. Within one area; into another one, the newest. */
+void port_automap_player_shown(double now_s, PortAutomapPlayer *out);
+#define PORT_AUTOMAP_SHOWN_LATE 4.0
+
+/* The living creatures of the areas loaded, each game frame before port_automap_set_player: enemies, which the view
+   shows with a cheat only, and people, shown where the player has been. One gone from the list is gone from the map. */
+enum {
+    PORT_AUTOMAP_ACTOR_ENEMY,
+    PORT_AUTOMAP_ACTOR_TALKER, /* someone who has something to say now */
+    PORT_AUTOMAP_ACTOR_PERSON, /* someone who has not */
+};
+#define PORT_AUTOMAP_ACTORS 128
+typedef struct {
+    int id;       /* the same from frame to frame */
+    int kind;
+    int creature; /* its number in the game's book of creatures */
+    int map;      /* the area its frame is of */
+    float x, y, z;
+} PortAutomapActor;
+void port_automap_set_actors(const PortAutomapActor *list, int count);
+/* as the picture shown at now_s has them, moved as port_automap_player_shown moves the player: their count */
+int port_automap_actors_shown(double now_s, const PortAutomapActor **list);
+#define PORT_AUTOMAP_SIGHT 3000.0f /* how far the player sees along the floor, to the first wall or closed door */
+#define PORT_AUTOMAP_SIGHT_UP 600  /* a floor this far below a ledge is seen from it; the player's own level's reach */
 
 /* ---- The fog kept (port/platform/automap.c) ----------------------------------------------------------------------
    What was seen of each area, and where the player walked, as bytes: the areas' sizes and their seen and walked
@@ -160,6 +277,11 @@ size_t port_automap_serialize(uint8_t **out);
 /* every area's fog from the bytes, replacing what there was: 1; 0 when they are not this format or are damaged
    (nothing changed) */
 int port_automap_deserialize(const uint8_t *data, size_t size);
+/* the areas with a fog or a plan: their count, and the i-th's number (the full map's other areas) */
+int port_automap_area_count(void);
+int port_automap_area_at(int i);
+/* 1 when any of area `map` was seen */
+int port_automap_area_seen(int map);
 /* changes whenever any area's fog does (to know when to write it) */
 unsigned port_automap_fog_version(void);
 
@@ -168,6 +290,10 @@ unsigned port_automap_fog_version(void);
    automap first runs; a copy beside each quick save (its file's name and ".automap") and with each memory card save
    (automap/card<port>_<slot>.bin). Loading a save brings its copy back (a save made with the automap off has none:
    the fog stays as it is); a new game forgets every area's. All quietly nothing while the automap is off. */
+/* An area's shape kept in automap/shapes/area_NN.bin as the game's side builds it (its collision triangles, from the
+   player's own disc), so that a later run draws the areas explored before without going there again: read back one
+   a poll, for each area with something seen (port_automap_files_poll). */
+void port_automap_shape_keep(int map);
 void port_automap_files_poll(void);                     /* each game frame, from the game's side */
 void port_automap_new_game(void);                       /* Save_StartNewGame */
 void port_automap_card_saved(int port, int slot);       /* the save menu writes GAMEDATA<slot> */

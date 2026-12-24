@@ -6,6 +6,8 @@
 #include <string.h>
 
 #include "port/automap.h"
+#include "port/game_speed.h"
+#include "port/mouse_lead.h"
 #include "port/platform.h"
 
 PortAutomapSettings port_automap;
@@ -21,6 +23,21 @@ typedef struct {
     uint8_t *walked; /* width * height: a bit a layer walked (PORT_AUTOMAP_WALKED, kept apart to outlast a rebuild) */
     PortAutomapWay ways[PORT_AUTOMAP_WAYS]; /* where the player walked into other areas (port_automap_crossed) */
     int way_count;
+    int seen_cells;         /* the cells with a bit in seen */
+    PortAutomapShape shape; /* what the plan was built from: its arrays are triangles and links */
+    PortAutomapTriangle *triangles;
+    int breakables; /* those of them that are walls that break */
+    int from_game;  /* built from the game, not from its shape file (which may be older than those) */
+    int old;        /* what was seen of it is from a version before 4 (forget_behind) */
+    int triangle_room;
+    PortAutomapLink links[PORT_AUTOMAP_LINKS];
+    PortAutomapPlace places[PORT_AUTOMAP_PLACES]; /* where the player used a save point, a merchant... */
+    int place_count;
+    PortAutomapSpawn spawns[PORT_AUTOMAP_SPAWNS]; /* where its enemies come from */
+    int spawn_count;
+    /* the walls crossing each cell: cell c's are wall_of[wall_from[c]] to wall_of[wall_from[c + 1] - 1], indices of
+       triangles */
+    uint32_t *wall_from, *wall_of;
 } Plan;
 
 static struct {
@@ -34,6 +51,8 @@ static struct {
     int for_tools; /* the full map was opened by port_automap_toggle_full_for_tools: the game runs on */
     unsigned versions;    /* the last version handed to a plan (each change a new one, never one used before) */
     unsigned fog_version; /* port_automap_fog_version */
+    PortAutomapPlayer saw; /* where the player stood as it last looked about (plan_see) */
+    int look;              /* 1: it looks again wherever it stands (another plan, a door opened) */
 } automap = {.shown = -1, .building = -1};
 
 /* ---- Settings ---------------------------------------------------------------------------------------------------- */
@@ -42,7 +61,7 @@ static int clamp_int(int value, int low, int high) {
 }
 
 PortAutomapSettings port_automap_defaults(void) {
-    PortAutomapSettings settings = {0, 1, 0, 28, 40, 85};
+    PortAutomapSettings settings = {0, 1, 0, 28, 40, 85, 1, 0, 0, 0, 0};
     return settings;
 }
 
@@ -81,6 +100,9 @@ static void plan_free(Plan *plan) {
     free(plan->layers);
     free(plan->seen);
     free(plan->walked);
+    free(plan->triangles);
+    free(plan->wall_from);
+    free(plan->wall_of);
     memset(plan, 0, sizeof(*plan));
     plan->view.map = -1;
 }
@@ -104,6 +126,7 @@ static int fog_alloc(Plan *plan) {
 
     free(plan->seen);
     free(plan->walked);
+    plan->seen_cells = 0;
     plan->seen = calloc(cells, 1);
     plan->walked = calloc(cells, 1);
     plan->view.seen = plan->seen;
@@ -115,6 +138,39 @@ static int fog_alloc(Plan *plan) {
         return 0;
     }
     return 1;
+}
+
+/* a plan given the cells of `now` (its corner and size), what was seen of it before kept where it was: 1, or 0 out of
+   memory */
+static int fog_move(Plan *plan, const PortAutomapPlan *now) {
+    const PortAutomapPlan old = plan->view;
+    uint8_t *seen = plan->seen, *walked = plan->walked;
+    int di, dj, ok;
+
+    plan->seen = plan->walked = NULL;
+    plan->view = *now;
+    ok = fog_alloc(plan);
+    if (ok && seen != NULL && walked != NULL && old.map == now->map) {
+        di = (int)lroundf((old.x0 - now->x0) / PORT_AUTOMAP_CELL);
+        dj = (int)lroundf((old.z0 - now->z0) / PORT_AUTOMAP_CELL);
+        for (int j = 0; j < old.height; j++) {
+            for (int i = 0; i < old.width; i++) {
+                const size_t from = (size_t)j * (size_t)old.width + (size_t)i;
+                const int ni = i + di, nj = j + dj;
+
+                if (seen[from] != 0 && ni >= 0 && nj >= 0 && ni < now->width && nj < now->height) {
+                    const size_t to = (size_t)nj * (size_t)now->width + (size_t)ni;
+
+                    plan->seen[to] = seen[from];
+                    plan->walked[to] = walked[from];
+                    plan->seen_cells++;
+                }
+            }
+        }
+    }
+    free(seen);
+    free(walked);
+    return ok;
 }
 
 const PortAutomapPlan *port_automap_plan(void) {
@@ -178,11 +234,11 @@ void port_automap_build_begin(int map, float x_min, float z_min, float x_max, fl
     now.height = cells_across(&now.z0, z_max);
     free(plan->layers);
     plan->layers = NULL;
-    /* the fog kept when the area is the same shape as before (as it is: the same mesh), else none */
+    /* the fog kept when the area is the same shape as before; moved to the new cells when a script has added or taken
+       away a part of its floor */
     if (plan->seen == NULL || plan->view.map != map || plan->view.width != now.width ||
         plan->view.height != now.height || plan->view.x0 != now.x0 || plan->view.z0 != now.z0) {
-        plan->view = now;
-        if (!fog_alloc(plan)) {
+        if (!fog_move(plan, &now)) {
             port_log("[automap] no memory for area %d's plan (%dx%d)", map, now.width, now.height);
             plan_free(plan);
             return;
@@ -201,6 +257,8 @@ void port_automap_build_begin(int map, float x_min, float z_min, float x_max, fl
         plan->layers[i].flags = 0;
     }
     plan->view.layers = NULL; /* (until the build ends) */
+    plan->shape = (PortAutomapShape){map, NULL, 0, plan->links, 0, 0};
+    plan->breakables = 0;
     automap.building = index;
 }
 
@@ -253,6 +311,46 @@ static int16_t height_of(float y) {
     return (int16_t)(y < -32000.0f ? -32000.0f : y > 32000.0f ? 32000.0f : y);
 }
 
+/* a triangle kept in the shape of the plan being built */
+static void shape_add(Plan *plan, const float corners[3][3], int floor, int type, int breakable) {
+    PortAutomapTriangle *t;
+
+    if (plan->shape.triangle_count == plan->triangle_room) {
+        const int room = plan->triangle_room > 0 ? plan->triangle_room * 2 : 1024;
+        PortAutomapTriangle *more = realloc(plan->triangles, (size_t)room * sizeof(*more));
+
+        if (more == NULL) {
+            return; /* (the map without it) */
+        }
+        plan->triangles = more;
+        plan->triangle_room = room;
+    }
+    t = &plan->triangles[plan->shape.triangle_count++];
+    memset(t, 0, sizeof(*t));
+    memcpy(t->p, corners, sizeof(t->p));
+    t->floor = (uint8_t)(floor != 0);
+    t->type = (uint8_t)type;
+    t->breakable = (uint8_t)(breakable != 0);
+    plan->breakables += t->breakable;
+}
+
+void port_automap_build_link(int to, const float at[3]) {
+    Plan *plan;
+
+    if (automap.building < 0 || !isfinite(at[0]) || !isfinite(at[1]) || !isfinite(at[2])) {
+        return;
+    }
+    plan = &automap.plans[automap.building];
+    for (int i = 0; i < plan->shape.link_count; i++) {
+        if (plan->links[i].to == to) {
+            return;
+        }
+    }
+    if (plan->shape.link_count < PORT_AUTOMAP_LINKS) {
+        plan->links[plan->shape.link_count++] = (PortAutomapLink){to, at[0], at[1], at[2]};
+    }
+}
+
 static int finite3(const float corners[3][3]) {
     for (int c = 0; c < 3; c++) {
         for (int k = 0; k < 3; k++) {
@@ -264,7 +362,7 @@ static int finite3(const float corners[3][3]) {
     return 1;
 }
 
-void port_automap_build_floor(const float corners[3][3]) {
+void port_automap_build_floor(const float corners[3][3], int type) {
     Plan *plan;
     float ax, az, bx, bz, cx, cz, area;
     int i0, i1, j0, j1;
@@ -273,6 +371,7 @@ void port_automap_build_floor(const float corners[3][3]) {
         return;
     }
     plan = &automap.plans[automap.building];
+    shape_add(plan, corners, 1, type, 0);
     ax = corners[0][0], az = corners[0][2];
     bx = corners[1][0], bz = corners[1][2];
     cx = corners[2][0], cz = corners[2][2];
@@ -324,7 +423,7 @@ static void cell_mark_wall(PortAutomapLayer *layers, float top, float bottom) {
     }
 }
 
-void port_automap_build_wall(const float corners[3][3]) {
+static void build_wall(const float corners[3][3], int type, int breakable) {
     Plan *plan;
     float top, bottom;
 
@@ -332,6 +431,7 @@ void port_automap_build_wall(const float corners[3][3]) {
         return;
     }
     plan = &automap.plans[automap.building];
+    shape_add(plan, corners, 0, type, breakable);
     top = fminf(corners[0][1], fminf(corners[1][1], corners[2][1]));
     bottom = fmaxf(corners[0][1], fmaxf(corners[1][1], corners[2][1]));
     /* along each edge, a step under half a cell */
@@ -352,7 +452,250 @@ void port_automap_build_wall(const float corners[3][3]) {
     }
 }
 
-void port_automap_build_end(void) {
+void port_automap_build_wall(const float corners[3][3], int type) { build_wall(corners, type, 0); }
+
+void port_automap_build_breakable(const float corners[3][3]) { build_wall(corners, 0, 1); }
+
+/* the floor of a cell nearest y, -1: none within `most` of it */
+static int layer_near(const PortAutomapLayer *layers, float y, float most) {
+    int best = -1;
+
+    for (int k = 0; k < PORT_AUTOMAP_LAYERS && layers[k].y != PORT_AUTOMAP_NO_Y; k++) {
+        const float d = fabsf((float)layers[k].y - y);
+
+        if (d <= most) {
+            most = d;
+            best = k;
+        }
+    }
+    return best;
+}
+
+#define WALL_LEAST 120.0f /* a wall lower than this hides nothing */
+
+/* each wall's cells, by its extent: fn 0 counts them into wall_from[c + 1], 1 writes them */
+static void walls_each(Plan *plan, int write) {
+    for (int n = 0; n < plan->shape.triangle_count; n++) {
+        const PortAutomapTriangle *t = &plan->triangles[n];
+        const float (*p)[3] = t->p;
+        int i0, i1, j0, j1;
+
+        if (t->floor || fmaxf(p[0][1], fmaxf(p[1][1], p[2][1])) - fminf(p[0][1], fminf(p[1][1], p[2][1])) < WALL_LEAST) {
+            continue;
+        }
+        i0 = clamp_int(cell_i(plan, fminf(p[0][0], fminf(p[1][0], p[2][0]))), 0, plan->view.width - 1);
+        i1 = clamp_int(cell_i(plan, fmaxf(p[0][0], fmaxf(p[1][0], p[2][0]))), 0, plan->view.width - 1);
+        j0 = clamp_int(cell_j(plan, fminf(p[0][2], fminf(p[1][2], p[2][2]))), 0, plan->view.height - 1);
+        j1 = clamp_int(cell_j(plan, fmaxf(p[0][2], fmaxf(p[1][2], p[2][2]))), 0, plan->view.height - 1);
+        for (int j = j0; j <= j1; j++) {
+            for (int i = i0; i <= i1; i++) {
+                const size_t c = (size_t)j * (size_t)plan->view.width + (size_t)i;
+
+                if (write) {
+                    plan->wall_of[plan->wall_from[c]++] = (uint32_t)n;
+                } else {
+                    plan->wall_from[c + 1]++;
+                }
+            }
+        }
+    }
+}
+
+/* the walls by cell (none when out of memory: then nothing hides anything) */
+static void walls_index(Plan *plan) {
+    const size_t cells = (size_t)plan->view.width * (size_t)plan->view.height;
+
+    free(plan->wall_from);
+    free(plan->wall_of);
+    plan->wall_of = NULL;
+    plan->wall_from = calloc(cells + 1, sizeof(*plan->wall_from));
+    if (plan->wall_from == NULL) {
+        return;
+    }
+    walls_each(plan, 0);
+    for (size_t c = 0; c < cells; c++) {
+        plan->wall_from[c + 1] += plan->wall_from[c];
+    }
+    plan->wall_of = malloc(((size_t)plan->wall_from[cells] + 1) * sizeof(*plan->wall_of));
+    if (plan->wall_of == NULL) {
+        free(plan->wall_from);
+        plan->wall_from = NULL;
+        return;
+    }
+    walls_each(plan, 1);
+    for (size_t c = cells; c > 0; c--) { /* (the writing moved each start to its end) */
+        plan->wall_from[c] = plan->wall_from[c - 1];
+    }
+    plan->wall_from[0] = 0;
+}
+
+/* how a ray of plan_see goes: up and down slopes by RAY_CLIMB a step, RAY_HEIGHT over the floor (what is lower is seen
+   over) */
+#define RAY_CLIMB 130.0f
+#define RAY_HEIGHT 160.0f
+
+/* 1 when the segment from a to b goes through triangle p */
+static int segment_hits(const float a[3], const float b[3], const float p[3][3]) {
+    const float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const float e1[3] = {p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]};
+    const float e2[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
+    const float h[3] = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
+    const float det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
+    float s[3], q[3], u, v, t;
+
+    if (fabsf(det) < 1e-3f) {
+        return 0;
+    }
+    for (int k = 0; k < 3; k++) {
+        s[k] = a[k] - p[0][k];
+    }
+    u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) / det;
+    if (u < 0.0f || u > 1.0f) {
+        return 0;
+    }
+    q[0] = s[1] * e1[2] - s[2] * e1[1];
+    q[1] = s[2] * e1[0] - s[0] * e1[2];
+    q[2] = s[0] * e1[1] - s[1] * e1[0];
+    v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det;
+    t = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
+    return v >= 0.0f && u + v <= 1.0f && t >= 0.0f && t <= 1.0f;
+}
+
+/* one of the shape's walls stands between a and b, looked for among those of cell (i, j) */
+static int shape_between(const Plan *plan, int i, int j, const float a[3], const float b[3]) {
+    const size_t c = (size_t)j * (size_t)plan->view.width + (size_t)i;
+
+    for (uint32_t w = plan->wall_from[c]; w < plan->wall_from[c + 1]; w++) {
+        if (segment_hits(a, b, plan->triangles[plan->wall_of[w]].p)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* over the middle of a cell's floor, as high as an eye's ray goes */
+static void cell_middle(const Plan *plan, int i, int j, int layer, float out[3]) {
+    out[0] = plan->view.x0 + ((float)i + 0.5f) * PORT_AUTOMAP_CELL;
+    out[1] = (float)plan->layers[((size_t)j * (size_t)plan->view.width + (size_t)i) * PORT_AUTOMAP_LAYERS + (size_t)layer].y -
+             RAY_HEIGHT;
+    out[2] = plan->view.z0 + ((float)j + 0.5f) * PORT_AUTOMAP_CELL;
+}
+
+/* All that was seen in one piece with floor `at` (cell * PORT_AUTOMAP_LAYERS + layer) with no wall between, into
+   `list`, each marked in `found`: how many; *walked: 1 when the player has walked on any of it */
+static size_t seen_piece(const Plan *plan, uint32_t at, uint8_t *found, uint32_t *list, int *walked) {
+    static const int beside[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    const int width = plan->view.width;
+    size_t count = 0;
+
+    *walked = 0;
+    list[count++] = at;
+    found[at] = 1;
+    for (size_t n = 0; n < count; n++) {
+        const size_t c = list[n] / PORT_AUTOMAP_LAYERS;
+        const int k = (int)(list[n] % PORT_AUTOMAP_LAYERS), i = (int)(c % (size_t)width), j = (int)(c / (size_t)width);
+        float here[3];
+
+        *walked |= (plan->walked[c] >> k) & 1;
+        cell_middle(plan, i, j, k, here);
+        for (int d = 0; d < 4; d++) {
+            const int ni = i + beside[d][0], nj = j + beside[d][1];
+            float there[3];
+            size_t nc;
+            uint32_t next;
+            int nk;
+
+            if (ni < 0 || nj < 0 || ni >= width || nj >= plan->view.height) {
+                continue;
+            }
+            nc = (size_t)nj * (size_t)width + (size_t)ni;
+            nk = layer_near(&plan->layers[nc * PORT_AUTOMAP_LAYERS], here[1] + RAY_HEIGHT, RAY_CLIMB);
+            if (nk < 0 || !(plan->seen[nc] & (1u << nk))) {
+                continue;
+            }
+            next = (uint32_t)(nc * PORT_AUTOMAP_LAYERS + (size_t)nk);
+            cell_middle(plan, ni, nj, nk, there);
+            if (!found[next] && !shape_between(plan, i, j, here, there) && !shape_between(plan, ni, nj, here, there)) {
+                found[next] = 1;
+                list[count++] = next;
+            }
+        }
+    }
+    return count;
+}
+
+#define BEHIND_MOST 200 /* cells: no more than these are taken for what was seen past one */
+#define BEHIND_NEAR 3 /* cells from the wall: what it hid in part was seen in bits */
+
+/* The pieces of what was seen that lie at a wall that breaks and stands: the most cells of any; those of at most
+   `least` cells and none walked on are forgotten. (found and list: seen_piece's) */
+static size_t pieces_behind(Plan *plan, size_t least, uint8_t *found, uint32_t *list) {
+    size_t most = 0;
+
+    memset(found, 0, (size_t)plan->view.width * (size_t)plan->view.height * PORT_AUTOMAP_LAYERS);
+    for (int n = 0; n < plan->shape.triangle_count; n++) {
+        const PortAutomapTriangle *t = &plan->triangles[n];
+        const float (*p)[3] = t->p;
+        int i0, i1, j0, j1;
+
+        if (!t->breakable) {
+            continue;
+        }
+        i0 = clamp_int(cell_i(plan, fminf(p[0][0], fminf(p[1][0], p[2][0]))) - BEHIND_NEAR, 0, plan->view.width - 1);
+        i1 = clamp_int(cell_i(plan, fmaxf(p[0][0], fmaxf(p[1][0], p[2][0]))) + BEHIND_NEAR, 0, plan->view.width - 1);
+        j0 = clamp_int(cell_j(plan, fminf(p[0][2], fminf(p[1][2], p[2][2]))) - BEHIND_NEAR, 0, plan->view.height - 1);
+        j1 = clamp_int(cell_j(plan, fmaxf(p[0][2], fmaxf(p[1][2], p[2][2]))) + BEHIND_NEAR, 0, plan->view.height - 1);
+        for (int at = 0; at < (i1 - i0 + 1) * (j1 - j0 + 1) * PORT_AUTOMAP_LAYERS; at++) {
+            const int k = at % PORT_AUTOMAP_LAYERS, cell = at / PORT_AUTOMAP_LAYERS;
+            const size_t c = (size_t)(j0 + cell / (i1 - i0 + 1)) * (size_t)plan->view.width + (size_t)(i0 + cell % (i1 - i0 + 1));
+            const uint32_t first = (uint32_t)(c * PORT_AUTOMAP_LAYERS + (size_t)k);
+            size_t count;
+            int walked;
+
+            if (plan->layers[first].y == PORT_AUTOMAP_NO_Y || !(plan->seen[c] & (1u << k)) || found[first]) {
+                continue;
+            }
+            count = seen_piece(plan, first, found, list, &walked);
+            most = count > most ? count : most;
+            for (size_t m = 0; !walked && count <= least && m < count; m++) {
+                uint8_t *seen = &plan->seen[list[m] / PORT_AUTOMAP_LAYERS];
+
+                *seen &= (uint8_t)~(1u << list[m] % PORT_AUTOMAP_LAYERS);
+                plan->seen_cells -= *seen == 0;
+            }
+        }
+    }
+    return most;
+}
+
+/* A map from before walls that break were known (its file older than version 4) had what lies past them seen through
+   them: forgotten, once, as the area is next built from the game. Only a small piece, never the largest: those maps do
+   not tell where the player walked, and what it explored is worth more than the hint. */
+static void forget_behind(Plan *plan) {
+    const size_t cells = (size_t)plan->view.width * (size_t)plan->view.height;
+    uint8_t *found;
+    uint32_t *list;
+
+    if (!plan->old || !plan->from_game || plan->layers == NULL || plan->seen == NULL || plan->walked == NULL ||
+        plan->wall_from == NULL) {
+        return;
+    }
+    found = malloc(cells * PORT_AUTOMAP_LAYERS);
+    list = malloc(cells * PORT_AUTOMAP_LAYERS * sizeof(*list));
+    if (found != NULL && list != NULL) {
+        const size_t most = plan->breakables > 0 ? pieces_behind(plan, 0, found, list) : 0;
+
+        if (most > 1) {
+            pieces_behind(plan, most - 1 < BEHIND_MOST ? most - 1 : BEHIND_MOST, found, list);
+        }
+        plan->old = 0;
+        fog_changed(plan);
+    }
+    free(found);
+    free(list);
+}
+
+static void build_end(int show) {
     Plan *plan;
     size_t cells;
 
@@ -369,9 +712,43 @@ void port_automap_build_end(void) {
         }
     }
     plan->view.layers = plan->layers;
-    automap.shown = automap.building;
+    plan->shape.triangles = plan->triangles;
     plan_changed(plan);
+    plan->shape.version = plan->view.version;
+    walls_index(plan);
+    plan->from_game = show;
+    forget_behind(plan);
+    automap.look = 1;
+    if (show) {
+        automap.shown = automap.building;
+    }
     automap.building = -1;
+}
+
+void port_automap_build_end(void) { build_end(1); }
+
+void port_automap_build_end_aside(void) { build_end(0); }
+
+const PortAutomapPlan *port_automap_plan_of(int map) {
+    const int index = plan_find(map);
+
+    return index >= 0 && automap.plans[index].view.layers != NULL ? &automap.plans[index].view : NULL;
+}
+
+int port_automap_area_count(void) { return automap.count; }
+
+int port_automap_area_at(int i) { return i >= 0 && i < automap.count ? automap.plans[i].view.map : -1; }
+
+int port_automap_area_seen(int map) {
+    const int index = plan_find(map);
+
+    return index >= 0 && automap.plans[index].seen_cells > 0;
+}
+
+const PortAutomapShape *port_automap_shape(int map) {
+    const int index = plan_find(map);
+
+    return index >= 0 && automap.plans[index].view.layers != NULL ? &automap.plans[index].shape : NULL;
 }
 
 int port_automap_show(int map) {
@@ -382,10 +759,13 @@ int port_automap_show(int map) {
     }
     if (automap.shown != index) {
         automap.shown = index;
+        automap.look = 1;
         plan_changed(&automap.plans[index]);
     }
     return 1;
 }
+
+static void actors_forget(void);
 
 void port_automap_forget(void) {
     for (int i = 0; i < automap.count; i++) {
@@ -396,60 +776,430 @@ void port_automap_forget(void) {
     automap.building = -1;
     automap.full_open = 0;
     automap.fog_version++;
+    actors_forget();
 }
 
 /* ---- The player -------------------------------------------------------------------------------------------------- */
-/* the cells about the player seen, the layer it stands on walked: 1 if any of it is new */
-static int plan_see(Plan *plan, const PortAutomapPlayer *player) {
-    int reach = (int)(PORT_AUTOMAP_SIGHT / PORT_AUTOMAP_CELL) + 1;
-    int pi = cell_i(plan, player->x), pj = cell_j(plan, player->z);
-    float sight2 = PORT_AUTOMAP_SIGHT * PORT_AUTOMAP_SIGHT;
-    int changed = 0;
+static struct {
+    PortAutomapBlock list[PORT_AUTOMAP_BLOCKS];
+    int count;
+    int map;
+    uint8_t *cells; /* a cell of the shown plan: 1 when one of them crosses it (made as the player looks about) */
+    size_t cell_count;
+} blocks = {.map = -1};
 
-    for (int j = pj - reach; j <= pj + reach; j++) {
-        for (int i = pi - reach; i <= pi + reach; i++) {
-            PortAutomapLayer *layers = cell_layers(plan, i, j);
-            float dx = cell_x(plan, i) - player->x, dz = cell_z(plan, j) - player->z;
-            uint8_t *seen;
+void port_automap_set_blocks(int map, const PortAutomapBlock *list, int count) {
+    if (count < 0 || list == NULL) {
+        count = 0;
+    }
+    if (count > PORT_AUTOMAP_BLOCKS) {
+        count = PORT_AUTOMAP_BLOCKS;
+    }
+    if (blocks.map == map && blocks.count == count &&
+        (count == 0 || memcmp(blocks.list, list, (size_t)count * sizeof(*list)) == 0)) {
+        return;
+    }
+    if (count > 0) {
+        memcpy(blocks.list, list, (size_t)count * sizeof(*list));
+    }
+    blocks.map = map;
+    blocks.count = count;
+    automap.look = 1;
+}
 
-            if (layers == NULL || dx * dx + dz * dz > sight2) {
-                continue;
-            }
-            seen = &plan->seen[(size_t)j * (size_t)plan->view.width + (size_t)i];
-            for (int k = 0; k < PORT_AUTOMAP_LAYERS && layers[k].y != PORT_AUTOMAP_NO_Y; k++) {
-                if (!(*seen & (1u << k)) && fabsf((float)layers[k].y - player->y) <= PORT_AUTOMAP_SIGHT_UP) {
-                    *seen |= (uint8_t)(1u << k);
-                    changed = 1;
-                }
+/* Looking about (as Holyland's reveal, Zeptar's amap_fog_reveal): RAYS rays from the player along the floor, SIGHT far,
+   each stopped by the first wall at the height of the eye's lower half or by a closed door. A ray follows the floor up
+   and down by CLIMB a step; past an edge it sees the floor below and goes on over the gap for GAP steps. */
+#define RAYS 256
+#define RAY_STEP 50.0f
+#define STANDS 350.0f /* the player is told this far over the floor it stands on, at most (its middle: about 200) */
+#define RAY_GAP 16
+
+static float looking_from[3]; /* the eye of plan_see */
+
+/* 1 when the middle of a cell is past a wall that breaks: the cell is not seen, though what is this side of the wall is */
+static int past_breakable(const Plan *plan, int i, int j, int layer) {
+    float middle[3];
+
+    if (plan->breakables == 0) {
+        return 0;
+    }
+    cell_middle(plan, i, j, layer, middle);
+    for (int n = 0; n < plan->shape.triangle_count; n++) {
+        if (plan->triangles[n].breakable && segment_hits(looking_from, middle, plan->triangles[n].p)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int see_cell(Plan *plan, int i, int j, int layer) {
+    uint8_t *seen = &plan->seen[(size_t)j * (size_t)plan->view.width + (size_t)i];
+
+    if ((*seen & (1u << layer)) || past_breakable(plan, i, j, layer)) {
+        return 0;
+    }
+    plan->seen_cells += *seen == 0;
+    *seen |= (uint8_t)(1u << layer);
+    return 1;
+}
+
+/* a floor seen: its cell, and those beside it a wall crosses with the same floor (what of them lies this side of the
+   wall is often a sliver no ray enters) */
+static int see_floor(Plan *plan, int i, int j, int layer) {
+    const float y = (float)cell_layers(plan, i, j)[layer].y;
+
+    if (!see_cell(plan, i, j, layer)) {
+        return 0;
+    }
+    for (int n = 0; plan->wall_from != NULL && n < 9; n++) {
+        const int ni = i + n % 3 - 1, nj = j + n / 3 - 1;
+        const PortAutomapLayer *layers = cell_layers(plan, ni, nj);
+        const size_t c = (size_t)nj * (size_t)plan->view.width + (size_t)ni;
+        int k;
+
+        if (layers == NULL || plan->wall_from[c] == plan->wall_from[c + 1]) {
+            continue;
+        }
+        k = layer_near(layers, y, RAY_CLIMB);
+        if (k >= 0) {
+            see_cell(plan, ni, nj, k);
+        }
+    }
+    return 1;
+}
+
+static int wall_between(const Plan *plan, int i, int j, const float a[3], const float b[3]) {
+    size_t c;
+
+    if (plan->wall_from == NULL || i < 0 || j < 0 || i >= plan->view.width || j >= plan->view.height) {
+        return 0;
+    }
+    if (shape_between(plan, i, j, a, b)) {
+        return 1;
+    }
+    c = (size_t)j * (size_t)plan->view.width + (size_t)i;
+    if (blocks.cells[c]) {
+        for (int n = 0; n < blocks.count; n++) {
+            if (segment_hits(a, b, blocks.list[n].p)) {
+                return 1;
             }
         }
     }
-    {
-        PortAutomapLayer *layers = cell_layers(plan, pi, pj);
-        for (int k = 0; layers != NULL && k < PORT_AUTOMAP_LAYERS && layers[k].y != PORT_AUTOMAP_NO_Y; k++) {
-            if (fabsf((float)layers[k].y - player->y) < PORT_AUTOMAP_SAME_FLOOR &&
-                !(layers[k].flags & PORT_AUTOMAP_WALKED)) {
-                layers[k].flags |= PORT_AUTOMAP_WALKED;
-                plan->walked[(size_t)pj * (size_t)plan->view.width + (size_t)pi] |= (uint8_t)(1u << k);
-                changed = 1;
+    return 0;
+}
+
+/* the cells the objects' walls cross, marked: 0 out of memory */
+static int blocks_mark(const Plan *plan) {
+    const size_t cells = (size_t)plan->view.width * (size_t)plan->view.height;
+
+    if (blocks.cell_count < cells) {
+        uint8_t *more = realloc(blocks.cells, cells);
+
+        if (more == NULL) {
+            return 0;
+        }
+        blocks.cells = more;
+        blocks.cell_count = cells;
+    }
+    memset(blocks.cells, 0, cells);
+    for (int n = 0; blocks.map == plan->view.map && n < blocks.count; n++) {
+        const float (*p)[3] = blocks.list[n].p;
+        const int i0 = clamp_int(cell_i(plan, fminf(p[0][0], fminf(p[1][0], p[2][0]))), 0, plan->view.width - 1);
+        const int i1 = clamp_int(cell_i(plan, fmaxf(p[0][0], fmaxf(p[1][0], p[2][0]))), 0, plan->view.width - 1);
+        const int j0 = clamp_int(cell_j(plan, fminf(p[0][2], fminf(p[1][2], p[2][2]))), 0, plan->view.height - 1);
+        const int j1 = clamp_int(cell_j(plan, fmaxf(p[0][2], fmaxf(p[1][2], p[2][2]))), 0, plan->view.height - 1);
+
+        for (int j = j0; j <= j1; j++) {
+            for (int i = i0; i <= i1; i++) {
+                blocks.cells[(size_t)j * (size_t)plan->view.width + (size_t)i] = 1;
             }
         }
+    }
+    return 1;
+}
+
+static int ray_see(Plan *plan, const float from[3], float dx, float dz) {
+    float at[3] = {from[0], from[1], from[2]};
+    int gap = 0, changed = 0;
+
+    for (int step = 1; (float)step * RAY_STEP <= PORT_AUTOMAP_SIGHT; step++) {
+        float next[3] = {from[0] + dx * (float)step, at[1], from[2] + dz * (float)step}, eye[3], eye_next[3];
+        const int i = cell_i(plan, next[0]), j = cell_j(plan, next[2]);
+        const int pi = cell_i(plan, at[0]), pj = cell_j(plan, at[2]);
+        const PortAutomapLayer *layers = cell_layers(plan, i, j);
+        int k = layers != NULL ? layer_near(layers, at[1], RAY_CLIMB) : -1;
+
+        if (k >= 0) {
+            next[1] = (float)layers[k].y;
+        }
+        eye[0] = at[0], eye[1] = at[1] - RAY_HEIGHT, eye[2] = at[2];
+        eye_next[0] = next[0], eye_next[1] = next[1] - RAY_HEIGHT, eye_next[2] = next[2];
+        if (wall_between(plan, i, j, eye, eye_next) || ((pi != i || pj != j) && wall_between(plan, pi, pj, eye, eye_next))) {
+            if (k >= 0) {
+                changed |= see_floor(plan, i, j, k);
+            }
+            break;
+        }
+        if (k >= 0) {
+            gap = 0;
+        } else {
+            /* over an edge: the first floor under it, near enough */
+            for (int n = 0; layers != NULL && n < PORT_AUTOMAP_LAYERS && layers[n].y != PORT_AUTOMAP_NO_Y; n++) {
+                if ((float)layers[n].y > at[1] && (float)layers[n].y - at[1] <= PORT_AUTOMAP_SIGHT_UP) {
+                    k = n;
+                    break;
+                }
+            }
+            if (++gap > RAY_GAP) {
+                break;
+            }
+        }
+        if (k >= 0) {
+            changed |= see_floor(plan, i, j, k);
+        }
+        memcpy(at, next, sizeof(at));
     }
     return changed;
 }
 
+/* the floors the player sees from where it is, the layer it stands on walked: 1 if any of it is new */
+static int plan_see(Plan *plan, const PortAutomapPlayer *player) {
+    int pi = cell_i(plan, player->x), pj = cell_j(plan, player->z);
+    float from[3] = {player->x, player->y, player->z};
+    PortAutomapLayer *layers = cell_layers(plan, pi, pj);
+    const int under = layers != NULL ? layer_near(layers, player->y, PORT_AUTOMAP_SIGHT_UP) : -1;
+    int changed = 0;
+
+    if (under >= 0) {
+        from[1] = (float)layers[under].y;
+    }
+    looking_from[0] = from[0], looking_from[1] = from[1] - RAY_HEIGHT, looking_from[2] = from[2];
+    if (!blocks_mark(plan)) {
+        return 0;
+    }
+    /* about its feet, wall or not */
+    for (int j = pj - 1; j <= pj + 1; j++) {
+        for (int i = pi - 1; i <= pi + 1; i++) {
+            const PortAutomapLayer *near = cell_layers(plan, i, j);
+            const int k = near != NULL ? layer_near(near, from[1], 2 * RAY_CLIMB) : -1;
+
+            if (k >= 0) {
+                changed |= see_floor(plan, i, j, k);
+            }
+        }
+    }
+    for (int r = 0; r < RAYS; r++) {
+        const float a = (float)r * (6.2831853f / (float)RAYS);
+
+        changed |= ray_see(plan, from, cosf(a) * RAY_STEP, sinf(a) * RAY_STEP);
+    }
+    if (under >= 0 && player->y - (float)layers[under].y < PORT_AUTOMAP_SAME_FLOOR && (float)layers[under].y - player->y < STANDS &&
+        !(layers[under].flags & PORT_AUTOMAP_WALKED)) {
+        layers[under].flags |= PORT_AUTOMAP_WALKED;
+        plan->walked[(size_t)pj * (size_t)plan->view.width + (size_t)pi] |= (uint8_t)(1u << under);
+        changed = 1;
+    }
+    return changed;
+}
+
+/* ---- The player as the pictures show it ---- */
+#define POSES 16
+#define LOOK_AGAIN 20.0f /* the player looks about again this far from where it last did */
+
+typedef struct {
+    double vblank;      /* when the game's side handed it over */
+    PortAutomapPlayer player;
+    double mouse_yaw;   /* the mouse's turns in player.heading by then */
+    int led;            /* the view was turned to the hand then (instant mouse look) */
+} Pose;
+static Pose poses[POSES];
+static PortAutomapActor pose_actors[POSES][PORT_AUTOMAP_ACTORS]; /* who was there, with each pose */
+static int pose_actor_count[POSES];
+static PortAutomapActor actors_next[PORT_AUTOMAP_ACTORS]; /* ... with the next one */
+static int actor_next_count;
+static int pose_count; /* handed over in all: the newest is poses[(pose_count - 1) % POSES] */
+
+static double wrapped(double a) { return remainder(a, 6.283185307179586); }
+
+static void pose_add(const PortAutomapPlayer *player) {
+    Pose *pose = &poses[pose_count % POSES];
+
+    memcpy(pose_actors[pose_count % POSES], actors_next, (size_t)actor_next_count * sizeof(actors_next[0]));
+    pose_actor_count[pose_count % POSES] = actor_next_count;
+    pose->vblank = (double)port_vblank_count();
+    pose->player = *player;
+    pose->mouse_yaw = port_mouse_lead_spent_yaw();
+    pose->led = port_mouse_lead_newest_frame().valid;
+    pose_count++;
+    if (pose_count >= 2 * POSES) {
+        pose_count -= POSES;
+    }
+}
+
+/* The player came into `map`: where it was before put in that area's frame, when the one it left tells where that lies
+   (so that the map runs on over the border as the 3D does) */
+static void poses_carry(int map) {
+    const PortAutomapShape *shape;
+    int from;
+
+    if (pose_count == 0) {
+        return;
+    }
+    from = poses[(pose_count - 1) % POSES].player.map;
+    shape = from != map ? port_automap_shape(from) : NULL;
+    for (int n = 0; shape != NULL && n < shape->link_count; n++) {
+        const PortAutomapLink *link = &shape->links[n];
+
+        if (link->to != map) {
+            continue;
+        }
+        for (int k = 0; k < POSES; k++) {
+            if (poses[k].player.map == from) {
+                poses[k].player.map = map;
+                poses[k].player.x -= link->x;
+                poses[k].player.y -= link->y;
+                poses[k].player.z -= link->z;
+            }
+        }
+        return;
+    }
+}
+
+/* The two poses about the picture shown at now_s and how far from the first to the second it is, 0 to 1; the newest
+   twice when it is past that */
+static double poses_about(double now_s, const Pose **before_out, const Pose **after_out) {
+    const double due_s = port_vblank_due_s();
+    double at = (double)port_vblank_count() - PORT_AUTOMAP_SHOWN_LATE, past, t = 1.0;
+    const Pose *newest, *after, *before;
+    const int kept = pose_count < POSES ? pose_count : POSES;
+
+    past = (now_s - due_s) / port_vblank_wall_seconds();
+    at += past < -1.0 ? -1.0 : past > 1.0 ? 1.0 : past;
+    newest = &poses[(pose_count - 1) % POSES];
+    after = before = newest;
+    for (int k = 1; k < kept; k++) {
+        before = &poses[(pose_count - 1 - k) % POSES];
+        if (before->player.map != newest->player.map || before->vblank > after->vblank ||
+            after->vblank - before->vblank > STALE_VBLANKS) {
+            before = after;
+            break;
+        }
+        if (before->vblank <= at) {
+            break;
+        }
+        after = before;
+    }
+    if (after->vblank > before->vblank) {
+        t = (at - before->vblank) / (after->vblank - before->vblank);
+        t = t < 0.0 ? 0.0 : t > 1.0 ? 1.0 : t;
+    }
+    *before_out = before;
+    *after_out = after;
+    return t;
+}
+
+void port_automap_player_shown(double now_s, PortAutomapPlayer *out) {
+    double t, yaw, spent;
+    const Pose *after, *before;
+
+    port_automap_player(out);
+    if (pose_count == 0 || !out->in_play) {
+        return;
+    }
+    t = poses_about(now_s, &before, &after);
+    if (fabsf(after->player.x - before->player.x) + fabsf(after->player.z - before->player.z) > 1000.0f) {
+        t = 1.0; /* (a warp within the area) */
+    }
+    out->x = before->player.x + (after->player.x - before->player.x) * (float)t;
+    out->y = before->player.y + (after->player.y - before->player.y) * (float)t;
+    out->z = before->player.z + (after->player.z - before->player.z) * (float)t;
+    yaw = before->player.heading + t * wrapped((double)after->player.heading - (double)before->player.heading);
+    if (after->led && before->led && port_mouse_lead_newest_s() >= 0.0) {
+        spent = before->mouse_yaw + t * wrapped(after->mouse_yaw - before->mouse_yaw);
+        yaw += wrapped(port_mouse_lead_hand(now_s).yaw_rad - spent);
+    }
+    out->heading = (float)wrapped(yaw);
+}
+
+/* ---- Who is there ---- */
+static void actors_forget(void) {
+    actor_next_count = 0;
+    memset(pose_actor_count, 0, sizeof(pose_actor_count));
+}
+
+void port_automap_set_actors(const PortAutomapActor *list, int count) {
+    actor_next_count = 0;
+    for (int i = 0; list != NULL && i < count && actor_next_count < PORT_AUTOMAP_ACTORS; i++) {
+        if (isfinite(list[i].x) && isfinite(list[i].y) && isfinite(list[i].z)) {
+            actors_next[actor_next_count++] = list[i];
+        }
+    }
+}
+
+int port_automap_actors_shown(double now_s, const PortAutomapActor **list) {
+    static PortAutomapActor shown[PORT_AUTOMAP_ACTORS];
+    const Pose *before, *after;
+    PortAutomapPlayer player;
+    double t = 1.0;
+    int b, a;
+
+    *list = shown;
+    if (pose_count == 0) {
+        return 0;
+    }
+    port_automap_player(&player);
+    before = after = &poses[(pose_count - 1) % POSES];
+    if (player.in_play) {
+        t = poses_about(now_s, &before, &after);
+    }
+    b = (int)(before - poses), a = (int)(after - poses);
+    memcpy(shown, pose_actors[a], (size_t)pose_actor_count[a] * sizeof(shown[0]));
+    for (int i = 0; i < pose_actor_count[a]; i++) {
+        PortAutomapActor *to = &shown[i];
+
+        for (int k = 0; k < pose_actor_count[b]; k++) {
+            const PortAutomapActor *from = &pose_actors[b][k];
+
+            if (from->id != to->id) {
+                continue;
+            }
+            if (fabsf(to->x - from->x) + fabsf(to->z - from->z) <= 1000.0f) { /* (else it was put there) */
+                to->x = from->x + (to->x - from->x) * (float)t;
+                to->y = from->y + (to->y - from->y) * (float)t;
+                to->z = from->z + (to->z - from->z) * (float)t;
+            }
+            break;
+        }
+    }
+    return pose_actor_count[a];
+}
+
 void port_automap_set_player(const PortAutomapPlayer *player) {
+    Plan *plan;
+
     if (player == NULL) {
         return;
     }
     automap.player = *player;
     automap.polled_vblank = port_vblank_count();
-    if (!player->in_play || automap.shown < 0 || automap.plans[automap.shown].view.map != player->map ||
-        !isfinite(player->x) || !isfinite(player->y) || !isfinite(player->z)) {
+    if (!player->in_play || !isfinite(player->x) || !isfinite(player->y) || !isfinite(player->z)) {
         return;
     }
-    if (plan_see(&automap.plans[automap.shown], player)) {
-        fog_changed(&automap.plans[automap.shown]);
+    poses_carry(player->map);
+    pose_add(player);
+    if (automap.shown < 0 || automap.plans[automap.shown].view.map != player->map) {
+        return;
+    }
+    if (!automap.look && fabsf(player->x - automap.saw.x) < LOOK_AGAIN && fabsf(player->z - automap.saw.z) < LOOK_AGAIN &&
+        fabsf(player->y - automap.saw.y) < LOOK_AGAIN) {
+        return;
+    }
+    automap.look = 0;
+    automap.saw = *player;
+    plan = &automap.plans[automap.shown];
+    if (plan->layers != NULL && plan_see(plan, player)) {
+        fog_changed(plan);
     }
 }
 
@@ -464,12 +1214,46 @@ void port_automap_player(PortAutomapPlayer *out) {
     }
 }
 
+/* ---- Places used ------------------------------------------------------------------------------------------------- */
+int port_automap_places_of(int map, const PortAutomapPlace **list) {
+    const int index = plan_find(map);
+
+    *list = index >= 0 ? automap.plans[index].places : NULL;
+    return index >= 0 ? automap.plans[index].place_count : 0;
+}
+
+void port_automap_place_used(int kind) {
+    const PortAutomapPlayer *at = &automap.player;
+    const int index = port_automap.enabled && at->in_play ? plan_find(at->map) : -1;
+    Plan *plan;
+
+    if (index < 0 || automap.plans[index].seen == NULL || kind < 0 || kind >= PORT_AUTOMAP_PLACE_KINDS) {
+        return;
+    }
+    plan = &automap.plans[index];
+    for (int i = 0; i < plan->place_count; i++) {
+        const PortAutomapPlace *p = &plan->places[i];
+
+        if (p->kind == kind && fabsf(p->y - at->y) < PORT_AUTOMAP_PLACE_NEAR &&
+            hypotf(p->x - at->x, p->z - at->z) < PORT_AUTOMAP_PLACE_NEAR) {
+            return;
+        }
+    }
+    if (plan->place_count < PORT_AUTOMAP_PLACES) {
+        plan->places[plan->place_count++] = (PortAutomapPlace){kind, at->x, at->y, at->z};
+        fog_changed(plan);
+        port_log("[automap] a place used in area %d: kind %d", at->map, kind);
+    }
+}
+
 /* ---- The fog kept ------------------------------------------------------------------------------------------------
-   "STAAMAP\0", u32 version 2, u32 areas; each area: s32 map, u32 width, u32 height, f32 x0, f32 z0 (their bits), then
+   "STAAMAP\0", u32 version 3, u32 areas; each area: s32 map, u32 width, u32 height, f32 x0, f32 z0 (their bits), then
    its seen bytes and its walked bytes, each as u32 length and runs (u8 count 1 to 255, u8 value), then its ways: u32
-   count (at most PORT_AUTOMAP_WAYS), each s32 to, f32 x, y, z. Little-endian. Version 1 had no ways. */
+   count (at most PORT_AUTOMAP_WAYS), each s32 to, f32 x, y, z, then the places used:
+   u32 count (at most PORT_AUTOMAP_PLACES), each s32 kind, f32 x, y, z. Little-endian. Version 1 had no ways, version 2
+   no places. */
 static const uint8_t fog_magic[8] = {'S', 'T', 'A', 'A', 'M', 'A', 'P', 0};
-#define FOG_VERSION 2u /* (1: no ways; still read) */
+#define FOG_VERSION 4u /* (1: no ways, 2: no places, 3: seen through walls that break; still read) */
 #define FOG_HEADER 16
 
 typedef struct {
@@ -566,6 +1350,13 @@ size_t port_automap_serialize(uint8_t **out) {
             ok = bytes_put32(&b, (uint32_t)way->to) && bytes_put32(&b, float_bits(way->x)) &&
                  bytes_put32(&b, float_bits(way->y)) && bytes_put32(&b, float_bits(way->z));
         }
+        ok = ok && bytes_put32(&b, (uint32_t)plan->place_count);
+        for (int n = 0; ok && n < plan->place_count; n++) {
+            const PortAutomapPlace *place = &plan->places[n];
+            ok = bytes_put32(&b, (uint32_t)place->kind) && bytes_put32(&b, float_bits(place->x)) &&
+                 bytes_put32(&b, float_bits(place->y)) && bytes_put32(&b, float_bits(place->z));
+        }
+        ok = ok && bytes_put32(&b, (uint32_t)plan->old);
     }
     if (!ok) {
         free(b.data);
@@ -606,6 +1397,9 @@ typedef struct {
     uint8_t *seen, *walked;
     PortAutomapWay ways[PORT_AUTOMAP_WAYS];
     int way_count;
+    PortAutomapPlace places[PORT_AUTOMAP_PLACES];
+    int place_count;
+    int old;
 } FogRecord;
 
 /* a record's ways at data[*at...] (version 2): 1, or 0 when damaged */
@@ -635,6 +1429,34 @@ static int read_ways(const uint8_t *data, size_t size, size_t *at, FogRecord *r)
     return 1;
 }
 
+/* its places likewise (version 3) */
+static int read_places(const uint8_t *data, size_t size, size_t *at, FogRecord *r) {
+    uint32_t count;
+
+    if (size - *at < 4) {
+        return 0;
+    }
+    count = get32(data + *at);
+    *at += 4;
+    if (count > PORT_AUTOMAP_PLACES || (size - *at) / 16 < count) {
+        return 0;
+    }
+    for (uint32_t n = 0; n < count; n++, *at += 16) {
+        PortAutomapPlace *place = &r->places[n];
+
+        place->kind = (int)get32(data + *at);
+        place->x = bits_float(get32(data + *at + 4));
+        place->y = bits_float(get32(data + *at + 8));
+        place->z = bits_float(get32(data + *at + 12));
+        if (place->kind < 0 || place->kind >= PORT_AUTOMAP_PLACE_KINDS || !isfinite(place->x) ||
+            !isfinite(place->y) || !isfinite(place->z)) {
+            return 0;
+        }
+    }
+    r->place_count = (int)count;
+    return 1;
+}
+
 static void records_free(FogRecord *records, uint32_t count) {
     for (uint32_t i = 0; i < count; i++) {
         free(records[i].seen);
@@ -654,7 +1476,7 @@ static long records_read(const uint8_t *data, size_t size, FogRecord **out) {
         return -1;
     }
     version = get32(data + 8);
-    if (version != 1u && version != FOG_VERSION) {
+    if (version < 1u || version > FOG_VERSION) {
         return -1;
     }
     count = get32(data + 12);
@@ -688,9 +1510,19 @@ static long records_read(const uint8_t *data, size_t size, FogRecord **out) {
         r->seen = malloc(cells);
         r->walked = malloc(cells);
         if (r->seen == NULL || r->walked == NULL || !read_runs(data, size, &at, r->seen, cells) ||
-            !read_runs(data, size, &at, r->walked, cells) || (version >= 2u && !read_ways(data, size, &at, r))) {
+            !read_runs(data, size, &at, r->walked, cells) || (version >= 2u && !read_ways(data, size, &at, r)) ||
+            (version >= 3u && !read_places(data, size, &at, r))) {
             records_free(records, count);
             return -1;
+        }
+        r->old = 1;
+        if (version >= 4u) {
+            if (size - at < 4) {
+                records_free(records, count);
+                return -1;
+            }
+            r->old = get32(data + at) != 0;
+            at += 4;
         }
     }
     *out = records;
@@ -708,21 +1540,37 @@ static void fog_take(FogRecord *r) {
         return;
     }
     plan = &automap.plans[index];
-    if (plan->layers != NULL && (plan->view.width != r->view.width || plan->view.height != r->view.height ||
-                                 plan->view.x0 != r->view.x0 || plan->view.z0 != r->view.z0)) {
-        return; /* (a different shape: not this area's fog) */
-    }
-    if (plan->layers == NULL) {
-        plan->view = r->view;
-    }
     free(plan->seen);
     free(plan->walked);
     plan->seen = r->seen;
     plan->walked = r->walked;
     r->seen = r->walked = NULL;
+    if (plan->layers == NULL) {
+        plan->view = r->view;
+    } else if (plan->view.width != r->view.width || plan->view.height != r->view.height ||
+               plan->view.x0 != r->view.x0 || plan->view.z0 != r->view.z0) {
+        /* (a part of its floor there then and not now, or the other way: onto the cells it has now) */
+        const PortAutomapPlan now = plan->view;
+        const PortAutomapLayer *layers = plan->view.layers;
+
+        plan->view = r->view;
+        if (!fog_move(plan, &now)) {
+            plan_free(plan);
+            return;
+        }
+        plan->view.layers = layers;
+        cells = (size_t)now.width * (size_t)now.height;
+    }
+    memcpy(plan->places, r->places, sizeof(plan->places));
+    plan->place_count = r->place_count;
     memcpy(plan->ways, r->ways, sizeof(plan->ways));
     plan->way_count = r->way_count;
+    plan->old = r->old;
     plan->view.seen = plan->seen;
+    plan->seen_cells = 0;
+    for (size_t c = 0; c < cells; c++) {
+        plan->seen_cells += plan->seen[c] != 0;
+    }
     for (size_t c = 0; plan->layers != NULL && c < cells; c++) {
         for (int k = 0; k < PORT_AUTOMAP_LAYERS; k++) {
             PortAutomapLayer *layer = &plan->layers[c * PORT_AUTOMAP_LAYERS + (size_t)k];
@@ -731,6 +1579,7 @@ static void fog_take(FogRecord *r) {
                                      ((plan->walked[c] & (1u << k)) ? PORT_AUTOMAP_WALKED : 0));
         }
     }
+    forget_behind(plan);
     plan_changed(plan);
 }
 
@@ -752,6 +1601,9 @@ int port_automap_deserialize(const uint8_t *data, size_t size) {
         memset(plan->seen, 0, (size_t)plan->view.width * (size_t)plan->view.height);
         memset(plan->walked, 0, (size_t)plan->view.width * (size_t)plan->view.height);
         plan->way_count = 0;
+        plan->place_count = 0;
+        plan->old = 0;
+        plan->seen_cells = 0;
         for (size_t c = 0; c < (size_t)plan->view.width * (size_t)plan->view.height * PORT_AUTOMAP_LAYERS; c++) {
             plan->layers[c].flags &= (uint8_t)~PORT_AUTOMAP_WALKED;
         }
@@ -761,8 +1613,195 @@ int port_automap_deserialize(const uint8_t *data, size_t size) {
         fog_take(&records[i]);
     }
     records_free(records, (uint32_t)count);
+    automap.look = 1;
     automap.fog_version++;
     return 1;
+}
+
+/* ---- A shape kept ------------------------------------------------------------------------------------------------
+   "STASHAP\0", u32 version 1, s32 map, u32 triangles, u32 links; each link: s32 to, f32 x, y, z; each triangle: nine
+   f32 and u32 floor | type << 8. Little-endian. */
+static const uint8_t shape_magic[8] = {'S', 'T', 'A', 'S', 'H', 'A', 'P', 0};
+#define SHAPE_VERSION 2u /* 1 had no spawns */
+#define SHAPE_HEADER 24
+#define SHAPE_SPAWN 20
+#define SHAPE_TRIANGLE 40u
+#define SHAPE_TRIANGLES_MOST 200000u
+
+size_t port_automap_shape_write(int map, uint8_t **out) {
+    const PortAutomapShape *shape = port_automap_shape(map);
+    const PortAutomapSpawn *spawns = NULL;
+    int spawn_count;
+    Bytes b = {NULL, 0, 0};
+    int ok;
+
+    *out = NULL;
+    if (shape == NULL) {
+        return 0;
+    }
+    ok = bytes_put(&b, shape_magic, 8) && bytes_put32(&b, SHAPE_VERSION) && bytes_put32(&b, (uint32_t)map) &&
+         bytes_put32(&b, (uint32_t)shape->triangle_count) && bytes_put32(&b, (uint32_t)shape->link_count);
+    spawn_count = port_automap_spawns_of(map, &spawns);
+    ok = ok && bytes_put32(&b, (uint32_t)spawn_count);
+    for (int i = 0; ok && i < spawn_count; i++) {
+        ok = bytes_put32(&b, (uint32_t)spawns[i].id) &&
+             bytes_put32(&b, (uint32_t)spawns[i].most | (uint32_t)(spawns[i].creature + 1) << 16) &&
+             bytes_put32(&b, float_bits(spawns[i].x)) && bytes_put32(&b, float_bits(spawns[i].y)) &&
+             bytes_put32(&b, float_bits(spawns[i].z));
+    }
+    for (int i = 0; ok && i < shape->link_count; i++) {
+        const PortAutomapLink *link = &shape->links[i];
+
+        ok = bytes_put32(&b, (uint32_t)link->to) && bytes_put32(&b, float_bits(link->x)) &&
+             bytes_put32(&b, float_bits(link->y)) && bytes_put32(&b, float_bits(link->z));
+    }
+    for (int i = 0; ok && i < shape->triangle_count; i++) {
+        const PortAutomapTriangle *t = &shape->triangles[i];
+
+        for (int k = 0; ok && k < 9; k++) {
+            ok = bytes_put32(&b, float_bits(t->p[k / 3][k % 3]));
+        }
+        ok = ok && bytes_put32(&b, t->floor | (uint32_t)t->type << 8 | (uint32_t)t->breakable << 16);
+    }
+    if (!ok) {
+        free(b.data);
+        return 0;
+    }
+    *out = b.data;
+    return b.used;
+}
+
+static void read_corners(const uint8_t *data, float p[3][3]) {
+    for (int k = 0; k < 9; k++) {
+        p[k / 3][k % 3] = bits_float(get32(data + (size_t)k * 4));
+    }
+}
+
+int port_automap_shape_read(const uint8_t *data, size_t size) {
+    float low[2] = {0, 0}, high[2] = {0, 0};
+    const uint8_t *triangles;
+    PortAutomapSpawn spawns[PORT_AUTOMAP_SPAWNS] = {{0}};
+    uint32_t count, links, version, spawn_count = 0;
+    int map, any = 0;
+
+    if (data == NULL || size < SHAPE_HEADER || memcmp(data, shape_magic, 8) != 0) {
+        return 0;
+    }
+    version = get32(data + 8);
+    if (version < 1u || version > SHAPE_VERSION) {
+        return 0;
+    }
+    map = (int)get32(data + 12);
+    count = get32(data + 16);
+    links = get32(data + 20);
+    if (version >= 2u) { /* (its spawns, which come before the rest: taken off its front, and read as the first) */
+        const uint8_t *at = data + SHAPE_HEADER + 4;
+
+        if (size < SHAPE_HEADER + 4 || (spawn_count = get32(data + SHAPE_HEADER)) > PORT_AUTOMAP_SPAWNS ||
+            size < SHAPE_HEADER + 4 + (size_t)spawn_count * SHAPE_SPAWN) {
+            return 0;
+        }
+        for (uint32_t i = 0; i < spawn_count; i++, at += SHAPE_SPAWN) {
+            spawns[i].id = (int)get32(at);
+            spawns[i].most = (int)(get32(at + 4) & 0xffffu);
+            spawns[i].creature = (int)(get32(at + 4) >> 16) - 1; /* (0 in the first files that had spawns) */
+            spawns[i].x = bits_float(get32(at + 8));
+            spawns[i].y = bits_float(get32(at + 12));
+            spawns[i].z = bits_float(get32(at + 16));
+            if (spawns[i].id < 0 || spawns[i].id > 99 || !isfinite(spawns[i].x) || !isfinite(spawns[i].y) ||
+                !isfinite(spawns[i].z)) {
+                return 0;
+            }
+        }
+        data += 4 + (size_t)spawn_count * SHAPE_SPAWN;
+        size -= 4 + (size_t)spawn_count * SHAPE_SPAWN;
+    }
+    if (count > SHAPE_TRIANGLES_MOST || links > PORT_AUTOMAP_LINKS ||
+        size != SHAPE_HEADER + (size_t)links * 16 + (size_t)count * SHAPE_TRIANGLE) {
+        return 0;
+    }
+    triangles = data + SHAPE_HEADER + (size_t)links * 16;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint8_t *at = triangles + (size_t)i * SHAPE_TRIANGLE;
+        float p[3][3];
+
+        read_corners(at, p);
+        if (!finite3(p)) {
+            return 0;
+        }
+        for (int c = 0; (get32(at + 36) & 1u) && c < 3; c++, any = 1) {
+            for (int k = 0; k < 2; k++) {
+                low[k] = !any || p[c][k * 2] < low[k] ? p[c][k * 2] : low[k];
+                high[k] = !any || p[c][k * 2] > high[k] ? p[c][k * 2] : high[k];
+            }
+        }
+    }
+    if (!any) {
+        return 0;
+    }
+    port_automap_build_begin(map, low[0], low[1], high[0], high[1]);
+    for (uint32_t i = 0; i < links; i++) {
+        const uint8_t *at = data + SHAPE_HEADER + (size_t)i * 16;
+        const float to[3] = {bits_float(get32(at + 4)), bits_float(get32(at + 8)), bits_float(get32(at + 12))};
+
+        port_automap_build_link((int)get32(at), to);
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        const uint8_t *at = triangles + (size_t)i * SHAPE_TRIANGLE;
+        const uint32_t kind = get32(at + 36);
+        float p[3][3];
+
+        read_corners(at, p);
+        if (kind & 1u) {
+            port_automap_build_floor(p, (int)(kind >> 8 & 0xffu));
+        } else {
+            build_wall(p, (int)(kind >> 8 & 0xffu), (kind >> 16 & 1u) != 0);
+        }
+    }
+    port_automap_build_end_aside();
+    port_automap_set_spawns(map, spawns, (int)spawn_count);
+    return port_automap_shape(map) != NULL;
+}
+
+/* ---- Where enemies may still come --------------------------------------------------------------------------------- */
+void port_automap_set_spawns(int map, const PortAutomapSpawn *list, int count) {
+    const int index = plan_find(map);
+    Plan *plan;
+
+    if (index < 0) {
+        return;
+    }
+    plan = &automap.plans[index];
+    plan->spawn_count = 0;
+    for (int i = 0; list != NULL && i < count && plan->spawn_count < PORT_AUTOMAP_SPAWNS; i++) {
+        PortAutomapSpawn *spawn = &plan->spawns[plan->spawn_count++];
+
+        *spawn = list[i];
+        spawn->left = spawn->out = 0;
+    }
+    plan_changed(plan);
+}
+
+int port_automap_spawns_of(int map, const PortAutomapSpawn **list) {
+    const int index = plan_find(map);
+
+    *list = index >= 0 ? automap.plans[index].spawns : NULL;
+    return index >= 0 ? automap.plans[index].spawn_count : 0;
+}
+
+void port_automap_spawn_now(int map, int i, int left, int out) {
+    const int index = plan_find(map);
+    PortAutomapSpawn *spawn;
+
+    if (index < 0 || i < 0 || i >= automap.plans[index].spawn_count) {
+        return;
+    }
+    spawn = &automap.plans[index].spawns[i];
+    if (spawn->left != left || spawn->out != out) {
+        spawn->left = left;
+        spawn->out = out;
+        plan_changed(&automap.plans[index]);
+    }
 }
 
 /* ---- Markers ----------------------------------------------------------------------------------------------------- */
@@ -899,11 +1938,17 @@ void port_automap_crossed(int from_map, const float from[3], int to_map, const f
     }
 }
 
+int port_automap_ways_of(int map, const PortAutomapWay **list) {
+    const int index = plan_find(map);
+
+    *list = index >= 0 ? automap.plans[index].ways : NULL;
+    return index >= 0 ? automap.plans[index].way_count : 0;
+}
+
 int port_automap_ways(const PortAutomapWay **list) {
     if (automap.shown < 0) {
         *list = NULL;
         return 0;
     }
-    *list = automap.plans[automap.shown].ways;
-    return automap.plans[automap.shown].way_count;
+    return port_automap_ways_of(automap.plans[automap.shown].view.map, list);
 }

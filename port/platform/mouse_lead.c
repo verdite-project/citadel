@@ -63,6 +63,15 @@ void port_mouse_lead_spent(MouseTurn spent) {
     UNLOCK();
 }
 
+double port_mouse_lead_spent_yaw(void) {
+    double yaw;
+
+    LOCK();
+    yaw = spent_total.yaw_rad;
+    UNLOCK();
+    return yaw;
+}
+
 void port_mouse_lead_frame(const MouseLeadView *view, const float view_screen[2][4][4],
                            const float view_clip[2][4][4]) {
     LOCK();

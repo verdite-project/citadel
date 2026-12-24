@@ -822,6 +822,16 @@ int get_minimap_zoom() { return port_automap.minimap_zoom; }
 void set_minimap_zoom(int zoom) { port_automap.minimap_zoom = zoom; }
 int get_minimap_opacity() { return port_automap.opacity; }
 void set_minimap_opacity(int percent) { port_automap.opacity = percent; }
+int get_minimap_name() { return port_automap.minimap_name; }
+void set_minimap_name(int on) { port_automap.minimap_name = on != 0; }
+int get_map_items() { return port_automap.cheat_items; }
+void set_map_items(int on) { port_automap.cheat_items = on != 0; }
+int get_map_mechanisms() { return port_automap.cheat_mechanisms; }
+void set_map_mechanisms(int on) { port_automap.cheat_mechanisms = on != 0; }
+int get_map_reveal() { return port_automap.cheat_reveal; }
+void set_map_reveal(int on) { port_automap.cheat_reveal = on != 0; }
+int get_map_enemies() { return port_automap.cheat_enemies; }
+void set_map_enemies(int on) { port_automap.cheat_enemies = on != 0; }
 void describe_reach(int hundreds, char *out, size_t size) { std::snprintf(out, size, "%d00", hundreds); }
 constexpr Choice corners[] = {{"Top right", 0}, {"Bottom right", 1}, {"Top left", 2}, {"Bottom left", 3}};
 
@@ -837,9 +847,10 @@ const SettingRow interface_rows[] = {
      "on the left, and the health of the creature last hit at the top.",
      RowKind::toggle, off_on, {}, get_extended_stats, set_extended_stats},
     {"Automap",
-     "A map of the area you are in, drawn from the area's own floors, that fills in as you explore. M shows the "
-     "whole of what you have seen, the game held under it; a minimap shows the part about you.\nFloors at about "
-     "your height are bright, with their edges; those above and below are dim.",
+     "A map drawn from the world's own floors and walls, that fills in with what you see as you explore. M shows "
+     "all of it, the game held under it: drag or arrows to move, the wheel to zoom, Page Up and Down for the levels "
+     "above and below. A minimap shows the part about you.\nPlaces you have saved, traded, healed or repaired at "
+     "are marked.",
      RowKind::toggle, off_on, {}, get_automap, set_automap},
     {"Minimap", "The part of the map about you, in a corner, while you play.", RowKind::toggle, off_on, {},
      get_minimap, set_minimap, nullptr, nullptr, nullptr, automap_on},
@@ -852,6 +863,24 @@ const SettingRow interface_rows[] = {
      automap_on},
     {"Minimap Opacity", "How much of the game shows through the minimap.", RowKind::number, {}, {20, 100, 10},
      get_minimap_opacity, set_minimap_opacity, nullptr, describe_percent, nullptr, automap_on},
+    {"Minimap Name", "The name of the place you are in, along the minimap's foot.", RowKind::toggle, off_on, {},
+     get_minimap_name, set_minimap_name, nullptr, nullptr, nullptr, automap_on},
+    {"Cheat: Items on Map",
+     "The map also shows, where you have been, what lies there to take: items, remains to search and things that "
+     "hold an item. It gives away what the game leaves you to find.",
+     RowKind::toggle, off_on, {}, get_map_items, set_map_items, nullptr, nullptr, nullptr, automap_on},
+    {"Cheat: Mechanisms on Map",
+     "The map also shows, where you have been, what can be worked: doors, levers, switches and the like. It gives "
+     "away what the game leaves you to find.",
+     RowKind::toggle, off_on, {}, get_map_mechanisms, set_map_mechanisms, nullptr, nullptr, nullptr, automap_on},
+    {"Cheat: Enemies on Map",
+     "The map also shows, where you have been, the enemies that live there, where they are as they move, and a faint "
+     "ring where more may still appear, until those are killed too. It gives away what lies in wait. (People who mean you no harm are on the map without this.)",
+     RowKind::toggle, off_on, {}, get_map_enemies, set_map_enemies, nullptr, nullptr, nullptr, automap_on},
+    {"Cheat: Whole Map",
+     "The areas you have been in are drawn whole, seen or not. What you have really seen is kept, and is shown "
+     "again once this is off.",
+     RowKind::toggle, off_on, {}, get_map_reveal, set_map_reveal, nullptr, nullptr, nullptr, automap_on},
 };
 
 // ---- Sound (port/include/port/volume.h), as Holyland's Audio rows with a volume for each line -----------------------
