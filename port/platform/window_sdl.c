@@ -34,6 +34,7 @@
 #include "port/savestate.h"
 #include "port/se_player.h"
 #include "port/stats.h"
+#include "port/vertex_slots.h"
 #include "port/widescreen.h"
 #include "port/window.h"
 
@@ -318,6 +319,9 @@ int port_window_refresh(double *at_s, double *period_s) {
     return 1;
 }
 
+static int vertices_shared; /* the renderer is SDL's Vulkan one: its pictures need vertex_slots.h */
+static PortVertexSlots vertex_slots;
+
 int port_window_open(const PortGsDevice *gpu) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         port_log("window: SDL did not start: %s", SDL_GetError());
@@ -336,6 +340,8 @@ int port_window_open(const PortGsDevice *gpu) {
     }
     port_log("window: SDL's %s renderer%s", SDL_GetRendererName(renderer),
              shared_surface != 0 ? ", on the renderer's device (pictures shown from the GPU)" : "");
+    vertices_shared = strcmp(SDL_GetRendererName(renderer), "vulkan") == 0;
+    vertex_slots = (PortVertexSlots){0};
     learn_screen();
     if (dev_menu_init(window, renderer) != 0) {
         port_log("window: no developer menu");
@@ -657,16 +663,45 @@ static void write_shot(void) {
 #define OVERLAYS_EVERY_S 0.0155 /* a vblank, less a picture's jitter */
 static double laid_out_s; /* when the overlays and the developer menu were last laid out (show) */
 
+static void flush_drawing(void) {
+    if (!SDL_FlushRenderer(renderer)) {
+        port_log("window: %s", SDL_GetError());
+    }
+}
+
+static void queue_unseen(uint32_t triangles) {
+    static const float at[3][2] = {{-8.0f, -8.0f}, {-8.0f, -8.0f}, {-8.0f, -8.0f}};
+    static const SDL_FColor clear[3];
+    static const uint8_t corners[PORT_VERTEX_SLOT_TRIANGLES * 3]; /* (all the first corner) */
+
+    if (!SDL_RenderGeometryRaw(renderer, NULL, at[0], sizeof(at[0]), clear, sizeof(clear[0]), NULL, 0, 3, corners,
+                               (int)(triangles * 3), 1)) {
+        port_log("window: %s", SDL_GetError());
+    }
+}
+
+/* The window cleared and the shown picture (if any) queued */
+static void begin_picture(const SDL_FRect *rect) {
+    static const PortVertexSlotCalls calls = {flush_drawing, queue_unseen};
+
+    if (!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255) || !SDL_RenderClear(renderer)) {
+        port_log("window: %s", SDL_GetError());
+    }
+    if (vertices_shared) {
+        port_vertex_slots_begin(&vertex_slots, &calls);
+    }
+    if (shown != NULL && !SDL_RenderTexture(renderer, shown, &shown_part, rect)) {
+        port_log("window: %s", SDL_GetError());
+    }
+}
+
 /* the last picture (if any) 4:3 in the window, the overlays and the developer menu over it, shown */
 static void show(void) {
     SDL_FRect rect = picture_rect();
 
     laid_out_s = port_wall_seconds();
     hold_queue();
-    if (!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255) || !SDL_RenderClear(renderer) ||
-        (shown != NULL && !SDL_RenderTexture(renderer, shown, &shown_part, &rect))) {
-        port_log("window: %s", SDL_GetError());
-    }
+    begin_picture(&rect);
     port_overlay_draw();
     dev_menu_draw(&last_picture);
     if (shot_wanted) {
@@ -685,10 +720,7 @@ static void show_again(void) {
     SDL_FRect rect = picture_rect();
 
     hold_queue();
-    if (!SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255) || !SDL_RenderClear(renderer) ||
-        (shown != NULL && !SDL_RenderTexture(renderer, shown, &shown_part, &rect))) {
-        port_log("window: %s", SDL_GetError());
-    }
+    begin_picture(&rect);
     port_overlay_draw_again();
     dev_menu_draw_again();
     const double began_s = port_wall_seconds();

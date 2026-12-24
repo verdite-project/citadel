@@ -258,6 +258,7 @@ add_library(sta_port STATIC
     port/platform/automap_files.c
     port/platform/adaptive_sync.c
     port/platform/refresh_clock.c
+    port/platform/vertex_slots.c
     port/platform/gs_squeeze.c
     port/platform/data_dir.c
     port/platform/crash_note.c
@@ -706,6 +707,9 @@ add_executable(refresh_clock_test tests/refresh_clock_test.c port/platform/refre
 target_include_directories(refresh_clock_test PRIVATE port/include)
 target_link_libraries(refresh_clock_test PRIVATE m)
 add_test(NAME refresh_clock COMMAND refresh_clock_test)
+add_executable(vertex_slots_test tests/vertex_slots_test.c port/platform/vertex_slots.c)
+target_include_directories(vertex_slots_test PRIVATE port/include)
+add_test(NAME vertex_slots COMMAND vertex_slots_test)
 add_executable(quick_history_test tests/quick_history_test.c port/platform/quick_history_rules.c)
 target_include_directories(quick_history_test PRIVATE port/include)
 add_test(NAME quick_history COMMAND quick_history_test)
