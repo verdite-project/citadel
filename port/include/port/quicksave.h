@@ -79,8 +79,8 @@ void port_quick_image_form(const void *image, size_t size, const void *const *ch
 int port_quick_from_start(void);
 /* (the movie player) 1 when a load waits for the game with no start point to go back to: the movie is to end */
 int port_quick_load_waits(void);
-/* The game cannot do it now: why. A key's save is dropped, the command line's waits. A load is never dropped: the game
-   goes back to its start point for it, or (without one) it waits until the game can. */
+/* The game cannot do it now: why. A key's save is dropped, the command line's waits. A load (which comes
+   here only without a start point) is never dropped: it waits until the game can. */
 void port_quick_refuse(const char *why);
 /* Writes the save image and its info as the requested slot: 1 when written */
 int port_quick_write(const uint8_t *image, size_t size, const PortQuickInfo *info);

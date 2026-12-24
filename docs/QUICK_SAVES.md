@@ -39,11 +39,11 @@ in play.
 - **An exact state** (the build that made the save) replaces the whole game at the next vblank, so where the game was
   does not matter. A movie playing then is let go of first (`port_movie_let_go`: its decoder, sound and picture), and
   so are the card files open for reading (`port_mc_let_go`).
-- **The save image** is loaded by the game itself. In control, on Push Start and on the title menu it takes the image
-  there. Anywhere else it is in a loop of its own (a movie, a loading screen, a menu, a death) with no
-  clean way out for a load, so the port puts the game back to its **start point** first: a state
-  kept in memory from the run's first menu frame (77 MB, some 20 to 50 ms once at startup, 10 ms to go back to). The
-  game then loads the image as it does at the title. Nothing of what was left (a fade, music, a dead player, a movie)
+- **The save image** is loaded by the game itself, as at the title. Most places are a loop of the game's own (a movie, a
+  loading screen, a menu, a death) with no clean way out for a load, and in play a session restarted under its
+  playing sounds, or while an area's sound bank still loads, can crash. So the port always puts the game back to
+  its **start point** first: a state
+  kept in memory from the run's first menu frame (77 MB, some 20 to 50 ms once at startup, 10 ms to go back to). Nothing of what was left (a fade, music, a dead player, a movie)
   can come along, since it was not there yet. The game's options and random numbers are carried over
   (`port_state_start_carries`).
 - **The file is checked first** (its hash, size and chunks). An empty or damaged slot is refused at once and whatever
@@ -89,7 +89,7 @@ newest few. A history file loads from the menu's Earlier Save rows, or with `--q
 - Saving, in play only (the player there and alive, the HUD up, no menu or event): `Save_StoreGame` builds the image
   into the card's buffer; it is written out, and the buffer and the player data are put back as they were, so the
   game goes on exactly as without the save (the pictures after it are the same byte for byte).
-- Loading: the file's hash and the image's chunk headers (each the same as the game's own) are checked first; then,
+- Loading ("Where a load is taken", above): the file's hash and the image's chunk headers (each the same as the game's own) are checked first; then,
   as the title menu's card load ends (`Menu_UpdateExitFade`), `Save_ParseGameImage` and `Game_RequestLoadedGame`.
   The first frame of play that knows the player's area again (the game sets it to 0 until it finds the floor under
   him) checks where the player is against the file ("as saved", "a step from where it

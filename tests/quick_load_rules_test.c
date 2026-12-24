@@ -29,28 +29,15 @@ static void test_exact_anywhere(void) {
     PortQuickLoadView view = view_of(PORT_START_READY, 0);
 
     CHECK(port_quick_load_step(&view) == PORT_QUICK_LOAD_EXACT);
-    view.movie = 1;
-    CHECK(port_quick_load_step(&view) == PORT_QUICK_LOAD_EXACT);
-    view.declined = 1;
-    CHECK(port_quick_load_step(&view) == PORT_QUICK_LOAD_EXACT);
     view.start = PORT_START_NONE;
     CHECK(port_quick_load_step(&view) == PORT_QUICK_LOAD_EXACT);
 }
 
-/* The save image: the game's to take where it can; from the start point where it cannot */
+/* The save image: always from the start point, whatever the game is doing. In play too: a session restarted under its
+   sounds, or while a sound bank loads, crashes the game */
 static void test_image(void) {
     PortQuickLoadView view = view_of(PORT_START_READY, 1);
 
-    CHECK(port_quick_load_step(&view) == PORT_QUICK_LOAD_ASK_GAME);
-    view.unseen_vblanks = PORT_QUICK_UNSEEN_VBLANKS - 1;
-    CHECK(port_quick_load_step(&view) == PORT_QUICK_LOAD_ASK_GAME);
-    view.unseen_vblanks = PORT_QUICK_UNSEEN_VBLANKS; /* a loop of the game's own: a loading screen, the staff roll */
-    CHECK(port_quick_load_step(&view) == PORT_QUICK_LOAD_FROM_START);
-    view.unseen_vblanks = 0;
-    view.declined = 1; /* a menu, an event, the death screen */
-    CHECK(port_quick_load_step(&view) == PORT_QUICK_LOAD_FROM_START);
-    view.declined = 0;
-    view.movie = 1;
     CHECK(port_quick_load_step(&view) == PORT_QUICK_LOAD_FROM_START);
 }
 
@@ -58,9 +45,6 @@ static void test_image(void) {
 static void test_no_start_point(void) {
     PortQuickLoadView view = view_of(PORT_START_NONE, 1);
 
-    view.declined = 1;
-    view.movie = 1;
-    view.unseen_vblanks = 100000;
     CHECK(port_quick_load_step(&view) == PORT_QUICK_LOAD_ASK_GAME);
 }
 
@@ -69,9 +53,7 @@ static void test_holds(void) {
     for (int exact_tried = 0; exact_tried < 2; exact_tried++) {
         PortQuickLoadView view = view_of(PORT_START_READY, exact_tried);
 
-        view.declined = 1;
         view.card_writing = 1;
-        view.unseen_vblanks = 1000;
         CHECK(port_quick_load_step(&view) == PORT_QUICK_LOAD_HOLD_CARD);
         view.start = PORT_START_COMING;
         CHECK(port_quick_load_step(&view) == PORT_QUICK_LOAD_HOLD_CARD);

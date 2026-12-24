@@ -8,8 +8,8 @@ seconds after it, and to the end, the player must be in the saved area, at the s
 place itself is checked too: a run whose event was refused, or which was not where its row says, fails.
 
 Then a save written to the memory card with loads asked for all through it: each must wait, the card's files must be
-those of an undisturbed save, and the load must follow. Last, ten loads in a row in one run, out of movies, play and
-real deaths.
+those of an undisturbed save, and the load must follow. Last, ten loads in a row in one run: out of a movie, then out
+of the game over screen nine times.
 
     tools/load_anywhere_test.py --disc ISO [--build out/linux-clang] [--work out/load_anywhere] [--jobs 2] [--only NAME,...]
 """
@@ -52,6 +52,8 @@ PLACES = [
     new_game("logo", 250), new_game("opening movie", 560, movie=True), new_game("push start", 1000),
     new_game("title menu", 1700), new_game("options", 2700), new_game("prologue movie", 3900, movie=True),
     new_game("loading 1", 4316), new_game("loading 2", 4330), new_game("first frames", 4350),
+    # as the player gets control: sounds playing and a sound bank still loading (a session restarted then crashed)
+    *(new_game(f"control {n}", at) for n, at in enumerate((4384, 4388, 4392, 4398), 1)),
     Place("attract movie", 4900, NEW_GAME[:1], movie=True),
     Place("card load screen", 1900, ["600:circle", "1500:start", "1650:down", "1700:circle"]),
     Place("card load message", 2000, ["600:circle", "1500:start", "1650:down", "1700:circle", "1850:circle"]),
@@ -177,8 +179,8 @@ class Test:
         return f"a card write, {route} at {at}", wrong
 
     def chain(self, route):
-        """ten loads in one run: the opening movie, then a death and a load ten times over (a new game started in the
-        deadly area is out of reach after a load, so the death is the game over request)"""
+        """ten loads in one run: out of the opening movie, then nine out of the game over screen (the game's request
+        for it, --event 40)"""
         first = 560 if route == "image" else SAVE_AT + 200
         base = first if route == "image" else SAVE_AT + 200
         loads = [560] + [base + 700 * n for n in range(1, 10)]

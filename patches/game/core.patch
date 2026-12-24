@@ -715,18 +715,18 @@ index 8304bff94bb9a205ab5582e2686bf3fcb680e566..ca40608da2dfe13a647ff941e028bfe8
              capacity *= 2;
 diff --git a/src/game/core/quicksave.c b/src/game/core/quicksave.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..99263fb3ec78b3d7652ca97ba93b0c22f070b750
+index 0000000000000000000000000000000000000000..ee0c67e3c4205e4ccc6796ef5895e4ceab2df68a
 --- /dev/null
 +++ b/src/game/core/quicksave.c
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,268 @@
 +/* Quick saves, the game's side (port/include/port/quicksave.h; the host's side is port/platform/quicksave.c), as
 +   Holyland's game/quicksave.c: a save takes the image a save point's save writes (Save_StoreGame) and puts back
 +   everything that made, so the game goes on as if nothing had happened; a load checks the image's chunks against the
 +   game's own and takes it in as the title menu's card load does (Menu_UpdateExitFade): Save_ParseGameImage, then
 +   Game_RequestLoadedGame, which restarts the session from it. A load whose exact save state this build can take
-+   never comes here: the host loads that itself, at a vblank. One that comes where the game cannot take it (a movie, a
-+   menu, an event, the death screen) is given back to the host, which puts the game back to its start point (the first
-+   menu frame of the run, port/include/port/savestate.h) and asks again. */
++   never comes here: the host loads that itself, at a vblank. For any other the host puts the game back to its start point first
++   (the first menu frame of the run, port/include/port/savestate.h), wherever it was; only a renderer without save
++   states has none, and its loads are taken here in play and on the title screen. */
 +#include "game/core.h"
 +#include "game/player.h"
 +#include "game/save.h"
@@ -858,11 +858,30 @@ index 0000000000000000000000000000000000000000..99263fb3ec78b3d7652ca97ba93b0c22
 +    return Player_Exists() && Game_GetBusy() == 0 && hud_world_active && menu_current == MENU_HUD;
 +}
 +
++/* ...and no sound bank half loaded: the restart would free it under Snd_UpdateBankLoad */
++static s32 Quick_CanRestart(void) {
++    return Quick_InControl() && snd_load.pending == 0;
++}
++
++/* The session is about to be restarted from play (a teleport, or a load with no start point): its sounds are cut loose
++   from the things they follow, which the restart frees (SndCh_Update3D reads them until they have faded) */
++static void Quick_LeavePlay(void) {
++    s32 i;
++
++    for (i = 0; i < 63; i++) {
++        if (snd_channels[i].active) {
++            snd_channels[i].pos_base = 0;
++            snd_channels[i].attach_pos = 0;
++            snd_channels[i].state = SND_CH_STOPPING;
++        }
++    }
++}
++
 +static void Quick_Load(s32 in_play) {
 +    PortQuickInfo info;
 +
 +    if (!port_quick_from_start() &&
-+        (in_play ? !Quick_InControl()
++        (in_play ? !Quick_CanRestart()
 +                 : !(menu_current == MENU_TITLE || menu_current == MENU_PRESS_START))) {
 +        port_quick_refuse("the game cannot take it here");
 +        return;
@@ -873,6 +892,9 @@ index 0000000000000000000000000000000000000000..99263fb3ec78b3d7652ca97ba93b0c22
 +    if (!Quick_ImageIsTheGames(&quick_image)) {
 +        port_quick_loaded(0);
 +        return;
++    }
++    if (in_play) {
++        Quick_LeavePlay();
 +    }
 +    /* as the card load's end (Menu_UpdateExitFade) */
 +    menu_stack_depth = 0;
@@ -890,6 +912,7 @@ index 0000000000000000000000000000000000000000..99263fb3ec78b3d7652ca97ba93b0c22
 +    memcpy(&quick_image, save_data, sizeof(SaveData));
 +    Quick_PutBack();
 +    quick_image.player.summary.location = (u8)map;
++    Quick_LeavePlay();
 +    menu_stack_depth = 0;
 +    Save_ParseGameImage(&quick_image.player_chunk);
 +    Game_RequestLoadedGame();
@@ -942,7 +965,7 @@ index 0000000000000000000000000000000000000000..99263fb3ec78b3d7652ca97ba93b0c22
 +            quick_teleport_map = -1;
 +        }
 +    }
-+    if (in_play && Quick_InControl() && quick_teleport_map < 0) {
++    if (in_play && Quick_CanRestart() && quick_teleport_map < 0) {
 +        s32 map = port_teleport_take();
 +        if (map >= 0) {
 +            Quick_Teleport(map);

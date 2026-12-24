@@ -75,8 +75,6 @@ typedef struct {
     /* a load's: */
     int checked;       /* its file is good */
     int exact_tried;   /* it has no exact state this build can use */
-    int declined;      /* the game looked, and could not take it where it is */
-    uint64_t seen_at;  /* when the game last looked */
     int from_start;    /* the game is back at its start point for it: it takes it there */
     int told;          /* the player was told that it waits */
 } Request;
@@ -342,7 +340,7 @@ static void ask(int kind, int slot, const char *path, int patient) {
     request.slot = path != NULL ? -1 : slot;
     snprintf(request.path, sizeof(request.path), "%s", path != NULL ? path : "");
     request.patient = patient;
-    request.asked_at = request.seen_at = port_script_vblank();
+    request.asked_at = port_script_vblank();
     request_name(name, sizeof(name));
     set_message(kind == PORT_QUICK_SAVE ? "saving %s asked for" : "loading %s asked for", name);
 }
@@ -369,7 +367,6 @@ void port_quick_request_load_file(const char *path) {
 
 int port_quick_wanted(void) {
     if (request.kind == PORT_QUICK_LOAD) {
-        request.seen_at = port_script_vblank();
         /* (not before its file is checked, nor while a memory card save is written) */
         return request.checked && !port_mc_write_under_way() ? PORT_QUICK_LOAD : PORT_QUICK_NONE;
     }
@@ -407,14 +404,11 @@ void port_quick_refuse(const char *why) {
 
     request_name(name, sizeof(name));
     if (request.kind == PORT_QUICK_LOAD) {
-        /* never dropped: from the start point at the next vblank (drive_load); without one, where the game next can */
-        request.declined = 1;
-        if (port_state_start_point() == PORT_START_NONE) {
-            set_message("waiting to load %s: %s", name, why);
-            if (!request.told) {
-                request.told = 1;
-                notice("The quick load waits until you are in play or on the title screen");
-            }
+        /* (there is no start point to load it from: drive_load) never dropped: where the game next can */
+        set_message("waiting to load %s: %s", name, why);
+        if (!request.told) {
+            request.told = 1;
+            notice("The quick load waits until you are in play or on the title screen");
         }
         return;
     }
@@ -539,9 +533,6 @@ static void drive_load(void) {
     view.card_writing = port_mc_write_under_way();
     view.start = port_state_start_point();
     view.exact_tried = request.exact_tried;
-    view.declined = request.declined;
-    view.movie = port_movie_playing();
-    view.unseen_vblanks = port_script_vblank() - request.seen_at;
     if (port_quick_load_step(&view) == PORT_QUICK_LOAD_EXACT) {
         if (load_exact()) {
             return;
@@ -560,8 +551,7 @@ static void drive_load(void) {
         set_message("the load waits: the game is starting");
         break;
     case PORT_QUICK_LOAD_FROM_START:
-        port_log("quick: the game goes back to its start point for the load (%s)",
-                 view.movie ? "a movie was playing" : view.declined ? "not in play" : "a loop of its own");
+        port_log("quick: the game goes back to its start point for the load");
         request.from_start = 1;
         port_state_request_load_start();
         break;
