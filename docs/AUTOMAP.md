@@ -50,8 +50,8 @@ reads the game's state: on or off, the game plays the same.
   `--automap-cheats items,mechanisms,enemies,reveal`.
 - **Enemies** (`"cheat_enemies"`): the living ones as they move, red triangles, named as the game's own book of creatures
   names them, those hidden or waiting in ambush too; gone as they die. And the places they come from: each lets out a
-  set number in a whole game, and while none of them is about and some are left there is a red ring, "Not here now;
-  may appear (up to 2 more)". No ring: that place is cleared. Rings show in areas not loaded now too.
+  set number in a whole game, and while none of them is about and some are left there is a red ring, with the name of
+  what comes there (always the same creature) and "not here now (up to 2 more)". No ring: that place is cleared. Rings show in areas not loaded now too.
 - **Names**: in English (`port_book_text`), the parts of the world are named as the
   game's own book of places names them, by the area's number over ten. In Japanese the overlays' font cannot draw them,
   and the map says "Area 22".

@@ -175,6 +175,7 @@ typedef struct {
     int left;      /* how many of those are not killed yet (0 until told) */
     int out;       /* 1: one is there now */
     float x, y, z; /* in the area's frame */
+    int creature;  /* always the same one: its number in the game's book of creatures, -1 not known */
 } PortAutomapSpawn;
 /* the spots of area `map`, once built (their left and out are not taken) */
 void port_automap_set_spawns(int map, const PortAutomapSpawn *list, int count);

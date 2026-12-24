@@ -681,7 +681,7 @@ static void shapes(void) {
 }
 
 static void spawns(void) {
-    const PortAutomapSpawn list[2] = {{12, 3, 9, 9, 100, 5, 200}, {63, 1, 0, 0, 700, 0, 200}};
+    const PortAutomapSpawn list[2] = {{12, 3, 9, 9, 100, 5, 200, 0}, {63, 1, 0, 0, 700, 0, 200, 41}};
     const PortAutomapSpawn *got = NULL;
     uint8_t *data = NULL;
     size_t size;
@@ -711,6 +711,7 @@ static void spawns(void) {
     CHECK(port_automap_shape_read(data, size) == 1);
     CHECK(port_automap_spawns_of(97, &got) == 2 && got[0].most == 3 && got[1].id == 63 && got[1].x == 700);
     CHECK(got[0].left == 0 && got[0].out == 0);
+    CHECK(got[0].creature == 0 && got[1].creature == 41);
     CHECK(port_automap_shape_read(data, 40) == 0 && port_automap_shape_read(data, size - 4) == 0);
     /* a file of version 1 had none: the same without them */
     memmove(data + 24, data + 28 + 2 * 20, size - 28 - 2 * 20);

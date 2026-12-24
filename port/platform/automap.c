@@ -1642,7 +1642,8 @@ size_t port_automap_shape_write(int map, uint8_t **out) {
     spawn_count = port_automap_spawns_of(map, &spawns);
     ok = ok && bytes_put32(&b, (uint32_t)spawn_count);
     for (int i = 0; ok && i < spawn_count; i++) {
-        ok = bytes_put32(&b, (uint32_t)spawns[i].id) && bytes_put32(&b, (uint32_t)spawns[i].most) &&
+        ok = bytes_put32(&b, (uint32_t)spawns[i].id) &&
+             bytes_put32(&b, (uint32_t)spawns[i].most | (uint32_t)(spawns[i].creature + 1) << 16) &&
              bytes_put32(&b, float_bits(spawns[i].x)) && bytes_put32(&b, float_bits(spawns[i].y)) &&
              bytes_put32(&b, float_bits(spawns[i].z));
     }
@@ -1700,7 +1701,8 @@ int port_automap_shape_read(const uint8_t *data, size_t size) {
         }
         for (uint32_t i = 0; i < spawn_count; i++, at += SHAPE_SPAWN) {
             spawns[i].id = (int)get32(at);
-            spawns[i].most = (int)get32(at + 4);
+            spawns[i].most = (int)(get32(at + 4) & 0xffffu);
+            spawns[i].creature = (int)(get32(at + 4) >> 16) - 1; /* (0 in the first files that had spawns) */
             spawns[i].x = bits_float(get32(at + 8));
             spawns[i].y = bits_float(get32(at + 12));
             spawns[i].z = bits_float(get32(at + 16));

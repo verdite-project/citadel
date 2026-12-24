@@ -376,7 +376,9 @@ std::string automap_actor_label(const PortAutomapActor &actor) {
 bool automap_spawn_shows(const PortAutomapSpawn &spawn) { return spawn.left > 0 && spawn.out == 0; }
 
 std::string automap_spawn_label(const PortAutomapSpawn &spawn) {
-    return "Not here now; may appear (" + (spawn.left > 1 ? "up to " + std::to_string(spawn.left) : "1") + " more)";
+    const char *name = spawn.creature >= 0 ? port_book_text(PORT_BOOK_CREATURES, spawn.creature, 0, nullptr) : nullptr;
+    return (name != nullptr ? name : std::string("Enemy")) + ", not here now (" +
+           (spawn.left > 1 ? "up to " + std::to_string(spawn.left) : "1") + " more)";
 }
 
 std::string automap_place_label(int kind) {

@@ -1,9 +1,9 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..c7acdcb9bd4df0148a385beb7f0c962fbca967bd
+index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f89cbc430
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,1070 @@
+@@ -0,0 +1,1071 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
@@ -384,6 +384,7 @@ index 0000000000000000000000000000000000000000..c7acdcb9bd4df0148a385beb7f0c962f
 +        memset(out, 0, sizeof(*out));
 +        out->id = spawn->id % 100;
 +        out->most = spawn->max_count;
++        out->creature = spawn->enemy_id;
 +        out->x = spawn->pos[0];
 +        out->y = spawn->pos[1];
 +        out->z = spawn->pos[2];
