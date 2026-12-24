@@ -56,6 +56,11 @@ Run > Step lets 1, 3 (one of the game's 20 Hz ticks) or 60 vblanks through, then
 | | Window | Fullscreen (F11 too); Sharp Pixels (nearest-neighbour scaling); Save PNG: the last picture, without the menu, as `citadel_VBLANK.png` in the working folder |
 | Log | | the last 1024 lines of `port_log` (`port/platform/log_ring.c`): filter, follow, copy, clear |
 
+Menu 41, the ending, is only opened over the running game that way: the session does not end and no clear data is made.
+`tools/ending_test.py --disc ISO` reaches it as a player does: the last map (`--start-area 150`), its last creature killed
+as by the player's last blow (`--kill VBLANK:ID`), then the creature's own script, the movie, the credits, the clear
+data's save, the title and that save in play.
+
 Nothing else the menu changes is saved: each run starts with the defaults. The Audio tab's volumes are the
 exception: they are the player menu's (Sound), kept in settings.json as the player menu's are (not in a test run).
 

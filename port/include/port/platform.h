@@ -244,6 +244,9 @@ void port_dev_set_start_area(int area_id);
 /* --place V:X,Y,Z[,YAW] (port/platform/dev_events.c): the player put at X,Y,Z facing YAW (radians, as the F8
    recording's state.txt gives them) at vblank V or as soon after as there is a player. 1 when understood. */
 int port_dev_place_init(const char *spec);
+/* --kill V:ID (port/platform/dev_events.c): the creature with record id ID killed as by the player's last blow, at
+   vblank V or as soon after as it is there and no scene holds the game. 1 when understood. */
+int port_dev_kill_init(const char *spec);
 void port_dev_events_vblank(long long vblank);
 /* The developer menu's view of the game (port/platform/dev_events.c) */
 typedef struct {
