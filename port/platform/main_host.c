@@ -140,12 +140,16 @@ static void usage(void) {
         "                     a spell, a hit or healing brings it back (docs/HUD_FADE.md)\n"
         "  --automap          a map of the area that fills in as you explore: M for the whole map, a minimap in\n"
         "                     a corner (docs/AUTOMAP.md)\n"
+        "  --automap-cheats WHAT[,WHAT] the map also gives away: items, mechanisms, enemies,\n"
+        "                     reveal (each area whole)\n"
         "  --extended-stats   what the game keeps and never shows: F6's panel, the hit log, the health bar of the\n"
         "                     creature last hit (docs/EXTENDED_STATS.md)\n"
         "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
         "  --trace-player N   (developers) log the player's position every N vblanks\n"
         "  --place V:X,Y,Z[,YAW] (developers) the player put at X,Y,Z facing YAW at vblank V (an F8 recording's\n"
         "                     state.txt position)\n"
+        "  --kill V:ID        (developers) creature ID (its record's number) dies at vblank V, as from the player's\n"
+        "                     last blow, or as soon after as it is there and no scene is playing\n"
         "  --start-area N     (developers) a new game begins in map file N, at its start (10, the first area)\n"
         "  --audio-dump FILE[,PERIOD[,PPM]] (developers) the sound written to FILE (a WAV) as a device would play\n"
         "                     it, PERIOD frames at a time (480) on a clock PPM faster (0), each line's own beside it\n"
@@ -166,8 +170,8 @@ static void usage(void) {
         "  --state-load [V:]SLOT  load slot SLOT's state before the game starts (or at vblank V)\n"
         "  --quick-save-at V[:SLOT],...  a quick save at vblank V, or as soon after as the game is in play (slot 0 by\n"
         "                     default; docs/QUICK_SAVES.md)\n"
-        "  --quick-load [V:]SLOT|FILE,...  a quick load (a slot, or a file such as the history's), as soon as the\n"
-        "                     game can (on the title screen or in play)\n"
+        "  --quick-load [V:]SLOT|FILE,...  a quick load (a slot, or a file such as the history's) at vblank V,\n"
+        "                     wherever the game is\n"
         "  --teleport [V:]MAP (developers) the player put at map file MAP's start at vblank V (0) or as soon after as\n"
         "                     the player is in control, keeping the game's progress (docs/QUICK_SAVES.md, Teleport)\n"
         "  --widescreen[=SHAPE]  a wider picture: 16:9 (bare), off, 16:10, 21:9, 32:9 or fill (the window's\n"
@@ -415,6 +419,13 @@ static void parse_options(int argc, char **argv) {
             port_options.hud_fade = fade;
         } else if (strcmp(arg, "--automap") == 0) {
             port_automap.enabled = 1;
+        } else if (strcmp(arg, "--automap-cheats") == 0 && i + 1 < argc) {
+            const char *what = argv[++i];
+
+            port_automap.cheat_items = strstr(what, "items") != NULL;
+            port_automap.cheat_mechanisms = strstr(what, "mechanisms") != NULL;
+            port_automap.cheat_reveal = strstr(what, "reveal") != NULL;
+            port_automap.cheat_enemies = strstr(what, "enemies") != NULL;
         } else if (strcmp(arg, "--extended-stats") == 0) {
             port_options.extended_stats = 1;
         } else if (strcmp(arg, "--vsync") == 0) {
@@ -433,8 +444,8 @@ static void parse_options(int argc, char **argv) {
         } else if (strcmp(arg, "--start-area") == 0 && i + 1 < argc) {
             char *end;
             long id = strtol(argv[++i], &end, 10);
-            if (*end != '\0' || end == argv[i] || id < 0 || id > 99) {
-                fprintf(stderr, "--start-area %s: not a map file's number (0 to 99)\n", argv[i]);
+            if (*end != '\0' || end == argv[i] || id < 0 || id > 159) {
+                fprintf(stderr, "--start-area %s: not a map file's number (0 to 159)\n", argv[i]);
                 exit(2);
             }
             start_area = (int)id;
@@ -510,6 +521,11 @@ static void parse_options(int argc, char **argv) {
             port_options.record_from = strtoll(argv[++i], NULL, 10);
         } else if (strcmp(arg, "--trace-kernel") == 0) {
             port_options.trace_kernel = 1;
+        } else if (strcmp(arg, "--kill") == 0 && i + 1 < argc) {
+            if (!port_dev_kill_init(argv[++i])) {
+                fprintf(stderr, "--kill %s: not V:ID\n", argv[i]);
+                exit(2);
+            }
         } else if (strcmp(arg, "--place") == 0 && i + 1 < argc) {
             if (!port_dev_place_init(argv[++i])) {
                 fprintf(stderr, "--place %s: not V:X,Y,Z[,YAW]\n", argv[i]);

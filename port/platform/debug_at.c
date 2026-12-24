@@ -47,6 +47,33 @@ static void do_automap(void) {
     port_automap_toggle_full_for_tools();
 }
 
+static void do_map_in(void) {
+    port_overlay_automap_press("zoom-in");
+}
+
+static void do_map_out(void) {
+    port_overlay_automap_press("zoom-out");
+}
+
+static void do_map_up(void) {
+    port_overlay_automap_press("floor-up");
+}
+
+static void do_map_down(void) {
+    port_overlay_automap_press("floor-down");
+}
+
+static void do_map_fit(void) {
+    port_overlay_automap_press("fit");
+}
+
+static void do_map_next(void) {
+    port_overlay_automap_press("next");
+}
+static void do_map_point(void) {
+    port_overlay_automap_press("point");
+}
+
 static void do_stats(void) {
     port_stats_toggle_panel();
 }
@@ -145,6 +172,13 @@ static const struct {
     {"report", do_report},
     {"stats", do_stats},
     {"automap", do_automap},
+    {"map-in", do_map_in},
+    {"map-out", do_map_out},
+    {"map-up", do_map_up},
+    {"map-down", do_map_down},
+    {"map-fit", do_map_fit},
+    {"map-next", do_map_next},
+    {"map-point", do_map_point},
     {"menu", do_menu},
     {"menu-down", do_menu_down},
     {"menu-right", do_menu_right},

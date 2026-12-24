@@ -258,6 +258,7 @@ add_library(sta_port STATIC
     port/platform/automap_files.c
     port/platform/adaptive_sync.c
     port/platform/refresh_clock.c
+    port/platform/vertex_slots.c
     port/platform/gs_squeeze.c
     port/platform/data_dir.c
     port/platform/crash_note.c
@@ -267,6 +268,7 @@ add_library(sta_port STATIC
     port/platform/quicksave.c
     port/platform/teleport.c
     port/platform/quick_info.c
+    port/platform/quick_load_rules.c
     port/platform/quick_history.c
     port/platform/quick_history_rules.c
     ${CMAKE_BINARY_DIR}/version.c
@@ -515,7 +517,7 @@ if(SDL3_FOUND)
         port/ui/player_menu.cpp port/ui/menu_model.cpp port/ui/settings_rows.cpp port/ui/setting_row.cpp
         port/ui/setup_model.cpp port/ui/setup_pages.cpp port/ui/setup_view.cpp
         port/ui/rows_rml.cpp port/ui/stats_overlay.cpp port/ui/stats_text.cpp
-        port/ui/automap_view.cpp port/ui/automap_draw.cpp port/ui/pad_glyphs.cpp port/ui/menu_hint.cpp)
+        port/ui/automap_view.cpp port/ui/automap_draw.cpp port/ui/automap_chart.cpp port/ui/pad_glyphs.cpp port/ui/menu_hint.cpp port/ui/overlay_check.cpp)
     target_include_directories(sta_overlay PRIVATE port/include port/ui)
     # (it calls back into the port: the host's load, the profile run, the log; CMake repeats the two static libraries)
     target_link_libraries(sta_overlay PRIVATE sta_subtitles sta_rmlui SDL3::SDL3 sta_zone_record sta_sampler sta_port sta_key_pictures)
@@ -694,7 +696,7 @@ target_include_directories(ui_stats_test PRIVATE port/ui port/include)
 set_target_properties(ui_stats_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(ui_stats_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME ui_stats COMMAND ui_stats_test)
-add_executable(ui_automap_test tests/ui_automap_test.cpp port/ui/automap_draw.cpp)
+add_executable(ui_automap_test tests/ui_automap_test.cpp port/ui/automap_draw.cpp port/ui/automap_chart.cpp)
 target_include_directories(ui_automap_test PRIVATE port/ui port/include)
 set_target_properties(ui_automap_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(ui_automap_test PRIVATE -Wall -Wextra -Wshadow)
@@ -706,12 +708,21 @@ add_executable(refresh_clock_test tests/refresh_clock_test.c port/platform/refre
 target_include_directories(refresh_clock_test PRIVATE port/include)
 target_link_libraries(refresh_clock_test PRIVATE m)
 add_test(NAME refresh_clock COMMAND refresh_clock_test)
+add_executable(vertex_slots_test tests/vertex_slots_test.c port/platform/vertex_slots.c)
+target_include_directories(vertex_slots_test PRIVATE port/include)
+add_test(NAME vertex_slots COMMAND vertex_slots_test)
 add_executable(quick_history_test tests/quick_history_test.c port/platform/quick_history_rules.c)
 target_include_directories(quick_history_test PRIVATE port/include)
 add_test(NAME quick_history COMMAND quick_history_test)
 add_executable(quick_info_test tests/quick_info_test.c port/platform/quick_info.c)
 target_include_directories(quick_info_test PRIVATE port/include)
 add_test(NAME quick_info COMMAND quick_info_test)
+add_executable(quick_load_rules_test tests/quick_load_rules_test.c port/platform/quick_load_rules.c)
+target_include_directories(quick_load_rules_test PRIVATE port/include)
+add_test(NAME quick_load_rules COMMAND quick_load_rules_test)
+add_executable(memory_card_test tests/memory_card_test.c port/sdk/libmc.c port/sdk/mc_path.c)
+target_include_directories(memory_card_test PRIVATE port/include ${STA_SRC}/include)
+add_test(NAME memory_card COMMAND memory_card_test)
 add_executable(data_dir_test tests/data_dir_test.c port/platform/data_dir.c)
 target_include_directories(data_dir_test PRIVATE port/include)
 add_test(NAME data_dir COMMAND data_dir_test)

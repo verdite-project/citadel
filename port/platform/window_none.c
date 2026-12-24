@@ -128,6 +128,10 @@ void port_overlay_notice(const char *text, double seconds) {
     port_log("%s", text != NULL ? text : "");
 }
 
+void port_overlay_automap_press(const char *input) {
+    (void)input;
+}
+
 int port_overlay_holds_input(void) {
     return 0;
 }

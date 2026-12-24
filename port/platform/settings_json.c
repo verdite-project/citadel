@@ -93,6 +93,11 @@ static PortAutomapSettings read_automap(const cJSON *object, PortAutomapSettings
     s.minimap_size = read_int(object, "size", (Range){10, 45}, fallback.minimap_size);
     s.minimap_zoom = read_int(object, "zoom", (Range){20, 120}, fallback.minimap_zoom);
     s.opacity = read_int(object, "opacity", (Range){20, 100}, fallback.opacity);
+    s.minimap_name = read_bool(object, "name", fallback.minimap_name);
+    s.cheat_items = read_bool(object, "cheat_items", fallback.cheat_items);
+    s.cheat_mechanisms = read_bool(object, "cheat_mechanisms", fallback.cheat_mechanisms);
+    s.cheat_reveal = read_bool(object, "cheat_reveal", fallback.cheat_reveal);
+    s.cheat_enemies = read_bool(object, "cheat_enemies", fallback.cheat_enemies);
     return s;
 }
 
@@ -104,7 +109,12 @@ static int write_automap(cJSON *root, const PortAutomapSettings *automap) {
            cJSON_AddNumberToObject(object, "corner", automap->minimap_corner) != NULL &&
            cJSON_AddNumberToObject(object, "size", automap->minimap_size) != NULL &&
            cJSON_AddNumberToObject(object, "zoom", automap->minimap_zoom) != NULL &&
-           cJSON_AddNumberToObject(object, "opacity", automap->opacity) != NULL;
+           cJSON_AddNumberToObject(object, "opacity", automap->opacity) != NULL &&
+           cJSON_AddBoolToObject(object, "name", automap->minimap_name) != NULL &&
+           cJSON_AddBoolToObject(object, "cheat_items", automap->cheat_items) != NULL &&
+           cJSON_AddBoolToObject(object, "cheat_mechanisms", automap->cheat_mechanisms) != NULL &&
+           cJSON_AddBoolToObject(object, "cheat_reveal", automap->cheat_reveal) != NULL &&
+           cJSON_AddBoolToObject(object, "cheat_enemies", automap->cheat_enemies) != NULL;
 }
 
 /* "audio": its own object, each volume 0 to 100 and "mute", the others the fallback's */
@@ -298,7 +308,8 @@ int port_settings_kept(int argc, char **argv) {
     static const char *const tests[] = {"--headless",   "--press",        "--dump-frames",   "--compare-renderers",
                                         "--record-gs",  "--frames",       "--teleport",      "--fast",
                                         "--event",      "--debug-at",     "--dev-menu-shot", "--profile-at",
-                                        "--start-area", "--trace-player", "--trace-kernel", "--place"};
+                                        "--start-area", "--trace-player", "--trace-kernel", "--place",
+                                        "--kill"};
 
     for (int i = 1; i < argc; i++) {
         for (size_t t = 0; t < sizeof(tests) / sizeof(tests[0]); t++) {

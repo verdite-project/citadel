@@ -300,7 +300,7 @@ index a39d4183b5b8c32c37a9127d75415d26eb1ace27..b4d37969d5e6772f5e8d7a77fe79f16d
      s32 track_size;
      u16 vol_r;
 diff --git a/include/game/ui.h b/include/game/ui.h
-index be8ad95da629ed0d0cb245618238a1b34b7c9019..c93231bdcfee1f14034141a14845f400729b517b 100644
+index be8ad95da629ed0d0cb245618238a1b34b7c9019..72e0616935a8b01df8fefe8e2cd51c6c5e080899 100644
 --- a/include/game/ui.h
 +++ b/include/game/ui.h
 @@ -243,7 +243,11 @@ extern s32 option_key_assign_id;
@@ -315,6 +315,19 @@ index be8ad95da629ed0d0cb245618238a1b34b7c9019..c93231bdcfee1f14034141a14845f400
  extern UiAnimDraw option_main_draw;
  extern Mtx2 option_main_identity;
  extern s32 option_main_ids[4];
+@@ -325,10 +329,10 @@ extern u16 soul_pot_points[];
+ extern s32 soul_pot_scroll;
+ extern s32 soul_pot_total;
+ extern f32 soul_pot_x;
+-extern s32 staff_roll_buf;
++extern sptr staff_roll_buf; /* PC: pointer-sized */
+ extern struct CreditsFile *staff_roll_data;
+ extern struct CreditsFile **staff_roll_file;
+-extern s32 *staff_roll_work;
++extern sptr *staff_roll_work; /* PC: pointer-sized */
+ extern f32 status_angle;
+ extern char str_load_game[16];
+ extern char str_new_game[16];
 @@ -394,7 +398,7 @@ extern Texture *ui_sprite_tex;
  void Databook_Draw(MenuEvent *ev);
  void Databook_LoadRes(MemPool *pool);

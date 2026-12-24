@@ -1,14 +1,32 @@
-// The automap as shapes (port/ui/automap_draw.cpp): only seen cells drawn, the player's floor bright and others dim,
-// a row's run of one colour one rectangle, a floor's edges where it ends, all inside the box; the full map fitted to
-// what was seen; the minimap about the player; the arrow the way the player faces (north up).
+// The automap's drawing (port/ui/automap_chart.cpp, automap_draw.cpp): an area's lines and light rim from its
+// triangles, only what was seen drawn and softly at its edge, other floors dimmer and under the player's, a border
+// between two explored areas not drawn; the full map fitted to what was seen; the floors to step through; the signs;
+// the arrow the way the player faces (-z up), its left the player's left; the names.
+#include "automap_chart.hpp"
 #include "automap_draw.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <vector>
 
 using namespace ui;
+
+static bool english = true;
+
+extern "C" {
+#include "port/language.h"
+
+const char *port_book_text(PortBook book, int id, int, const char *original) {
+    return !english                                  ? original
+           : book == PORT_BOOK_LOCATIONS && id == 2 ? "Quiet Shore"
+           : book == PORT_BOOK_ITEMS && id == 4     ? "Healing Potion"
+           : book == PORT_BOOK_CREATURES && id == 7 ? "Cave Rat"
+                                                    : original;
+}
+}
 
 namespace {
 
@@ -22,170 +40,377 @@ int failures = 0;
         }                                                                                                              \
     } while (0)
 
-constexpr uint32_t FLOOR = 0x8c93a0d0, BELOW = 0x3a404a90, EDGE = 0xa8c4e8f0;
-
-// A plan of w x h cells from (0, 0), a floor at y in each cell [i0, i1] x [j0, j1], those seen
-struct TestPlan {
-    int w, h;
+// An area: its triangles, and the plan of them with what was seen
+struct TestArea {
+    int map;
+    std::vector<PortAutomapTriangle> triangles;
     std::vector<PortAutomapLayer> layers;
     std::vector<uint8_t> seen;
     PortAutomapPlan plan{};
+    AreaChart chart;
 
-    TestPlan(int width, int height)
-        : w(width), h(height), layers(size_t(width) * size_t(height) * PORT_AUTOMAP_LAYERS),
+    explicit TestArea(int number, int width = 40, int height = 40)
+        : map(number), layers(size_t(width) * size_t(height) * PORT_AUTOMAP_LAYERS),
           seen(size_t(width) * size_t(height)) {
         for (PortAutomapLayer &layer : layers) {
             layer = {PORT_AUTOMAP_NO_Y, PORT_AUTOMAP_NONE, 0};
         }
+        plan = {map, 0, 0, width, height, layers.data(), seen.data(), 1};
     }
-    void floor(int i0, int j0, int i1, int j1, int16_t y, bool seen_too) {
-        for (int j = j0; j <= j1; j++) {
-            for (int i = i0; i <= i1; i++) {
-                PortAutomapLayer *cell = &layers[(size_t(j) * size_t(w) + size_t(i)) * PORT_AUTOMAP_LAYERS];
-                int k = 0;
-                while (cell[k].y != PORT_AUTOMAP_NO_Y) {
-                    k++;
+    TestArea(const TestArea &) = delete;
+    TestArea &operator=(const TestArea &) = delete;
+
+    void quad(const ChartPoint &a, const ChartPoint &b, const ChartPoint &c, const ChartPoint &d, bool floor) {
+        for (const auto &[p, q, r] : {std::array{a, b, c}, std::array{a, c, d}}) {
+            triangles.push_back({{{p.x, p.y, p.z}, {q.x, q.y, q.z}, {r.x, r.y, r.z}}, uint8_t(floor), 0, 0});
+        }
+    }
+    // a floor over whole cells
+    void floor(float x0, float z0, float x1, float z1, float y) {
+        quad({x0, y, z0}, {x1, y, z0}, {x1, y, z1}, {x0, y, z1}, true);
+        for (int j = int(z0 / 100); j < int(z1 / 100); j++) {
+            for (int i = int(x0 / 100); i < int(x1 / 100); i++) {
+                PortAutomapLayer *cell = &layers[(size_t(j) * size_t(plan.width) + size_t(i)) * PORT_AUTOMAP_LAYERS];
+                while (cell->y != PORT_AUTOMAP_NO_Y) {
+                    cell++;
                 }
-                cell[k] = {y, PORT_AUTOMAP_FLOOR, 0};
-                if (seen_too) {
-                    seen[size_t(j) * size_t(w) + size_t(i)] |= uint8_t(1u << k);
-                }
+                *cell = {int16_t(y), PORT_AUTOMAP_FLOOR, 0};
             }
         }
     }
-    const PortAutomapPlan &get() {
-        plan = {1, 0, 0, w, h, layers.data(), seen.data(), 1};
-        return plan;
+    void wall(float x0, float z0, float x1, float z1, float y, float height = 300) {
+        quad({x0, y, z0}, {x1, y, z1}, {x1, y - height, z1}, {x0, y - height, z0}, false);
     }
-};
-
-int count(const std::vector<MapRect> &rects, uint32_t rgba) {
-    int n = 0;
-    for (const MapRect &rect : rects) {
-        n += rect.rgba == rgba;
-    }
-    return n;
-}
-
-void shapes() {
-    TestPlan t(20, 20);
-    t.floor(2, 2, 5, 3, 0, true);      // a seen floor, 4 x 2 cells
-    t.floor(10, 10, 12, 10, 0, false); // not seen: not drawn
-    t.floor(8, 2, 8, 2, 900, true);    // a seen floor far below
-    const PortAutomapPlayer player{300, 0, 300, 0, 1, 1};
-    MapView view = automap_mini_view(player, 400, 1000); // 0.2 pixels a unit: 20 a cell
-    const std::vector<MapRect> rects = automap_rects(t.get(), view);
-    CHECK(count(rects, FLOOR) == 2); // (a run a row)
-    CHECK(count(rects, BELOW) == 1);
-    CHECK(count(rects, EDGE) == 2 + 2 + 2 + 2); // (the long sides joined, the short ones a cell each)
-    for (const MapRect &rect : rects) {
-        CHECK(rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= 400.01f && rect.y + rect.h <= 400.01f);
-        if (rect.rgba == FLOOR) {
-            CHECK(std::fabs(rect.w - 80) < 0.01f && std::fabs(rect.h - 20) < 0.01f);
+    void see(float x0, float z0, float x1, float z1) {
+        for (int j = int(z0 / 100); j < int(z1 / 100); j++) {
+            for (int i = int(x0 / 100); i < int(x1 / 100); i++) {
+                seen[size_t(j) * size_t(plan.width) + size_t(i)] = 0xf;
+            }
         }
     }
-    // the first floor row's left edge: cell 2 at x 200, the player (x 300) at the middle (200 px)
-    CHECK(std::fabs(rects[0].x - (200 + (200 - 300) * 0.2f)) < 0.01f);
+    const AreaChart &make() {
+        const PortAutomapShape shape{map, triangles.data(), int(triangles.size()), nullptr, 0, 1};
+        chart.build(shape);
+        return chart;
+    }
+    ChartArea at(float x = 0, float y = 0, float z = 0) { return {&chart, &plan, x, y, z}; }
+};
 
-    // clipped at the box: the player far west, the floor half out of it
-    const PortAutomapPlayer west{-1700, 0, 300, 0, 1, 1};
-    for (const MapRect &rect : automap_rects(t.get(), automap_mini_view(west, 400, 1000))) {
-        CHECK(rect.x >= 0 && rect.x + rect.w <= 400.01f);
+// The last triangle over a place (mesh pixels), mixed over what is under it: its colour
+struct Seen {
+    float r = 0, g = 0, b = 0, a = 0;
+};
+Seen look_at(const ChartMesh &mesh, float x, float y) {
+    Seen out;
+    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        const ChartVertex &p = mesh.vertices[size_t(mesh.indices[i])], &q = mesh.vertices[size_t(mesh.indices[i + 1])],
+                          &r = mesh.vertices[size_t(mesh.indices[i + 2])];
+        const float d = (q.y - r.y) * (p.x - r.x) + (r.x - q.x) * (p.y - r.y);
+        if (std::fabs(d) < 1e-6f) {
+            continue;
+        }
+        const float u = ((q.y - r.y) * (x - r.x) + (r.x - q.x) * (y - r.y)) / d;
+        const float v = ((r.y - p.y) * (x - r.x) + (p.x - r.x) * (y - r.y)) / d, w = 1 - u - v;
+        if (u < 0 || v < 0 || w < 0) {
+            continue;
+        }
+        const float a = (u * p.a + v * q.a + w * r.a) / 255;
+        out.r = out.r * (1 - a) + u * p.r + v * q.r + w * r.r;
+        out.g = out.g * (1 - a) + u * p.g + v * q.g + w * r.g;
+        out.b = out.b * (1 - a) + u * p.b + v * q.b + w * r.b;
+        out.a = out.a * (1 - a) + a;
+    }
+    return out;
+}
+
+// ... over a place in the world, a tenth of its units from the mesh's (0, 0)
+Seen look_at_world(const ChartMesh &mesh, float x, float z) { return look_at(mesh, map_right(x), z); }
+
+float lines_length(const AreaChart &chart, bool wall, bool inner) {
+    float sum = 0;
+    for (const ChartLine &line : chart.lines) {
+        if (line.wall == wall && (line.nx == 0 && line.nz == 0) == inner) {
+            sum += std::hypot(line.b.x - line.a.x, line.b.z - line.a.z);
+        }
+    }
+    return sum;
+}
+
+ChartLook look(float floor_y = 0) {
+    ChartLook l;
+    l.reach_x = l.reach_z = 10000;
+    l.pixels_per_unit = 0.1f;
+    l.floor_y = floor_y;
+    return l;
+}
+
+void lines() {
+    // a room of two floors side by side, walls on three sides, open to the east
+    TestArea t(1);
+    t.floor(500, 500, 1500, 1500, 0);
+    t.floor(1500, 500, 2500, 1500, 0);
+    t.wall(500, 500, 2500, 500, 0);
+    t.wall(500, 1500, 2500, 1500, 0);
+    t.wall(500, 500, 500, 1500, 0);
+    const AreaChart &chart = t.make();
+    CHECK(std::fabs(lines_length(chart, true, false) - 5000) < 80); // (no line where the two floors meet)
+    CHECK(std::fabs(lines_length(chart, false, false) - 1000) < 80);
+    CHECK(lines_length(chart, true, true) == 0);
+    CHECK(chart.floor_at(1000, 1000, 100, 160) && !chart.floor_at(1000, 1000, 300, 160) &&
+          !chart.floor_at(100, 100, 0, 160));
+    CHECK(!chart.rims.empty() && chart.coarse_rims.size() < chart.rims.size());
+    for (const ChartRim &rim : chart.rims) {
+        for (const ChartPoint &p : rim.p) { // (never past the floor)
+            CHECK(p.x >= 499.9f && p.x <= 2500.1f && p.z >= 499.9f && p.z <= 1500.1f);
+        }
     }
 
-    // nothing for an empty plan or a view with no scale
-    PortAutomapPlan empty{};
-    CHECK(automap_rects(empty, view).empty());
-    view.pixels_per_unit = 0;
-    CHECK(automap_rects(t.get(), view).empty());
+    // a wall across one floor, and a floor running on behind the outer wall: the wall is the line, the bare end is not
+    TestArea u(2);
+    u.floor(500, 500, 2500, 1500, 0);
+    u.wall(1000, 500, 1000, 1500, 0);
+    u.wall(2440, 500, 2440, 1500, 0);
+    u.make();
+    CHECK(std::fabs(lines_length(u.chart, true, true) - 2000) < 120);
+    CHECK(std::fabs(lines_length(u.chart, false, false) - 5000) < 300);
+
+    // a step is no edge, a drop is one
+    TestArea v(3);
+    v.floor(500, 500, 1500, 1500, 0);
+    v.floor(1500, 500, 2500, 1500, 100);
+    v.floor(2500, 500, 3500, 1500, 500);
+    v.make();
+    const bool step = std::any_of(v.chart.lines.begin(), v.chart.lines.end(),
+                                  [](const ChartLine &l) { return l.a.x == 1500 && l.b.x == 1500; });
+    const bool drop = std::any_of(v.chart.lines.begin(), v.chart.lines.end(),
+                                  [](const ChartLine &l) { return l.a.x == 2500 && l.b.x == 2500; });
+    CHECK(!step && drop);
+}
+
+void drawing() {
+    TestArea t(1);
+    t.floor(0, 0, 4000, 2000, 0);
+    t.make();
+    ChartMesh mesh;
+    ChartArea areas[] = {t.at()};
+
+    // nothing seen, nothing drawn; revealed, all of it
+    chart_mesh(areas, look(), mesh);
+    CHECK(mesh.indices.empty());
+    ChartLook all = look();
+    all.reveal = true;
+    chart_mesh(areas, all, mesh);
+    CHECK(look_at_world(mesh, 200, 100).a > 0.99f && look_at_world(mesh, 350, 50).a > 0.99f);
+
+    // the west half seen: there whole, softly gone a cell past it
+    t.see(0, 0, 2000, 2000);
+    chart_mesh(areas, look(), mesh);
+    const Seen level = look_at_world(mesh, 100, 100);
+    CHECK(level.a > 0.99f && std::fabs(level.r - 0x74) < 2 && std::fabs(level.b - 0x86) < 2);
+    CHECK(look_at_world(mesh, 200.3f, 71.3f).a > 0.2f && look_at_world(mesh, 200.3f, 71.3f).a < 0.8f);
+    CHECK(look_at_world(mesh, 230, 100).a == 0);
+    CHECK(chart_seen(t.plan, 1000, 1000, 0) == 1 && chart_seen(t.plan, 3000, 1000, 0) == 0);
+
+    // looked at from another height: dimmer; half as opaque when asked
+    chart_mesh(areas, look(2000), mesh);
+    CHECK(look_at_world(mesh, 100, 100).r < level.r * 0.7f && look_at_world(mesh, 100, 100).a > 0.99f);
+    ChartLook thin = look();
+    thin.opacity = 0.5f;
+    chart_mesh(areas, thin, mesh);
+    CHECK(std::fabs(look_at_world(mesh, 103.7f, 71.3f).a - 0.5f) < 0.02f);
+
+    // only what is about the place asked for
+    ChartLook far = look();
+    far.x = 20000;
+    far.reach_x = far.reach_z = 1000;
+    chart_mesh(areas, far, mesh);
+    CHECK(mesh.indices.empty());
+
+    // two floors one over the other: the player's on top, whichever it is
+    TestArea two(2);
+    two.floor(0, 0, 2000, 2000, 0);
+    two.floor(0, 0, 2000, 2000, 1000);
+    two.see(0, 0, 2000, 2000);
+    two.make();
+    ChartArea both[] = {two.at()};
+    chart_mesh(both, look(0), mesh);
+    CHECK(std::fabs(look_at_world(mesh, 100, 100).r - level.r) < 2);
+    chart_mesh(both, look(1000), mesh);
+    CHECK(std::fabs(look_at_world(mesh, 100, 100).r - level.r) < 2);
+}
+
+// a wall that breaks across a floor that goes on behind it: a wall's line there, the floor whole up to it, none past it
+void breakable() {
+    TestArea t(1);
+    t.floor(0, 0, 4000, 500, 0);
+    t.wall(2030, 0, 2030, 500, 0, 400);
+    for (PortAutomapTriangle &w : t.triangles) {
+        w.breakable = w.floor == 0;
+    }
+    t.see(0, 0, 2000, 500);
+    t.make();
+    CHECK(t.chart.breakables.size() >= 2);
+    ChartMesh mesh;
+    const std::array areas{t.at()};
+    chart_mesh(areas, look(), mesh);
+    CHECK(look_at_world(mesh, 150.3f, 21.3f).a > 0.99f && look_at_world(mesh, 201.7f, 21.3f).a > 0.99f);
+    CHECK(look_at_world(mesh, 205.3f, 21.3f).a < 0.02f && look_at_world(mesh, 209, 41.3f).a < 0.02f);
+    CHECK(look_at_world(mesh, 203, 21.3f).b > 200); // (the line)
+    // the edges of the floor beside it end there too
+    CHECK(look_at_world(mesh, 198, 0.2f).a > 0.9f && look_at_world(mesh, 206, 0.2f).a < 0.02f);
+}
+
+void borders() {
+    // two areas side by side, the second's frame 2000 east of the first's: a line between them until both are explored
+    TestArea a(1), b(2);
+    a.floor(0, 0, 2000, 1000, 0);
+    b.floor(0, 0, 2000, 1000, 0);
+    a.see(0, 0, 2000, 1000);
+    a.make(), b.make();
+    ChartArea areas[] = {a.at(), b.at(2000, 0, 0)};
+    ChartMesh mesh;
+    const auto line_there = [&] { return look_at_world(mesh, 200, 50).b > 0x86 + 15; };
+    chart_mesh(areas, look(), mesh);
+    CHECK(line_there());
+    b.see(0, 0, 2000, 1000);
+    chart_mesh(areas, look(), mesh);
+    CHECK(!line_there() && look_at_world(mesh, 300, 50).a > 0.99f);
 }
 
 void views() {
-    TestPlan t(40, 30);
-    t.floor(10, 5, 19, 14, 0, true); // seen: 10 x 10 cells, x 1000 to 2000, z 500 to 1500
-    const PortAutomapPlayer player{1500, 0, 1000, 0, 1, 1};
-    const MapView full = automap_full_view(t.get(), player, 800, 600);
-    CHECK(std::fabs(full.centre_x - 1500) < 0.01f && std::fabs(full.centre_z - 1000) < 0.01f);
-    CHECK(std::fabs(full.pixels_per_unit - 600.0f / 16 / PORT_AUTOMAP_CELL) < 1e-6f); // (10 cells and a margin)
-    // nothing seen: the whole plan
-    TestPlan unseen(40, 30);
-    unseen.floor(0, 0, 0, 0, 0, false);
-    const MapView whole = automap_full_view(unseen.get(), player, 800, 600);
-    CHECK(std::fabs(whole.centre_x - 2000) < 0.01f && std::fabs(whole.centre_z - 1500) < 0.01f);
+    TestArea t(1);
+    t.floor(0, 0, 4000, 4000, 0);
+    t.floor(0, 0, 1000, 1000, 1200);
+    t.floor(0, 0, 500, 500, -900);
+    t.see(1000, 1000, 2000, 1500);
+    t.make();
+    ChartArea areas[] = {t.at(100, 0, 0)};
+    const MapBounds bounds = automap_explored(areas, false);
+    CHECK(bounds.any && std::fabs(bounds.x0 - 1100) < 0.1f && std::fabs(bounds.x1 - 2100) < 0.1f &&
+          std::fabs(bounds.z1 - 1500) < 0.1f);
+    CHECK(automap_explored(areas, true).x1 > 4000);
+    MapView view = automap_fit(bounds, 800, 600);
+    CHECK(std::fabs(view.x - 1600) < 0.1f && std::fabs(view.z - 1250) < 0.1f);
+    CHECK(std::fabs(view.pixels_per_unit - 600 / FULL_CLOSEST_FIT) < 1e-5f); // (a small part: not closer)
+    view = automap_fit({0, 19000, 0, 1000, true}, 800, 600);
+    CHECK(std::fabs(view.pixels_per_unit - 800.0f / 20000) < 1e-5f);
 
-    const MapView mini = automap_mini_view(player, 300, 3000);
-    CHECK(mini.width == 300 && mini.height == 300 && std::fabs(mini.pixels_per_unit - 0.05f) < 1e-6f);
+    // the floors above and below that were seen
+    CHECK(automap_next_floor(areas, 0, false, false) == 0 && automap_next_floor(areas, 0, true, false) == 0);
+    CHECK(std::fabs(automap_next_floor(areas, 0, false, true) - 1200) < 101);
+    CHECK(std::fabs(automap_next_floor(areas, 0, true, true) + 900) < 101);
+    CHECK(automap_next_floor(areas, 1200, false, true) == 1200);
+    CHECK(automap_seen_at(t.plan, 1050, 1050) && !automap_seen_at(t.plan, 50, 50) && !automap_seen_at(t.plan, -50, 0) &&
+          !automap_seen_at(t.plan, NAN, 0));
+    // over a floor not seen, over no floor near what was seen, and far from it
+    CHECK(automap_seen_about(t.plan, 1050, 1050, 3) && !automap_seen_about(t.plan, 50, 50, 3));
+    CHECK(!automap_seen_about(t.plan, -9000, 1050, 3) && !automap_seen_about(t.plan, NAN, 0, 3));
 }
 
-void markers() {
-    TestPlan t(20, 20);
-    t.floor(2, 2, 5, 5, 0, true);
-    t.floor(10, 10, 10, 10, 0, false);
-    const PortAutomapPlayer player{300, 0, 300, 0, 1, 1};
-    const MapView view = automap_mini_view(player, 400, 1000); // 20 pixels a cell: squares of 9
-    const PortAutomapMarker list[] = {
-        {PORT_AUTOMAP_MARK_ITEM, 0, 250, 0, 250},                         // seen
-        {PORT_AUTOMAP_MARK_REMAINS, PORT_AUTOMAP_MARK_DONE, 350, 0, 350}, // seen, done: faint
-        {PORT_AUTOMAP_MARK_CONTAINER, 0, 450, 2000, 450},                 // seen, far below: faint
-        {PORT_AUTOMAP_MARK_ITEM, 0, 1050, 0, 1050},                       // not seen
-        {PORT_AUTOMAP_MARK_KINDS, 0, 250, 0, 250},                        // no such kind
-        {PORT_AUTOMAP_MARK_ITEM, 0, NAN, 0, 250},                         // not a place
-    };
-    const std::vector<MapRect> rects = automap_marker_rects(t.get(), view, list);
-    CHECK(rects.size() == 3);
-    if (rects.size() == 3) {
-        CHECK(rects[0].rgba == 0xe8c478ff && std::fabs(rects[0].w - 9) < 0.01f);
-        CHECK(std::fabs(rects[0].x + rects[0].w / 2 - (200 + (250 - 300) * 0.2f)) < 0.01f);
-        CHECK(rects[1].rgba == (0xd8d0c000u | (0xffu / 3)));
-        CHECK(rects[2].rgba == (0xc46a4a00u | (0xffu / 3)));
+void signs() {
+    for (int i = 0; i < MAP_ICONS; i++) {
+        ChartMesh mesh;
+        automap_icon(mesh, static_cast<MapIcon>(i), 50, 50, 10, 1);
+        CHECK(!mesh.indices.empty());
+        for (const ChartVertex &v : mesh.vertices) {
+            CHECK(std::fabs(v.x - 50) < 11 && std::fabs(v.y - 50) < 11);
+        }
+        ChartMesh faint;
+        automap_icon(faint, static_cast<MapIcon>(i), 50, 50, 10, 0.4f);
+        CHECK(look_at(faint, 50, 50).a < look_at(mesh, 50, 50).a);
+        ChartMesh bigger;
+        automap_icon(bigger, static_cast<MapIcon>(i), 0, 0, 23, 0.2f);
+        CHECK(bigger.vertices.size() == mesh.vertices.size() && bigger.indices == mesh.indices); // (written over it)
     }
-    CHECK(automap_marker_rects(t.get(), view, {}).empty());
-}
-
-void ways() {
-    TestPlan t(20, 20);
-    t.floor(2, 2, 5, 5, 0, true);
-    t.floor(10, 10, 10, 10, 0, false);
-    const PortAutomapPlayer player{300, 0, 300, 0, 1, 1};
-    const MapView view = automap_mini_view(player, 400, 1000); // 20 pixels a cell: hollow squares of 15
-    const PortAutomapWay list[] = {
-        {22, 250, 0, 250},    // seen
-        {10, 450, 2000, 450}, // seen, far below: faint
-        {22, 350, 0, 550},    // seen, to the same area again
-        {30, 1050, 0, 1050},  // not seen: not drawn, not named
-        {40, NAN, 0, 250},    // not a place
-    };
-    const std::vector<MapRect> rects = automap_way_rects(t.get(), view, list);
-    CHECK(rects.size() == 12); // (four sides each)
-    if (rects.size() == 12) {
-        CHECK(rects[0].rgba == 0x7cc8e0ff && std::fabs(rects[0].w - 15) < 0.01f && std::fabs(rects[0].h - 2) < 0.01f);
-        CHECK(std::fabs(rects[0].x + 7.5f - (200 + (250 - 300) * 0.2f)) < 0.01f);
-        CHECK(rects[4].rgba == (0x7cc8e000u | (0xffu / 3)));
-    }
-    CHECK(automap_way_rects(t.get(), view, {}).empty());
-    CHECK(automap_title(t.get(), list) == "Area 1  \u00b7  ways to 10, 22");
-    CHECK(automap_title(t.get(), {}) == "Area 1");
+    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_REMAINS, 0) == MapIcon::remains);
+    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_MECHANISM, 0) == MapIcon::mechanism);
+    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_DOOR, 0) == MapIcon::door);
+    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_DOOR, PORT_AUTOMAP_MARK_LOCKED) == MapIcon::door_locked);
+    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_DOOR, PORT_AUTOMAP_MARK_OPEN) == MapIcon::door_open);
+    CHECK(automap_place_icon(PORT_AUTOMAP_PLACE_MERCHANT) == MapIcon::merchant);
+    CHECK(automap_actor_icon(PORT_AUTOMAP_ACTOR_ENEMY) == MapIcon::enemy);
+    CHECK(automap_actor_icon(PORT_AUTOMAP_ACTOR_TALKER) == MapIcon::talker);
+    CHECK(automap_actor_icon(PORT_AUTOMAP_ACTOR_PERSON) == MapIcon::person);
 }
 
 void arrow() {
-    const PortAutomapPlayer north{0, 0, 0, 0, 1, 1}; // yaw 0 faces -z: up
-    const MapView view = automap_mini_view(north, 200, 1000);
-    MapArrow a = automap_arrow(view, north, 10);
-    CHECK(std::fabs(a.x[0] - 100) < 0.01f && a.y[0] < 100);
-    CHECK(a.y[1] > 100 && a.y[2] > 100);
-    const PortAutomapPlayer east{0, 0, 0, -1.5707963f, 1, 1}; // yaw -pi/2: forward (1, 0): east, right
-    a = automap_arrow(view, east, 10);
-    CHECK(a.x[0] > 105 && std::fabs(a.y[0] - 100) < 0.01f);
+    ChartMesh ahead, right, left;
+    automap_arrow(ahead, 0, 20);            // yaw 0 faces -z: up
+    automap_arrow(right, 1.5707963f, 20);   // the game's turn right adds to the yaw (PLAYER_AXIS_TURN_RIGHT)
+    automap_arrow(left, -1.5707963f, 20);
+    CHECK(ahead.vertices.size() == right.vertices.size() && ahead.indices == right.indices);
+    CHECK(look_at(ahead, 0, -9).a > 0.9f && look_at(ahead, 0, 14).a == 0 && look_at(ahead, -9, -9).a == 0);
+    CHECK(look_at(right, 9, 0).a > 0.9f && look_at(right, -14, 0).a == 0);
+    CHECK(look_at(left, -9, 0).a > 0.9f && look_at(left, 14, 0).a == 0);
+}
+
+// The map is not the world's mirror image: what is ahead after a turn right is on the right of the picture, where the
+// arrow then points
+void handed() {
+    TestArea t(1);
+    t.floor(0, 0, 4000, 4000, 0);
+    t.make();
+    ChartArea areas[] = {t.at()};
+    ChartLook about = look();
+    about.reveal = true;
+    // the player at the +x end of the floor, so that all of it is ahead once it has turned to face -x
+    about.x = 3900, about.z = 2000;
+    const float yaw = 1.5707963f, ahead_x = about.x - 1000 * std::sin(yaw); // Player_GetForwardVector
+    CHECK(ahead_x < about.x && t.chart.floor_at(ahead_x, 2000, 0, 10));
+    ChartMesh mesh;
+    chart_mesh(areas, about, mesh);
+    CHECK(look_at(mesh, 100, 0).a > 0.99f && look_at(mesh, -100, 0).a == 0);
+}
+
+void labels() {
+    const auto said = [](int kind, int flags, int item) { return automap_marker_label({kind, flags, item, 0, 0, 0}); };
+    CHECK(said(PORT_AUTOMAP_MARK_ITEM, 0, 4) == "Healing Potion" && said(PORT_AUTOMAP_MARK_ITEM, 0, 0) == "Item");
+    CHECK(said(PORT_AUTOMAP_MARK_CONTAINER, 0, 4) == "Holds Healing Potion");
+    CHECK(said(PORT_AUTOMAP_MARK_CONTAINER, PORT_AUTOMAP_MARK_DONE, 4) == "Opened");
+    CHECK(said(PORT_AUTOMAP_MARK_REMAINS, PORT_AUTOMAP_MARK_DONE, 0) == "Remains, searched");
+    CHECK(said(PORT_AUTOMAP_MARK_MECHANISM, 0, 0) == "Mechanism" && said(PORT_AUTOMAP_MARK_DOOR, 0, 0) == "Door");
+    CHECK(said(PORT_AUTOMAP_MARK_DOOR, PORT_AUTOMAP_MARK_OPEN, 0) == "Door, open");
+    CHECK(said(PORT_AUTOMAP_MARK_DOOR, PORT_AUTOMAP_MARK_LOCKED, 0) == "Door, locked");
+    CHECK(automap_way_label(22) == "Way to Quiet Shore");
+    const auto who = [](int kind, int creature) { return automap_actor_label({1, kind, creature, 0, 0, 0, 0}); };
+    CHECK(who(PORT_AUTOMAP_ACTOR_ENEMY, 3) == "Enemy" && who(PORT_AUTOMAP_ACTOR_TALKER, 3) == "Someone to talk to");
+    CHECK(who(PORT_AUTOMAP_ACTOR_PERSON, 3) == "Someone");
+    // where an enemy may come: while one is left and none is out
+    const auto spot = [](int left, int out) { return PortAutomapSpawn{1, 3, left, out, 0, 0, 0, 7}; };
+    CHECK(automap_spawn_shows(spot(1, 0)) && !automap_spawn_shows(spot(2, 1)) && !automap_spawn_shows(spot(0, 0)));
+    CHECK(automap_spawn_label(spot(2, 0)) == "Cave Rat, not here now (up to 2 more)");
+    CHECK(automap_spawn_label(spot(1, 0)) == "Cave Rat, not here now (1 more)");
+    CHECK(automap_spawn_label({1, 3, 1, 0, 0, 0, 0, -1}) == "Enemy, not here now (1 more)");
+    CHECK(automap_place_label(PORT_AUTOMAP_PLACE_MERCHANT) == "Merchant");
+    english = false;
+    CHECK(said(PORT_AUTOMAP_MARK_ITEM, 0, 4) == "Item" && said(PORT_AUTOMAP_MARK_CONTAINER, 0, 4) == "Holds something");
+    english = true;
+
+    const MapSign signs[] = {{100, 100, "far"}, {108, 100, "near"}, {300, 100, "elsewhere"}};
+    const auto near = automap_signs_at(signs, 110, 100, 12);
+    CHECK(near.size() == 2 && near[0]->label == "near" && near[1]->label == "far");
+    CHECK(automap_signs_at(signs, 200, 100, 12).empty());
+}
+
+void names() {
+    CHECK(automap_area_name(22) == "Quiet Shore" && automap_area_name(30) == "Area 30");
+    english = false; // (the book's own names are in Japanese, which the overlays' font does not have)
+    CHECK(automap_area_name(22) == "Area 22");
 }
 
 } // namespace
 
 int main() {
-    shapes();
+    lines();
+    drawing();
+    breakable();
+    borders();
     views();
-    markers();
-    ways();
+    signs();
     arrow();
+    handed();
+    labels();
+    names();
     if (failures != 0) {
         std::printf("ui_automap: %d failed\n", failures);
         return 1;

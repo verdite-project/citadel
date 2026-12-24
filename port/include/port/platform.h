@@ -168,6 +168,9 @@ void port_kernel_init(void);
 int port_kernel_run(int (*game_main)(void));
 uint64_t port_ee_cycles(void);
 uint64_t port_vblank_count(void);
+/* The vblanks as the command line counts them (--press, --frames, --debug-at...): port_vblank_count, except that a
+   load that puts the game's count back does not put this one back, so no scripted press is given twice. */
+uint64_t port_script_vblank(void);
 /* Moves EE time on by that many bus cycles (and runs what comes due): for calls the game polls. */
 void port_kernel_spend(uint32_t cycles);
 /* Runs interrupt handlers that are due, without moving time. */
@@ -244,6 +247,9 @@ void port_dev_set_start_area(int area_id);
 /* --place V:X,Y,Z[,YAW] (port/platform/dev_events.c): the player put at X,Y,Z facing YAW (radians, as the F8
    recording's state.txt gives them) at vblank V or as soon after as there is a player. 1 when understood. */
 int port_dev_place_init(const char *spec);
+/* --kill V:ID (port/platform/dev_events.c): the creature with record id ID killed as by the player's last blow, at
+   vblank V or as soon after as it is there and no scene holds the game. 1 when understood. */
+int port_dev_kill_init(const char *spec);
 void port_dev_events_vblank(long long vblank);
 /* The developer menu's view of the game (port/platform/dev_events.c) */
 typedef struct {

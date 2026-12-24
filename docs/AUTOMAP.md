@@ -1,90 +1,218 @@
 # Automap
 
-`--automap` (settings.json `"automap": {"enabled": true}`, the player menu's Interface > Automap) draws a map of the
-area the player is in, made from the area's own floors, that fills in as the player explores. Off by default.
-Ported from Holyland's automap (its port/include/port/automap.h, game/automap.c, port/overlay/automap_view.cpp),
-adapted to Shadow Tower Abyss. It only reads the game's state: on or off, the game plays the same.
+`--automap` (settings.json `"automap": {"enabled": true}`, the player menu's Interface > Automap) draws a map of where
+the player has been, from the world's own floors and walls, that fills in with what the player sees. Off by default.
+Begun as Holyland's automap; the drawing, the sight and the full map have been Citadel's own since 2026-12-22. It only
+reads the game's state: on or off, the game plays the same.
 
-- **The minimap**: the part of the map about the player, in a corner, while in play (hidden in menus and loads).
-  Its corner, size (a share of the picture's height), reach (game units from the player to its edge) and opacity are
-  settings (`"minimap"`, `"corner"` 0 to 3, `"size"` 10 to 45, `"zoom"` 20 to 120 hundreds, `"opacity"` 20 to 100).
-- **The full map** (M, the `automap` binding): the explored part of the area fitted to the screen, the game held
-  under it. M again closes it.
-- Floors at about the player's height are bright, with their edges drawn; those more than 600 units above or below
-  are dim. The arrow is the player, pointing the way it faces; north (−z) is up.
-- What is seen: the floors within 1500 units of the player, and 600 above or below its own.
-- **Markers**, where their place was seen: items placed in the area and still lying there (amber), corpses that can
-  be searched (bone), and things that break or open with an item in them (ember); searched or broken open, faint; on
-  another floor than the player's, faint. The full map's heading has their legend.
-- **Ways between areas**: where the player walked from one area into another, a hollow sea-blue square in each of
-  the two areas (on another floor, faint), and the full map's title names the areas the seen ways lead to ("Area 11
-  · ways to 22"). Only ways the player has walked: STA's maps have no doorways to mark (below). Kept with the fog.
-- **Kept with the saves**, as Holyland's: what was explored of every area is in the data folder's
-  `automap/live.bin` (written 5 seconds after it changes, and at the end), beside each quick save
-  (`quicksaves/<name>.staquick.automap`, the history's too) and with each memory card save
-  (`automap/card<port>_<slot>.bin`). Loading one of those brings its map back; a save made with the automap off has
-  none, and the map stays as it is. A new game starts with nothing explored. A run's first use of the files decides:
-  a new game or a load first, and live.bin is not read (it was the last run's).
+- **The minimap**: the part of the map about the player, in a corner, while in play (hidden in menus and loads). It
+  moves and turns with every picture, those between the game's frames too. Its corner, size (a share of the picture's
+  height), reach (game units from the player to its edge), opacity and the place's name along its foot are settings
+  (`"minimap"`, `"corner"` 0 to 3, `"size"` 10 to 45, `"zoom"` 20 to 120 hundreds, `"opacity"` 20 to 100, `"name"`).
+- **The full map** (M, the `automap` binding), the game held under it: every explored area the player's leads to,
+  joined where they really lie, with the places' names.
+
+  | | Mouse and keyboard | Controller |
+  | --- | --- | --- |
+  | Move | drag, arrows, WASD | either stick, D-pad |
+  | Zoom | wheel (about the pointer), + and - | RT, LT |
+  | The level above, below | Page Up, Page Down, Shift+wheel | RB, LB |
+  | All of it | Home | Y |
+  | Other explored parts, when some do not join on | Tab, Shift+Tab | X |
+  | Close | M, Esc | B |
+
+  F1 closes it and opens the player menu. There is no controller button for opening it by default (`bindings`).
+- The floors at the player's height are bright, with a lighter rim along the walls and ice blue lines where a wall
+  stands; from 300 to 700 units above or below they dim to the greys of another level. A floor that ends without a
+  wall (a drop) has a fainter line. The arrow is the player. -z is up and -x is right, as the
+  game's world is handed (with +x on the right the map would be its mirror image: `map_right`).
+- **What is seen**: the floor out to 3000 units, to the first wall or closed door, up and down slopes and steps, and
+  a floor up to 600 below a ledge. Never one overhead. The edge of what was seen is soft.
+- **Walls that break** are drawn as any other wall while they stand, and nothing past them is seen: that they break is
+  for the player to find, with every cheat on too. Broken, they are gone from the map. What an older map had seen
+  through one is forgotten once, as its area is next visited.
+- **Names**: on the full map, point at a sign with the mouse: an item's name, what a container holds, remains searched or
+  not, a mechanism used or not, a door open or locked, where a way leads, and whether it is above or below the level
+  looked at. Items and contents only show at all with the items cheat. In Japanese an item is "Item" (the font has no
+  such letters).
+- **Places used**: where the player has saved, traded, healed or repaired. Only ones already used.
+- **People**: those who live at peace, where they are now, on any map without a cheat, but only over a floor the player
+  has seen: a speech bubble for someone who has something to say now ("Someone to talk to"), a figure for someone who
+  has not ("Someone"). No name. One who has been attacked and fights back is an enemy from then on, and so is gone from
+  the map without that cheat.
+- **Ways elsewhere**: where the player walked into an area that is not drawn beside this one, a hollow sea-blue
+  diamond. (Areas that join need none.)
+- **What would give the game away is a cheat, each off by default**, in the player menu: `"cheat_items"` (items lying
+  there, remains to search, things that hold an item), `"cheat_mechanisms"` (doors, which have a sign of their own,
+  levers and whatever else the player works by hand or with an item to move something; not what is for show, such as
+  grass that rustles), `"cheat_enemies"` (below) and `"cheat_reveal"` (areas the player has been in, drawn whole; what
+  was really seen is kept apart). The first three still show only where the player has been. For test pictures:
+  `--automap-cheats items,mechanisms,enemies,reveal`.
+- **Enemies** (`"cheat_enemies"`): the living ones as they move, red triangles, named as the game's own book of creatures
+  names them, those hidden or waiting in ambush too; gone as they die. And the places they come from: each lets out a
+  set number in a whole game, and while none of them is about and some are left there is a red ring, with the name of
+  what comes there (always the same creature) and "not here now (up to 2 more)". No ring: that place is cleared. Rings show in areas not loaded now too.
+- **Names**: in English (`port_book_text`), the parts of the world are named as the
+  game's own book of places names them, by the area's number over ten. In Japanese the overlays' font cannot draw them,
+  and the map says "Area 22".
+- **Kept with the saves**: what was explored of every area is in the data folder's `automap/live.bin` (written 5
+  seconds after it changes, and at the end), beside each quick save (`quicksaves/<name>.staquick.automap`, the
+  history's too) and with each memory card save (`automap/card<port>_<slot>.bin`). Loading one of those brings its map
+  back; a save made with the automap off has none, and the map stays as it is. A new game starts with nothing
+  explored. A run's first use of the files decides: a new game or a load first, and live.bin is not read (it was the
+  last run's).
+- **Shapes**: `automap/shapes/area_NN.bin` keeps each visited area's floors and walls, so that the full map can draw
+  areas explored in an earlier run. They are read from the player's own disc as the player comes there and can be
+  deleted: an area then shows again once visited. (So areas explored before 2026-12-22 show on the full map once
+  visited again; what was seen of them is kept.)
 
 ## How
 
 - `work/src/game/ui/automap.c` (PC-only, in ui.patch): `Automap_Poll`, from `Hud_DrawMain` each game frame while the
-  automap is on. As the player comes into an area not built yet (`player_map_area`), it walks the area's own
-  collision mesh as `Coll_QueryMapCells` does (each part's hit groups, strips and triangles, through the bone
-  matrices) and hands the floor triangles (`CollMeshVertex.kind` 2) and walls (1) to the plan, in the area's own
-  frame (the world less `MapObjArea.offset`: STA shifts its world as the player goes between areas). Then the
-  player's place and yaw each frame.
-- `port/platform/automap.c`: the plan, 100 units a cell, up to four floors one over another in a cell (floors within
-  150 units of each other are one); the fog of war (a bit a floor a cell); every area's plan kept while the game runs.
-- `port/ui/automap_draw.cpp` (the shapes) and `automap_view.cpp` (an RmlUi element, `<automap-plan>`, in
-  `res/automap.rml`) draw it in the overlays.
-- Markers: `Automap_Poll` looks every 10 game frames at the area's placed items (`MapObjArea.items`, there while
-  `MapState_TestBit` is clear and the item object exists) and placed objects (`MapObjNode.type` corpse, breakable or
-  container; done by `MapObjState.searched`, `opened`, `finished` or a status), in the area's frame.
-- Ways: `Automap_Poll` keeps the area the player was last in; when it changes and that area is still loaded (STA
-  holds two, `map_areas`) and still, it tells `port_automap_crossed` the player's place in each area's frame. The
-  plan takes it only when the place in the area left is a step from where the player was last seen there (a load or
-  a warp is not a way), puts each end on its own area's nearest floor, and keeps one way per doorway (one to the
-  same area within 600 units is the same). Up to 16 an area. The fog's bytes are version 2 with them; version 1 is
-  still read.
-- `port/platform/automap_files.c`: the files. The bytes (`port_automap_serialize`): each area's size and its seen
-  and walked bits in runs (an area explored a little is a few hundred bytes); read back whole or not at all.
-  Hooks: `Save_StartNewGame` (a new game), the save menu's write of `GAMEDATA<slot>` and the load menu's good read,
-  port/platform/quicksave.c's writes and loads, quick_history.c's removals.
-- `--debug-at automap@V` opens or closes the full map without holding the game, for scripted pictures.
+  automap is on. As the player comes into an area not built yet (`player_map_area`), or a script has taken away or put
+  back a part of it (`MapPartState.collidable`), it walks the area's own collision mesh as `Coll_QueryMapCells` does
+  and hands over the floor triangles (`CollMeshVertex.kind` 2) and walls (1) in the area's own frame (the world less
+  `MapObjArea.offset`), and the area's link table: `MapSys.links`, each area it leads to and where that one's frame
+  lies in this one's, as `Map_LoadArea` places it. Each game frame, the player's place and yaw; every 10, the markers
+  and the walls of the solid objects near the player as they stand (a closed door's leaves).
+  - A mechanism (`Automap_IsMechanism`) is a solid `MAP_OBJ_TRIGGER`, an object an item is used on, or one whose script
+    for the use button moves an object, a part or the player. The script is read, not run: the labels of
+    `MapObjEntry.id` (`id % 100 + 400`) and those they call. `MAP_OBJ_SWING_TRIGGER` is grass and branches.
+    A wall that breaks is never one, not even with a script of its own.
+  - A door (`Automap_IsDoorScript`, `Automap_MeasureDoor`) is a mechanism whose script for the use button plays motions
+    of its own object and moves no other but by that one's own event (a lever moves what it works too), and that
+    closed fills a passage: flat, at least 390 wide and 340 high. In 27 areas (every one a run can begin in; area 52
+    cannot be begun in, and has no script for the use button) that is 153 of the 182 mechanisms; a picture of one or two
+    of each model was looked at: all are doors. The other 29 are levers, pedestals and the like. Some of the doors
+    look like the wall about them until they open, and nothing in the data tells those from the rest: so doors stay
+    behind the cheat.
+    It is open when nothing of it is met through its middle at half its height (checked every 10 frames; it shuts
+    itself again behind the player), and locked when an item opens it and none of the saved flags its script asks after
+    is set. Which item is not said. A door that is shut for another reason is only "Door".
+  - Actors (`Automap_Actors`), each game frame: those of the areas loaded that are spawned, not removed and not dead
+    (`ActorBody.dead`, `EnemyState.dying`). Nothing in an actor's data says that it is a person, so `automap_people`
+    lists them, by creature and for some by place, from reading every creature's script: a new one would be an enemy,
+    which shows less, not more. Whether a person has something to say is read as `Event_CheckTrigger` reads it
+    (`talkable` and `alt_events`, which their scripts turn on and off). One has turned on the player when it was hit
+    (`hits_taken`, remembered while it lives) or its script has let go of the peace it keeps (`immovable`); the ones
+    with no attack never do. A person hidden, faded out or not drawn (`busy`) is not handed over at all.
+  - The places enemies come from: `Automap_Spawns` hands over an area's as it is built, less the people's.
+    `Automap_SpawnsNow`, with the markers, reads for every area known how many are left (the most it lets out less
+    `MapState_GetCounter`, which the save keeps and which counts the killed only, not one that vanished for being far
+    away) and, of the loaded ones, whether one is out (`MapObjArea.spawn_states`; one lying dead still is). Of 587
+    places, 417 let out one, 99 two, 56 three, 13 four, one five. The last one says 16, which the counter of four bits
+    never reaches: it can never be cleared, and has no ring (`SPAWN_COUNT_MOST`). A place some script holds back has
+    its ring although nothing comes until then.
+  - A wall that breaks (`Automap_FindBreakables`) is a solid `MAP_OBJ_BREAKABLE` at least 390 wide and 340 high, flat,
+    with no floor on top; it is given to the plan as `port_automap_build_breakable` while it stands.
+- `port/platform/automap.c`:
+  - the plan, 100 units a cell with up to four floors one over another: the fog only (a bit a floor a cell);
+  - sight (`plan_see`), as the player moves 20 units or a door moves: 256 rays along the floor in steps of 50, each
+    against the walls of the cells it crosses, at 160 units over the floor. 0.06 to 0.23 ms;
+  - the player as a picture shows it (`port_automap_player_shown`): its places at the last game frames, mixed for the
+    picture's time 4 vblanks back, where the 3D is; with instant mouse look turned to the hand as the view is. The actors
+    are kept with each place and move the same way (`port_automap_actors_shown`).
+- `port/ui/automap_chart.cpp`: the drawing, no RmlUi and no game. `AreaChart::build`, once an area, on a thread of its
+  own (1 to 19 ms): the edges of the floor triangles with no floor beyond (a wall's line or a drop's), the walls
+  standing on a floor that runs on behind them, and the rim (small pieces of floor, each corner as light as it is near
+  a wall). `chart_mesh`: the triangles of the areas about a place, the farthest in height first.
+- `port/ui/automap_view.cpp`: the elements. A map's triangles are made again when the fog, the height (in steps of
+  25), the scale or the settings change, or the player nears the edge of what they cover; every other picture only
+  moves them, the arrow and the creatures' signs (`AutomapView::follow`, from `port_overlay_draw_again` too).
+- Places used: `MapCmd_RequestEvent` (script.patch) tells `port_automap_place_used` which menu a map's script asks for.
+- Ways: when the player's area changes and the one left is still loaded and still, `port_automap_crossed` gets the
+  player's place in each area's frame. Taken only when that is a step from where the player was last seen there (a
+  load or a warp is not a way).
+- `port/platform/automap_files.c`: the files. The fog's bytes are version 3 (2 had no places, 1 no ways; both are
+  still read); an area whose floors changed since moves its fog to the new cells. The shapes are version 2, with the
+  places enemies come from (1 is still read: no rings there until the area is visited again).
+- `--debug-at automap@V` opens or closes the full map without holding the game; `map-in`, `map-out`, `map-up`,
+  `map-down`, `map-fit` and `map-next` press its inputs; `map-point` moves the mouse to a sign. `STA_OVERLAY_LOG=FILE` writes a line for each picture: its
+  time, whether the overlays were laid out or drawn again, their microseconds, and a number that changes with them.
 
-## Where it differs from Holyland's
+## Why it was slow
 
-- Fewer markers: no doors, switches, save points, people or enemies, no hover labels (Citadel's overlays take no
-  mouse), no cheats, no browsing other maps. Breakables are marked only when they hold an item (area 41 has 51, most
-  empty scenery), which tells a little of what Holyland keeps for its items cheat.
-- Ways between areas only where the player has walked (Holyland marks every doorway from its maps' data, with the
-  next map's name on hover): STA streams its areas into one world, and the parts that load the next one
-  (`MapPart.area_link`) are wide stretches of floor, not doorways (drawn as strips they covered half of area 12's
-  map). The area a way leads to is named by number, in the title (no hover; STA's area names are Japanese).
-- A new game is known by the game's own `Save_StartNewGame` (Holyland watches for the title screen), so a save
-  state taken at the title and loaded later is not a new game.
-- Drawn in RmlUi (Citadel's overlays), not Dear ImGui; north up, no rotating minimap.
-- STA's areas have no names the overlay's font can draw (the disc is Japanese): the full map is titled "Area N".
-- No hazard floors (water, poison, lava) yet: STA's floor types (`CollMeshVertex.type`) are not named yet.
+Until 2026-12-22 the overlays were laid out only with a vblank's own picture (`port_window_present`). Above 30 pictures
+a second every picture is timed on one clock (docs/PACING.md), and by the time a vblank's own is due it has mostly been
+taken as a picture between, which drew the overlays as last laid out. So the map, and the stats' panel and notices with
+it, changed a few times a second whatever the picture rate. `port_window_present_later` now lays them out once a
+vblank, and the pictures between move the map.
 
-## Checked (2026-12-09)
+The quick save in area 22, walking and turning, hidden window, `STA_OVERLAY_LOG`:
 
-Ways: in a window, a new game begun in area 22 (`--start-area 22`) turned 45 degrees and walked into area 11 (the
-first walked crossing between areas in a scripted run): the log's "a way from area 22 (-4202, -1293, -16530) to
-area 11 (2998, 707, -3130)", area 11's full map with the square where the player came in and "Area 11 · ways to
-22"; walked back, area 22's full map with its square at the west end and "ways to 11", and no second way (the same
-doorway). The route: the New Game presses, then `--press 5000:rleft:45 --press 5055:lup:2500`.
+| | Pictures a second | The map changed | Longest between changes | Its share of the game's thread |
+| --- | --- | --- | --- | --- |
+| `--frame-rate 240`, before | 240 | 2 a second | 1467 ms | 0.2% |
+| after | 240 | 240 a second | 6 ms | 0.9% |
+| `--frame-rate screen --vsync`, before | 240 | 8 a second | 450 ms | 0.2% |
+| after | 240 | 240 a second | 8.5 ms | 0.9% |
+| `--frame-rate 60`, before | not drawn at all in this run | | | |
+| after | 60 | 60 a second | 18 ms | 0.5% |
 
-Markers: in a window, area 12's remains and area 41's two items and remains where the game has them; a picked-up item
-leaving its marker was not seen in a run (the item's state is read the same way the game spawns it).
+The heaviest found (area 61 whole, every cheat on, two runs at once): a picture's median 0.09 ms, 99 in 100 under
+0.8 ms, of a 240 Hz picture's 4.2.
 
-Kept: a walk in the first area with a quick save wrote live.bin and the quick save's and its history copy's
-`.automap` (340 bytes each); a second run quick loaded it from the title and its full map showed the explored
-corridor at once; a third, a new game with that live.bin in place, started with nothing explored and wrote its own.
-Not run: a memory card save and load (the hooks are one line each in the game's menus).
+## Text that jittered
 
-In a window in area 12 (a cave): the minimap in the top right with the explored cave about the player and its edges,
-the full map on `--debug-at automap`. A dump of the first area's and area 12's plans (a temporary picture) matched
-their caves, with the player where it stood. Unit tests: `automap` (the plan, the fog, the full map's state),
-`ui_automap` (the shapes, the views, the arrow), `settings` (the "automap" object).
+Until 2026-12-23 the overlays' text (the area's name on the minimap, the numbers of the extended stats, notices) now
+and then lost its last letters, or all of them, for a picture, off and on: it looked as if it changed size. What RmlUi
+gave and what the port recorded was right. SDL's Vulkan renderer writes each picture's vertices into the same buffer,
+though the picture before may still wait for the GPU or the screen, so that one was drawn with its successor's. That
+shows only when the number of triangles changed between the two (the map made again: the player's height, ground newly
+seen, a sign more or less), and only in what is drawn after the map: the text. It needs a picture still waiting when the
+next is made, so it came and went with the load and VSync.
+
+The window now begins each picture with a few unseen flushes that bring SDL to a buffer none of its last pictures used
+(`port/include/port/vertex_slots.h`, with a model of SDL's buffers in `tests/vertex_slots_test.c`).
+
+`STA_OVERLAY_CHECK=FILE` (developers, with `STA_HIDDEN_WINDOW=1`: the window then shows no overlays) draws each
+picture's overlays into a texture, reads the text's places 48 pictures at a time, draws the same recordings again with
+the GPU idle, and writes a line for each picture (`port/ui/overlay_check.hpp`): the fifth number is how many pixels of
+its letters the GPU got wrong. `STA_OVERLAY_CHECK_PICTURES=FOLDER` keeps both pictures of each wrong text.
+
+The quick save in area 40 at 2560x1440, `--frame-rate screen --vsync` at 240 Hz, every cheat and the extended stats on:
+
+| | Pictures | With letters wrong |
+| --- | --- | --- |
+| walking and turning, before | 5472 | 30 |
+| after | 5232 | 0 |
+| walking and attacking, before | 6624 | 31 |
+| after | 6576 | 0 |
+
+The unseen flushes take 0.04 ms of a 240 Hz picture's 4.2; the pictures come as evenly as before.
+
+## Limits
+
+- `MapPart.area_link` parts are wide stretches of floor that load the next area, not doorways: nothing in the data says
+  where a doorway is. The link table does say where the next area lies, exactly, which is why areas can be joined.
+- A door that stands open as its area is come into is a "Mechanism" until it has closed once. Doors are signs, not
+  drawn as walls.
+- Things that move on the map are not: platforms and boats that are objects rather than parts of the area.
+- No hazard floors: STA's floor types (`CollMeshVertex.type`) are not named yet.
+- Parts of the world that lie over one another at the same height would be drawn over one another, the player's on
+  top. Not looked for through the whole game.
+- No turning minimap, no notes or pins.
+
+- Someone out over water shows only within 300 units of ground that was seen, so not all the way along.
+- An enemy that has walked over ground not seen yet has neither its triangle nor a ring at the place it came from.
+
+## Checked (2026-12-23: doors, people, enemies)
+
+- Doors: above; one opened in a run (its sign changed, and back as it shut), and the area it was reported in.
+- People in seven areas, in pictures; one shot at: gone without the cheat, an enemy with it.
+- Enemies shot in two runs (a temporary build that aimed for the player and kept both sides' health where it was
+  wanted; the deaths the game's own): each death took one off its place's count, the ring came once the body was gone,
+  and none came at the place that lets out only one.
+
+## Checked (2026-12-22)
+
+- The game is the same with it: 3000 vblanks from a quick save with walking and turning, the build before, this one
+  with the automap off and on: all 1.13 GB sent to the GS (`--record-gs`) byte for byte the same, and the player's path.
+- The charts of 27 areas built from their shape files, and pictures of several looked at.
+- The full map's mouse, keys and stick with SDL events made inside a hidden window (a temporary build): not with a real
+  mouse or controller.
+- A quick save's version 2 map brought back.
+- Not run: a memory card save and load; using a save point, merchant, healer or repairer (the hook compiles in and its
+  bookkeeping has tests).
+- Unit tests: `automap` (the plan, sight, the places between frames, the fog and its versions, the shapes),
+  `ui_automap` (the lines, the drawing, the views, the signs), `settings`.

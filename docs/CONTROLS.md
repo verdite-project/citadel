@@ -75,7 +75,7 @@ plays the pad as Type 4 instead, as the game reads it, so scripted runs are as b
 | Flash recorder | F8 | |
 | Fullscreen | F11 | |
 | Stats panel (`stats_panel`) | F6 | with extended stats on (docs/EXTENDED_STATS.md) |
-| Map (`automap`) | M | with the automap on (docs/AUTOMAP.md) |
+| Map (`automap`) | M | with the automap on; the map's own keys are in docs/AUTOMAP.md |
 
 The menus' defaults match the play actions' (Circle and Interact are both F), so a prompt answers to the key that
 opened it. They are separate tables: a play action rebound does not move a menu's button.

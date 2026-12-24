@@ -19,6 +19,7 @@
 
 #include "automap_view.hpp"
 #include "key_glyphs.hpp"
+#include "overlay_check.hpp"
 #include "player_menu.hpp"
 #include "profiler_charts.hpp"
 #include "profiler_overlay.hpp"
@@ -76,7 +77,13 @@ public:
         if (!menu_.shown()) {
             menu_for_tools_ = false;
         }
-        return menu_.event(event);
+        if (menu_.event(event)) {
+            if (menu_.shown() && port_automap_holds_game()) {
+                port_automap_set_full_open(0); // (the menu opened over the map: in its place)
+            }
+            return true;
+        }
+        return automap_.event(event);
     }
     ui::PlayerMenu &menu() {
         return menu_;
@@ -102,6 +109,9 @@ public:
     bool press(char key) {
         return profiler_.press(key);
     }
+    bool press_automap(const char *input) {
+        return automap_.press(input);
+    }
     ui::ProfilerOverlay &profiler() {
         return profiler_;
     }
@@ -112,7 +122,9 @@ public:
 private:
     bool notice_showing();
     void draw_frame(const ui::Frame &frame);
+    void draw_picture(const ui::Frame &frame, bool again);
     void draw_triangles(const ui::Frame &frame);
+    void log_picture(double began_s, bool again);
 
     SDL_Window *window_ = nullptr;
     SDL_Renderer *renderer_ = nullptr;
@@ -126,6 +138,7 @@ private:
     ui::PlayerMenu menu_;
     ui::StatsOverlay stats_;
     ui::AutomapView automap_;
+    ui::OverlayCheck check_;
     bool menu_for_tools_ = false;
     Rml::ElementDocument *notice_document_ = nullptr;
     std::string notice_text_;
@@ -150,7 +163,7 @@ bool Overlays::start(SDL_Window *window, SDL_Renderer *renderer) {
     }
     rml_started_ = true;
     ui::register_profiler_charts();
-    ui::register_automap_element();
+    ui::register_automap_elements(recorder_);
     context_ = Rml::CreateContext("overlays", Rml::Vector2i(1280, 720));
     if (context_ == nullptr || !ui::load_fonts()) {
         std::fprintf(stderr, "[ui] RmlUi's context or font did not load: no overlays\n");
@@ -208,6 +221,7 @@ bool Overlays::notice_showing() {
 }
 
 void Overlays::draw() {
+    const double began_s = port_wall_seconds();
     bool notice_now = notice_showing();
     drew_ = false;
     stats_.update(); // (whether it shows: read before the context is laid out)
@@ -232,14 +246,19 @@ void Overlays::draw() {
     }
     context_->Update();
     context_->Render();
+    automap_.follow(recorder_.frame_to_move());
     recorder_.end_frame();
     draw_frame(recorder_.frame());
+    log_picture(began_s, false);
 }
 
-// The last frame drawn again (its textures already made, none let go)
+// The last frame drawn again (its textures already made, none let go), the automap moved on
 void Overlays::draw_again() {
+    const double began_s = port_wall_seconds();
     if (drew_) {
-        draw_triangles(recorder_.frame());
+        automap_.follow(recorder_.frame_to_move());
+        draw_picture(recorder_.frame(), true);
+        log_picture(began_s, true);
     }
 }
 
@@ -261,13 +280,24 @@ void Overlays::draw_frame(const ui::Frame &frame) {
         }
         textures_[upload.id] = texture;
     }
-    draw_triangles(frame);
+    draw_picture(frame, false);
+    if (check_.on()) {
+        return; // (it draws the frame again later)
+    }
     for (ui::TextureId id : frame.releases) {
         auto found = textures_.find(id);
         if (found != textures_.end()) {
             SDL_DestroyTexture(found->second);
             textures_.erase(found);
         }
+    }
+}
+
+void Overlays::draw_picture(const ui::Frame &frame, bool again) {
+    if (check_.on()) {
+        check_.picture(renderer_, frame, again, port_wall_seconds(), [this](const ui::Frame &f) { draw_triangles(f); });
+    } else {
+        draw_triangles(frame);
     }
 }
 
@@ -304,14 +334,15 @@ void Overlays::draw_triangles(const ui::Frame &frame) {
             const ui::Vertex &v = frame.vertices[draw.vertex_offset + i];
             xy_[i * 2] = v.x + draw.translate_x;
             xy_[i * 2 + 1] = v.y + draw.translate_y;
-            colours_[i] = SDL_FColor{float(v.r) / 255.0f, float(v.g) / 255.0f, float(v.b) / 255.0f, float(v.a) / 255.0f};
+            colours_[i] = SDL_FColor{float(v.r) * (1.0f / 255.0f), float(v.g) * (1.0f / 255.0f),
+                                     float(v.b) * (1.0f / 255.0f), float(v.a) * (1.0f / 255.0f)};
             uv_[i * 2] = v.u;
             uv_[i * 2 + 1] = v.v;
         }
         SDL_Rect clip{draw.clip.x, draw.clip.y, draw.clip.width, draw.clip.height};
         if (!SDL_SetRenderClipRect(renderer_, draw.clipped ? &clip : nullptr) ||
             !SDL_RenderGeometryRaw(renderer_, texture, xy_.data(), sizeof(float) * 2, colours_.data(),
-                                   sizeof(SDL_FColor), uv_.data(), sizeof(float) * 2, int(count),
+                                   sizeof(SDL_FColor), texture != nullptr ? uv_.data() : nullptr, sizeof(float) * 2, int(count),
                                    &frame.indices[draw.first_index], int(draw.index_count), sizeof(uint32_t))) {
             port_log("overlay: drawing: %s", SDL_GetError());
         }
@@ -321,7 +352,49 @@ void Overlays::draw_triangles(const ui::Frame &frame) {
     }
 }
 
+// (developers) STA_OVERLAY_LOG=FILE: a line for each picture the overlays were asked to draw: when, 0 its own or 1 drawn
+// again, what they took of the thread in microseconds, and a number that changes with anything drawn (how many of the
+// pictures the automap really moved in: docs/AUTOMAP.md's measurements)
+class PictureLog {
+  public:
+    PictureLog() {
+        const char *path = SDL_getenv("STA_OVERLAY_LOG");
+        file_ = path != nullptr ? std::fopen(path, "w") : nullptr;
+    }
+    ~PictureLog() {
+        if (file_ != nullptr) {
+            std::fclose(file_);
+        }
+    }
+    bool on() const { return file_ != nullptr; }
+    void add(double began_s, double ended_s, bool again, const ui::Frame &frame) {
+        uint64_t hash = 14695981039346656037u;
+        const auto mix = [&hash](const void *data, size_t size) {
+            for (size_t i = 0; i < size; i++) {
+                hash = (hash ^ static_cast<const unsigned char *>(data)[i]) * 1099511628211u;
+            }
+        };
+        mix(frame.vertices.data(), frame.vertices.size() * sizeof(ui::Vertex));
+        for (const ui::Draw &draw : frame.draws) {
+            mix(&draw.translate_x, sizeof(float));
+            mix(&draw.translate_y, sizeof(float));
+        }
+        std::fprintf(file_, "%.6f %d %.1f %016llx\n", began_s, again ? 1 : 0, (ended_s - began_s) * 1e6,
+                     static_cast<unsigned long long>(hash));
+    }
+
+  private:
+    std::FILE *file_;
+};
+
 std::unique_ptr<Overlays> overlays;
+
+void Overlays::log_picture(double began_s, bool again) {
+    static PictureLog log;
+    if (log.on()) {
+        log.add(began_s, port_wall_seconds(), again, recorder_.frame());
+    }
+}
 
 } // namespace
 
@@ -362,7 +435,7 @@ extern "C" void port_overlay_notice(const char *text, double seconds) {
 }
 
 extern "C" int port_overlay_holds_input(void) {
-    return overlays != nullptr && overlays->menu().shown();
+    return overlays != nullptr && (overlays->menu().shown() || port_automap_holds_game() != 0);
 }
 
 extern "C" int port_overlay_holds_game(void) {
@@ -388,6 +461,12 @@ extern "C" void port_overlay_menu_setup(void) {
 extern "C" void port_overlay_menu_press(const char *input) {
     if (overlays == nullptr || !overlays->menu().press(input != nullptr ? input : "")) {
         port_log("menu: %s not taken (the menu is not open, or no such input)", input != nullptr ? input : "");
+    }
+}
+
+extern "C" void port_overlay_automap_press(const char *input) {
+    if (overlays == nullptr || !overlays->press_automap(input != nullptr ? input : "")) {
+        port_log("automap: %s not taken (the full map is not open, or no such input)", input != nullptr ? input : "");
     }
 }
 

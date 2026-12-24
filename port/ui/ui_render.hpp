@@ -39,6 +39,10 @@ public:
     const Frame &frame() const {
         return frame_;
     }
+    // ... to move what was recorded between two pictures (the automap, automap_view.hpp)
+    Frame &frame_to_move() {
+        return frame_;
+    }
 
     Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices,
                                                 Rml::Span<const int> indices) override;

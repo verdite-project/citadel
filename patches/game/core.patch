@@ -715,16 +715,18 @@ index 8304bff94bb9a205ab5582e2686bf3fcb680e566..ca40608da2dfe13a647ff941e028bfe8
              capacity *= 2;
 diff --git a/src/game/core/quicksave.c b/src/game/core/quicksave.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e107e7c7cac
+index 0000000000000000000000000000000000000000..ee0c67e3c4205e4ccc6796ef5895e4ceab2df68a
 --- /dev/null
 +++ b/src/game/core/quicksave.c
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,268 @@
 +/* Quick saves, the game's side (port/include/port/quicksave.h; the host's side is port/platform/quicksave.c), as
 +   Holyland's game/quicksave.c: a save takes the image a save point's save writes (Save_StoreGame) and puts back
 +   everything that made, so the game goes on as if nothing had happened; a load checks the image's chunks against the
 +   game's own and takes it in as the title menu's card load does (Menu_UpdateExitFade): Save_ParseGameImage, then
 +   Game_RequestLoadedGame, which restarts the session from it. A load whose exact save state this build can take
-+   (port_quick_load_exact) leaves it all to that. */
++   never comes here: the host loads that itself, at a vblank. For any other the host puts the game back to its start point first
++   (the first menu frame of the run, port/include/port/savestate.h), wherever it was; only a renderer without save
++   states has none, and its loads are taken here in play and on the title screen. */
 +#include "game/core.h"
 +#include "game/player.h"
 +#include "game/save.h"
@@ -735,6 +737,10 @@ index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e10
 +#include "port/problem_report.h"
 +#include "port/teleport.h"
 +#include "port/quicksave.h"
++#include "port/savestate.h"
++
++extern s32 rand_state0;
++extern s32 rand_state1;
 +
 +/* Saving changes save_data (the card's buffer) and the player data's play time: kept here meanwhile */
 +static SaveData quick_kept_save;
@@ -807,6 +813,30 @@ index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e10
 +    Quick_PutBack();
 +}
 +
++/* The first menu frame of the run is where the host puts the game back for a load it could not take elsewhere; the
++   options stay as the player has them, and the random numbers go on. What a save image looks like, for the host to
++   check a file before that. */
++static void Quick_StartHere(void) {
++    const void *chunks[6];
++
++    if (port_state_start_point() != PORT_START_COMING) {
++        return;
++    }
++    port_state_start_carries(option_data, sizeof(*option_data));
++    port_state_start_carries(&rand_state0, sizeof(rand_state0));
++    port_state_start_carries(&rand_state1, sizeof(rand_state1));
++    Quick_StoreGame();
++    chunks[0] = &save_data->player_chunk;
++    chunks[1] = &save_data->map_chunk;
++    chunks[2] = &save_data->enemy_chunk;
++    chunks[3] = &save_data->item_chunk;
++    chunks[4] = &save_data->stock_chunk;
++    chunks[5] = &save_data->end_chunk;
++    port_quick_image_form(save_data, sizeof(SaveData), chunks, 6, sizeof(SaveChunk));
++    Quick_PutBack();
++    port_state_start_here();
++}
++
 +/* The image's chunk headers are the game's own (as Save_StoreGame writes them): then Save_ParseGameImage copies
 +   only what fits */
 +static s32 Quick_ImageIsTheGames(const SaveData *image) {
@@ -828,16 +858,33 @@ index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e10
 +    return Player_Exists() && Game_GetBusy() == 0 && hud_world_active && menu_current == MENU_HUD;
 +}
 +
++/* ...and no sound bank half loaded: the restart would free it under Snd_UpdateBankLoad */
++static s32 Quick_CanRestart(void) {
++    return Quick_InControl() && snd_load.pending == 0;
++}
++
++/* The session is about to be restarted from play (a teleport, or a load with no start point): its sounds are cut loose
++   from the things they follow, which the restart frees (SndCh_Update3D reads them until they have faded) */
++static void Quick_LeavePlay(void) {
++    s32 i;
++
++    for (i = 0; i < 63; i++) {
++        if (snd_channels[i].active) {
++            snd_channels[i].pos_base = 0;
++            snd_channels[i].attach_pos = 0;
++            snd_channels[i].state = SND_CH_STOPPING;
++        }
++    }
++}
++
 +static void Quick_Load(s32 in_play) {
 +    PortQuickInfo info;
 +
-+    if (in_play ? !Quick_InControl()
-+                : !(menu_current == MENU_TITLE || menu_current == MENU_PRESS_START)) {
-+        port_quick_refuse("the game cannot load from here (quick loads are taken in play and on the title screen)");
++    if (!port_quick_from_start() &&
++        (in_play ? !Quick_CanRestart()
++                 : !(menu_current == MENU_TITLE || menu_current == MENU_PRESS_START))) {
++        port_quick_refuse("the game cannot take it here");
 +        return;
-+    }
-+    if (port_quick_load_exact()) {
-+        return; /* (the whole game comes back at this vblank's end: its save state) */
 +    }
 +    if (!port_quick_read((u8 *)&quick_image, sizeof(SaveData), &info)) {
 +        return;
@@ -845,6 +892,9 @@ index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e10
 +    if (!Quick_ImageIsTheGames(&quick_image)) {
 +        port_quick_loaded(0);
 +        return;
++    }
++    if (in_play) {
++        Quick_LeavePlay();
 +    }
 +    /* as the card load's end (Menu_UpdateExitFade) */
 +    menu_stack_depth = 0;
@@ -862,6 +912,7 @@ index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e10
 +    memcpy(&quick_image, save_data, sizeof(SaveData));
 +    Quick_PutBack();
 +    quick_image.player.summary.location = (u8)map;
++    Quick_LeavePlay();
 +    menu_stack_depth = 0;
 +    Save_ParseGameImage(&quick_image.player_chunk);
 +    Game_RequestLoadedGame();
@@ -879,6 +930,10 @@ index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e10
 +
 +void Quick_Frame(s32 in_play) {
 +    PortQuickInfo now;
++
++    if (!in_play) {
++        Quick_StartHere();
++    }
 +
 +    /* the game's clock: at --game-speed's while the player is in control, the PS2's 1x otherwise
 +       (port/include/port/game_speed.h) */
@@ -910,7 +965,7 @@ index 0000000000000000000000000000000000000000..09c6fa1cfcbaee12ede1b08e06816e10
 +            quick_teleport_map = -1;
 +        }
 +    }
-+    if (in_play && Quick_InControl() && quick_teleport_map < 0) {
++    if (in_play && Quick_CanRestart() && quick_teleport_map < 0) {
 +        s32 map = port_teleport_take();
 +        if (map >= 0) {
 +            Quick_Teleport(map);

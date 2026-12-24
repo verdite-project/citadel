@@ -17,6 +17,7 @@
 #include "port/screen_pass.h"
 #include "port/platform.h"
 #include "port/pss.h"
+#include "port/quicksave.h"
 #include "port/savestate.h"
 
 #define SECTOR_BYTES 2048
@@ -299,14 +300,15 @@ static void show(Player *p, int index) {
     port_gs_gif(GIF_PATH3, p->transfer, (size_t)(out - p->transfer));
 }
 
-/* Shows a picture for its two vblanks, feeding the sound; 1 when the player asks to stop. */
+/* Shows a picture for its two vblanks, feeding the sound; 1 when the player asks to stop, or when a quick load waits
+   for the movie's end (only where the game has no start point to load from: port/platform/quicksave.c). */
 static int present(Player *p, int index, int (*cancel)(void)) {
     show(p, index);
     for (int i = 0; i < VBLANKS_PER_PICTURE; i++) {
         port_vsync();
         pump_audio(p);
     }
-    return cancel != NULL && cancel();
+    return (cancel != NULL && cancel()) || port_quick_load_waits();
 }
 
 /* ---- The player ------------------------------------------------------------------------------ */
@@ -357,11 +359,29 @@ static void free_player(Player *p) {
     free(p);
 }
 
-/* a movie is playing (port_movie_state_busy): its decoder and the disc file it reads are the host's, not in a state */
-static int playing;
+/* the movie playing, or NULL (port_movie_state_busy): its decoder and its buffers are the host's, not in a state */
+static Player *playing;
 
 const char *port_movie_state_busy(void) {
-    return playing ? "a movie is playing" : NULL;
+    return playing != NULL ? "a movie is playing" : NULL;
+}
+
+int port_movie_playing(void) {
+    return playing != NULL;
+}
+
+/* what a movie leaves behind, at its end or in the middle */
+static void end_movie(Player *p) {
+    playing = NULL;
+    port_audio_out_clear(AUDIO_LINE_MUSIC);
+    free_player(p);
+}
+
+void port_movie_let_go(void) {
+    if (playing != NULL) {
+        port_log("movie: ended by a load");
+        end_movie(playing);
+    }
 }
 
 PortMovieResult port_movie_play(const char *path, int (*cancel)(void), int volume) {
@@ -395,10 +415,8 @@ PortMovieResult port_movie_play(const char *path, int (*cancel)(void), int volum
     }
     mpeg2_init(&p->decoder, read_video, p);
     port_log("movie: %s", path);
-    playing = 1;
+    playing = p;
     result = play(p, cancel);
-    playing = 0;
-    port_audio_out_clear(AUDIO_LINE_MUSIC);
-    free_player(p);
+    end_movie(p);
     return result;
 }

@@ -8,7 +8,7 @@
 
 static uint64_t vblank;
 
-uint64_t port_vblank_count(void) { return vblank; }
+uint64_t port_script_vblank(void) { return vblank; }
 
 void port_log(const char *fmt, ...) { (void)fmt; }
 
