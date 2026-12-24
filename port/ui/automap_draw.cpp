@@ -241,6 +241,42 @@ void automap_arrow(ChartMesh &mesh, float heading, float size) {
     draw(shape(size * 0.6f, size * 0.42f, size * 0.38f, size * 0.22f), ARROW);
 }
 
+std::string automap_marker_label(const PortAutomapMarker &marker) {
+    const char *name = marker.item > 0 ? port_book_text(PORT_BOOK_ITEMS, marker.item, 0, nullptr) : nullptr;
+    const bool done = (marker.flags & PORT_AUTOMAP_MARK_DONE) != 0;
+    switch (marker.kind) {
+    case PORT_AUTOMAP_MARK_REMAINS: return done ? "Remains, searched" : "Remains";
+    case PORT_AUTOMAP_MARK_CONTAINER:
+        return done ? "Opened" : name != nullptr ? std::string("Holds ") + name : "Holds something";
+    case PORT_AUTOMAP_MARK_MECHANISM: return done ? "Mechanism, used" : "Mechanism";
+    default: return name != nullptr ? name : "Item";
+    }
+}
+
+std::string automap_way_label(int to) { return "Way to " + automap_area_name(to); }
+
+std::string automap_place_label(int kind) {
+    switch (kind) {
+    case PORT_AUTOMAP_PLACE_MERCHANT: return "Merchant";
+    case PORT_AUTOMAP_PLACE_HEAL: return "Healing";
+    case PORT_AUTOMAP_PLACE_REPAIR: return "Repairs";
+    default: return "Save point";
+    }
+}
+
+std::vector<const MapSign *> automap_signs_at(std::span<const MapSign> signs, float x, float y, float reach) {
+    std::vector<const MapSign *> near;
+    const auto away = [&](const MapSign *sign) { return std::hypot(sign->x - x, sign->y - y); };
+    for (const MapSign &sign : signs) {
+        if (away(&sign) <= reach) {
+            near.push_back(&sign);
+        }
+    }
+    std::stable_sort(near.begin(), near.end(),
+                     [&](const MapSign *a, const MapSign *b) { return away(a) < away(b); });
+    return near;
+}
+
 std::string automap_area_name(int map) {
     const char *name = map >= 0 ? port_book_text(PORT_BOOK_LOCATIONS, map / 10, 0, nullptr) : nullptr;
     return name != nullptr ? name : "Area " + std::to_string(map);

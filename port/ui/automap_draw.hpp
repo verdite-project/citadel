@@ -52,6 +52,20 @@ bool automap_seen_at(const PortAutomapPlan &plan, float x, float z);
 // game's yaw). Always as many vertices, so that a later one can be written over it.
 void automap_arrow(ChartMesh &mesh, float heading, float size);
 
+// What a sign says when it is pointed at: "Healing Potion", "Holds Healing Potion", "Remains, searched", "Way to Quiet
+// Shore", "Save point". An item is named when the overlays' font can show its name (as automap_area_name), else "Item".
+std::string automap_marker_label(const PortAutomapMarker &marker);
+std::string automap_way_label(int to);
+std::string automap_place_label(int kind); // PORT_AUTOMAP_PLACE_...
+
+// A sign on the map that can be pointed at
+struct MapSign {
+    float x, y; // pixels
+    std::string label;
+};
+// The signs within `reach` pixels of (x, y), the nearest first
+std::vector<const MapSign *> automap_signs_at(std::span<const MapSign> signs, float x, float y, float reach);
+
 // The name of the part of the world an area is in, as the game's own book of places has it in English; "Area 22" when
 // it has none that the overlays' font can show
 std::string automap_area_name(int map);

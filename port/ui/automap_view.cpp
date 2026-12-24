@@ -36,8 +36,11 @@ constexpr float CLOSEST = 1200.0f;          // the full map's nearest: this many
 constexpr float PAN_SPEED = 0.9f;           // of the box's height, a second
 constexpr float ZOOM_SPEED = 1.8f;          // e-folds a second, a key held
 constexpr float BARS = 96.0f; // what the title and the foot cover of its height, dp (automap.rcss)
+constexpr float TITLE_BAR = 47.0f; // ... the title of those
 constexpr float WHEEL_STEP = 1.25f;
 constexpr int STICK_DEAD = 6000;
+constexpr float POINT_REACH = 12.0f; // a sign's label shows with the mouse this near its middle, dp
+constexpr size_t HINT_LINES = 5;     // signs one over another named at most
 
 Recorder *recorder = nullptr;
 
@@ -132,6 +135,17 @@ std::vector<ChartArea> areas_from(int root) {
         }
     }
     return areas;
+}
+
+// ---- What can be pointed at on the full map ------------------------------------------------------------------------------
+struct PlacedSign {
+    float x, z; // in the box's frame, world units
+    std::string label;
+};
+// the full map's, as last drawn
+std::vector<PlacedSign> &placed_signs() {
+    static std::vector<PlacedSign> all;
+    return all;
 }
 
 // ---- A map in a box ----------------------------------------------------------------------------------------------------
@@ -269,11 +283,14 @@ class MapPicture {
 
     void add_icons(std::span<const ChartArea> areas, const ChartLook &look, float size) {
         offsets_.clear();
+        if (!box_.mini) {
+            placed_signs().clear();
+        }
         for (const ChartArea &area : areas) {
             offsets_.push_back({area.chart->map, area.x, area.z});
         }
         for (const ChartArea &area : areas) {
-            const auto put = [&](MapIcon icon, float x, float y, float z, float grow, bool done) {
+            const auto put = [&](MapIcon icon, float x, float y, float z, float grow, bool done, std::string label) {
                 if (!look.reveal && !automap_seen_at(*area.plan, x, z)) {
                     return;
                 }
@@ -281,6 +298,10 @@ class MapPicture {
                 automap_icon(mesh_, icon, map_right(x + area.x - look.x) * look.pixels_per_unit,
                              (z + area.z - look.z) * look.pixels_per_unit, size * grow,
                              look.opacity * (other_floor ? 0.35f : 1.0f) * (done ? 0.4f : 1.0f));
+                if (!box_.mini) { // (y grows downward)
+                    label += !other_floor ? "" : y + area.y < look.floor_y ? " (above)" : " (below)";
+                    placed_signs().push_back({x + area.x, z + area.z, std::move(label)});
+                }
             };
             const PortAutomapMarker *markers = nullptr;
             const PortAutomapPlan *shown = port_automap_plan();
@@ -289,7 +310,8 @@ class MapPicture {
                 const PortAutomapMarker &m = markers[i];
                 if (m.kind == PORT_AUTOMAP_MARK_MECHANISM ? port_automap.cheat_mechanisms != 0
                                                           : port_automap.cheat_items != 0) {
-                    put(automap_marker_icon(m.kind), m.x, m.y, m.z, 0.9f, (m.flags & PORT_AUTOMAP_MARK_DONE) != 0);
+                    put(automap_marker_icon(m.kind), m.x, m.y, m.z, 0.9f, (m.flags & PORT_AUTOMAP_MARK_DONE) != 0,
+                        automap_marker_label(m));
                 }
             }
             // (a way to an area drawn beside it needs no sign)
@@ -298,13 +320,14 @@ class MapPicture {
             for (int i = 0; i < way_count; i++) {
                 if (std::none_of(areas.begin(), areas.end(),
                                  [&](const ChartArea &other) { return other.chart->map == ways[i].to; })) {
-                    put(MapIcon::way, ways[i].x, ways[i].y, ways[i].z, 1.0f, false);
+                    put(MapIcon::way, ways[i].x, ways[i].y, ways[i].z, 1.0f, false, automap_way_label(ways[i].to));
                 }
             }
             const PortAutomapPlace *places = nullptr;
             const int place_count = port_automap_places_of(area.chart->map, &places);
             for (int i = 0; i < place_count; i++) {
-                put(automap_place_icon(places[i].kind), places[i].x, places[i].y, places[i].z, 1.2f, false);
+                put(automap_place_icon(places[i].kind), places[i].x, places[i].y, places[i].z, 1.2f, false,
+                    automap_place_label(places[i].kind));
             }
         }
     }
@@ -483,7 +506,7 @@ constexpr int NAMES = 12; // the full map's names of the places on it, at most
 struct AutomapView::State {
     Rml::ElementDocument *document = nullptr;
     Rml::Element *mini = nullptr, *mini_name = nullptr, *full = nullptr, *title = nullptr, *floor = nullptr,
-                 *keys = nullptr;
+                 *keys = nullptr, *hint = nullptr;
     std::array<Rml::Element *, NAMES> names{};
     std::array<Rml::Element *, MAP_ICONS> legend_rows{};
     bool shown = false, mini_shown = false, full_shown = false, mini_named = false;
@@ -492,6 +515,8 @@ struct AutomapView::State {
     bool held[HELD_COUNT] = {};
     bool pad = false; // a controller was used last
     bool dragging = false;
+    bool pointing = false; // the mouse was used last, at:
+    float mouse_x = 0, mouse_y = 0; // the window's pixels
     float stick_x = 0, stick_y = 0, pad_zoom_in = 0, pad_zoom_out = 0;
     double updated_s = 0;
 
@@ -516,6 +541,9 @@ struct AutomapView::State {
     void step_floor(bool up);
     void other_part(int step);
     void describe_full();
+    void describe_pointed();
+    void point_at(float x, float y);
+    bool point_at_a_sign();
     void act(std::string_view input);
 };
 
@@ -693,7 +721,7 @@ void AutomapView::State::describe_full() {
                                                     (map.floor > 0 ? "up" : "down");
     put_text(floor, floors);
     std::string help = pad ? "Stick: move &nbsp; LT RT: zoom &nbsp; LB RB: level &nbsp; Y: fit"
-                           : "Drag or arrows: move &nbsp; Wheel: zoom &nbsp; Page Up / Down: level &nbsp; Home: fit";
+                           : "Drag or arrows: move &nbsp; Point: name &nbsp; Wheel: zoom &nbsp; Page Up / Down: level &nbsp; Home: fit";
     if (roots.size() > 1) {
         help += pad ? " &nbsp; X: other places" : " &nbsp; Tab: other places";
     }
@@ -748,6 +776,75 @@ void AutomapView::State::describe_full() {
     }
 }
 
+// the signs under the mouse, named beside it
+void AutomapView::State::describe_pointed() {
+    const FullMap &map = full_map();
+    const float x = mouse_x - map.at.x, y = mouse_y - map.at.y;
+    std::vector<MapSign> signs;
+    // (not through the bars)
+    if (pointing && !dragging && x >= 0 && x < map.size.x && y >= TITLE_BAR * map.dp &&
+        y < map.size.y - (BARS - TITLE_BAR) * map.dp) {
+        for (const PlacedSign &sign : placed_signs()) {
+            signs.push_back({map.size.x / 2 + map_right(sign.x - map.view.x) * map.view.pixels_per_unit,
+                             map.size.y / 2 + (sign.z - map.view.z) * map.view.pixels_per_unit, sign.label});
+        }
+    }
+    const std::vector<const MapSign *> near = automap_signs_at(signs, x, y, POINT_REACH * map.dp);
+    hint->SetClass("shown", !near.empty());
+    if (near.empty()) {
+        return;
+    }
+    std::string lines;
+    for (size_t i = 0; i < near.size() && i < HINT_LINES; i++) {
+        lines += "<div>" + escaped(near[i]->label) + "</div>";
+    }
+    if (near.size() > HINT_LINES) {
+        lines += "<div>and " + std::to_string(near.size() - HINT_LINES) + " more</div>";
+    }
+    put_text(hint, lines);
+    // on the side of the mouse with the room
+    const float beside = 16 * map.dp;
+    const bool leftward = x > map.size.x * 0.7f, upward = y > map.size.y * 0.7f;
+    const auto put = [&](Rml::PropertyId id, Rml::PropertyId other, float at) {
+        hint->SetProperty(id, Rml::Property(std::round(at), Rml::Unit::PX));
+        hint->SetProperty(other, Rml::Property(Rml::Style::Left::Auto));
+    };
+    if (leftward) {
+        put(Rml::PropertyId::Right, Rml::PropertyId::Left, map.size.x - x + beside);
+    } else {
+        put(Rml::PropertyId::Left, Rml::PropertyId::Right, x + beside);
+    }
+    if (upward) {
+        put(Rml::PropertyId::Bottom, Rml::PropertyId::Top, map.size.y - y + beside / 2);
+    } else {
+        put(Rml::PropertyId::Top, Rml::PropertyId::Bottom, y + beside / 2);
+    }
+}
+
+void AutomapView::State::point_at(float x, float y) {
+    mouse_x = x, mouse_y = y;
+    pointing = true;
+    pad = false;
+}
+
+// (for --debug-at map-point: as if the mouse moved to the sign nearest the middle)
+bool AutomapView::State::point_at_a_sign() {
+    const FullMap &map = full_map();
+    const PlacedSign *best = nullptr;
+    const auto away = [&](const PlacedSign &sign) { return std::hypot(sign.x - map.view.x, sign.z - map.view.z); };
+    for (const PlacedSign &sign : placed_signs()) {
+        if (best == nullptr || away(sign) < away(*best)) {
+            best = &sign;
+        }
+    }
+    if (best == nullptr) {
+        return false;
+    }
+    point_at(map.at.x + map.size.x / 2 + map_right(best->x - map.view.x) * map.view.pixels_per_unit,
+             map.at.y + map.size.y / 2 + (best->z - map.view.z) * map.view.pixels_per_unit);
+    return true;
+}
+
 AutomapView::AutomapView() : state_(std::make_unique<State>()) {}
 
 AutomapView::~AutomapView() = default;
@@ -764,6 +861,7 @@ bool AutomapView::load(Rml::Context &context) {
     s.title = s.document->GetElementById("title");
     s.floor = s.document->GetElementById("floor");
     s.keys = s.document->GetElementById("keys");
+    s.hint = s.document->GetElementById("hint");
     for (size_t i = 0; i < s.legend_rows.size(); i++) {
         s.legend_rows[i] = s.document->GetElementById("legend-" + std::string(ICON_NAMES[i]));
     }
@@ -774,7 +872,7 @@ bool AutomapView::load(Rml::Context &context) {
     }
     s.document->Hide();
     return s.mini != nullptr && s.mini_name != nullptr && s.full != nullptr && s.title != nullptr &&
-           s.floor != nullptr && s.keys != nullptr;
+           s.floor != nullptr && s.keys != nullptr && s.hint != nullptr;
 }
 
 void AutomapView::update() {
@@ -803,7 +901,8 @@ void AutomapView::update() {
         s.full_shown = full;
         full_map().placed = false;
         std::fill(std::begin(s.held), std::end(s.held), false);
-        s.dragging = false;
+        s.dragging = s.pointing = false;
+        placed_signs().clear();
         s.stick_x = s.stick_y = s.pad_zoom_in = s.pad_zoom_out = 0;
     }
     if (port_automap.minimap_corner != s.corner) {
@@ -834,6 +933,7 @@ void AutomapView::update() {
         if (full_map().placed) {
             s.move_full(dt);
             s.describe_full();
+            s.describe_pointed();
         }
     }
     const bool show = mini || full;
@@ -879,10 +979,13 @@ void AutomapView::State::act(std::string_view input) {
 
 bool AutomapView::press(std::string_view input) {
     static constexpr std::string_view inputs[] = {"close",    "zoom-in", "zoom-out", "floor-up",
-                                                  "floor-down", "fit",     "next",     "previous"};
+                                                  "floor-down", "fit",     "next",     "previous", "point"};
     if (!state_->full_shown || !full_map().placed ||
         std::find(std::begin(inputs), std::end(inputs), input) == std::end(inputs)) {
         return false;
+    }
+    if (input == "point") {
+        return state_->point_at_a_sign();
     }
     state_->act(input);
     return true;
@@ -938,6 +1041,7 @@ bool AutomapView::event(const SDL_Event &event) {
         s.dragging = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button != SDL_BUTTON_RIGHT;
         return true;
     case SDL_EVENT_MOUSE_MOTION:
+        s.point_at(event.motion.x * State::density(event), event.motion.y * State::density(event));
         if (s.dragging && map.placed) {
             const float d = State::density(event) / map.view.pixels_per_unit;
             const float x = map_right(event.motion.xrel) * d;
@@ -949,6 +1053,7 @@ bool AutomapView::event(const SDL_Event &event) {
     case SDL_EVENT_GAMEPAD_BUTTON_UP: {
         const bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
         s.pad = true;
+        s.pointing = false;
         const char *act = nullptr;
         switch (event.gbutton.button) {
         case SDL_GAMEPAD_BUTTON_DPAD_LEFT: s.held[LEFT] = down; return true;
@@ -978,7 +1083,10 @@ bool AutomapView::event(const SDL_Event &event) {
         case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: s.pad_zoom_in = std::max(past, 0.0f); break;
         default: break;
         }
-        s.pad = s.pad || past != 0;
+        if (past != 0) {
+            s.pad = true;
+            s.pointing = false;
+        }
         return true;
     }
     default:

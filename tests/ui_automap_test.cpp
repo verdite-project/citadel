@@ -20,7 +20,10 @@ extern "C" {
 #include "port/language.h"
 
 const char *port_book_text(PortBook book, int id, int, const char *original) {
-    return english && book == PORT_BOOK_LOCATIONS && id == 2 ? "Quiet Shore" : original;
+    return !english                                  ? original
+           : book == PORT_BOOK_LOCATIONS && id == 2 ? "Quiet Shore"
+           : book == PORT_BOOK_ITEMS && id == 4     ? "Healing Potion"
+                                                    : original;
 }
 }
 
@@ -325,6 +328,24 @@ void handed() {
     CHECK(look_at(mesh, 100, 0).a > 0.99f && look_at(mesh, -100, 0).a == 0);
 }
 
+void labels() {
+    const auto said = [](int kind, int flags, int item) { return automap_marker_label({kind, flags, item, 0, 0, 0}); };
+    CHECK(said(PORT_AUTOMAP_MARK_ITEM, 0, 4) == "Healing Potion" && said(PORT_AUTOMAP_MARK_ITEM, 0, 0) == "Item");
+    CHECK(said(PORT_AUTOMAP_MARK_CONTAINER, 0, 4) == "Holds Healing Potion");
+    CHECK(said(PORT_AUTOMAP_MARK_CONTAINER, PORT_AUTOMAP_MARK_DONE, 4) == "Opened");
+    CHECK(said(PORT_AUTOMAP_MARK_REMAINS, PORT_AUTOMAP_MARK_DONE, 0) == "Remains, searched");
+    CHECK(automap_way_label(22) == "Way to Quiet Shore");
+    CHECK(automap_place_label(PORT_AUTOMAP_PLACE_MERCHANT) == "Merchant");
+    english = false;
+    CHECK(said(PORT_AUTOMAP_MARK_ITEM, 0, 4) == "Item" && said(PORT_AUTOMAP_MARK_CONTAINER, 0, 4) == "Holds something");
+    english = true;
+
+    const MapSign signs[] = {{100, 100, "far"}, {108, 100, "near"}, {300, 100, "elsewhere"}};
+    const auto near = automap_signs_at(signs, 110, 100, 12);
+    CHECK(near.size() == 2 && near[0]->label == "near" && near[1]->label == "far");
+    CHECK(automap_signs_at(signs, 200, 100, 12).empty());
+}
+
 void names() {
     CHECK(automap_area_name(22) == "Quiet Shore" && automap_area_name(30) == "Area 30");
     english = false; // (the book's own names are in Japanese, which the overlays' font does not have)
@@ -341,6 +362,7 @@ int main() {
     signs();
     arrow();
     handed();
+    labels();
     names();
     if (failures != 0) {
         std::printf("ui_automap: %d failed\n", failures);

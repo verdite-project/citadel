@@ -190,3 +190,19 @@ place {
 place.shown {
 	display: block;
 }
+
+/* the signs under the mouse, named */
+#hint {
+	display: none;
+	position: absolute;
+	padding: 5dp 10dp 6dp 10dp;
+	background-color: #0b0d10f0;
+	border: 1dp #2f3540;
+	border-radius: 4dp;
+	font-size: 15dp;
+	white-space: nowrap;
+}
+
+#hint.shown {
+	display: block;
+}

@@ -28,6 +28,7 @@
 			</div>
 			<div id="keys"></div>
 		</div>
+		<div id="hint"></div>
 	</div>
 </body>
 </rml>

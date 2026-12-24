@@ -70,6 +70,9 @@ static void do_map_fit(void) {
 static void do_map_next(void) {
     port_overlay_automap_press("next");
 }
+static void do_map_point(void) {
+    port_overlay_automap_press("point");
+}
 
 static void do_stats(void) {
     port_stats_toggle_panel();
@@ -175,6 +178,7 @@ static const struct {
     {"map-down", do_map_down},
     {"map-fit", do_map_fit},
     {"map-next", do_map_next},
+    {"map-point", do_map_point},
     {"menu", do_menu},
     {"menu-down", do_menu_down},
     {"menu-right", do_menu_right},

@@ -148,6 +148,7 @@ enum {
 typedef struct {
     int kind;
     int flags;
+    int item;      /* the item lying there or inside (ItemDefinition's id), 0 none or not known */
     float x, y, z; /* where, in the area's frame */
 } PortAutomapMarker;
 

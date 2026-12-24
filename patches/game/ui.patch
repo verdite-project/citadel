@@ -1,9 +1,9 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..7aeb3c7f8f54bf4046ed1005014e2903d10f61e2
+index 0000000000000000000000000000000000000000..78aa4ab8200dd42614b17bbe8e3629b16f37dedf
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,358 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
@@ -217,6 +217,7 @@ index 0000000000000000000000000000000000000000..7aeb3c7f8f54bf4046ed1005014e2903
 +        m->flags = state->searched ? PORT_AUTOMAP_MARK_DONE : 0;
 +    } else if ((node->type == MAP_OBJ_BREAKABLE || node->type == MAP_OBJ_CONTAINER) && entry->item_id > 0) {
 +        m->kind = PORT_AUTOMAP_MARK_CONTAINER;
++        m->item = entry->item_id;
 +        m->flags = state->opened || state->finished || state->status != MAP_OBJ_STATUS_IDLE ? PORT_AUTOMAP_MARK_DONE
 +                                                                                          : 0;
 +    } else if ((node->type == MAP_OBJ_TRIGGER && entry->flags.trigger_kind != MAP_OBJ_TRIGGER_NONE) ||
@@ -245,6 +246,7 @@ index 0000000000000000000000000000000000000000..7aeb3c7f8f54bf4046ed1005014e2903
 +        }
 +        memset(m, 0, sizeof(*m));
 +        m->kind = PORT_AUTOMAP_MARK_ITEM;
++        m->item = area->items[i].item_id;
 +        m->x = area->items[i].pos[0];
 +        m->y = area->items[i].pos[1];
 +        m->z = area->items[i].pos[2];

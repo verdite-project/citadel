@@ -28,6 +28,9 @@ reads the game's state: on or off, the game plays the same.
   game's world is handed (with +x on the right the map would be its mirror image: `map_right`).
 - **What is seen**: the floor out to 3000 units, to the first wall or closed door, up and down slopes and steps, and
   a floor up to 600 below a ledge. Never one overhead. The edge of what was seen is soft.
+- **Names**: on the full map, point at a sign with the mouse: an item's name, what a container holds, remains searched or
+  not, a mechanism used or not, where a way leads, and whether it is above or below the level looked at. Items and
+  contents only show at all with the items cheat. In Japanese an item is "Item" (the font has no such letters).
 - **Places used**: where the player has saved, traded, healed or repaired. Only ones already used.
 - **Ways elsewhere**: where the player walked into an area that is not drawn beside this one, a hollow sea-blue
   diamond. (Areas that join need none.)
@@ -79,7 +82,7 @@ reads the game's state: on or off, the game plays the same.
 - `port/platform/automap_files.c`: the files. The fog's bytes are version 3 (2 had no places, 1 no ways; both are
   still read); an area whose floors changed since moves its fog to the new cells.
 - `--debug-at automap@V` opens or closes the full map without holding the game; `map-in`, `map-out`, `map-up`,
-  `map-down`, `map-fit` and `map-next` press its inputs. `STA_OVERLAY_LOG=FILE` writes a line for each picture: its
+  `map-down`, `map-fit` and `map-next` press its inputs; `map-point` moves the mouse to a sign. `STA_OVERLAY_LOG=FILE` writes a line for each picture: its
   time, whether the overlays were laid out or drawn again, their microseconds, and a number that changes with them.
 
 ## Why it was slow
@@ -114,7 +117,7 @@ The heaviest found (area 61 whole, every cheat on, two runs at once): a picture'
 - No hazard floors: STA's floor types (`CollMeshVertex.type`) are not named yet.
 - Parts of the world that lie over one another at the same height would be drawn over one another, the player's on
   top. Not looked for through the whole game.
-- No turning minimap, no notes or pins, no hover labels.
+- No turning minimap, no notes or pins.
 
 ## Checked (2026-12-22)
 
