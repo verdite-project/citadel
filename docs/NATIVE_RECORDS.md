@@ -88,21 +88,18 @@ original draw or by fog carry. The GPU check treats a visibility mismatch as a f
 fog intensities match exactly.
 
 The maps draw many faces twice, in two meshes, one over the other: the same three corners, often in
-another order. The GS's whole-number Z ties there and the later mesh shows. In D32F the depth of the two
-differed in its last bits, by the order the corners were clipped and rasterised in, and the pair flashed as
-the idle view swayed (area 33's glowing cracks). `scn_model.vert` takes each triangle's corners in the order
-of their model positions (`corner_in_order`), so both faces have the same depth and the depth test ties as
-the GS's. Faces that share a plane but not their three corners can still differ by rounding.
-The order also picks the diagonal of a face clipped at the picture's edge, which moves its light and fog by
-a few levels (15 at most over the 28 area starts, areas 70 and 91 as near to paraLLEl-GS as before).
+another order. The GS's whole-number Z ties there and the later mesh shows; native's 16-bit depth does the same.
+A triangle's corners are taken in the strip's order, as VU1's clipper takes them. (While the depth was D32F they were
+sorted by place, or area 33's glowing cracks flashed. That moved the diagonals of a face clipped at the picture's edge,
+and with them its light: a wall of area 60 twice as bright in one corner. With D16 the cracks are as still either way.)
 
 Since 2026-12-28 native drawing has the 16-bit depth of the game's own Z buffers (`D16_UNORM`; Holyland's
 `depth-by-layers.md` came to the same). Whole numbers tie by themselves, wherever two surfaces come within a level, and
 the later draw shows. D32F lost layers the maps lay over a surface as meshes of their own: the moss on area 61's
 pillars. Over 1,344 pictures of random play in 28 areas, where the two depths drew differently D16 was nearer the PS2's
 way in 2,844 blocks of 4 by 4 pixels and D32F in 4; pixels that flicker (standing, turning and walking, 60 Hz, 3x) were
-as many with either. `STA_NATIVE_D32=1` brings D32F back, and the rest of this section, up to the pairing of poses, is
-about it.
+as many with either. `STA_NATIVE_D32=1` brings D32F back to compare (its
+cracks flash), and the rest of this section, up to the pairing of poses, is about it.
 
 Objects set into the map lie in its planes too: a wall that breaks can cover the map's own wall and ceiling around
 the hole (area 43), cut into other triangles and placed by a matrix of its own. The game draws an area's parts

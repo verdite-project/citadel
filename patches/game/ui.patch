@@ -1610,7 +1610,7 @@ index 0000000000000000000000000000000000000000..9319a77a3b83ea3b71584945e17a3f48
 +    return (s32)(port_hud_fade_alpha() * 128.0f + 0.5f);
 +}
 diff --git a/src/game/ui/item_menu_draw.c b/src/game/ui/item_menu_draw.c
-index ae19c918ca14806f15b82d5b33756035bf8f9905..19366d4e2748e3ad4b396c67f86477f13fed0e81 100644
+index ae19c918ca14806f15b82d5b33756035bf8f9905..e821696053d186be096ebaf7fd17a8aff12333a9 100644
 --- a/src/game/ui/item_menu_draw.c
 +++ b/src/game/ui/item_menu_draw.c
 @@ -21,7 +21,7 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev);
@@ -1622,7 +1622,19 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..19366d4e2748e3ad4b396c67f86477f1
  /* Not in player.h: player.c calls it through an s32 prototype. */
  s16 Player_UseItem(s16);
  
-@@ -108,6 +108,23 @@ void ItemMenu_Draw(MenuEvent *ev) {
+@@ -83,10 +83,7 @@ void ItemMenu_Draw(MenuEvent *ev) {
+         UiAnim_UpdateAll();
+         item_menu_draw_flag = 0;
+         angle = -item_menu_angle / 1.5f;
+-        item_shown = item_menu_items[item_menu.cursor];
+-        if (item_menu_count <= 0) {
+-            item_shown = -1;
+-        }
++        item_shown = item_menu_count > 0 ? item_menu_items[item_menu.cursor] : -1;
+ 
+         ItemMenu_DrawRing(angle, item_shown);
+         Menu_DrawFrame(-angle, 1, item_menu_count - 1, item_menu.cursor);
+@@ -108,6 +105,23 @@ void ItemMenu_Draw(MenuEvent *ev) {
      ItemMenu_DrawSoulPot(ev, soul_pot_x);
  }
  
@@ -1646,7 +1658,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..19366d4e2748e3ad4b396c67f86477f1
  static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
      UiElem gauge_elem;
      UiElem value_elem;
-@@ -124,8 +141,13 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
+@@ -124,8 +138,13 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
      for (i = 0; i < gauge_list->count; i++) {
          gauge_elem = gauge_list->elems[i];
          gauge_elem.x = x;
@@ -1660,7 +1672,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..19366d4e2748e3ad4b396c67f86477f1
      }
  
      value_list = MenuLayout_Get(LAYOUT_RES)->lists[11];
-@@ -135,10 +157,17 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
+@@ -135,10 +154,17 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
      for (i = 0; i < value_list->count; i++) {
          value_elem = value_list->elems[i];
          value_elem.ofs_x = x;
@@ -1678,7 +1690,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..19366d4e2748e3ad4b396c67f86477f1
      }
  }
  
-@@ -207,7 +236,7 @@ static inline s32 ItemMenu_IsAmmoInline(ItemDefinition *def) {
+@@ -207,7 +233,7 @@ static inline s32 ItemMenu_IsAmmoInline(ItemDefinition *def) {
      return 0;
  }
  
@@ -1687,7 +1699,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..19366d4e2748e3ad4b396c67f86477f1
      Mtx2 xform;
      UiColor count_color;
      UiColor weight_color;
-@@ -270,11 +299,18 @@ static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -270,11 +296,18 @@ static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[17];
          xform.x = spr->left;
          xform.y = spr->top;
@@ -1707,7 +1719,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..19366d4e2748e3ad4b396c67f86477f1
  void ItemMenu_Update(MenuEvent *ev) {
      UiAnimDraw draw;
      UiAnimList list;
-@@ -283,7 +319,11 @@ void ItemMenu_Update(MenuEvent *ev) {
+@@ -283,7 +316,11 @@ void ItemMenu_Update(MenuEvent *ev) {
          item_menu.cursor = 0;
          ItemMenu_BuildList();
          draw = item_menu_list_draw;
@@ -2782,10 +2794,34 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..fdf65313a353cbfe561f93151cb0a8a3
      SaveMenu_UpdatePortFlags(1, &save_card_menu.card[1].flags);
      switch (save_card_menu.step) {
 diff --git a/src/game/ui/shop_draw.c b/src/game/ui/shop_draw.c
-index 3bf6fb37a258b429b3b927418cd08bce52b2d6b5..576d1a0ddd596965f40a67db16fa71aba4682d93 100644
+index 3bf6fb37a258b429b3b927418cd08bce52b2d6b5..52a9d62426e044795e8fd06b827a4f282aa606c6 100644
 --- a/src/game/ui/shop_draw.c
 +++ b/src/game/ui/shop_draw.c
-@@ -275,12 +275,23 @@ static inline s32 Shop_NextCategoryInline(s32 page) {
+@@ -121,10 +121,7 @@ static void Shop_DrawStatus(MenuEvent *ev, f32 angle) {
+     player = PlayerData_Get();
+     player_b = PlayerData_Get();
+     ctl = Player_GetCtl();
+-    item = shop_items[shop_list.cursor];
+-    if (shop_item_count <= 0) {
+-        item = -1;
+-    }
++    item = shop_item_count > 0 ? shop_items[shop_list.cursor] : -1;
+ 
+     if (ev->menu == MENU_SHOP) {
+         if (shop_list.flags.f.b2) {
+@@ -205,10 +202,7 @@ void Shop_Update(MenuEvent *ev) {
+     s32 page;
+ 
+     page = shop_screen.page;
+-    item = shop_items[shop_list.cursor];
+-    if (shop_item_count <= 0) {
+-        item = -1;
+-    }
++    item = shop_item_count > 0 ? shop_items[shop_list.cursor] : -1;
+ 
+     shop_list.state = 0;
+     Shop_LoadIcons(page);
+@@ -275,12 +269,23 @@ static inline s32 Shop_NextCategoryInline(s32 page) {
      return category;
  }
  
@@ -2809,7 +2845,7 @@ index 3bf6fb37a258b429b3b927418cd08bce52b2d6b5..576d1a0ddd596965f40a67db16fa71ab
      list.count = count;
      list.pos = -3.0f;
      list.place = ShopProc_Place;
-@@ -298,7 +309,11 @@ static inline void Shop_ShowListInline(void) {
+@@ -298,7 +303,11 @@ static inline void Shop_ShowListInline(void) {
      UiAnimList list;
  
      draw = shop_list_draw;
@@ -2821,6 +2857,20 @@ index 3bf6fb37a258b429b3b927418cd08bce52b2d6b5..576d1a0ddd596965f40a67db16fa71ab
      list.pos = -3.0f;
      list.place = ShopProc_Place;
      list.elem_of = 0;
+@@ -358,11 +367,11 @@ static void Shop_UpdateList(MenuEvent *ev) {
+     }
+ 
+     cursor = shop_list.cursor;
+-    item = shop_items[cursor];
++    /* PC: an empty list's cursor is -1 here: it is not looked up */
++    item = shop_item_count > 0 ? shop_items[cursor] : -1;
+     if (shop_item_count <= 0) {
+         cursor = 0;
+         shop_list.cursor = 0;
+-        item = -1;
+     }
+ 
+     if (ev->event == MENU_EV_ENTER) {
 diff --git a/src/game/ui/shop_menu.c b/src/game/ui/shop_menu.c
 index 785516a452e39ad0cddae8ea96996191234001f4..547cf2d821753ab23c7ebae456b6ecca8e1ab12e 100644
 --- a/src/game/ui/shop_menu.c
