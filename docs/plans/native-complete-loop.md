@@ -144,7 +144,7 @@ check it works without a person, faster, and Citadel brought up to Holyland.
 - Two texture uploads a frame (the HUD's, 51 KB) still go into the GS memory nobody reads: the way back should a 2D
   batch ever not match its record. Left.
 
-### Round 9 (04:10-): random play as a check, and what it found
+### Round 9 (04:10-06:15): random play as a check, and what it found
 
 - New stage `wander` in `native_check.py`: random walking, fighting, menus, deaths and returns to the title from every
   area's start, for 2,400 vblanks. Once under ASan and UBSan with nothing left to the PS2's way, and once with each
@@ -173,3 +173,22 @@ check it works without a person, faster, and Citadel brought up to Holyland.
 - The `textures` stage's exception for area 64's wrapping is gone too.
 - Item 5b (the game's own unseen drawing at 60 Hz and more) is left as it is. It would save about a third of the GPU's
   work at 60 Hz, but must hold up to two frames' textures and geometry, and a reader missed shows a wrong picture.
+- Speed at 240 Hz against round 8's end, three runs each: area 70 228-240 ms a second (232-238 before), 91 298-320
+  (285-315): no change.
+
+### Round 10 (06:15-): random play's pictures against the PS2's way
+
+- Whole pictures at random moments differed hugely in many areas: the scenery missing with `--draw ps2` and in the
+  reference, there with native. Known and meant: an area entered with no light in reach divides by zero, and the bad
+  fog hides the models; native keeps the last good fog. `STA_SAME_LIGHT=1` gives every way that fog, and native the
+  point lights a frame ahead, as VU1 reads them in the port (native uses the frame's own, as the PS2 did).
+- In the same light one fault of native's was left: **layers over a surface missing** (the moss on area 61's pillars).
+  The float depth has no ties. **Changed: native has the game's 16-bit depth by default**, as Holyland's renderer has
+  (`NATIVE_RECORDS.md`); this turns a choice of Sean's round. `STA_NATIVE_D32=1` is the way back.
+- The same speed on the GPU. On the CPU it first cost 0.15 ms a picture: a flag read back from the GPU's memory. Fixed.
+- New stage `pictures`: 48 moments of random play in each area, native against the PS2's way. Seeds 6 to 9 looked at:
+  what is left is sharper textures, finer blending in fire, and the light across a wall cut by the picture's edge (at
+  most 40 levels in area 60; the cut's other diagonal is the likely reason, not proved).
+- `native_check.py` in full, fourteen stages, all areas, seed 10: thirteen passed; `pictures` failed on area 43's mist. A
+  glow that near the eye wraps on the PS2 and goes out in one frame; native lets it fade, on purpose. The stage now
+  draws glows by the PS2's placing. Seeds 10 to 13 after that: all 5,376 pictures alike.

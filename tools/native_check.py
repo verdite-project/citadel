@@ -55,6 +55,10 @@ WANDER_VBLANKS = 2400
 # The pictures stage: a picture is averaged to blocks of 4 by 4, and a block is unlike when a colour is more than
 # BLOCK_LEVELS off. Sharper textures, fire's finer blending and the light across a wall that the picture's edge cuts make
 # 315 of the 17,920 at most (seeds 6 to 9, 2026-12-28); a layer of moss lost from a pillar made 865.
+# Set aside, since native differs in them on purpose: the light (STA_SAME_LIGHT), and glows so near the eye that their
+# places wrap on the PS2 and they go out at once, where native lets them fade (area 43's mist). The textures, geometry
+# and wander stages check the glows.
+SAME_PICTURE = {"STA_SAME_LIGHT": "1", "STA_BILLBOARD_RECORD_FALLBACK": "1"}
 PICTURES_EVERY, BLOCK_LEVELS, BLOCKS_UNLIKE = 49, 20, 500
 # What the hands do while wandering: in the world, and once SELECT has opened the menus
 WANDER = {"lup": 12, "rleft": 5, "rright": 5, "lleft": 2, "lright": 2, "ldown": 1, "rup": 1, "rdown": 1, "l1": 4, "r1": 4,
@@ -254,7 +258,7 @@ class Checks:
                 name = f"pictures_{area}_{draw}"
                 self.play(name, last, ["--draw", draw, "--frame-rate", "30", "--start-area", str(area),
                                        "--dump-frames", str(self.folder / name),
-                                       "--dump-at", ",".join(map(str, moments)), *presses], {"STA_SAME_LIGHT": "1"})
+                                       "--dump-at", ",".join(map(str, moments)), *presses], SAME_PICTURE)
             for at in moments:
                 native, ps2 = (blocks(self.folder / f"pictures_{area}_{draw}" / f"frame_{at:06d}.png")
                                for draw in ("native", "ps2"))
