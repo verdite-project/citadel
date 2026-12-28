@@ -30,6 +30,9 @@ static uint32_t (*buffers)[MOST_VERTICES];
 static uint32_t queued[MOST_VERTICES], right[MOST_VERTICES];
 static uint32_t queued_count, current;
 static int begun;
+static PortFlushKind kind;
+static uint32_t pictures_drawn; /* those before this one, by the time a waiting flush returned */
+static int flushes, flushes_a_picture_most;
 
 typedef struct {
     uint32_t buffer, count, picture;
@@ -39,7 +42,18 @@ static int part_count[PICTURES];
 static uint32_t picture;
 static int flushes_most;
 
-static void flush(void) {
+static int drawn_right(uint32_t n);
+static int drawn_wrong;
+
+/* The GPU idle: every earlier picture drawn from the buffers as they are now, the list begun again */
+static void wait_idle(void) {
+    for (; pictures_drawn < picture; pictures_drawn++) {
+        drawn_wrong += !drawn_right(pictures_drawn);
+    }
+    current = 0;
+}
+
+static void hand_over(void) {
     if (queued_count > 0) {
         memcpy(buffers[current], queued, queued_count * sizeof(uint32_t));
         parts[picture][part_count[picture]++] = (Part){current, queued_count, picture};
@@ -50,6 +64,14 @@ static void flush(void) {
         current = 0;
     }
     queued_count = 0;
+}
+
+static void flush(void) {
+    flushes++;
+    hand_over();
+    if (kind == PORT_FLUSH_WAITS) {
+        wait_idle();
+    }
 }
 
 static void unseen(uint32_t triangles) {
@@ -92,29 +114,38 @@ static int drawn_right(uint32_t n) {
 /* how many pictures are drawn wrong by a GPU `behind` pictures behind */
 static int wrong(int with_slots, uint32_t behind) {
     static const PortVertexSlotCalls calls = {flush, unseen};
-    PortVertexSlots slots = {0};
+    PortVertexSlots slots = {kind, 0};
     int bad = 0;
+
+    pictures_drawn = 0;
+    drawn_wrong = 0;
+    flushes_a_picture_most = 0;
 
     memset(part_count, 0, sizeof(part_count));
     current = queued_count = 0;
     flushes_most = 0;
     for (picture = 0; picture < PICTURES; picture++) {
         begun = 0;
+        flushes = 0;
         if (with_slots) {
             port_vertex_slots_begin(&slots, &calls);
         }
         for (uint32_t i = 0; i < map_size(picture) + TEXT; i++) {
             queued[queued_count++] = vertex(picture, i);
         }
-        flush();
+        hand_over(); /* (the present's: it never waits) */
+        if (flushes > flushes_a_picture_most) {
+            flushes_a_picture_most = flushes;
+        }
         if (part_count[picture] > flushes_most) {
             flushes_most = part_count[picture];
         }
-        if (picture >= behind) {
+        if (picture >= behind && picture - behind >= pictures_drawn) {
             bad += !drawn_right(picture - behind);
+            pictures_drawn = picture - behind + 1;
         }
     }
-    return bad;
+    return bad + drawn_wrong;
 }
 
 int main(void) {
@@ -132,6 +163,18 @@ int main(void) {
         check(what, wrong(1, behind) == 0);
     }
     check("at most two flushes for each picture under way", flushes_most <= 2 * PORT_VERTEX_SLOTS);
+    kind = PORT_FLUSH_WAITS;
+    check("one picture behind an SDL whose flush waits: wrong without the slots", wrong(0, 1) > PICTURES / 2);
+    for (uint32_t behind = 0; behind < PORT_VERTEX_SLOTS; behind++) {
+        snprintf(what, sizeof(what), "%u behind, a flush that waits: right", behind);
+        check(what, wrong(1, behind) == 0);
+    }
+    check("one wait a picture", flushes_a_picture_most == 1);
+    check("SDL 3.2.0, 3.4.0 and 3.4.12 hand over", port_vertex_slots_flush_kind(3002000) == PORT_FLUSH_HANDS_OVER &&
+          port_vertex_slots_flush_kind(3004000) == PORT_FLUSH_HANDS_OVER &&
+          port_vertex_slots_flush_kind(3004012) == PORT_FLUSH_HANDS_OVER);
+    check("SDL 3.4.14 and 3.4.20 wait", port_vertex_slots_flush_kind(3004014) == PORT_FLUSH_WAITS &&
+          port_vertex_slots_flush_kind(3004020) == PORT_FLUSH_WAITS);
     free(buffers);
     printf("%d checks, %d failed\n", checked, failed);
     return failed != 0;

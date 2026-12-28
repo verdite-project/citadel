@@ -7,7 +7,11 @@
    triangles than before (the automap made again), all that is drawn after it finds its vertices moved along:
    the overlays' text lost letters for a picture.
 
-   SDL has no call to choose the buffer, but each flush that draws something moves on to the next. So a picture is
+   From 3.4.14 on (its commit f321b80e7 and those beside it) each SDL_FlushRenderer hands its drawing to the GPU and waits
+   until the GPU is idle. One flush at a picture's start is all it takes there: every earlier picture is drawn. More
+   would each wait again, on the game's thread with the queue held.
+
+   Before that SDL has no call to choose the buffer, but each flush that draws something moves on to the next. So a picture is
    begun with a few flushes of one triangle nobody sees, as many as bring it to a buffer that none of the last
    PORT_VERTEX_SLOTS - 1 pictures used. Those flushes write over the start of buffers that may still be waited for: there,
    every picture has the same unseen triangle.
@@ -34,9 +38,19 @@ typedef struct {
     void (*unseen)(uint32_t triangles); /* that many triangles without any area queued, always the same */
 } PortVertexSlotCalls;
 
+/* What SDL_FlushRenderer does with the drawing queued */
+typedef enum {
+    PORT_FLUSH_HANDS_OVER, /* into the picture's command buffer: earlier pictures may still wait for the GPU */
+    PORT_FLUSH_WAITS       /* to the GPU, and returns once that is idle */
+} PortFlushKind;
+
 typedef struct {
+    PortFlushKind flush;
     uint64_t pictures; /* begun so far */
 } PortVertexSlots;
+
+/* Of SDL's Vulkan renderer, by SDL_GetVersion's number (3004020 for 3.4.20) */
+PortFlushKind port_vertex_slots_flush_kind(int sdl_version);
 
 /* After the picture's clear was queued, before anything else is */
 void port_vertex_slots_begin(PortVertexSlots *slots, const PortVertexSlotCalls *calls);

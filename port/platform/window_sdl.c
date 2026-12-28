@@ -355,7 +355,7 @@ int port_window_open(const PortGsDevice *gpu) {
     port_log("window: SDL's %s renderer%s", SDL_GetRendererName(renderer),
              shared_surface != 0 ? ", on the renderer's device (pictures shown from the GPU)" : "");
     vertices_shared = strcmp(SDL_GetRendererName(renderer), "vulkan") == 0;
-    vertex_slots = (PortVertexSlots){0};
+    vertex_slots = (PortVertexSlots){port_vertex_slots_flush_kind(SDL_GetVersion()), 0};
     learn_screen();
     if (dev_menu_init(window, renderer) != 0) {
         port_log("window: no developer menu");
