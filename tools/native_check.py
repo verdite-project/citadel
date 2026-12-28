@@ -20,6 +20,7 @@ Stages:
   slow_gpu  on Mesa's software renderer, far too slow for it, the game at 60 Hz as fast as at 30
   wander    random walking, fighting and menus from each area's start: under ASan and UBSan where that build is, with
             nothing left to the PS2's way, and once more with each draw compared with the PS2's state
+  pictures  the same wandering drawn natively and the PS2's way, in the same light: nothing missing, nothing extra
   vulkan    the validation layer, synchronization included, over a stretch of play
 
 --quick keeps each stage and plays fewer areas. The parts of the stages run --jobs at a time. The pictures of a stage
@@ -38,6 +39,9 @@ import subprocess
 import sys
 import time
 
+import numpy
+from PIL import Image
+
 import motion_compare
 import native_census
 import sta_runs
@@ -48,6 +52,10 @@ PART_SECONDS = 600
 # (docs/NATIVE_RECORDS.md, Visual review)
 GEOMETRY_ONLY = {"STA_NATIVE_MATERIALS": "0", "STA_TEXTURE_UPLOAD_FALLBACK": "1", "STA_SCREEN_RECORD_FALLBACK": "1"}
 WANDER_VBLANKS = 2400
+# The pictures stage: a picture is averaged to blocks of 4 by 4, and a block is unlike when a colour is more than
+# BLOCK_LEVELS off. Sharper textures, fire's finer blending and the light across a wall that the picture's edge cuts make
+# 315 of the 17,920 at most (seeds 6 to 9, 2026-12-28); a layer of moss lost from a pillar made 865.
+PICTURES_EVERY, BLOCK_LEVELS, BLOCKS_UNLIKE = 49, 20, 500
 # What the hands do while wandering: in the world, and once SELECT has opened the menus
 WANDER = {"lup": 12, "rleft": 5, "rright": 5, "lleft": 2, "lright": 2, "ldown": 1, "rup": 1, "rdown": 1, "l1": 4, "r1": 4,
           "l2": 1, "r2": 1, "circle": 4, "square": 2, "triangle": 2, "start": 1, "select": 1}
@@ -237,6 +245,25 @@ class Checks:
             return round(100 * at_30 / at_60)
         return [part], "% of the 30 Hz speed at 60 Hz"
 
+    def pictures(self):
+        def part(area):
+            last = sta_runs.IN_AREA + WANDER_VBLANKS
+            moments = range(sta_runs.IN_AREA + 61, last - 2, PICTURES_EVERY)
+            presses = sta_runs.presses(sta_runs.NEW_GAME + wandering(self.args.seed, area, last))
+            for draw in ("native", "ps2"):
+                name = f"pictures_{area}_{draw}"
+                self.play(name, last, ["--draw", draw, "--frame-rate", "30", "--start-area", str(area),
+                                       "--dump-frames", str(self.folder / name),
+                                       "--dump-at", ",".join(map(str, moments)), *presses], {"STA_SAME_LIGHT": "1"})
+            for at in moments:
+                native, ps2 = (blocks(self.folder / f"pictures_{area}_{draw}" / f"frame_{at:06d}.png")
+                               for draw in ("native", "ps2"))
+                unlike = int((abs(native - ps2).max(axis=2) > BLOCK_LEVELS).sum())
+                if unlike > BLOCKS_UNLIKE:
+                    raise Failed(f"area {area}, seed {self.args.seed}, vblank {at}: {unlike} blocks unlike the PS2's")
+            return len(moments)
+        return [partial(part, a) for a in self.areas((12, 61, 91), sta_runs.AREAS)], "pictures as the PS2's way"
+
     def wander(self):
         sanitized = Path(sta_runs.ROOT) / "out" / "linux-clang-asan" / "citadel"
         exe = self.args.exe if self.args.quick or not sanitized.exists() else str(sanitized)
@@ -300,7 +327,7 @@ class Checks:
 
 
 STAGES = ["shader", "coverage", "textures", "same_game", "geometry", "fog", "states", "repeat", "few_sets", "saves",
-          "slow_gpu", "wander", "vulkan"]
+          "slow_gpu", "wander", "pictures", "vulkan"]
 
 
 def checked_draws(area, log):
@@ -317,6 +344,12 @@ def checked_draws(area, log):
     if wrong or int(images[1]) > ui_fallback or int(images[2]):
         raise Failed(f"area {area}: {wrong or images[0]}")
     return sum(int(r[1]) for r in rows)
+
+
+def blocks(path):
+    """A picture averaged to 160 by 112"""
+    with Image.open(path) as picture:
+        return numpy.asarray(picture.convert("RGB").resize((160, 112), Image.Resampling.BOX), float)
 
 
 def wandering_picture(seed, area):

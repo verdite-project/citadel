@@ -130,8 +130,19 @@ void port_draw_billboard_material(uint32_t mark, const PortDrawMaterial *surface
     }
 }
 
+/* STA_SAME_LIGHT, to compare whole pictures: the PS2's way of drawing gets the native fog, and native drawing the
+   point lights as VU1 reads them, a frame ahead */
+static int same_light(void) {
+    static int same = -1;
+
+    if (same < 0) {
+        same = getenv("STA_SAME_LIGHT") != NULL;
+    }
+    return same;
+}
+
 int port_draw_blend_fog(float total) {
-    return !native_fog || total != 0.0f;
+    return !(native_fog || same_light()) || total != 0.0f;
 }
 
 int port_draw_native_on(void) {
@@ -741,7 +752,7 @@ static int prepare(const DrawRecordKept *k) {
     /* VU1 sees the live double-buffered Glow table at DMA time. Match that
        input for the vertex comparison. Native motion keeps the frame's own
        lights, frozen when the game handed over the frame. */
-    if (compare_lighting && r->point_light_count && lights) {
+    if ((compare_lighting || same_light()) && r->point_light_count && lights) {
         for (uint32_t i = 0; i < r->point_light_count; ++i) {
             chain.reference_lights[i] = *lights->at[i];
         }

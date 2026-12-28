@@ -96,6 +96,14 @@ the GS's. Faces that share a plane but not their three corners can still differ 
 The order also picks the diagonal of a face clipped at the picture's edge, which moves its light and fog by
 a few levels (15 at most over the 28 area starts, areas 70 and 91 as near to paraLLEl-GS as before).
 
+Since 2026-12-28 native drawing has the 16-bit depth of the game's own Z buffers (`D16_UNORM`; Holyland's
+`depth-by-layers.md` came to the same). Whole numbers tie by themselves, wherever two surfaces come within a level, and
+the later draw shows. D32F lost layers the maps lay over a surface as meshes of their own: the moss on area 61's
+pillars. Over 1,344 pictures of random play in 28 areas, where the two depths drew differently D16 was nearer the PS2's
+way in 2,844 blocks of 4 by 4 pixels and D32F in 4; pixels that flicker (standing, turning and walking, 60 Hz, 3x) were
+as many with either. `STA_NATIVE_D32=1` brings D32F back, and the rest of this section, up to the pairing of poses, is
+about it.
+
 Objects set into the map lie in its planes too: a wall that breaks can cover the map's own wall and ceiling around
 the hole (area 43), cut into other triangles and placed by a matrix of its own. The game draws an area's parts
 first and its objects after them, so on the GS the object shows wherever both come to the same whole Z. One level
@@ -104,7 +112,7 @@ either way, and the ceiling came through the wall in patches that changed as the
 that is not a map part (`model_draw_over_map`, from `PORT_DRAW_MAP_PART`) is therefore taken as half a level nearer
 (`nearer_levels` in `scn_model.vert`); particles keep their depth. Half, since whole numbers put a surface d levels
 behind another (0 <= d <= 1) at the same Z in a share 1 - d of the places: up to half a level the object shows more
-often than not. `STA_NATIVE_D16=1` ties by itself and gets none.
+often than not. D16 ties by itself and gets none.
 
 Still left to rounding: two parts of the map that overlap without sharing their corners, and two objects that do.
 Where two areas are loaded, the second's parts are drawn after the first's objects and would win those ties on the
@@ -137,7 +145,7 @@ environment sprites and ten depth strips. Dual rendering retains the original pa
 ## Isolating differences
 
 - `STA_NATIVE_MATERIALS=0` keeps the previous pixel arithmetic and depth format for geometry comparisons.
-- `STA_NATIVE_D16=1` restores the original depth format independently of material shading.
+- `STA_NATIVE_D32=1` gives native drawing a float depth instead of the game's 16 bits.
 - `STA_BILLBOARD_RECORD_FALLBACK=1` restores the VU1 billboard path for motion comparisons.
 - `STA_NATIVE_UI=0` sends UI and screen draws through their original packets.
 - `STA_SCREEN_RECORD_FALLBACK=1` isolates the screen passes while leaving UI records enabled.
@@ -231,7 +239,7 @@ For a geometry-only comparison set `STA_NATIVE_MATERIALS=0`, `STA_TEXTURE_UPLOAD
 and `STA_SCREEN_RECORD_FALLBACK=1`. The diagnostic path reproduces wrapped billboard corners
 and the original per-vertex and particle colour conversion. When VU1 also runs it reads the point
 lights at the same instant as the reference. Normal rendering uses frame-stable light records, unwrapped particle
-positions, floating-point shading, D32F and the native screen layers.
+positions, floating-point shading, D32F (until 2026-12-28) and the native screen layers.
 
 With those layers isolated, 32-frame 30 Hz runs of `tools/native_motion.py` with 32-pixel tiles
 passed the default spatial and temporal thresholds for the boatman and areas 11, 70 and 91. With
@@ -263,7 +271,8 @@ throughout that sequence.
 Normal native rendering keeps the last valid blend for a zero-weight update and still publishes it
 to the active buffer. The reference, packet recording, dual-renderer comparison and
 `STA_NATIVE_MATERIALS=0` retain the original inputs. Consequently, use a normal native run to
-judge the correction. The before/after census captures changed in 18 area starts and the area 61
+judge the correction. `STA_SAME_LIGHT=1`, to compare whole pictures, gives
+every way of drawing the corrected fog, and native drawing the point lights a frame ahead, as VU1 reads them. The before/after census captures changed in 18 area starts and the area 61
 menu. All 20 paired PS2 draw captures from areas 43 and 63 remained identical.
 
 Run `python tools/native_fog_test.py --out out/fog --render-size 2560x1440` with `STA_DISC` set.

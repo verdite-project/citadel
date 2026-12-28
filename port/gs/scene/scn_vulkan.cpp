@@ -3650,7 +3650,7 @@ int scene_open(PortGsPacing pacing, uint32_t scale_x, uint32_t scale_y) {
     g->pacing = pacing;
     const char *materials = std::getenv("STA_NATIVE_MATERIALS");
     g->native_materials = port_options.draw_native && (!materials || std::strcmp(materials, "0") != 0);
-    g->depth_float = g->native_materials && std::getenv("STA_NATIVE_D16") == nullptr;
+    g->depth_float = g->native_materials && std::getenv("STA_NATIVE_D32") != nullptr;
     g->native_history = port_options.draw_native && !port_options.compare_renderers && !port_options.record_gs &&
                         port_options.vu1 == PORT_VU1_C && !std::getenv("STA_SCREEN_RECORD_FALLBACK") &&
                         (!std::getenv("STA_NATIVE_UI") || std::strcmp(std::getenv("STA_NATIVE_UI"), "0") != 0);
