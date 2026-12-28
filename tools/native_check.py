@@ -17,6 +17,7 @@ Stages:
   repeat    the same run twice gives the same pictures byte for byte
   few_sets  the pictures with descriptor pools of 5 sets, filled at once, the same as with the usual ones
   saves     the ending played to its save screen, saved to the card and loaded; and left without a save
+  slow_gpu  on Mesa's software renderer, far too slow for it, the game at 60 Hz as fast as at 30
   vulkan    the validation layer, synchronization included, over a stretch of play
 
 --quick keeps each stage and plays fewer areas. The parts of the stages run --jobs at a time. The pictures of a stage
@@ -29,6 +30,7 @@ from functools import partial
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -41,6 +43,7 @@ PART_SECONDS = 600
 # The PS2's filtering, fog and screen passes on both sides, so that what is left to differ is the geometry
 # (docs/NATIVE_RECORDS.md, Visual review)
 GEOMETRY_ONLY = {"STA_NATIVE_MATERIALS": "0", "STA_TEXTURE_UPLOAD_FALLBACK": "1", "STA_SCREEN_RECORD_FALLBACK": "1"}
+SOFTWARE_VULKAN = Path("/usr/share/vulkan/icd.d/lvp_icd.x86_64.json")
 # SDL's own swapchain semaphores, not the renderer's
 KNOWN_VALIDATION = ("VUID-vkQueueSubmit-pSignalSemaphores-00067",)
 
@@ -196,6 +199,37 @@ class Checks:
             return 4
         return [part], "endings played, saved and loaded"
 
+    def slow_gpu(self):
+        if not SOFTWARE_VULKAN.exists():
+            raise Failed(f"no {SOFTWARE_VULKAN}: install Mesa's software Vulkan driver")
+        slow = {"VK_DRIVER_FILES": str(SOFTWARE_VULKAN), "LP_NUM_THREADS": "2"}
+        play = ["--draw", "native", "--start-area", "70", *sta_runs.presses(sta_runs.NEW_GAME)]
+
+        def part():
+            state = self.folder / "slow_gpu"
+            state.mkdir()
+            self.play("slow_gpu/save", 4802, [*play, "--state-save-at", "4800"], slow)
+
+            def timed(rate):
+                """seconds of play, both rates at once so that they share the computer alike"""
+                folder = state / str(rate)
+                shutil.copytree(state / "save" / "states", folder / "states")
+                began = time.monotonic()
+                log = sta_runs.run(self.args.exe, self.args.disc, 5100,
+                                   ["--renderer", "scene", *play, "--state-load", "0", "--frame-rate", str(rate)],
+                                   log_path=self.folder / f"slow_gpu_{rate}.log", headless=False, fast=False,
+                                   env={**slow, "STA_DATA_DIR": str(folder), "STA_HIDDEN_WINDOW": "1",
+                                        "SDL_AUDIODRIVER": "dummy"})
+                return time.monotonic() - began, log
+            with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                (at_30, _), (at_60, log) = pool.map(timed, (30, 60))
+            if at_30 < 1.15 * 300 / 59.94:
+                raise Failed(f"not slow: 300 vblanks at 30 Hz took {at_30:.1f} s")
+            if at_60 > 1.3 * at_30 or "the renderer behind the game" not in log:
+                raise Failed(f"300 vblanks took {at_60:.1f} s at 60 Hz, {at_30:.1f} s at 30")
+            return round(100 * at_30 / at_60)
+        return [part], "% of the 30 Hz speed at 60 Hz"
+
     def vulkan(self):
         def part():
             log = self.area("vulkan", 70, 5000, 5004, env={"VK_INSTANCE_LAYERS": "VK_LAYER_KHRONOS_validation",
@@ -211,7 +245,7 @@ class Checks:
 
 
 STAGES = ["shader", "coverage", "textures", "same_game", "geometry", "fog", "states", "repeat", "few_sets", "saves",
-          "vulkan"]
+          "slow_gpu", "vulkan"]
 
 
 def clear_pictures(folder, stage):

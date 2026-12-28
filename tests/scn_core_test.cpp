@@ -861,6 +861,50 @@ static void test_pull() {
     CHECK(made + passed + nearer == 240);
 }
 
+// The game first (scn_pull.h): a renderer behind gives way, and pictures between rest where half of them do
+static void test_gives_way() {
+    CHECK(!gives_way(0));
+    CHECK(!gives_way(1)); // (the vblank sent ahead of its time)
+    CHECK(gives_way(2));
+
+    const double vblank = 1.0 / 30.0; // (every second one shows no new frame)
+    BetweenRest rest;
+    double now = 100.0;
+    for (int i = 0; i < 300; i++, now += vblank) { // one in five left out: tried on
+        rest.vblank(now, i % 5 == 0);
+        CHECK(!rest.resting(now));
+    }
+    // all of them left out: rests once judged, then longer each time, never past the most
+    double tried = 0, rested = 0, longest = 0;
+    for (int i = 0; i < 120 * 30; i++, now += vblank) {
+        if (rest.resting(now)) {
+            rested += vblank;
+            continue;
+        }
+        double before = now;
+        rest.vblank(now, true);
+        tried += vblank;
+        if (rest.resting(now)) {
+            double until = now;
+            while (rest.resting(until)) {
+                until += 0.01;
+            }
+            longest = std::max(longest, until - before);
+        }
+    }
+    CHECK(tried < 10.0 && rested > 110.0);
+    CHECK(longest > 15.9 && longest < 16.1);
+    // well again: tried on after the last rest, and a rest much later is a short one
+    for (int i = 0; i < 40 * 30; i++, now += vblank) {
+        rest.vblank(now, false);
+    }
+    CHECK(!rest.resting(now));
+    for (int i = 0; !rest.resting(now) && i < 5 * 30; i++, now += vblank) {
+        rest.vblank(now, true);
+    }
+    CHECK(rest.resting(now) && !rest.resting(now + 1.05));
+}
+
 // A vblank shown again (scn_repeat.h): only a scene that sends nothing, lets go of no buffer shown and reads out the
 // same as the last picture
 static void test_repeat() {
@@ -1543,6 +1587,7 @@ int main() {
     test_off_picture();
     test_budget();
     test_pull();
+    test_gives_way();
     test_turn_lead();
     test_repeat();
     test_vu_float();

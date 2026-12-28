@@ -423,8 +423,10 @@ struct VkState {
     std::deque<Slot *> in_flight; // submitted and not seen done, in order
     uint64_t serial = 0;
     struct {
-        uint64_t offered = 0, made = 0, passed = 0, later_nearer = 0, none = 0, no_room = 0;
+        uint64_t offered = 0, made = 0, passed = 0, later_nearer = 0, none = 0, no_room = 0, game_first = 0;
     } pulled; // (the log at the end)
+    BetweenRest between_rest;
+    uint64_t own_left_out = 0; // vblanks' own pictures of no new game frame, left out as the renderer was behind
 
     // A vblank shown again (scn_repeat.h)
     LastPicture last_own; // the last vblank's own picture made, from its scene (not a picture between)
@@ -4041,14 +4043,19 @@ void scene_close() {
             std::fprintf(stderr,
                          "[port] scene renderer: pictures between by pull: %llu offered, %llu made; left out: %llu "
                          "passed, %llu for a nearer moment, %llu with none to make (a cut, no frame), %llu with no room "
-                         "on the GPU by their time; a picture between %.2f ms to record, %.2f on the GPU (planned)\n",
+                         "on the GPU by their time, %llu for the game's own (the renderer behind); a picture between %.2f ms to record, %.2f on the GPU (planned)\n",
                          static_cast<unsigned long long>(g->pulled.offered),
                          static_cast<unsigned long long>(g->pulled.made),
                          static_cast<unsigned long long>(g->pulled.passed),
                          static_cast<unsigned long long>(g->pulled.later_nearer),
                          static_cast<unsigned long long>(g->pulled.none),
                          static_cast<unsigned long long>(g->pulled.no_room),
+                         static_cast<unsigned long long>(g->pulled.game_first),
                          g->budget.cpu_s(PictureKind::between) * 1e3, g->budget.gpu_s(PictureKind::between) * 1e3);
+        }
+        if (g->own_left_out != 0) {
+            std::fprintf(stderr, "[port] scene renderer: %llu vblanks' pictures left out, the renderer behind the game\n",
+                         static_cast<unsigned long long>(g->own_left_out));
         }
         if (g->textures_most.count != 0) {
             std::fprintf(stderr, "[port] scene renderer: at most %zu textures held, %.1f MB\n", g->textures_most.count,
@@ -4772,6 +4779,12 @@ public:
         idle_.notify_all();
     }
 
+    // (the renderer's thread) The vblanks sent and not done, the one being drawn too
+    uint64_t vblanks_behind() {
+        std::lock_guard<std::mutex> hold(lock_);
+        return vblanks_sent_ - vblanks_done_;
+    }
+
     // (the game's thread) Its vblank's answer (0 if the thread went first)
     int wait_reply(const Reply &reply) {
         static ZoneId zone;
@@ -5096,6 +5109,30 @@ void wait_to_turn(const VblankPicture &v) {
     std::this_thread::sleep_for(std::chrono::duration<double>(wait_s));
 }
 
+// (the renderer's thread) How the vblank's own picture is drawn
+enum class OwnPicture : uint8_t {
+    moved,    // between the game's frames at its time, where it can be
+    as_it_is, // the game's frame as it was sent, as at 30
+    left_out, // none: the window keeps the one it has
+};
+
+// (the renderer's thread) Only a window's timed picture gives way (scn_pull.h): dumps, comparing and --fast draw all
+OwnPicture own_picture(const VblankPicture &v, bool game_frame, bool nothing) {
+    if (v.reply != nullptr || v.shown_s <= 0 || !(v.want & PORT_GS_IMAGE) || g->frame_rate < 60 || !th->own_thread) {
+        return OwnPicture::moved;
+    }
+    double now = port_wall_seconds();
+    bool new_scene = game_frame || !nothing;
+    bool leave_out = !new_scene && gives_way(th->inbox.vblanks_behind() - 1);
+    if (!new_scene) {
+        g->between_rest.vblank(now, leave_out);
+    }
+    if (leave_out) {
+        return OwnPicture::left_out;
+    }
+    return g->between_rest.resting(now) ? OwnPicture::as_it_is : OwnPicture::moved;
+}
+
 // (the renderer's thread) A vblank: its scene built and recorded (or its picture the last one's again), its picture
 // handed out, the sender answered
 void vsync_now(VblankPicture &v) {
@@ -5157,7 +5194,9 @@ void vsync_now(VblankPicture &v) {
     if (game_frame) {
         keep_frame(vblank); // (its picture, as every other, a picture between from the frame before: make_own)
     }
-    float t = game_frame || nothing || replay ? between_time(vblank, v.phase) : -1.0f;
+    const OwnPicture own = own_picture(v, game_frame, nothing);
+    const bool timed = own == OwnPicture::moved && (game_frame || nothing || replay);
+    float t = timed ? between_time(vblank, v.phase) : -1.0f;
     if (std::getenv("STA_SCENE_BETWEEN_LOG") != nullptr && t < 0.0f) {
         std::fprintf(stderr, "[port] no between at vblank %llu: %s, kept frame %llu, interval %llu, batches before %zu\n",
                      static_cast<unsigned long long>(vblank), nothing ? "nothing sent" : "a scene that is no frame",
@@ -5170,7 +5209,12 @@ void vsync_now(VblankPicture &v) {
     }
     PictureMotion moved = t >= 0.0f ? moved_matrices(t, target, v.shown_s) : PictureMotion{};
     bool again = !game_frame && moved.empty() && repeats_vblank(v);
-    if (again && !repeat_check()) {
+    if (own == OwnPicture::left_out) {
+        g->own_left_out++;
+        if (v.want & PORT_GS_SMALL) {
+            th->pixels.again();
+        }
+    } else if (again && !repeat_check()) {
         show_again(v);
     } else {
         make_own(v, game_frame ? g->frame : g->scene, moved, target, again);
@@ -5256,6 +5300,10 @@ Slot *render_between(const BetweenPicture &b) {
 // would be ready no later; handed out to be shown at its time
 void between_now(const BetweenPicture &b) {
     g->pulled.offered++;
+    if (gives_way(th->inbox.vblanks_behind()) || g->between_rest.resting(port_wall_seconds())) {
+        g->pulled.game_first++;
+        return;
+    }
     for (;;) {
         double now = port_wall_seconds();
         if (now >= g->budget.begin_at_s(PictureKind::between, b.shown_s)) {

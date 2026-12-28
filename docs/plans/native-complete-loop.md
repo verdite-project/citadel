@@ -34,7 +34,7 @@ check it works without a person, faster, and Citadel brought up to Holyland.
       6993db9c), a crash's left-over .tmp (7da591c3, 42a46ac8).
    b. (not needed: Citadel never closes a quiet device, SDL moves its streams to the new one, and its sound driver is
       its own; not tried with a real sleep) Sound comes back after the computer sleeps (16ef25bb); stopping all sounds and the voices' flags (6dfde1d2).
-   c. A renderer that cannot keep up lowers the rate, not the game (4dfe023d).
+   c. (done in round 3) A renderer that cannot keep up lowers the rate, not the game (4dfe023d).
    d. Speed: waits slept to the moment (c79d6a71), a native batch joined to the last (e8f0ee40), a part as one mesh
       (cbc75071), a scene's records made once for its pictures between (ed69f276), the block hash in four lanes
       (1df04d4e), widescreen's packet copies (f79742a1), the DMA's polling (df595887).
@@ -77,3 +77,6 @@ check it works without a person, faster, and Citadel brought up to Holyland.
   a full disk in the middle of a save lost the old save too, and a write that fell short passed for a save.
   Differs from Holyland: one step replaces the file, with no .bak.
 - `native_check.py --stages saves`: the ending played, saved and loaded (tools/ending_test.py), native and ps2.
+- A slow GPU no longer slows the game at 60 Hz and above (docs/SCENE_RENDERER.md, "The game first"): 29% of full speed
+  before, 73% after, on a software renderer standing in for one. Differs from Holyland: Citadel always waited at every
+  vblank, so it never fell seconds behind; what cost it was the vblank's own picture, which gives way too.
