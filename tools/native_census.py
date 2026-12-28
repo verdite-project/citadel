@@ -2,12 +2,14 @@
 """Measure native draw coverage on the motion tour, with an isolated profile per case.
 
 Use --strict to fail on packet draws, GS memory reads or missing model
-batches in any case. The walk includes movies and menus.
+batches in any case, and on a material taken from GS registers anywhere
+in the run, its movies, menus and loads included.
 """
 import argparse
 import concurrent.futures
 import csv
 from pathlib import Path
+import re
 import sys
 
 import motion_compare
@@ -35,7 +37,17 @@ COUNTS = {
     "world_fallback": "world draws using compatibility materials",
     "bytes_skipped": "texture bytes skipped",
 }
-GATES = [k for k in COUNTS if k.endswith("_fallback")] + ["gif_primitives", "gs_bytes", "ui_mismatches", "vu_runs"]
+GATES = [k for k in COUNTS if k.endswith("_fallback")] + ["gif_primitives", "gs_bytes", "ui_mismatches", "vu_runs",
+                                                          "run_fallback"]
+# The renderer's own count at the end of a run, from the first vblank on: the census starts once play does
+RUN_MATERIALS = re.compile(r"(?:model|light map|particle|UI) materials: \d+ native, (\d+) fallback, (\d+) mismatches")
+
+
+def run_fallback(log):
+    found = RUN_MATERIALS.findall(log)
+    if len(found) != 4:
+        raise RuntimeError(f"{len(found)} of the 4 counts of materials in the log")
+    return sum(int(fallback) + int(mismatches) for fallback, mismatches in found)
 
 
 def run_case(args, item):
@@ -63,6 +75,7 @@ def run_case(args, item):
         rows = {r[0]: int(r[1]) for r in csv.reader(f, delimiter="\t") if r and not r[0].startswith("#")}
     row = {"case": name, **{key: rows[source] for key, source in COUNTS.items()}}
     row["vu_runs"] = sum(n for label, n in rows.items() if label.startswith("VU1 0x")) + rows["VU1 runs at another start"]
+    row["run_fallback"] = run_fallback(log)
     return row
 
 
@@ -85,13 +98,13 @@ def main():
         cases = {name: cases[name] for name in args.cases.split(",")}
     failed = []
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool, (args.out / "results.csv").open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["case", *COUNTS, "vu_runs"])
+        writer = csv.DictWriter(f, fieldnames=["case", *COUNTS, "vu_runs", "run_fallback"])
         writer.writeheader()
         for row in pool.map(lambda item: run_case(args, item), cases.items()):
             writer.writerow(row)
             f.flush()
             active = [f"{k}={row[k]}" for k in GATES if row[k]]
-            if row["ui_compat"] and row["case"].startswith("area_"):
+            if row["ui_compat"]:
                 active.append(f"ui_compat={row['ui_compat']}")
             print(row["case"], row["models"], "batches", *active, flush=True)
             if active or not row["models"]:

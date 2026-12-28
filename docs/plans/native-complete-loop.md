@@ -123,3 +123,23 @@ check it works without a person, faster, and Citadel brought up to Holyland.
 - 72 of 72 tests in both builds; native_check --quick: vulkan, states, repeat, few_sets, saves, same_game passed (the
   other six not rerun: nothing they draw changed). Not tried in a window on the screen.
 - Next: 6d (Holyland's speed work, measured), 5b, then native_check in full.
+
+### Round 8 (03:39-04:10): the CPU's work, and the last fallback
+
+- Where the CPU's time goes was measured first (`--profile-at`, 240 Hz, 3x). It was not in Holyland's list but here:
+  - Texture animations (scrolling water, lava, sky) took 28 to 36% of the game thread, a channel at a time. Now rows in
+    vector loops: `port/include/port/texture_layer.h` (new), 3.7 times faster.
+  - SDL 3.4.14 and later wait for the GPU in every SDL_FlushRenderer, and keeping the overlays' text whole
+    (vertex_slots) flushed up to 12 times a picture. One is enough there.
+  - Each picture between paired the frame's models with the last frame's again: now once a frame.
+  - Game thread 212 to about 122 ms a second (area 70) and 209 to about 141 (91); scene thread 132 to about 118 and 185
+    to 178. Pictures the same byte for byte (336 of 6 areas).
+- 6d's other items: a packet hash in four lanes, copies, joined batches and shared meshes are not where Citadel's time
+  goes now (each under 3%): left. Waking the renderer's thread for packets a handful at a time was tried: within the
+  measure's noise in area 70, 4% in 91, dropped.
+- `native_check.py` in full, twelve stages over all areas: passed (79d2f82).
+- Its census only counted from the start of play. Over whole runs ten triangles still took their material from GS
+  registers: the black between loads. It has its own now (PORT_UI_BLEND_REPLACE), and the coverage stage fails on any
+  fallback anywhere in a run, movies, menus and loads included. None is left.
+- Two texture uploads a frame (the HUD's, 51 KB) still go into the GS memory nobody reads: the way back should a 2D
+  batch ever not match its record. Left.

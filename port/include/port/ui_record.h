@@ -19,7 +19,8 @@ typedef enum PortUiBlend {
     PORT_UI_BLEND_COMPAT,
     PORT_UI_BLEND_ALPHA,
     PORT_UI_BLEND_ADDITIVE,
-    PORT_UI_BLEND_SHADE
+    PORT_UI_BLEND_SHADE,
+    PORT_UI_BLEND_REPLACE /* times its alpha, nothing of what was there: the black between loads (ALPHA 0x88) */
 } PortUiBlend;
 PortUiBlend port_ui_set_blend(PortUiBlend blend);
 void port_ui_select_blend(PortUiBlend blend);
