@@ -252,6 +252,7 @@ add_library(sta_port STATIC
     port/platform/widescreen.c
     port/platform/fov.c
     port/platform/pacing.c
+    port/platform/auto_scale.c
     port/platform/game_speed.c
     port/platform/hud_fade.c
     port/platform/stats.c
@@ -594,6 +595,9 @@ add_executable(pacing_test tests/pacing_test.c port/platform/pacing.c port/platf
 target_include_directories(pacing_test PRIVATE port/include)
 target_link_libraries(pacing_test PRIVATE m)
 add_test(NAME pacing COMMAND pacing_test)
+add_executable(auto_scale_test tests/auto_scale_test.c port/platform/auto_scale.c)
+target_include_directories(auto_scale_test PRIVATE port/include)
+add_test(NAME auto_scale COMMAND auto_scale_test)
 add_executable(game_speed_test tests/game_speed_test.c port/platform/game_speed.c tests/game_speed_stubs.c)
 target_include_directories(game_speed_test PRIVATE port/include)
 target_link_libraries(game_speed_test PRIVATE m)

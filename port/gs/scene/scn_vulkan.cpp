@@ -6056,6 +6056,19 @@ int scene_set_scale(uint32_t scale_x, uint32_t scale_y) {
     return post(change, false) && th->inbox.wait_reply(reply) == 1 ? 1 : 0;
 }
 
+int scene_auto_scale_most() {
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(g->physical, &props);
+    switch (props.deviceType) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+        return PORT_GS_SCALE_MOST;
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+        return 2;
+    default:
+        return 1;
+    }
+}
+
 // (any thread) the GPU and its driver, for a problem report
 void scene_describe(char *out, size_t size) {
     if (size == 0) {
@@ -6109,4 +6122,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_billboard,
                                                  scn::scene_shadow_volume,
                                                  scn::scene_ui,
-                                                 scn::scene_capture_between};
+                                                 scn::scene_capture_between,
+                                                 scn::scene_auto_scale_most};

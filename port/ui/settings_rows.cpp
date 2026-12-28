@@ -15,6 +15,7 @@ extern "C" {
 #include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/automap.h"
+#include "port/auto_scale.h"
 #include "port/controls.h"
 #include "port/fov.h"
 #include "port/game_speed.h"
@@ -62,9 +63,10 @@ const auto antialias_methods = labelled<PORT_AA_COUNT>(antialias_entry);
 const auto screen_shaders = labelled<PORT_SCREEN_COUNT>(screen_entry);
 const auto hud_fades = labelled<PORT_HUD_FADE_COUNT>(hud_fade_entry);
 
-constexpr Choice scales[] = {{"1x (640 x 448)", 1},   {"2x (1280 x 896)", 2},  {"3x (1920 x 1344)", 3},
+constexpr Choice scales[] = {{"Automatic", PORT_SCALE_AUTO},
+                             {"1x (640 x 448)", 1},   {"2x (1280 x 896)", 2},  {"3x (1920 x 1344)", 3},
                              {"4x (2560 x 1792)", 4}, {"5x (3200 x 2240)", 5}, {"6x (3840 x 2688)", 6}};
-static_assert(std::size(scales) == PORT_GS_SCALE_MOST);
+static_assert(std::size(scales) == PORT_GS_SCALE_MOST + 1);
 constexpr Choice anisotropy_taps[] = {{"Off", 1}, {"2x", 2}, {"4x", 4}, {"8x", 8}, {"16x", 16}};
 constexpr Choice frame_rates[] = {{"30 (the PS2's)", 30},
                                   {"40", 40},
@@ -156,7 +158,12 @@ const SettingRow display_rows[] = {
 bool scene_renderer() { return port_gs_makes_pictures_between() != 0; }
 bool between_pictures() { return scene_renderer() && (port_options.draw_native || port_options.native_draw); }
 bool scales_live() { return port_gs_scales_live() != 0; }
-int get_scale() { return port_options.scale; }
+int get_scale() { return port_gs_scale_chosen(); }
+void describe_scale(int scale, char *out, size_t size) {
+    if (scale == PORT_SCALE_AUTO) {
+        std::snprintf(out, size, "Automatic (%dx)", port_options.scale);
+    }
+}
 void set_scale(int scale) { port_gs_set_scale(scale); }
 int get_frame_rate() { return port_options.frame_rate; }
 void set_frame_rate(int rate) { port_gs_set_frame_rate(rate); }
@@ -266,14 +273,14 @@ constexpr std::array<Choice, std::size(retro_presets)> retro_preset_choices = []
 const SettingRow graphics_rows[] = {
     {"Resolution",
      "A multiple of the PS2's 640 x 448 the 3D is drawn at, then fitted to the window. Higher is sharper and asks more "
-     "of the graphics card.",
+     "of the graphics card.\nAutomatic: as large as the window shows it.",
      RowKind::choice,
      scales,
      {},
      get_scale,
      set_scale,
      nullptr,
-     nullptr,
+     describe_scale,
      nullptr,
      scales_live},
     {"Frame Rate",

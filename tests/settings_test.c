@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/auto_scale.h"
 #include "port/platform.h"
 #include "port/hud_fade.h"
 #include "port/settings.h"
@@ -305,6 +306,13 @@ int main(void) {
     /* each value of its kind and range taken, the others the defaults' */
     PortSettings s = port_settings_parse("{\"scale\": 2, \"frame_rate\": 120, \"sharp\": true}", defaults);
     CHECK(s.scale == 2 && s.frame_rate == 120 && s.sharp == 1 && s.renderer == PORT_RENDERER_SCENE);
+    s = port_settings_parse("{\"scale\": \"auto\"}", s);
+    CHECK(s.scale == PORT_SCALE_AUTO);
+    {
+        char *text = port_settings_text(&s);
+        CHECK(text != NULL && strstr(text, "\"auto\"") != NULL && same(port_settings_parse(text, defaults), s));
+        free(text);
+    }
     s = port_settings_parse("{\"scale\": 9, \"frame_rate\": 400, \"renderer\": \"vulkan\", \"native_draw\": 0,"
                             " \"fullscreen\": \"yes\", \"scale\": 2.5}",
                             defaults);

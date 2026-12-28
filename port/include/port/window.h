@@ -62,6 +62,10 @@ void port_window_set_vsync(int vsync);
 void port_window_facts(char *out, size_t size);
 /* Opens a link (https:// or file://) in the system's browser or file manager; 0 when it could not (it says why) */
 int port_window_open_url(const char *url);
+/* How large the window shows the picture, in its pixels; 0, with nothing written, without a window. The game's thread. */
+int port_window_picture_size(int *width, int *height);
+/* (tests: --debug-at window-720, window-1440) The window made this large, as if its edge was dragged */
+void port_window_set_size(int width, int height);
 /* The way out closing the window takes, at its next events (the player menu's Quit to Desktop) */
 void port_window_ask_quit(void);
 /* The screen's refreshes a second as the system names it, rounded; 0 when not known (no window) */

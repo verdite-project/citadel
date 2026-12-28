@@ -44,7 +44,7 @@ check it works without a person, faster, and Citadel brought up to Holyland.
    d. Speed: waits slept to the moment (c79d6a71), a native batch joined to the last (e8f0ee40), a part as one mesh
       (cbc75071), a scene's records made once for its pictures between (ed69f276), the block hash in four lanes
       (1df04d4e), widescreen's packet copies (f79742a1), the DMA's polling (df595887).
-   e. (40, 45 and Quit done in round 6; the automatic scale open) Automatic scale (3d016a98 and before it); frame rates 40 and 45 and Quit to Desktop (476fdb9b).
+   e. (done in rounds 6 and 7) Automatic scale (3d016a98 and before it); frame rates 40 and 45 and Quit to Desktop (476fdb9b).
    f. (done in round 5; menus already step on the press, a run toggle has nothing to do here) Controls: right stick speed 0.5x and 0.75x (edf6e571), run and walk-forward toggles (ce669eb4, 3b771dd8),
       menus take each quick tap (a4b342e0).
 
@@ -112,3 +112,14 @@ check it works without a person, faster, and Citadel brought up to Holyland.
   that was a little late was lost. It now hands out none and the late one is shown.
 - Quit to Desktop, a section of its own: chosen in a run, the game ended as when the window is closed.
 - 71 of 71 tests in both builds, native_check --quick all twelve stages.
+
+### Round 7 (03:33): the automatic resolution
+
+- New: `port/include/port/auto_scale.h` (interface), `--scale auto`, Graphics > Resolution > Automatic. A new player
+  starts with it; a settings.json from before keeps its number (the owner's 3).
+- On the card, the window at 1440 lines: 3x, 4 across; at 720: 2x, 2 across; sizes changed within 15 vblanks: one
+  change. On the software renderer with ASan and UBSan: stays 1x, nothing reported.
+- Differs from Holyland: up to 6x (theirs 4x), a new size waits a quarter of a second.
+- 72 of 72 tests in both builds; native_check --quick: vulkan, states, repeat, few_sets, saves, same_game passed (the
+  other six not rerun: nothing they draw changed). Not tried in a window on the screen.
+- Next: 6d (Holyland's speed work, measured), 5b, then native_check in full.

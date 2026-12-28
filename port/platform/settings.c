@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/auto_scale.h"
 #include "port/data_dir.h"
 #include "port/gs_backend.h"
 #include "port/host.h"
@@ -35,7 +36,7 @@ static PortSettings now(void) {
     PortSettings s;
 
     s.renderer = port_options.renderer;
-    s.scale = port_options.scale;
+    s.scale = port_gs_scale_chosen();
     s.frame_rate = port_options.frame_rate;
     s.native_draw = port_options.native_draw;
     s.draw_native = port_options.draw_native;
@@ -152,7 +153,7 @@ static void log_controls(const PortControls *controls) {
 
 void port_settings_load(void) {
     PortSettings defaults = {port_options.renderer,
-                             port_options.scale,
+                             PORT_SCALE_AUTO, /* (a new player's; a file from before has its number) */
                              port_options.frame_rate,
                              port_options.native_draw,
                              port_options.ps2_scanout,
@@ -190,7 +191,8 @@ void port_settings_load(void) {
         port_log("settings: a write that failed is not tried again at the end");
     }
     port_options.renderer = settings.kept.renderer;
-    port_options.scale = settings.kept.scale;
+    port_options.scale_auto = settings.kept.scale == PORT_SCALE_AUTO;
+    port_options.scale = port_options.scale_auto ? 1 : settings.kept.scale;
     port_options.frame_rate = settings.kept.frame_rate;
     port_options.native_draw = settings.kept.native_draw;
     port_options.draw_native = settings.kept.draw_native;
@@ -294,7 +296,7 @@ void port_settings_set_next_start(int renderer, int scale) {
         return;
     }
     settings.kept.renderer = renderer;
-    settings.kept.scale = scale < 1 ? 1 : scale > PORT_GS_SCALE_MOST ? PORT_GS_SCALE_MOST : scale;
+    settings.kept.scale = scale < 1 ? PORT_SCALE_AUTO : scale > PORT_GS_SCALE_MOST ? PORT_GS_SCALE_MOST : scale;
     write_file();
 }
 
@@ -303,7 +305,7 @@ int port_settings_next_renderer(void) {
 }
 
 int port_settings_next_scale(void) {
-    return settings.active ? settings.kept.scale : port_options.scale;
+    return settings.active ? settings.kept.scale : port_gs_scale_chosen();
 }
 
 void port_settings_poll(void) {

@@ -343,7 +343,7 @@ which slice 2 took away.
 
 ## Changing the scale in play
 
-Graphics > Resolution in the player menu (1x to 6x), the developer menu's Picture > Scale, or `--debug-at scaleN@V`
+Graphics > Resolution in the player menu (Automatic, 1x to 6x), the developer menu's Picture > Scale, or `--debug-at scaleN@V`
 change the scale live (`PortGsRenderer::set_scale`, `port_gs_set_scale`). The game's thread asks at a vblank's start;
 the window first lets go of its textures of the renderer's pictures (`port_window_forget_pictures`), then the
 renderer's thread, with the GPU idle, saves the GS as a save state into memory, lets go of every image a picture's or
@@ -352,6 +352,11 @@ spares), makes the slots' pictures at the new size and loads the state back, whi
 again at the new scale. The pictures handed out and not yet shown are dropped, so the change shows one frame late.
 When the new pictures cannot be made (GPU memory full) it says so and goes back to the old scale. The other
 renderers draw at the scale they started with (the row is dimmed for them).
+
+**Automatic** (`--scale auto`, `"scale": "auto"`; a new player's choice; Holyland's): the scale follows the size the
+window shows the picture at (`port/include/port/auto_scale.h`): 2x at 1080 lines, 3x at 1440, 5x at 2160, with no more
+pixels across than the window shows; at most 2x on a GPU in the processor and 1x on a software one. A new size is
+taken once it has stayed for a quarter of a second. A scale chosen before stays as it was.
 
 ## Using it
 

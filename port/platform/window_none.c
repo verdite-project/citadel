@@ -90,6 +90,17 @@ int port_window_open_url(const char *url) {
 
 void port_window_ask_quit(void) {}
 
+void port_window_set_size(int width, int height) {
+    (void)width;
+    (void)height;
+}
+
+int port_window_picture_size(int *width, int *height) {
+    (void)width;
+    (void)height;
+    return 0;
+}
+
 int port_window_refresh_hz(void) {
     return 0;
 }

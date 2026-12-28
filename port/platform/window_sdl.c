@@ -310,6 +310,12 @@ int port_window_refresh_hz(void) {
     return window != NULL ? screen_hz : 0;
 }
 
+void port_window_set_size(int width, int height) {
+    if (window != NULL && !SDL_SetWindowSize(window, width, height)) {
+        port_log("window: %s", SDL_GetError());
+    }
+}
+
 void port_window_ask_quit(void) {
     SDL_Event quit = {.type = SDL_EVENT_QUIT};
 
@@ -576,6 +582,18 @@ static SDL_FRect picture_rect(void) {
     rect.x = ((float)width - rect.w) / 2.0f;
     rect.y = ((float)height - rect.h) / 2.0f;
     return rect;
+}
+
+int port_window_picture_size(int *width, int *height) {
+    SDL_FRect rect;
+
+    if (renderer == NULL) {
+        return 0;
+    }
+    rect = picture_rect();
+    *width = (int)(rect.w + 0.5f);
+    *height = (int)(rect.h + 0.5f);
+    return 1;
 }
 
 static void set_scale_mode(SDL_Texture *t) {

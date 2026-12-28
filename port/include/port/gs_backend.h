@@ -281,6 +281,9 @@ typedef struct {
     /* Headless diagnostics only. Render the requested phase of the last
        vblank and wait for its pixels. Zero means there is no such picture. */
     int (*capture_between)(PortGsFrame *frame);
+    /* The most the automatic resolution (port/include/port/auto_scale.h) draws down on this GPU: a card of its own
+       PORT_GS_SCALE_MOST, one in the processor 2, a software one 1. After open. NULL: 1. */
+    int (*auto_scale_most)(void);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */
