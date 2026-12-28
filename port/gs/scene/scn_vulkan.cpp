@@ -111,7 +111,7 @@ namespace {
 constexpr int slot_count = 3;
 constexpr VkDeviceSize arena_align = 256;
 constexpr int between_slot_count = 8; // pictures between in flight or waiting to be shown (3 a vblank at most)
-constexpr uint32_t sets_per_slot = 4096;
+constexpr uint32_t sets_per_pool = 4096;
 constexpr uint32_t table_size = 128; // scn_model.frag
 constexpr VkFormat colour_format = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr uint32_t mask_words = block_count / 32;
@@ -178,11 +178,30 @@ enum class Readback { none, small, full };
 // A slot's GPU timestamps, for the budget (scn_budget.h): its work begun and done
 enum Stamp : uint32_t { stamp_begun, stamp_done, stamp_count };
 
+// The descriptor sets of one slot's picture: a pool, and more made as a picture fills them, all kept for the next.
+// The rendering thread's.
+class SetPools {
+public:
+    // A set of this layout, good until reset(). Never null: a set left out is a draw with nothing bound, which the
+    // GPU answers by reading memory it does not have (area 91 at 3x with 16x anisotropy lost the GPU, 2026-12-28), so
+    // when the driver has no room left even for a new pool the program stops here.
+    VkDescriptorSet allocate(VkDescriptorSetLayout layout);
+    bool make_first() { return !pools_.empty() || add(); }
+    bool reset();
+    void destroy();
+
+private:
+    bool add();
+
+    std::vector<VkDescriptorPool> pools_;
+    size_t current_ = 0; // the pool allocated from: those before it are full
+};
+
 struct Slot {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
-    VkDescriptorPool sets = VK_NULL_HANDLE;
+    SetPools sets;
     Buffer arena;   // vertices, texels, block bytes, masks: written by the CPU, read by the GPU
     Image picture;  // the picture (g->picture_side square): shader-read-only between vblanks, for the window
     Image drawn;    // the picture as the scanout made it, on its way to picture (anti-aliased, screen shaded; made
@@ -1312,18 +1331,90 @@ struct SetWrites {
     }
 };
 
+// How many sets a pool holds: STA_SCENE_SETS_PER_POOL=N (developers) makes them small, so that a check fills them
+uint32_t sets_a_pool() {
+    static const uint32_t sets = [] {
+        const char *asked = std::getenv("STA_SCENE_SETS_PER_POOL");
+        const long n = asked != nullptr ? std::strtol(asked, nullptr, 10) : 0;
+        return n > 0 && n < static_cast<long>(sets_per_pool) ? static_cast<uint32_t>(n) : sets_per_pool;
+    }();
+    return sets;
+}
+
+bool SetPools::add() {
+    const uint32_t sets = sets_a_pool();
+    const VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sets * 6},
+                                           {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets * 3 + table_size * 4},
+                                           {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets}};
+    VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+
+    info.maxSets = sets;
+    info.poolSizeCount = 3;
+    info.pPoolSizes = sizes;
+    if (!check(vt().vkCreateDescriptorPool(g->device, &info, nullptr, &pool), "vkCreateDescriptorPool")) {
+        return false;
+    }
+    pools_.push_back(pool);
+    if (pools_.size() == 2 && sets == sets_per_pool) {
+        std::fprintf(stderr, "[port] scene renderer: a picture of more than %u draws with textures of their own\n", sets);
+    }
+    return true;
+}
+
+VkDescriptorSet SetPools::allocate(VkDescriptorSetLayout layout) {
+    VkDescriptorSetAllocateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    VkResult result = VK_ERROR_OUT_OF_POOL_MEMORY;
+
+    info.descriptorSetCount = 1;
+    info.pSetLayouts = &layout;
+    for (bool just_made = false;;) {
+        if (current_ == pools_.size()) {
+            if (just_made || !add()) {
+                break; // (not even a new pool holds one)
+            }
+            just_made = true;
+        }
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        info.descriptorPool = pools_[current_];
+        result = vt().vkAllocateDescriptorSets(g->device, &info, &set);
+        if (result == VK_SUCCESS) {
+            return set;
+        }
+        if (result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL) {
+            break;
+        }
+        current_++;
+    }
+    check(result, "vkAllocateDescriptorSets");
+    std::fprintf(stderr, "[port] scene renderer: no room for a draw's textures; Citadel stops\n");
+    std::fflush(stderr);
+    std::_Exit(3);
+}
+
+bool SetPools::reset() {
+    for (size_t i = 0; i < pools_.size() && i <= current_; i++) {
+        if (!check(vt().vkResetDescriptorPool(g->device, pools_[i], 0), "vkResetDescriptorPool")) {
+            return false;
+        }
+    }
+    current_ = 0;
+    return true;
+}
+
+void SetPools::destroy() {
+    for (VkDescriptorPool pool : pools_) {
+        vt().vkDestroyDescriptorPool(g->device, pool, nullptr);
+    }
+    pools_.clear();
+    current_ = 0;
+}
+
 VkDescriptorSet make_set(const SetWrites &w) {
-    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    VkDescriptorSet set = VK_NULL_HANDLE;
+    const VkDescriptorSet set = rec().sets.allocate(g->set_layout);
     VkWriteDescriptorSet writes[10];
     uint32_t n = 0;
 
-    alloc.descriptorPool = rec().sets;
-    alloc.descriptorSetCount = 1;
-    alloc.pSetLayouts = &g->set_layout;
-    if (!check(vt().vkAllocateDescriptorSets(g->device, &alloc, &set), "vkAllocateDescriptorSets")) {
-        return VK_NULL_HANDLE;
-    }
     for (int i = 0; i < 6; i++) {
         if (w.has_buffer[i]) {
             writes[n] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -1379,7 +1470,7 @@ bool begin_slot(Slot &slot, PictureKind kind) {
     slot.began_s = port_wall_seconds();
     info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (!check(vt().vkResetCommandPool(g->device, slot.pool, 0), "vkResetCommandPool") ||
-        !check(vt().vkResetDescriptorPool(g->device, slot.sets, 0), "vkResetDescriptorPool") ||
+        !slot.sets.reset() ||
         !check(vt().vkBeginCommandBuffer(slot.cmd, &info), "vkBeginCommandBuffer")) {
         return false;
     }
@@ -1942,15 +2033,7 @@ struct Recorder {
             model_slots.clear();
             return;
         }
-        VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        alloc.descriptorPool = rec().sets;
-        alloc.descriptorSetCount = 1;
-        alloc.pSetLayouts = &g->table_layout;
-        VkDescriptorSet table;
-        if (!check(vt().vkAllocateDescriptorSets(g->device, &alloc, &table), "model image table")) {
-            model_slots.clear();
-            return;
-        }
+        const VkDescriptorSet table = rec().sets.allocate(g->table_layout);
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = table;
         write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -1961,10 +2044,6 @@ struct Recorder {
         SetWrites buffers;
         model_buffers(buffers);
         model_set = make_set(buffers);
-        if (!model_set) {
-            model_slots.clear();
-            return;
-        }
         vt().vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, g->layout, 1, 1, &table, 0, nullptr);
         g->peak_table = std::max(g->peak_table, static_cast<uint32_t>(slots.size()));
     }
@@ -2044,9 +2123,6 @@ struct Recorder {
             d.grazing && (grazing_taps() > PORT_ANISO_OFF || (g->native_materials && d.pipeline.model))
                 ? grazing_samplers(grazing_taps()) : nullptr;
         VkDescriptorSet set = key.indexed ? model_set : texture_set(d, grazing);
-        if (!set) {
-            return;
-        }
         if (set != bound_set) {
             bind_set(VK_PIPELINE_BIND_POINT_GRAPHICS, set);
             bound_set = set;
@@ -3358,20 +3434,13 @@ bool create_slot(Slot &slot) {
     VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sets_per_slot * 6},
-                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets_per_slot * 3 + table_size * 4},
-                                     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets_per_slot}};
-    VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
 
     pool.queueFamilyIndex = g->family;
     alloc.commandBufferCount = 1;
     alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    dp.maxSets = sets_per_slot;
-    dp.poolSizeCount = 3;
-    dp.pPoolSizes = sizes;
     if (!check(vt().vkCreateCommandPool(g->device, &pool, nullptr, &slot.pool), "vkCreateCommandPool") ||
         !check(vt().vkCreateFence(g->device, &fence, nullptr, &slot.fence), "vkCreateFence") ||
-        !check(vt().vkCreateDescriptorPool(g->device, &dp, nullptr, &slot.sets), "vkCreateDescriptorPool")) {
+        !slot.sets.make_first()) {
         return false;
     }
     alloc.commandPool = slot.pool;
@@ -3413,9 +3482,7 @@ void destroy_slot(Slot &slot) {
     if (slot.stamps != VK_NULL_HANDLE) {
         vt().vkDestroyQueryPool(g->device, slot.stamps, nullptr);
     }
-    if (slot.sets != VK_NULL_HANDLE) {
-        vt().vkDestroyDescriptorPool(g->device, slot.sets, nullptr);
-    }
+    slot.sets.destroy();
     if (slot.fence != VK_NULL_HANDLE) {
         vt().vkDestroyFence(g->device, slot.fence, nullptr);
     }

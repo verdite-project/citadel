@@ -15,6 +15,7 @@ Stages:
   fog       no flash, and the same picture at the same moment at 60, 120 and 240 Hz
   states    a save state loaded while native draws are pending
   repeat    the same run twice gives the same pictures byte for byte
+  few_sets  the pictures with descriptor pools of 5 sets, filled at once, the same as with the usual ones
   vulkan    the validation layer, synchronization included, over a stretch of play
 
 --quick keeps each stage and plays fewer areas. The parts of the stages run --jobs at a time. The pictures of a stage
@@ -174,6 +175,20 @@ class Checks:
             return len(first)
         return [partial(part, a) for a in self.areas((12,), (12, 63, 70))], "pictures the same twice"
 
+    def few_sets(self):
+        def part(draw):
+            for name, sets in (("few", "5"), ("usual", "4096")):
+                self.area(f"few_sets_{draw}_{name}", 91, 5000, 5004, ["--anisotropy", "16", "--scale", "2"],
+                          {"STA_SCENE_SETS_PER_POOL": sets}, draw)
+            pictures = sorted((self.folder / f"few_sets_{draw}_few").glob("frame_*.png"))
+            for path in pictures:
+                if not filecmp.cmp(path, self.folder / f"few_sets_{draw}_usual" / path.name, shallow=False):
+                    raise Failed(f"--draw {draw}: {path.name} differs")
+            if len(pictures) != 4:
+                raise Failed(f"--draw {draw}: {len(pictures)} pictures of 4")
+            return len(pictures)
+        return [partial(part, d) for d in ("native", "ps2")], "pictures the same"
+
     def vulkan(self):
         def part():
             log = self.area("vulkan", 70, 5000, 5004, env={"VK_INSTANCE_LAYERS": "VK_LAYER_KHRONOS_validation",
@@ -188,7 +203,7 @@ class Checks:
         return [part], "vblanks with no message"
 
 
-STAGES = ["shader", "coverage", "textures", "same_game", "geometry", "fog", "states", "repeat", "vulkan"]
+STAGES = ["shader", "coverage", "textures", "same_game", "geometry", "fog", "states", "repeat", "few_sets", "vulkan"]
 
 
 def clear_pictures(folder, stage):
