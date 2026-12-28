@@ -1,9 +1,11 @@
 /* A file put in place of another in one step (port/include/port/file_replace.h). */
 #ifdef _WIN32
+#include <io.h>
 #include <windows.h>
 #else
-#include <stdio.h>
+#include <unistd.h>
 #endif
+#include <stdio.h>
 
 #include "port/file_replace.h"
 
@@ -11,6 +13,10 @@
 /* another program has one of the files open for a moment (a virus scanner, a cloud folder's sync) */
 static int held_open(DWORD error) {
     return error == ERROR_SHARING_VIOLATION || error == ERROR_ACCESS_DENIED || error == ERROR_LOCK_VIOLATION;
+}
+
+int port_sync_file(FILE *file) {
+    return fflush(file) == 0 && _commit(_fileno(file)) == 0;
 }
 
 int port_replace_file(const char *temp, const char *path) {
@@ -32,6 +38,10 @@ int port_replace_file(const char *temp, const char *path) {
     }
 }
 #else
+int port_sync_file(FILE *file) {
+    return fflush(file) == 0 && fsync(fileno(file)) == 0;
+}
+
 int port_replace_file(const char *temp, const char *path) {
     return rename(temp, path) == 0;
 }

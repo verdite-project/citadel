@@ -8,19 +8,22 @@
 #include <string.h>
 
 #include "port/data_dir.h"
-#include "port/file_replace.h"
 #include "port/gs_backend.h"
 #include "port/host.h"
 #include "port/platform.h"
 #include "port/play_controls.h"
 #include "port/settings.h"
+#include "port/settings_file.h"
 #include "port/window.h"
 
-#define SETTINGS_MOST_BYTES ((size_t)64 * 1024)
+#define WRITE_AGAIN_S 60.0
 
 static struct {
     int active;         /* the run keeps settings (port_settings_load ran) */
     int found;          /* and settings.json was there */
+    int locked;         /* settings.json is there but was not read: never written over */
+    int unsaved;        /* the last write failed */
+    double write_again_s; /* when to try again (port_wall_seconds) */
     int seen;           /* `last` taken (the first poll) */
     PortSettings kept;  /* what settings.json holds or will */
     PortSettings last;  /* the run's settings at the last poll */
@@ -101,61 +104,27 @@ const char *port_data_captures_dir(void) {
     return in_data_dir(path, sizeof(path), "captures");
 }
 
-/* settings.json's text, read whole: the caller's to free; NULL when there is none or it is too big */
-static char *read_file(void) {
-    FILE *f = fopen(port_settings_path(), "rb");
-    char *text;
-    size_t got;
-
-    if (f == NULL) {
-        return NULL;
-    }
-    text = malloc(SETTINGS_MOST_BYTES + 1);
-    if (text == NULL) {
-        fclose(f);
-        return NULL;
-    }
-    got = fread(text, 1, SETTINGS_MOST_BYTES + 1, f);
-    fclose(f);
-    if (got > SETTINGS_MOST_BYTES) {
-        port_log("settings: %s is more than %zu bytes: not read", port_settings_path(), SETTINGS_MOST_BYTES);
-        free(text);
-        return NULL;
-    }
-    text[got] = '\0';
-    return text;
-}
-
-/* settings.json written whole, then put in place, so a crash never leaves half a file */
+/* What is kept, written to settings.json. A write that fails is tried again a minute later, and at the end */
 static void write_file(void) {
-    char *text = port_settings_text(&settings.kept);
-    char temporary[1200];
-    FILE *f;
-    int ok;
+    char *text;
 
-    if (text == NULL) {
-        port_log("settings: no memory to write %s", port_settings_path());
+    if (settings.locked) {
         return;
     }
-    if (!data_dir_make_folders(port_data_dir())) {
-        port_log("settings: cannot make the data folder %s", port_data_dir());
-        free(text);
-        return;
-    }
-    snprintf(temporary, sizeof(temporary), "%s.new", port_settings_path());
-    f = fopen(temporary, "wb");
-    ok = f != NULL && fputs(text, f) >= 0 && fputc('\n', f) != EOF;
-    if (f != NULL && fclose(f) != 0) {
-        ok = 0;
-    }
-    if (ok && !port_replace_file(temporary, port_settings_path())) {
-        ok = 0;
-        remove(temporary);
-    }
-    if (!ok) {
+    text = port_settings_text(&settings.kept);
+    settings.unsaved = text == NULL || !data_dir_make_folders(port_data_dir()) ||
+                       !port_settings_file_write(port_settings_path(), text);
+    free(text);
+    if (settings.unsaved) {
+        settings.write_again_s = port_wall_seconds() + WRITE_AGAIN_S;
         port_log("settings: %s not written", port_settings_path());
     }
-    free(text);
+}
+
+static void write_at_exit(void) {
+    if (settings.unsaved) {
+        write_file();
+    }
 }
 
 /* the actions the player rebound, by name */
@@ -210,12 +179,16 @@ void port_settings_load(void) {
                              port_volumes_defaults(),
                              port_options.draw_native,
                              port_options.english};
-    char *text = read_file();
+    PortSettingsFile file = port_settings_file_read(port_settings_path());
 
-    settings.kept = port_settings_parse(text, defaults);
-    settings.found = text != NULL;
-    free(text);
+    settings.kept = port_settings_parse(file.text, defaults);
+    free(file.text);
+    settings.found = file.state != PORT_SETTINGS_FILE_NONE;
+    settings.locked = file.state == PORT_SETTINGS_FILE_LOCKED;
     settings.active = 1;
+    if (atexit(write_at_exit) != 0) {
+        port_log("settings: a write that failed is not tried again at the end");
+    }
     port_options.renderer = settings.kept.renderer;
     port_options.scale = settings.kept.scale;
     port_options.frame_rate = settings.kept.frame_rate;
@@ -345,7 +318,7 @@ void port_settings_poll(void) {
         settings.seen = 1;
         return;
     }
-    if (take_changes(&settings.last, &is)) {
+    if (take_changes(&settings.last, &is) || (settings.unsaved && port_wall_seconds() >= settings.write_again_s)) {
         write_file();
     }
     settings.last = is;

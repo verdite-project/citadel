@@ -244,6 +244,7 @@ add_library(sta_port STATIC
     port/platform/picture_shrink.c
     port/platform/settings.c
     port/platform/settings_json.c
+    port/platform/settings_file.c
     port/platform/controls_json.c
     port/platform/play_controls.c
     port/platform/play_input.c
@@ -720,7 +721,8 @@ add_test(NAME quick_info COMMAND quick_info_test)
 add_executable(quick_load_rules_test tests/quick_load_rules_test.c port/platform/quick_load_rules.c)
 target_include_directories(quick_load_rules_test PRIVATE port/include)
 add_test(NAME quick_load_rules COMMAND quick_load_rules_test)
-add_executable(memory_card_test tests/memory_card_test.c port/sdk/libmc.c port/sdk/mc_path.c)
+add_executable(memory_card_test tests/memory_card_test.c port/sdk/libmc.c port/sdk/mc_path.c
+    port/platform/file_replace.c)
 target_include_directories(memory_card_test PRIVATE port/include ${STA_SRC}/include)
 add_test(NAME memory_card COMMAND memory_card_test)
 add_executable(data_dir_test tests/data_dir_test.c port/platform/data_dir.c)
@@ -811,6 +813,11 @@ add_test(NAME vblank_list COMMAND vblank_list_test)
 add_executable(picture_shrink_test tests/picture_shrink_test.c port/platform/picture_shrink.c)
 target_include_directories(picture_shrink_test PRIVATE port/include)
 add_test(NAME picture_shrink COMMAND picture_shrink_test)
+add_executable(settings_file_test tests/settings_file_test.c port/platform/settings_file.c
+    port/platform/file_replace.c third_party/cjson/cJSON.c)
+target_include_directories(settings_file_test PRIVATE port/include third_party/cjson)
+target_link_libraries(settings_file_test PRIVATE m)
+add_test(NAME settings_file COMMAND settings_file_test)
 add_executable(settings_test tests/settings_test.c port/platform/settings_json.c port/platform/screen_shader.c
     port/platform/pacing.c port/platform/adaptive_sync.c port/platform/game_speed.c tests/game_speed_stubs.c
     port/platform/controls_json.c port/platform/play_controls.c

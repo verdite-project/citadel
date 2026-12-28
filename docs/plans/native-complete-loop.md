@@ -30,9 +30,10 @@ check it works without a person, faster, and Citadel brought up to Holyland.
 5. Slice 7: stop the work the native path no longer needs, measured before and after.
 6. Holyland's features and fixes that Citadel lacks (its log from 2026-12-09 to 27; for each, look first whether
    Citadel has it or needs it), in the order they matter to a player:
-   a. Settings and saves survive: a broken settings.json set aside (30ffe1a3), a failed write retried (b78358a7,
+   a. (done in round 3) Settings and saves survive: a broken settings.json set aside (30ffe1a3), a failed write retried (b78358a7,
       6993db9c), a crash's left-over .tmp (7da591c3, 42a46ac8).
-   b. Sound comes back after the computer sleeps (16ef25bb); stopping all sounds and the voices' flags (6dfde1d2).
+   b. (not needed: Citadel never closes a quiet device, SDL moves its streams to the new one, and its sound driver is
+      its own; not tried with a real sleep) Sound comes back after the computer sleeps (16ef25bb); stopping all sounds and the voices' flags (6dfde1d2).
    c. A renderer that cannot keep up lowers the rate, not the game (4dfe023d).
    d. Speed: waits slept to the moment (c79d6a71), a native batch joined to the last (e8f0ee40), a part as one mesh
       (cbc75071), a scene's records made once for its pictures between (ed69f276), the block hash in four lanes
@@ -66,3 +67,13 @@ check it works without a person, faster, and Citadel brought up to Holyland.
 - Rule added: a new GPU path runs first on the software renderer (`VK_DRIVER_FILES` with lvp_icd), then alone, with
   `journalctl -k` read after.
 
+
+### Round 3 (02:46): the full check, settings and saves
+- `native_check.py`, all ten stages over every area: passed on fcce60f (24.9 million draws' textures, 192 pictures'
+  geometry, 384 of fog), no message from the graphics driver.
+- settings.json: `port/include/port/settings_file.h` (new). A broken file is moved to settings.json.bad, one that
+  cannot be read is never written over, and a failed write is tried again after a minute and at the end.
+- The memory card: a file is written beside the old one and takes its place when it is closed whole. Before, a crash or
+  a full disk in the middle of a save lost the old save too, and a write that fell short passed for a save.
+  Differs from Holyland: one step replaces the file, with no .bak.
+- `native_check.py --stages saves`: the ending played, saved and loaded (tools/ending_test.py), native and ps2.

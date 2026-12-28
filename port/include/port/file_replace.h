@@ -8,6 +8,8 @@
 #ifndef PORT_FILE_REPLACE_H
 #define PORT_FILE_REPLACE_H
 
+#include <stdio.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -16,6 +18,10 @@ extern "C" {
    Paths are in the system's code page. Waits at most
    FILE_REPLACE_WAIT_MS when the files are held open by another program. */
 int port_replace_file(const char *temp, const char *path);
+
+/* What was written to `file` flushed to the disk itself, not only to the system, so that a power cut after
+   port_replace_file leaves the new file whole. Returns 1, or 0 when it is not all there. Takes a disk's write. */
+int port_sync_file(FILE *file);
 
 #define FILE_REPLACE_WAIT_MS 1000
 

@@ -16,6 +16,7 @@ Stages:
   states    a save state loaded while native draws are pending
   repeat    the same run twice gives the same pictures byte for byte
   few_sets  the pictures with descriptor pools of 5 sets, filled at once, the same as with the usual ones
+  saves     the ending played to its save screen, saved to the card and loaded; and left without a save
   vulkan    the validation layer, synchronization included, over a stretch of play
 
 --quick keeps each stage and plays fewer areas. The parts of the stages run --jobs at a time. The pictures of a stage
@@ -189,6 +190,12 @@ class Checks:
             return len(pictures)
         return [partial(part, d) for d in ("native", "ps2")], "pictures the same"
 
+    def saves(self):
+        def part():
+            self.tool("saves", "ending_test.py", "--work", self.folder / "saves")
+            return 4
+        return [part], "endings played, saved and loaded"
+
     def vulkan(self):
         def part():
             log = self.area("vulkan", 70, 5000, 5004, env={"VK_INSTANCE_LAYERS": "VK_LAYER_KHRONOS_validation",
@@ -203,7 +210,8 @@ class Checks:
         return [part], "vblanks with no message"
 
 
-STAGES = ["shader", "coverage", "textures", "same_game", "geometry", "fog", "states", "repeat", "few_sets", "vulkan"]
+STAGES = ["shader", "coverage", "textures", "same_game", "geometry", "fog", "states", "repeat", "few_sets", "saves",
+          "vulkan"]
 
 
 def clear_pictures(folder, stage):
