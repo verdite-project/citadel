@@ -389,6 +389,8 @@ int main(void) {
     s = port_settings_parse("{\"frame_rate\": 144}", defaults);
     CHECK(s.frame_rate == 144);
     s = port_settings_parse("{\"frame_rate\": 45}", defaults);
+    CHECK(s.frame_rate == 45);
+    s = port_settings_parse("{\"frame_rate\": 35}", defaults);
     CHECK(s.frame_rate == defaults.frame_rate);
     {
         PortSettings screen = defaults;

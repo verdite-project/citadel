@@ -47,6 +47,9 @@ typedef struct {
                                on the pictures' clock it is shown at a tick up to one after the vblank's moment,
                                port/include/port/pacing.h): a renderer making pictures between shows it at that
                                phase, as it does its pictures between */
+    int never_shown;        /* asked: no tick of the pictures' clock falls in this vblank (45 pictures a second, a game
+                               speed), so its picture is not shown: a renderer with take_picture
+                               hands none out, and need not draw it */
 } PortGsFrame;
 
 /* A renderer's Vulkan device, for a window that draws on it (port/include/port/window.h). The instance has the

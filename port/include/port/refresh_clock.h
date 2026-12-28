@@ -58,6 +58,9 @@ int refresh_clock_locked(const RefreshClock *clock);
 double refresh_clock_period_s(const RefreshClock *clock);
 /* The first refresh at or after at_s (when locked) */
 double refresh_clock_next_s(const RefreshClock *clock, double at_s);
+/* The same of every `every`-th refresh alone (1: each of them), counted from the clock's first: a picture every second
+   refresh always falls on the same ones until the clock starts again */
+double refresh_clock_next_of_s(const RefreshClock *clock, double at_s, int every);
 
 #ifdef __cplusplus
 }

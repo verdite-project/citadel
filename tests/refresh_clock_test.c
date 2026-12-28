@@ -67,6 +67,19 @@ int main(void) {
     check("the screen's period, to 0.2 us (170 Hz's is 5.9 us off)", fabs(refresh_clock_period_s(&clock) - 1.0 / 169.83) < 2e-7);
     check("its refreshes, to 0.2 ms", next_error(&clock, 169.83, 1000.0, 1002.5 + 0.001234) < 0.0002);
 
+    /* every second refresh: one of the clock's own, two refreshes apart, the same ones wherever it is asked from */
+    {
+        double period = refresh_clock_period_s(&clock), first = refresh_clock_next_of_s(&clock, 1002.5, 2);
+        double next = refresh_clock_next_of_s(&clock, first + 0.1 * period, 2);
+
+        check("every second refresh is a refresh", fabs(refresh_clock_next_s(&clock, first - 0.1 * period) - first) < 1e-9);
+        check("at or after the time asked", first >= 1002.5 && first < 1002.5 + 2 * period);
+        check("the next is two refreshes on", fabs(next - first - 2 * period) < 1e-9);
+        check("the same asked from the refresh between",
+              fabs(refresh_clock_next_of_s(&clock, first + 1.1 * period, 2) - next) < 1e-9);
+        check("itself when asked at it", fabs(refresh_clock_next_of_s(&clock, first, 2) - first) < 1e-9);
+    }
+
     /* the same with every third refresh missed and a wait that wakes up to a millisecond late */
     refresh_clock_init(&clock, 170);
     play(&clock, 169.83, 50.0, 600, 3, 0.001, 0, &state);

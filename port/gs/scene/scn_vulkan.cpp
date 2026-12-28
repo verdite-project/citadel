@@ -58,6 +58,7 @@ extern "C" {
 #include "port/model_maths.h"
 #include "port/model_samples.h"
 #include "port/model_vertices.h"
+#include "port/pacing.h"
 #include "port/platform.h"
 #include "port/play_priority.h"
 #include "port/profile.h"
@@ -4379,11 +4380,11 @@ void keep_frame(uint64_t vblank) {
 }
 
 // The time of a picture `phase` of a vblank after vblank's own, from the frame before (0) to the kept frame (1); -1
-// when it has none: at 60 a second and more, from the kept frame's own vblank (its picture there t = 0, the frame
+// when it has none: with pictures between on, from the kept frame's own vblank (its picture there t = 0, the frame
 // before, or a tick on) to before the next is due (by the frames' own interval, 2 to 4 vblanks), with a frame before
 // it to move from
 float between_time(uint64_t vblank, float phase) {
-    if (g->frame_rate < 60 || g->frame_vblank == 0 || g->frame_interval < 2 || g->frame_interval > 4 ||
+    if (!port_pacing_makes_between(g->frame_rate) || g->frame_vblank == 0 || g->frame_interval < 2 || g->frame_interval > 4 ||
         (g->before.instances.empty() && g->models_before.empty() && g->before_ui.instances.empty()) || vblank < g->frame_vblank) {
         return -1.0f;
     }
@@ -4625,6 +4626,7 @@ struct VblankPicture {
     unsigned want = 0;
     double shown_s = 0; // (PortGsFrame::shown_s)
     float phase = 0;    // (PortGsFrame::phase)
+    bool never_shown = false; // (PortGsFrame::never_shown)
     int frame_rate = 30;
     MouseLeadFrame lead{};        // instant mouse look's mark of the frame sent this vblank (valid 0: off)
     PortGsFrame *frame = nullptr; // with reply: the sender's, filled before it is answered
@@ -5123,7 +5125,8 @@ enum class OwnPicture : uint8_t {
 
 // (the renderer's thread) Only a window's timed picture gives way (scn_pull.h): dumps, comparing and --fast draw all
 OwnPicture own_picture(const VblankPicture &v, bool game_frame, bool nothing) {
-    if (v.reply != nullptr || v.shown_s <= 0 || !(v.want & PORT_GS_IMAGE) || g->frame_rate < 60 || !th->own_thread) {
+    const bool for_window = (v.want & PORT_GS_IMAGE) != 0 || v.never_shown;
+    if (v.reply != nullptr || v.shown_s <= 0 || !for_window || !port_pacing_makes_between(g->frame_rate) || !th->own_thread) {
         return OwnPicture::moved;
     }
     double now = port_wall_seconds();
@@ -5134,6 +5137,9 @@ OwnPicture own_picture(const VblankPicture &v, bool game_frame, bool nothing) {
     }
     if (leave_out) {
         return OwnPicture::left_out;
+    }
+    if (v.never_shown) { // (a new scene still goes into the game's own surfaces)
+        return new_scene ? OwnPicture::as_it_is : OwnPicture::left_out;
     }
     return g->between_rest.resting(now) ? OwnPicture::as_it_is : OwnPicture::moved;
 }
@@ -5175,7 +5181,7 @@ void vsync_now(VblankPicture &v) {
         g->counted = now;
     }
     // (the next vblank's draws: the rate as this vblank has it)
-    g->builder->set_pictures_between(g->frame_rate >= 60);
+    g->builder->set_pictures_between(port_pacing_makes_between(g->frame_rate) != 0);
     if (const char *t = std::getenv("STA_SCENE_TRACE"); t != nullptr && std::strtoull(t, nullptr, 10) == g->vblanks) {
         trace(g->scene, g->scanout);
     }
@@ -5186,7 +5192,7 @@ void vsync_now(VblankPicture &v) {
     uint64_t vblank = ++g->vblanks;
     g->scene_lead = v.lead;
     note_shown(g->scanout);
-    bool game_frame = g->frame_rate >= 60 && (has_mesh_draw(g->scene) || !g->scene.ui_instances.empty());
+    bool game_frame = port_pacing_makes_between(g->frame_rate) && (has_mesh_draw(g->scene) || !g->scene.ui_instances.empty());
     bool nothing = sends_nothing(g->scene);
     // A newly loaded frame first has its assets uploaded. Those steps
     // are not a camera cut. Keep the restored history until the next draw.
@@ -5215,7 +5221,7 @@ void vsync_now(VblankPicture &v) {
     PictureMotion moved = t >= 0.0f ? moved_matrices(t, target, v.shown_s) : PictureMotion{};
     bool again = !game_frame && moved.empty() && repeats_vblank(v);
     if (own == OwnPicture::left_out) {
-        g->own_left_out++;
+        g->own_left_out += v.never_shown ? 0 : 1;
         if (v.want & PORT_GS_SMALL) {
             th->pixels.again();
         }
@@ -5920,8 +5926,12 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
     v.want = frame != nullptr ? frame->want : 0u;
     v.shown_s = frame != nullptr ? frame->shown_s : 0;
     v.phase = frame != nullptr ? frame->phase : 0.0f;
+    v.never_shown = frame != nullptr && frame->never_shown != 0;
+    if (v.never_shown) {
+        v.want &= ~static_cast<unsigned>(PORT_GS_IMAGE);
+    }
     v.frame_rate = th->frame_rate.load(std::memory_order_relaxed);
-    if (v.frame_rate >= 60) { // (the mark is the player's view only with the setting on: port_mouse_look_lead)
+    if (port_pacing_makes_between(v.frame_rate)) { // (the mark is the player's view only with the setting on: port_mouse_look_lead)
         v.lead = port_mouse_lead_newest_frame();
     }
     bool waits = frame != nullptr && ((frame->want & PORT_GS_PIXELS) || g->pacing == PORT_GS_PICTURE_SAME_VBLANK);
@@ -5988,7 +5998,8 @@ void scene_set_screen(int shader, const PortScreenLook *look) {
 }
 
 void scene_set_frame_rate(int pictures_a_second) {
-    int rate = pictures_a_second < 60 ? 30 : std::min(pictures_a_second, 360); // (port/include/port/pacing.h's)
+    int rate = port_pacing_makes_between(pictures_a_second) ? std::min<int>(pictures_a_second, PORT_PACING_MOST)
+                                                            : PORT_PACING_PS2;
     if (rate != th->frame_rate.load(std::memory_order_relaxed)) {
         if (rate == 30) {
             std::fprintf(stderr, "[port] scene renderer: no pictures between the game's frames (30 a second, as the "

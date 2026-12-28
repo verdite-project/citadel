@@ -88,11 +88,14 @@ int port_window_open_url(const char *url) {
     return 0;
 }
 
+void port_window_ask_quit(void) {}
+
 int port_window_refresh_hz(void) {
     return 0;
 }
 
-int port_window_refresh(double *at_s, double *period_s) {
+int port_window_refresh(int every, double *at_s, double *period_s) {
+    (void)every;
     (void)at_s;
     (void)period_s;
     return 0;

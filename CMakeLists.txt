@@ -897,7 +897,8 @@ if(Python3_FOUND AND STA_CLANG_QUERY AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 
 # gs_replay (tools/gs_replay.c): a --record-gs recording played into a renderer without the game
-add_executable(gs_replay tools/gs_replay.c port/platform/draw_census.c port/platform/png.c port/platform/host_time.c)
+add_executable(gs_replay tools/gs_replay.c port/platform/draw_census.c port/platform/png.c port/platform/host_time.c
+    port/platform/pacing.c port/platform/adaptive_sync.c)
 target_include_directories(gs_replay PRIVATE port/include)
 target_link_libraries(gs_replay PRIVATE sta_scene sta_native sta_gs sta_gs_stream sta_profile m)
 if(WIN32)

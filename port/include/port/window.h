@@ -62,11 +62,13 @@ void port_window_set_vsync(int vsync);
 void port_window_facts(char *out, size_t size);
 /* Opens a link (https:// or file://) in the system's browser or file manager; 0 when it could not (it says why) */
 int port_window_open_url(const char *url);
+/* The way out closing the window takes, at its next events (the player menu's Quit to Desktop) */
+void port_window_ask_quit(void);
 /* The screen's refreshes a second as the system names it, rounded; 0 when not known (no window) */
 int port_window_refresh_hz(void);
 /* With --vsync or --adaptive-sync: when the screen refreshes, from the times its presents returned at
-   (port/include/port/refresh_clock.h). 1, with a refresh's time into at_s and its length into period_s, once the
-   clock is sure of them; else 0. */
-int port_window_refresh(double *at_s, double *period_s);
+   (port/include/port/refresh_clock.h). Of every `every`-th refresh (1: each): 1, with one's time into at_s and the
+   time from one to the next into period_s, once the clock is sure of them; else 0. */
+int port_window_refresh(int every, double *at_s, double *period_s);
 
 #endif

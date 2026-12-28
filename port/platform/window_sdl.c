@@ -310,12 +310,20 @@ int port_window_refresh_hz(void) {
     return window != NULL ? screen_hz : 0;
 }
 
-int port_window_refresh(double *at_s, double *period_s) {
+void port_window_ask_quit(void) {
+    SDL_Event quit = {.type = SDL_EVENT_QUIT};
+
+    if (!SDL_PushEvent(&quit)) {
+        port_log("window: could not quit: %s", SDL_GetError());
+    }
+}
+
+int port_window_refresh(int every, double *at_s, double *period_s) {
     if (window == NULL || !waits_for_screen || !refresh_clock_locked(&refresh)) {
         return 0;
     }
-    *period_s = refresh_clock_period_s(&refresh);
-    *at_s = refresh_clock_next_s(&refresh, port_wall_seconds());
+    *period_s = every * refresh_clock_period_s(&refresh);
+    *at_s = refresh_clock_next_of_s(&refresh, port_wall_seconds(), every);
     return 1;
 }
 
@@ -902,7 +910,7 @@ void port_window_forget_pictures(void) {
 }
 
 void port_window_present_later(const PortGsImage *image) {
-    PortGsFrame frame = {0, 0, NULL, PORT_GS_IMAGE, *image, 0, 0.0f};
+    PortGsFrame frame = {0, 0, NULL, PORT_GS_IMAGE, *image, 0, 0.0f, 0};
 
     if (window == NULL || !take(&frame)) {
         return;

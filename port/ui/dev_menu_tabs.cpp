@@ -473,7 +473,7 @@ void write_screenshot() {
 const Choice renderers[] = {{PORT_RENDERER_SCENE, "Scene"}, {PORT_RENDERER_NATIVE, "Native"},
                              {PORT_RENDERER_GS, "paraLLEl-GS"}};
 const Choice scales[] = {{1, "1x"}, {2, "2x"}, {3, "3x"}, {4, "4x"}, {5, "5x"}, {6, "6x"}};
-const Choice frame_rates[] = {{30, "30 (as the PS2)"}, {60, "60"},  {120, "120"}, {144, "144"},
+const Choice frame_rates[] = {{30, "30 (as the PS2)"}, {40, "40"}, {45, "45"}, {60, "60"},  {120, "120"}, {144, "144"},
                               {180, "180"},           {240, "240"}, {PORT_PACING_SCREEN, "the screen's"}};
 const Choice game_speeds[] = {{4, "1x (the PS2's)"}, {5, "1.25x"}, {6, "1.5x"}, {7, "1.75x"}, {8, "2x"}};
 

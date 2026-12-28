@@ -44,7 +44,7 @@ check it works without a person, faster, and Citadel brought up to Holyland.
    d. Speed: waits slept to the moment (c79d6a71), a native batch joined to the last (e8f0ee40), a part as one mesh
       (cbc75071), a scene's records made once for its pictures between (ed69f276), the block hash in four lanes
       (1df04d4e), widescreen's packet copies (f79742a1), the DMA's polling (df595887).
-   e. Automatic scale (3d016a98 and before it); frame rates 40 and 45 and Quit to Desktop (476fdb9b).
+   e. (40, 45 and Quit done in round 6; the automatic scale open) Automatic scale (3d016a98 and before it); frame rates 40 and 45 and Quit to Desktop (476fdb9b).
    f. (done in round 5; menus already step on the press, a run toggle has nothing to do here) Controls: right stick speed 0.5x and 0.75x (edf6e571), run and walk-forward toggles (ce669eb4, 3b771dd8),
       menus take each quick tap (a4b342e0).
 
@@ -102,3 +102,13 @@ check it works without a person, faster, and Citadel brought up to Holyland.
   only the right one, and multiplies the turn, not the amount, so the dead zone does not grow at 0.5x.
 - Walk forward (toggle), a play action with no key at first.
 - 71 of 71 tests in both builds, native_check --quick all twelve stages. Not tried with a real controller.
+
+### Round 6 (03:26): 40 and 45 pictures a second, Quit to Desktop
+
+- 40.0 and 44.9 shown a second on the card (area 70, 3x). A vblank with no picture due draws none: 1.24 ms of the GPU a
+  vblank at 40, 1.33 at 45, 1.59 at 60. By every second or third refresh with VSync (docs/PACING.md); that part has
+  tests of its arithmetic only, no 90 or 120 Hz screen was tried.
+- Found on the way: at a game speed over 1x a vblank with no picture took the newest one and dropped it, so a picture
+  that was a little late was lost. It now hands out none and the late one is shown.
+- Quit to Desktop, a section of its own: chosen in a run, the game ended as when the window is closed.
+- 71 of 71 tests in both builds, native_check --quick all twelve stages.

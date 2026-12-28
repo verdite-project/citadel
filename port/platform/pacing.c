@@ -2,6 +2,7 @@
  * (port/include/port/pacing.h) */
 #include <math.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 #include "port/adaptive_sync.h"
 #include "port/pacing.h"
@@ -16,14 +17,34 @@ int port_pacing_rate(int rate, int screen_hz, int adaptive_sync) {
         return PORT_PACING_PS2;
     }
     if (rate == PORT_PACING_SCREEN) {
-        rate = screen_hz > 0 ? screen_hz : PORT_PACING_LEAST;
+        rate = screen_hz > 0 ? screen_hz : PORT_PACING_VBLANKS;
     }
     if (adaptive_sync) {
-        const int cap = adaptive_sync_cap_hz(screen_hz);
+        int cap = adaptive_sync_cap_hz(screen_hz);
 
+        cap = cap > 0 && cap < PORT_PACING_VBLANKS ? PORT_PACING_VBLANKS : cap;
         rate = cap > 0 && rate > cap ? cap : rate;
     }
     return rate < PORT_PACING_LEAST ? PORT_PACING_LEAST : rate > PORT_PACING_MOST ? PORT_PACING_MOST : rate;
+}
+
+int port_pacing_makes_between(int rate) {
+    return rate >= PORT_PACING_LEAST;
+}
+
+int port_pacing_refreshes_each(int rate, int screen_hz) {
+    if (screen_hz <= 0 || rate < PORT_PACING_LEAST) {
+        return 0;
+    }
+    if (rate >= screen_hz - 1) {
+        return 1;
+    }
+    if (rate >= PORT_PACING_VBLANKS) {
+        return 0;
+    }
+    const int refreshes = (screen_hz + rate / 2) / rate;
+
+    return abs(screen_hz - refreshes * rate) * 100 <= screen_hz ? refreshes : 0;
 }
 
 /* The first tick (origin_s + k * period_s) at or after at_s */

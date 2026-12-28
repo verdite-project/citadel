@@ -398,7 +398,8 @@ static void parse_options(int argc, char **argv) {
             long rate = strcmp(argv[++i], "screen") == 0 ? PORT_PACING_SCREEN : strtol(argv[i], &end, 10);
 
             if ((end != NULL && (end == argv[i] || *end != '\0')) || !port_pacing_valid(rate)) {
-                fprintf(stderr, "--frame-rate wants 30, 60 to %d or screen, not %s\n", PORT_PACING_MOST, argv[i]);
+                fprintf(stderr, "--frame-rate wants 30, %d to %d or screen, not %s\n", PORT_PACING_LEAST,
+                        PORT_PACING_MOST, argv[i]);
                 exit(2);
             }
             port_options.frame_rate = (int)rate;

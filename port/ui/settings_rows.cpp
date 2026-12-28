@@ -67,6 +67,8 @@ constexpr Choice scales[] = {{"1x (640 x 448)", 1},   {"2x (1280 x 896)", 2},  {
 static_assert(std::size(scales) == PORT_GS_SCALE_MOST);
 constexpr Choice anisotropy_taps[] = {{"Off", 1}, {"2x", 2}, {"4x", 4}, {"8x", 8}, {"16x", 16}};
 constexpr Choice frame_rates[] = {{"30 (the PS2's)", 30},
+                                  {"40", 40},
+                                  {"45", 45},
                                   {"60", 60},
                                   {"120", 120},
                                   {"144", 144},
@@ -276,7 +278,7 @@ const SettingRow graphics_rows[] = {
      scales_live},
     {"Frame Rate",
      "Pictures a second in play. Above 30, pictures are drawn between the game's own, its 3D moved part of the way.\n"
-     "The Screen's: as many as the screen shows.",
+     "The Screen's: as many as the screen shows. 40 is even on a 120 Hz screen, 45 on a 90 Hz one.",
      RowKind::choice,
      frame_rates,
      {},
@@ -1161,12 +1163,20 @@ std::array<SettingRow, BINDING_ROWS> make_binding_rows() noexcept {
 
 const auto binding_rows = make_binding_rows();
 
+// ---- Quit -----------------------------------------------------------------------------------------------------------
+// (a section of its own, the last: easy to find, and never a press away from a setting)
+
+const SettingRow quit_rows[] = {
+    {"Quit to Desktop", "Closes Citadel. Play since your last save is lost.", RowKind::action, {}, {}, nullptr, nullptr,
+     port_window_ask_quit},
+};
+
 const SettingTab tabs[] = {
     {"display", "Display", display_rows},        {"graphics", "Graphics", graphics_rows},
     {"interface", "Interface", interface_rows},  {"sound", "Sound", sound_rows},
     {"controls", "Controls", controls_rows},
     {"bindings", "Key Bindings", binding_rows},  {"gameplay", "Gameplay", gameplay_rows},
-    {"report", "Report a Problem", report_rows},
+    {"report", "Report a Problem", report_rows}, {"quit", "Quit", quit_rows},
 };
 
 } // namespace
