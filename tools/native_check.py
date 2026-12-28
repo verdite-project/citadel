@@ -52,6 +52,15 @@ WANDER_VBLANKS = 2400
 WANDER = {"lup": 12, "rleft": 5, "rright": 5, "lleft": 2, "lright": 2, "ldown": 1, "rup": 1, "rdown": 1, "l1": 4, "r1": 4,
           "l2": 1, "r2": 1, "circle": 4, "square": 2, "triangle": 2, "start": 1, "select": 1}
 MENUS = {"up": 3, "down": 5, "left": 2, "right": 2, "circle": 4, "square": 1, "triangle": 1, "cross": 1}
+# How the picture is made meanwhile: one of each, by the seed (the PS2's own first)
+WANDER_PICTURES = (
+    (["--frame-rate", "60"], ["--frame-rate", "30"], ["--frame-rate", "144"], ["--frame-rate", "240"]),
+    ([], ["--widescreen"], ["--widescreen=21:9"], ["--widescreen=32:9", "--widescreen-hud-centred"]),
+    ([], ["--fov", "50"], ["--fov", "110"]),
+    ([], ["--scale", "2"], ["--ps2-scanout"],
+     ["--antialias", "smaa", "--anisotropy", "16"], ["--antialias", "fxaa", "--flicker-filter"]),
+    ([], ["--automap"], ["--hud-fade", "hide", "--extended-stats"], ["--game-speed", "1.5"]),
+)
 SOFTWARE_VULKAN = Path("/usr/share/vulkan/icd.d/lvp_icd.x86_64.json")
 # SDL's own swapchain semaphores, not the renderer's
 KNOWN_VALIDATION = ("VUID-vkQueueSubmit-pSignalSemaphores-00067",)
@@ -237,7 +246,8 @@ class Checks:
             log_path = self.folder / f"{name}.log"
             try:
                 sta_runs.run(exe, self.args.disc, last,
-                             ["--renderer", "scene", "--draw", "native", "--frame-rate", "60", "--start-area", str(area),
+                             ["--renderer", "scene", "--draw", "native", "--start-area", str(area),
+                              *wandering_picture(self.args.seed, area),
                               *sta_runs.presses(sta_runs.NEW_GAME + wandering(self.args.seed, area, last))],
                              log_path=log_path,
                              env={"STA_DATA_DIR": str(self.folder / name), "STA_DRAW_CENSUS": str(counts),
@@ -260,7 +270,7 @@ class Checks:
             """The same way again, each draw's material and texture compared with what the PS2's packets set"""
             last = sta_runs.IN_AREA + WANDER_VBLANKS
             log = self.play(f"wander_{area}_compared", last,
-                            ["--draw", "native", "--frame-rate", "60", "--start-area", str(area),
+                            ["--draw", "native", "--start-area", str(area), *wandering_picture(self.args.seed, area),
                              *sta_runs.presses(sta_runs.NEW_GAME + wandering(self.args.seed, area, last))],
                             {"STA_MATERIAL_CHECK": "1", "STA_MODEL_TEXTURE_CHECK": "1"})
             checked_draws(area, log)
@@ -300,6 +310,12 @@ def checked_draws(area, log):
     if wrong or int(images[1]) > ui_fallback or int(images[2]):
         raise Failed(f"area {area}: {wrong or images[0]}")
     return sum(int(r[1]) for r in rows)
+
+
+def wandering_picture(seed, area):
+    """The options a wander's picture is made with, the same for the same seed and area"""
+    hand = random.Random(f"{seed}/{area}/picture")
+    return [option for choices in WANDER_PICTURES for option in hand.choice(choices)]
 
 
 def wandering(seed, area, last):

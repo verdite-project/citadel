@@ -83,3 +83,32 @@ index 524318477ad80e5576ab24a616490f8eac570709..819492590f96e798f85864e620453d27
      }
  
      if (!Actor_IsPlayer(actor)) {
+diff --git a/src/game/entity/projectile_target.c b/src/game/entity/projectile_target.c
+index fcf1435444433462daafd0d08c8b21de6692f90e..a0cdf55f965808fdbf47f5c9b62c4a0910496e47 100644
+--- a/src/game/entity/projectile_target.c
++++ b/src/game/entity/projectile_target.c
+@@ -117,8 +117,8 @@ void Proj_InitAttachToBone(FxParticle *fx) {
+ void Proj_ReleaseEffect(FxParticle *fx) {
+     FxProcState state;
+ 
+-    state.w = fx->state.w;
+-    if (state.child != NULL) {
++    state = fx->state; /* PC: the whole pointer; the PS2's code moves it as the 32-bit w */
++    if (state.w != 0) {
+         Sfx_RequestStop(state.child);
+         fx->state.child = NULL;
+     }
+@@ -265,11 +265,11 @@ void Proj_UpdateHoming(FxParticle *fx, f32 dt) {
+ 
+     if (fx->state.w == 0) {
+         new_state.child = Sfx_Spawn((s32)fx->params[2], 0, 0, 0);
+-        fx->state.w = new_state.w;
++        fx->state = new_state; /* PC: the whole pointer; the PS2's code moves it as the 32-bit w */
+     }
+ 
+     if (fx->state.w != 0) {
+-        cur_state.w = fx->state.w;
++        cur_state = fx->state; /* PC: as above */
+         Sfx_SetPosition(cur_state.child, &hit_pos);
+     }
+ 

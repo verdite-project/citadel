@@ -129,7 +129,8 @@ The history surface keeps its logical 320x224 address and receives twice the den
 The copy and flash use the full image, with separate records for the brightness fade and letterbox
 bars. Radial blur and glow sample one full-resolution image for every ring, including the tint and
 optional softening. The water pass uses the game's 10x7 grid, interpolated offsets and letterbox
-bounds. Echo and colour filter draws remain in layer order. An in-place layer takes a single
+bounds. Echo and colour filter draws remain in layer order; the flicker filter is an echo half a pixel off, and the
+TV mode's shift draws the even rows of the frame before. An in-place layer takes a single
 snapshot. Movie frames go straight to transient RGBA textures. Native clears replace the two
 environment sprites and ten depth strips. Dual rendering retains the original packets.
 

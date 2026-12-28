@@ -647,10 +647,10 @@ index 437bca092c9349edabdb4e521e458476ca4738ce..f3ea77d27a9a0f13fd1ffa97b31e7d7c
      sceVu0CopyVector(color, &light_state.current.color);
      if (!(color->x <= 1.0f)) {
 diff --git a/src/game/gfx/screen_fx.c b/src/game/gfx/screen_fx.c
-index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f32319283ac64 100644
+index c759223acea4cc01b751e615aef9d223a6bb2abe..eee199a5d89d0832af5562507245aeb2a351b33f 100644
 --- a/src/game/gfx/screen_fx.c
 +++ b/src/game/gfx/screen_fx.c
-@@ -2,10 +2,67 @@
+@@ -2,10 +2,80 @@
  #include "sdk/math.h"
  #include "sdk/string.h"
  #include "game/math.h"
@@ -678,6 +678,19 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
 +        end->w[0] = 0x10000000;
 +        batch->tag[1] = EE_WORD(end);
 +        GsPkt_CloseChain();
++    }
++}
++
++/* A layer's pixel n lies from n to n + 1, the GS's around n: what a pass gains or avoids by drawing half a pixel off
++   is kept by placing it where the GS's pixels are */
++static void LayerAsGsPixels(PortScreenBatch *batch) {
++    if (batch) {
++        for (u32 i = 0; i < batch->count; ++i) {
++            for (u32 k = 0; k < 4; ++k) {
++                batch->quads[i].v[k].x += 0.5f;
++                batch->quads[i].v[k].y += 0.5f;
++            }
++        }
 +    }
 +}
 +
@@ -718,7 +731,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
  void ScreenFx_ClearDepth(s32 depth) {
      Qword qw;
      Qword color;
-@@ -23,6 +80,13 @@ void ScreenFx_ClearDepth(s32 depth) {
+@@ -23,6 +93,13 @@ void ScreenFx_ClearDepth(s32 depth) {
      GsPkt_SetReg(0x40, scissor | ((u64)(448.0f - top - 1.0f) << 48));
      GsPkt_SetReg(0x47, 0x32001);
      GsPkt_EndAD();
@@ -732,7 +745,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
      dst = GsPkt_Alloc(0x20);
      qw.q = 0;
      qw.w[0] = 0x1000001F;
-@@ -55,6 +119,7 @@ void ScreenFx_ClearDepth(s32 depth) {
+@@ -55,6 +132,7 @@ void ScreenFx_ClearDepth(s32 depth) {
      } while (x < 0x280);
  
      GsPkt_Commit();
@@ -740,7 +753,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
      Tex_FlushAll();
  }
  
-@@ -87,6 +152,7 @@ void WaterWarp_Draw(void) {
+@@ -87,6 +165,7 @@ void WaterWarp_Draw(void) {
      u64 scissor;
      Qword qw;
  
@@ -748,7 +761,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
      GsPkt_BeginAD();
      GsPkt_SetReg(0x3F, 0xFFFFFFFF);
      GsPkt_SetReg(0x4C, 0xA0118);
-@@ -130,6 +196,7 @@ void WaterWarp_Draw(void) {
+@@ -130,6 +209,7 @@ void WaterWarp_Draw(void) {
      qw.w[3] = 0;
      dst[8].q = qw.q;
      GsPkt_Commit();
@@ -756,7 +769,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
      GsPkt_BeginAD();
      GsPkt_SetReg(0x4C, (s64)(ScreenFx_DrawBufAddr() / 32) | 0xA0000);
      GsPkt_SetReg(0x4E, 0x3A000118);
-@@ -141,6 +208,8 @@ void WaterWarp_Draw(void) {
+@@ -141,6 +221,8 @@ void WaterWarp_Draw(void) {
      GsPkt_SetReg(0x14, 0x60);
      GsPkt_SetReg(1, 5);
      GsPkt_EndAD();
@@ -765,7 +778,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
      for (i = 0; i < 7; i++) {
          for (j = 0; j < 10; j++) {
              Qword tag;
-@@ -158,6 +227,12 @@ void WaterWarp_Draw(void) {
+@@ -158,6 +240,12 @@ void WaterWarp_Draw(void) {
              tag.w[2] = 128.0f * screen_effects.water_warp.color[2];
              tag.w[3] = 0x80;
              dst[2].q = tag.q;
@@ -778,7 +791,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
              dst += 3;
              for (k = i; k < i + 2; k++) {
                  for (l = j, m = j; l < j + 2; l++, m++) {
-@@ -169,6 +244,15 @@ void WaterWarp_Draw(void) {
+@@ -169,6 +257,15 @@ void WaterWarp_Draw(void) {
                                            screen_effects.water_warp.pos[1][k][l].x) >>
                                      2),
                              k * 3584 / 7, l * 10240 / 10);
@@ -794,7 +807,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
                      tag.d[1] = 0;
                      dst[0].q = tag.q;
                      WaterWarpQ_SetXY(&tag, k * 7168 / 7 + 0x7200, m * 10240 / 10 + 0x6C00);
-@@ -183,6 +267,7 @@ void WaterWarp_Draw(void) {
+@@ -183,6 +280,7 @@ void WaterWarp_Draw(void) {
          }
      }
  
@@ -802,7 +815,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
      Tex_FlushAll();
  }
  
-@@ -263,6 +348,7 @@ void ScreenFx_DrawRadialBlur(ScreenFxBlur *blur) {
+@@ -263,6 +361,7 @@ void ScreenFx_DrawRadialBlur(ScreenFxBlur *blur) {
      u8 alpha;
      s16 ox, oy;
      f32 rad;
@@ -810,7 +823,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
  
      if (blur->copies) {
          memset(&rect, 0, sizeof(rect));
-@@ -278,6 +364,9 @@ void ScreenFx_DrawRadialBlur(ScreenFxBlur *blur) {
+@@ -278,6 +377,9 @@ void ScreenFx_DrawRadialBlur(ScreenFxBlur *blur) {
              src_addr = 0;
          }
  
@@ -820,7 +833,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
          tex = (u64)(src_addr >> 8) | 0x68028000 | ((u64)2 << 32);
          scissor = ((s64)(blur->width - 1) << 16) | ((s64)(blur->height - 1) << 48);
          frame = (u64)blur->fbp | ((s64)(s32)((u32)blur->width >> 6) << 16) | 0xA000000;
-@@ -340,6 +429,7 @@ void ScreenFx_DrawRadialBlur(ScreenFxBlur *blur) {
+@@ -340,6 +442,7 @@ void ScreenFx_DrawRadialBlur(ScreenFxBlur *blur) {
              Draw_Sprite(&rect);
          }
  
@@ -828,7 +841,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
          GsPkt_BeginFrame();
          if (blur->copies && blur->angle_step) {
              tex = (u64)(blur->fbp << 5) | ((s64)(s32)((u32)blur->width >> 6) << 14) |
-@@ -358,12 +448,21 @@ void ScreenFx_DrawRadialBlur(ScreenFxBlur *blur) {
+@@ -358,12 +461,21 @@ void ScreenFx_DrawRadialBlur(ScreenFxBlur *blur) {
              rect.y0 = 0x7200;
              rect.x1 = 0x9400;
              rect.y1 = 0x8E00;
@@ -851,7 +864,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
              blur->angle += blur->angle_speed;
              while (blur->angle >= blur->angle_step) {
                  blur->angle -= blur->angle_step;
-@@ -382,9 +481,10 @@ void ScreenFx_DrawRadialBlur(ScreenFxBlur *blur) {
+@@ -382,9 +494,10 @@ void ScreenFx_DrawRadialBlur(ScreenFxBlur *blur) {
                      rect.y0 = oy + 0x7200;
                      rect.x1 = ox + 0x9400;
                      rect.y1 = oy + 0x8E00;
@@ -863,7 +876,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
          }
  
          Tex_FlushAll();
-@@ -413,6 +513,15 @@ void ScreenFx_DrawMotionBlur(ScreenFxEcho *echo) {
+@@ -413,6 +526,15 @@ void ScreenFx_DrawMotionBlur(ScreenFxEcho *echo) {
      GsPkt_SetReg(6, (u64)(fbp >> 8) | 0x68028000 | ((u64)2 << 32));
      GsPkt_SetReg(0x14, 0);
      GsPkt_Flush();
@@ -879,11 +892,11 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
      memset(&rect, 0, sizeof(rect));
      rect.gouraud = 1;
      rect.textured = 1;
-@@ -427,12 +536,14 @@ void ScreenFx_DrawMotionBlur(ScreenFxEcho *echo) {
+@@ -427,12 +549,14 @@ void ScreenFx_DrawMotionBlur(ScreenFxEcho *echo) {
      rect.v0 = 0x1C00;
      rect.u1 = 0;
      rect.v1 = 0;
-+    PortScreenBatch *batch = echo != &screen_effects.echo[0] ? LayerBegin(PORT_LAYER_ECHO) : NULL;
++    PortScreenBatch *batch = LayerBegin(PORT_LAYER_ECHO);
 +    if (batch) batch->layer.source = fbp >> 8;
      if (echo->alpha) {
          rect.x0 += echo->dx;
@@ -895,7 +908,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
              rect.x0 += 0x400;
              rect.x1 += 0x400;
              rect.u0 += 0x400;
-@@ -445,7 +556,7 @@ void ScreenFx_DrawMotionBlur(ScreenFxEcho *echo) {
+@@ -445,7 +569,7 @@ void ScreenFx_DrawMotionBlur(ScreenFxEcho *echo) {
          rect.y0 -= echo->dy;
          rect.color = (echo->alpha2 << 24) | 0x808080;
          for (i = 0; i < 640; i += 64) {
@@ -904,15 +917,48 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
              rect.x0 += 0x400;
              rect.x1 += 0x400;
              rect.u0 += 0x400;
-@@ -453,6 +564,7 @@ void ScreenFx_DrawMotionBlur(ScreenFxEcho *echo) {
+@@ -453,6 +577,10 @@ void ScreenFx_DrawMotionBlur(ScreenFxEcho *echo) {
          }
      }
  
++    if (echo == &screen_effects.echo[0]) {
++        LayerAsGsPixels(batch); /* (the flicker filter is that half pixel) */
++    }
 +    LayerEnd(batch);
      Tex_FlushAll();
  }
  
-@@ -559,7 +671,9 @@ void ScreenFx_DrawColorFilter(f32 *color) {
+@@ -474,6 +602,21 @@ void ScreenFx_DrawShift(s32 dx, s32 dy) {
+             src_addr = 0;
+         }
+     }
++    /* PC: the draw record: the last frame whole, moved, on the rows SCANMSK leaves */
++    PortScreenBatch *batch = LayerBegin(PORT_LAYER_SHIFT);
++    if (batch) {
++        PortGsUiQuad *q = &batch->quads[0];
++        *q = (PortGsUiQuad){ .triangles = 3 };
++        for (u32 k = 0; k < 4; ++k) {
++            q->v[k].u = (k & 2) ? 640.0f : 0.0f;
++            q->v[k].v = (k & 1) ? 448.0f : 0.0f;
++            q->v[k].x = q->v[k].u + dx / 16.0f;
++            q->v[k].y = q->v[k].v + dy / 16.0f;
++            q->v[k].rgba = 0x80808080; /* (as it is: the pass does not blend) */
++        }
++        batch->count = 1;
++        batch->layer.source = src_addr >> 8;
++    }
+     GsPkt_BeginAD();
+     GsPkt_SetReg(6, (u64)(src_addr >> 8) | 0x68028000 | ((u64)2 << 32));
+     GsPkt_SetReg(0x14, 0);
+@@ -535,6 +678,7 @@ void ScreenFx_DrawShift(s32 dx, s32 dy) {
+     GsPkt_BeginAD();
+     GsPkt_SetReg(0x22, 0);
+     GsPkt_Flush();
++    LayerEnd(batch);
+     Tex_FlushAll();
+ }
+ 
+@@ -559,7 +703,9 @@ void ScreenFx_DrawColorFilter(f32 *color) {
      rect.color = ((u32)(255.0f * color[3] / 255.0f) << 24) |
                   ((u32)(255.0f * color[2] / 255.0f) << 16) |
                   ((u32)(255.0f * color[1] / 255.0f) << 8) | (u32)(255.0f * color[0] / 255.0f);
@@ -923,7 +969,7 @@ index c759223acea4cc01b751e615aef9d223a6bb2abe..d64edcf258c6f85b2634a8e2dd4f3231
  }
  
  void ScreenFx_ProjectPoint(s32 *out_dx, s32 *out_dy) {
-@@ -758,7 +872,14 @@ void ScreenFx_DrawAll(void) {
+@@ -758,7 +904,14 @@ void ScreenFx_DrawAll(void) {
  
      if (screen_effects.flags.shift) {
          ScreenFx_ProjectPoint(&dx, &dy);

@@ -1296,6 +1296,27 @@ void Builder::ui(const UiPacket &ui, const GsPrim &state) {
 // Keep the entire water grid or stack of glow rings in a single draw.
 // The source remains immutable for all its copies, including on an in-between
 // picture. Only an effect sampling the frame it draws into needs a snapshot.
+// An upright quad's part on each even row of the picture, as the GS draws it with SCANMSK 3
+static void push_even_rows(std::vector<Vertex> &out, const PortGsUiQuad &quad, const Rect &picture) {
+    const PortGsUiVertex &top = quad.v[0], &bottom = quad.v[1];
+    if (!(bottom.y > top.y)) {
+        return;
+    }
+    const float step = (bottom.v - top.v) / (bottom.y - top.y);
+    for (int32_t row = picture.y0 & ~1; row <= picture.y1; row += 2) {
+        const float y0 = std::max(static_cast<float>(row), top.y);
+        const float y1 = std::min(static_cast<float>(row + 1), bottom.y);
+        if (y0 >= y1) {
+            continue;
+        }
+        for (unsigned i : {0u, 1u, 2u, 1u, 2u, 3u}) {
+            const PortGsUiVertex &v = quad.v[i];
+            const float y = (i & 1) ? y1 : y0;
+            out.push_back({v.x, y, 0, v.rgba, v.u, top.v + (y - top.y) * step, 1.0f, 255.0f});
+        }
+    }
+}
+
 void Builder::screen_layer(UiPacket &ui) {
     if (ui.quads.empty()) return;
     State &s = *s_;
@@ -1383,6 +1404,10 @@ void Builder::screen_layer(UiPacket &ui) {
         c.flags = DRAW_SCREEN_CLEAR;
     } else {
         for (const PortGsUiQuad &q : ui.quads) {
+            if (layer.kind == PORT_LAYER_SHIFT) {
+                push_even_rows(scene.vertices, q, frame);
+                continue;
+            }
             for (unsigned i : {0u, 1u, 2u, 1u, 2u, 3u}) {
                 const auto &v = q.v[i];
                 scene.vertices.push_back({v.x, v.y, 0, v.rgba, v.u, v.v, 1.0f, 255.0f});

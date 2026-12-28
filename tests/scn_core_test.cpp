@@ -1586,6 +1586,25 @@ static void test_screen_layers() {
     CHECK(d[5].texture == d[4].colour && d[4].texture == d[5].colour);
     CHECK(d[5].source == TextureSource::surface && d[5].scissor[3] == 447);
 
+    // The TV's next field: the other frame a pixel and a half lower, on even rows, its first row out of reach
+    PortGsUiQuad &moved = packet.quads[0];
+    for (unsigned k = 0; k < 4; ++k) {
+        moved.v[k].u = (k & 2) ? 640.0f : 0.0f;
+        moved.v[k].v = (k & 1) ? 448.0f : 0.0f;
+        moved.v[k].x = moved.v[k].u;
+        moved.v[k].y = moved.v[k].v + 1.5f;
+    }
+    packet.screen = {PORT_LAYER_SHIFT, 0, 0x8C0};
+    builder.screen_layer(packet);
+    builder.vblank(regs, scene, scan);
+    CHECK(scene.draws.size() == 1 && scene.draws[0].vertex_count == 223 * 6);
+    CHECK(scene.draws[0].source == TextureSource::surface && !scene.draws[0].pipeline.blend.enable);
+    for (uint32_t i = 0; i < scene.draws[0].vertex_count; ++i) {
+        const Vertex &v = scene.vertices[scene.draws[0].first_vertex + i];
+        const auto row = static_cast<int>(scene.draws[0].first_vertex + i) / 6 * 2 + 2;
+        CHECK((v.y == row || v.y == row + 1) && v.t == v.y - 1.5f);
+    }
+
     std::vector<uint8_t> video(640 * 448 * 4, 0x21);
     PortGsUi transfer{};
     transfer.screen.kind = PORT_LAYER_MOVIE;
