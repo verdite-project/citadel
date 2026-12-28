@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <vector>
@@ -38,10 +40,15 @@ bool align_map_origin(PortDrawRecord &record);
 
 ModelMotion capture_model_motion(const PortModelState &state, ModelMotionKey key);
 
-// One motion entry per setup, in the same order. Use the drawn camera's mouse turn (including the turn back
+// For each of the frame's models its place in `before`, or unpaired_model: one of its key in each frame, and no more.
+// The same for every moment between the two frames, so it is made once for all their pictures.
+inline constexpr size_t unpaired_model = std::numeric_limits<size_t>::max();
+std::vector<size_t> pair_models(std::span<const ModelMotion> before, std::span<const ModelMotion> frame);
+
+// One motion entry per setup, in the same order, and one of `pairs` (pair_models of the two). Use the drawn camera's mouse turn (including the turn back
 // toward before_lead at t), as computed for the rest of the scene. An empty history draws the current pose.
 std::vector<PortModelSetup> model_setups_between(std::span<const ModelMotion> before,
-                                               std::span<const ModelMotion> frame,
+                                               std::span<const ModelMotion> frame, std::span<const size_t> pairs,
                                                std::span<const PortModelSetup> frame_setups, float t,
                                                const MouseLeadFrame &before_lead, const MouseLeadFrame &drawn,
                                                std::optional<MouseTurn> turn, BetweenCount &between, LeadCount &lead);

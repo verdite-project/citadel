@@ -391,6 +391,8 @@ struct VkState {
     FrameUi before_ui;
     uint64_t ui_moved = 0;
     std::vector<ModelMotion> models_before;
+    std::vector<size_t> model_pairs;   // (model_pairs_now) the kept frame's models in models_before
+    uint64_t model_pairs_serial = 0;   // the frame_serial they are of; 0: none made
     FrameMeshes before;          // the frame before's batches
     // the frame before's shadow volumes (each ShadowPass's vertices), moved toward the frame's in a picture between as
     // its meshes are: a shadow drawn where the frame has it while the body under it moves on jiggled at each frame
@@ -4540,6 +4542,15 @@ bool lead_matrices(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &sh
     return count.turned != 0;
 }
 
+// The kept frame's models paired with the frame before's, made at its first picture between
+std::span<const size_t> model_pairs_now() {
+    if (g->model_pairs_serial != g->frame_serial) {
+        g->model_pairs = pair_models(g->models_before, g->frame.model_motion);
+        g->model_pairs_serial = g->frame_serial;
+    }
+    return g->model_pairs;
+}
+
 // The kept frame's matrices moved to time t, when its batches can be: empty when they cannot (no target to show, or
 // a cut: more batches jumped than moved)
 PictureMotion moved_matrices(float t, uint32_t &target, double shown_s) {
@@ -4562,8 +4573,8 @@ PictureMotion moved_matrices(float t, uint32_t &target, double shown_s) {
     if (!g->frame.model_setups.empty()) {
         BetweenCount models{};
         LeadCount lead{};
-        moved.models = model_setups_between(g->models_before, g->frame.model_motion, g->frame.model_setups, t,
-                                            g->before_lead, g->frame_lead, g->between_turn, models, lead);
+        moved.models = model_setups_between(g->models_before, g->frame.model_motion, model_pairs_now(),
+                                            g->frame.model_setups, t, g->before_lead, g->frame_lead, g->between_turn, models, lead);
         count.moved += models.moved;
         count.cut += models.cut;
         count.unpaired += models.unpaired;

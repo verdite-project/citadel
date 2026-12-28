@@ -4,7 +4,6 @@
 #include <array>
 #include <cmath>
 #include <cstring>
-#include <limits>
 #include <unordered_map>
 
 #include "scn_between.h"
@@ -138,9 +137,9 @@ bool reflected_camera(const PortDrawMatrix &camera) {
     return dot(cross(x, y), w) < 0;
 }
 
-void change_view(ModelMotion &motion, const PortDrawMatrix &view, const PortDrawMatrix &old_eye, bool reflected) {
+void change_view(ModelMotion &motion, const PortDrawMatrix &view, const PortDrawMatrix &from_old, bool reflected) {
     PortDrawMatrix relative;
-    multiply(old_eye, view, relative);
+    std::memcpy(relative, from_old, sizeof(relative));
     if (reflected) {
         for (size_t i = 0; i < 4; ++i) {
             relative[1][i] = -relative[1][i];
@@ -173,6 +172,42 @@ bool view_between(const PortDrawMatrix &a, const PortDrawMatrix &b, float t, boo
     }
     return true;
 }
+
+// The camera between two frames' views. Nearly every model of a frame is seen by the same one, so the last worked out
+// is kept for the next model.
+class CameraBetween {
+public:
+    CameraBetween(float t, bool take_out_turn) : t_(t), take_out_turn_(take_out_turn) {}
+
+    void place(const PortDrawMatrix &from, const PortDrawMatrix &to) {
+        if (placed_ && std::memcmp(from, from_, sizeof(from_)) == 0 && std::memcmp(to, to_, sizeof(to_)) == 0) {
+            return;
+        }
+        std::memcpy(from_, from, sizeof(from_));
+        std::memcpy(to_, to, sizeof(to_));
+        placed_ = true;
+        PortDrawMatrix frame_eye;
+        known_ = view_between(from, to, t_, take_out_turn_, frame_eye, eye);
+        moved_ = known_ && std::memcmp(eye, frame_eye, sizeof(eye)) != 0;
+        if (moved_) {
+            inverse_view(eye, view);
+            multiply(frame_eye, view, from_frame);
+        }
+    }
+
+    bool known() const { return known_; } // no cut between the two
+    bool moved() const { return moved_; } // not where the frame's own is
+
+    PortDrawMatrix eye;        // with known(): the camera's pose in the world
+    PortDrawMatrix view;       // with moved(): its inverse
+    PortDrawMatrix from_frame; // with moved(): from the frame's own view to it
+
+private:
+    float t_;
+    bool take_out_turn_;
+    bool placed_ = false, known_ = false, moved_ = false;
+    PortDrawMatrix from_, to_;
+};
 
 void keep_view_pose(ModelMotion &motion, const PortDrawMatrix &eye) {
     PortDrawMatrix relative;
@@ -287,7 +322,6 @@ struct KeyHash {
     }
 };
 
-constexpr size_t ambiguous = std::numeric_limits<size_t>::max();
 using ByKey = std::unordered_map<ModelMotionKey, size_t, KeyHash>;
 
 ByKey index_motion(std::span<const ModelMotion> entries) {
@@ -297,7 +331,7 @@ ByKey index_motion(std::span<const ModelMotion> entries) {
         if (entries[i].key.identity != 0) {
             auto [found, inserted] = by_key.emplace(entries[i].key, i);
             if (!inserted) {
-                found->second = ambiguous;
+                found->second = unpaired_model; // (two of a key: neither can be told from the other)
             }
         }
     }
@@ -341,8 +375,22 @@ ModelMotion capture_model_motion(const PortModelState &state, ModelMotionKey key
     return motion;
 }
 
+std::vector<size_t> pair_models(std::span<const ModelMotion> before, std::span<const ModelMotion> frame) {
+    const ByKey previous = index_motion(before);
+    const ByKey current = index_motion(frame);
+    std::vector<size_t> pairs(frame.size(), unpaired_model);
+    for (size_t i = 0; i < frame.size(); ++i) {
+        const auto mine = current.find(frame[i].key);
+        const auto theirs = previous.find(frame[i].key);
+        if (mine != current.end() && mine->second != unpaired_model && theirs != previous.end()) {
+            pairs[i] = theirs->second;
+        }
+    }
+    return pairs;
+}
+
 std::vector<PortModelSetup> model_setups_between(std::span<const ModelMotion> before,
-                                               std::span<const ModelMotion> frame,
+                                               std::span<const ModelMotion> frame, std::span<const size_t> pairs,
                                                std::span<const PortModelSetup> frame_setups, float t,
                                                const MouseLeadFrame &before_lead, const MouseLeadFrame &drawn,
                                                std::optional<MouseTurn> turn, BetweenCount &between, LeadCount &lead) {
@@ -350,31 +398,27 @@ std::vector<PortModelSetup> model_setups_between(std::span<const ModelMotion> be
     const bool moving = std::isfinite(t) && t >= 0 && t < 1 && !before.empty();
     const bool leading = drawn.valid && turn && std::isfinite(turn->yaw_rad) && std::isfinite(turn->pitch_rad) &&
                          (turn->yaw_rad != 0 || turn->pitch_rad != 0);
-    if (frame.size() != frame_setups.size() || (!moving && !leading)) {
+    if (frame.size() != frame_setups.size() || (moving && pairs.size() != frame.size()) || (!moving && !leading)) {
         return out;
     }
-    ByKey previous = moving ? index_motion(before) : ByKey{};
-    ByKey current = moving ? index_motion(frame) : ByKey{};
+    CameraBetween camera(t, before_lead.valid && drawn.valid);
     CameraTurn mouse = leading ? camera_turn(drawn, *turn) : CameraTurn{};
     for (size_t j = 0; j < frame.size(); ++j) {
         const ModelMotion &to = frame[j];
         ModelMotion motion = to;
         bool changed = false;
         if (moving) {
-            auto it = previous.find(to.key);
-            const bool paired = it != previous.end() && it->second != ambiguous && current.at(to.key) != ambiguous;
+            const bool paired = pairs[j] < before.size();
             // The packet chain sets the frame's view before any models. It also supplies the camera motion
             // for newly visible draws whose bones have no history.
-            const ModelMotion &from = paired ? before[it->second] : before.front();
-            PortDrawMatrix new_eye, eye;
-            const bool take_out_turn = before_lead.valid && drawn.valid;
-            const bool camera_moves = before_lead.valid == drawn.valid &&
-                                      view_between(from.view, to.view, t, take_out_turn, new_eye, eye);
+            const ModelMotion &from = paired ? before[pairs[j]] : before.front();
+            camera.place(from.view, to.view);
+            const bool camera_moves = before_lead.valid == drawn.valid && camera.known();
             bool moved_bones = false;
             if (!paired) {
                 ++between.unpaired;
             } else if (camera_moves && reflected_camera(from.camera[0]) == reflected_camera(to.camera[0]) &&
-                       bones_between(from, to, t, eye, motion.record)) {
+                       bones_between(from, to, t, camera.eye, motion.record)) {
                 lights_between(from, motion, t);
                 moved_bones = true;
                 changed = true;
@@ -383,13 +427,11 @@ std::vector<PortModelSetup> model_setups_between(std::span<const ModelMotion> be
                 motion.record = to.record;
                 ++between.cut;
             }
-            if (camera_moves && std::memcmp(eye, new_eye, sizeof(eye)) != 0) {
+            if (camera_moves && camera.moved()) {
                 if (to.key.view_fixed && !moved_bones) {
-                    keep_view_pose(motion, eye);
+                    keep_view_pose(motion, camera.eye);
                 }
-                PortDrawMatrix view;
-                inverse_view(eye, view);
-                change_view(motion, view, new_eye, reflected_camera(to.camera[0]));
+                change_view(motion, camera.view, camera.from_frame, reflected_camera(to.camera[0]));
                 changed = true;
             }
         }

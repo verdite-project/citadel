@@ -107,7 +107,39 @@ std::vector<PortModelSetup> between(const std::array<ModelMotion, A> &a, const s
     for (size_t i = 0; i < B; ++i) {
         setups[i] = setup(b[i]);
     }
-    return model_setups_between(a, b, setups, t, from, to, turn, count, lead);
+    return model_setups_between(a, b, pair_models(a, b), setups, t, from, to, turn, count, lead);
+}
+
+// Pairs that are not the two frames': the frame's own setups, nothing read past the frame before's models
+void test_wrong_pairs() {
+    std::array a{model(1, 10)};
+    std::array b{model(1, 20), model(2, 30)};
+    std::array setups{setup(b[0]), setup(b[1])};
+    BetweenCount count;
+    LeadCount lead;
+    const std::array<size_t, 1> few{0};
+    auto out = model_setups_between(a, b, few, setups, 0.5f, {}, {}, {}, count, lead);
+    CHECK(out.size() == 2 && near(out[0].screen[0][3][0], 20) && count.moved == 0);
+    const std::array<size_t, 2> past{0, 7};
+    out = model_setups_between(a, b, past, setups, 0.5f, {}, {}, {}, count, lead);
+    CHECK(near(out[0].screen[0][3][0], 15) && near(out[1].screen[0][3][0], 30));
+    CHECK(count.moved == 1 && count.unpaired == 1);
+}
+
+// Two cameras by turns in a frame: each model moved by its own, not by the last worked out
+void test_two_cameras() {
+    std::array a{model(1, 10), model(2, 10), model(3, 10)};
+    std::array b{model(1, 10), model(2, 10), model(3, 10)};
+    for (size_t i : {size_t{0}, size_t{2}}) {
+        a[i].view[3][0] = 4;
+        b[i].view[3][0] = 8;
+    }
+    BetweenCount count;
+    LeadCount lead;
+    auto out = between(a, b, 0.5f, count, lead);
+    CHECK(near(out[0].screen[0][3][0], out[2].screen[0][3][0]));
+    CHECK(near(out[1].screen[0][3][0], 10));
+    CHECK(!near(out[0].screen[0][3][0], out[1].screen[0][3][0]));
 }
 
 void test_pairing() {
@@ -311,6 +343,8 @@ void test_capture() {
 
 int main() {
     test_pairing();
+    test_wrong_pairs();
+    test_two_cameras();
     test_bones_and_cut();
     test_lights();
     test_camera();
