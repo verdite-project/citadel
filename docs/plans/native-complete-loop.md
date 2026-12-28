@@ -187,8 +187,13 @@ check it works without a person, faster, and Citadel brought up to Holyland.
   (`NATIVE_RECORDS.md`); this turns a choice of Sean's round. `STA_NATIVE_D32=1` is the way back.
 - The same speed on the GPU. On the CPU it first cost 0.15 ms a picture: a flag read back from the GPU's memory. Fixed.
 - New stage `pictures`: 48 moments of random play in each area, native against the PS2's way. Seeds 6 to 9 looked at:
-  what is left is sharper textures, finer blending in fire, and the light across a wall cut by the picture's edge (at
-  most 40 levels in area 60; the cut's other diagonal is the likely reason, not proved).
+  what is left is sharper textures, finer blending in fire, and the light across a wall cut by the picture's edge
+  (area 60), which was a fault: below.
 - `native_check.py` in full, fourteen stages, all areas, seed 10: thirteen passed; `pictures` failed on area 43's mist. A
   glow that near the eye wraps on the PS2 and goes out in one frame; native lets it fade, on purpose. The stage now
   draws glows by the PS2's placing. Seeds 10 to 13 after that: all 5,376 pictures alike.
+- **A wall of area 60 up to twice too bright in one corner**: the vertex shader's corner_in_order moved the diagonals of
+  clipped faces. It was there for the float depth alone; gone. Flicker in all areas, still, turning and walking: as
+  before (still: 158,245 pixels against 158,244).
+- Seed 21 under ASan: the shop read item -1 of an empty list (area 61). Fixed, and the item menu's like it.
+- `native_check.py` in full on d5b4aff (seed 21), fourteen stages, all areas: passed. ctest 74 of 74, normal and ASan+UBSan.
