@@ -68,6 +68,7 @@ extern "C" {
 #include "port/zones.h"
 }
 #include "scn_between.h"
+#include "scn_motion_check.h"
 #include "scn_budget.h"
 #include "scn_pull.h"
 #include "scn_render_size.h"
@@ -391,7 +392,11 @@ struct VkState {
     FrameUi before_ui;
     uint64_t ui_moved = 0;
     std::vector<ModelMotion> models_before;
+    Skeletons skeletons_before; // models_before's
+    std::vector<ModelLook> looks_before;
     std::vector<size_t> model_pairs;   // (model_pairs_now) the kept frame's models in models_before
+    SkeletonMotion skeleton_motion;    // (likewise) and its skeletons' way from skeletons_before
+    std::optional<MotionCheck> motion_check; // STA_MOTION_CHECK
     uint64_t model_pairs_serial = 0;   // the frame_serial they are of; 0: none made
     FrameMeshes before;          // the frame before's batches
     // the frame before's shadow volumes (each ShadowPass's vertices), moved toward the frame's in a picture between as
@@ -3225,7 +3230,9 @@ void print_step_times(const Scene &s, Slot &slot, bool between) {
 // Upload immutable geometry once per backing buffer. Append to disjoint ranges while
 // it is in flight. When full, pack the live scene again, keeping the old allocation
 // until this slot's fence has passed. Vertices and morph targets share the buffer.
-void put_models(Recorder &r, const Scene &scene, std::span<const PortModelSetup> setups) {
+// materials: one of the scene's model_draws each, or empty for their own.
+void put_models(Recorder &r, const Scene &scene, std::span<const PortModelSetup> setups,
+                std::span<const PortModelMaterial> materials) {
     if (scene.model_draws.empty()) {
         return;
     }
@@ -3282,6 +3289,9 @@ void put_models(Recorder &r, const Scene &scene, std::span<const PortModelSetup>
         }
         draws[i].first_vertex = geo.first_vertex;
         draws[i].targets_first = geo.first_target;
+        if (i < materials.size()) {
+            draws[i].material = materials[i];
+        }
         if (!g->depth_float) {
             // 16-bit depth ties by itself (written from the scene's copy: the arena's memory is slow to read)
             draws[i].flags = scene.model_draws[i].flags & ~model_draw_over_map;
@@ -3292,8 +3302,9 @@ void put_models(Recorder &r, const Scene &scene, std::span<const PortModelSetup>
 // The arena's part every recording of the scene puts there first, its meshes placed by `matrices` (the scene's own,
 // or moved for a picture between)
 void put_scene(Recorder &r, const Scene &s, const std::vector<MeshMatrices> &matrices,
-               const std::vector<Vertex> *vertices = nullptr, std::span<const PortModelSetup> models = {}) {
-    put_models(r, s, models.empty() ? std::span<const PortModelSetup>(s.model_setups) : models);
+               const std::vector<Vertex> *vertices = nullptr, std::span<const PortModelSetup> models = {},
+               std::span<const PortModelMaterial> materials = {}) {
+    put_models(r, s, models.empty() ? std::span<const PortModelSetup>(s.model_setups) : models, materials);
     const std::vector<Vertex> &v = vertices != nullptr ? *vertices : s.vertices;
     r.vertices_at = r.arena.put(v.data(), v.size() * sizeof(Vertex));
     r.vertices = v;
@@ -3652,6 +3663,9 @@ int scene_open(PortGsPacing pacing, uint32_t scale_x, uint32_t scale_y) {
     const char *materials = std::getenv("STA_NATIVE_MATERIALS");
     g->native_materials = port_options.draw_native && (!materials || std::strcmp(materials, "0") != 0);
     g->depth_float = g->native_materials && std::getenv("STA_NATIVE_D32") != nullptr;
+    if (std::getenv("STA_MOTION_CHECK") != nullptr) {
+        g->motion_check.emplace();
+    }
     g->native_history = port_options.draw_native && !port_options.compare_renderers && !port_options.record_gs &&
                         port_options.vu1 == PORT_VU1_C && !std::getenv("STA_SCREEN_RECORD_FALLBACK") &&
                         (!std::getenv("STA_NATIVE_UI") || std::strcmp(std::getenv("STA_NATIVE_UI"), "0") != 0);
@@ -4038,6 +4052,16 @@ void scene_close() {
                          static_cast<unsigned long long>(g->between_count.cut),
                          static_cast<unsigned long long>(g->between_count.unpaired));
         }
+        if (g->motion_check) {
+            const MotionCheck::Found &found = g->motion_check->found();
+            const double joints = found.joints != 0 ? static_cast<double>(found.joints) : 1.0;
+            std::fprintf(stderr,
+                         "[port] scene renderer: motion check: %llu moving joints, %.3f units off the game's own, "
+                         "%.3f had they not been moved; %llu bones, %llu stretched\n",
+                         static_cast<unsigned long long>(found.joints), found.off / joints, found.unmade / joints,
+                         static_cast<unsigned long long>(found.bones),
+                         static_cast<unsigned long long>(found.stretched));
+        }
         if (g->lead_count.turned + g->lead_count.other != 0) {
             std::fprintf(stderr,
                          "[port] scene renderer: instant mouse look: batches turned %llu, fixed to the view %llu, "
@@ -4253,6 +4277,8 @@ void release_frame() {
     g->frame_lead.valid = 0;
     g->before_lead.valid = 0;
     g->models_before.clear();
+    g->skeletons_before.clear();
+    g->looks_before.clear();
     g->before_ui = {};
     g->before.instances.clear();
     g->before.matrices.clear();
@@ -4351,6 +4377,8 @@ void keep_frame(uint64_t vblank) {
     g->frame_lead = g->scene_lead;
     if (g->frame_vblank != 0) {
         g->models_before.swap(g->frame.model_motion);
+        std::swap(g->skeletons_before, g->frame.skeletons);
+        g->looks_before.swap(g->frame.model_looks);
         g->before_ui = keep_ui_motion(g->frame.ui_instances, g->frame.vertices);
         g->before.instances = g->frame.mesh_instances;
         g->before.matrices = g->frame.mesh_matrices;
@@ -4359,6 +4387,8 @@ void keep_frame(uint64_t vblank) {
         g->frame_interval = vblank - g->frame_vblank;
     } else {
         g->models_before.clear();
+        g->skeletons_before.clear();
+        g->looks_before.clear();
         g->before_ui = {};
         g->before.instances.clear();
         g->before.matrices.clear();
@@ -4380,6 +4410,9 @@ void keep_frame(uint64_t vblank) {
     }
     g->frame_vblank = vblank;
     g->frame_serial++;
+    if (g->motion_check) {
+        g->motion_check->frame(g->frame.skeletons, vblank);
+    }
 }
 
 // The time of a picture `phase` of a vblank after vblank's own, from the frame before (0) to the kept frame (1); -1
@@ -4418,6 +4451,7 @@ uint32_t frame_target() {
 struct PictureMotion {
     std::vector<MeshMatrices> meshes;
     std::vector<PortModelSetup> models;
+    std::vector<PortModelMaterial> materials; // with models: one of the frame's model_draws each
     bool ui = false;
     bool empty() const { return !ui && meshes.empty() && models.empty(); }
 };
@@ -4443,7 +4477,8 @@ bool record_between(Slot &slot, const Scanout &scan, unsigned want, const Pictur
     const bool placed_moved = placed_between(g->frame, g->between_t, moved_vertices);
     g->between_t = 1.0f;
     g->between_turn.reset();
-    put_scene(r, g->frame, motion.meshes, placed_moved ? &moved_vertices : nullptr, motion.models);
+    put_scene(r, g->frame, motion.meshes, placed_moved ? &moved_vertices : nullptr, motion.models,
+              motion.materials);
     record_steps(r, g->frame);
     Scanout shows = scan;
     for (Scanout::Circuit &c : shows.c) {
@@ -4547,6 +4582,7 @@ bool lead_matrices(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &sh
 std::span<const size_t> model_pairs_now() {
     if (g->model_pairs_serial != g->frame_serial) {
         g->model_pairs = pair_models(g->models_before, g->frame.model_motion);
+        g->skeleton_motion = SkeletonMotion(g->skeletons_before, g->frame.skeletons);
         g->model_pairs_serial = g->frame_serial;
     }
     return g->model_pairs;
@@ -4574,8 +4610,10 @@ PictureMotion moved_matrices(float t, uint32_t &target, double shown_s) {
     if (!g->frame.model_setups.empty()) {
         BetweenCount models{};
         LeadCount lead{};
-        moved.models = model_setups_between(g->models_before, g->frame.model_motion, model_pairs_now(),
+        const auto pairs = model_pairs_now();
+        moved.models = model_setups_between(g->models_before, g->frame.model_motion, pairs, g->skeleton_motion,
                                             g->frame.model_setups, t, g->before_lead, g->frame_lead, g->between_turn, models, lead);
+        moved.materials = materials_between(g->looks_before, g->frame.model_looks, pairs, model_billboard, t);
         count.moved += models.moved;
         count.cut += models.cut;
         count.unpaired += models.unpaired;
@@ -5461,6 +5499,15 @@ bool motion_values(PortStateIo *io, std::vector<T> &values) {
     return true;
 }
 
+bool skeletons_state(PortStateIo *io, Skeletons &skeletons) {
+    if (!motion_values(io, skeletons.list) || !motion_values(io, skeletons.joints)) {
+        return false;
+    }
+    return std::all_of(skeletons.list.begin(), skeletons.list.end(), [&](const Skeleton &s) {
+        return s.first <= skeletons.joints.size() && s.count <= skeletons.joints.size() - s.first;
+    });
+}
+
 bool motion_state(PortStateIo *io) {
     PORT_STATE(io, g->vblanks);
     Scene &frame = g->frame;
@@ -5475,7 +5522,8 @@ bool motion_state(PortStateIo *io) {
     if (!when) return true;
     auto &lead = g->frame_vblank ? g->frame_lead : g->resume_lead;
     PORT_STATE(io, lead);
-    if (!motion_values(io, frame.model_motion) || !motion_values(io, frame.ui_instances) ||
+    if (!motion_values(io, frame.model_motion) || !skeletons_state(io, frame.skeletons) ||
+        !motion_values(io, frame.model_looks) || !motion_values(io, frame.ui_instances) ||
         !motion_values(io, frame.vertices)) return false;
     uint32_t passes = static_cast<uint32_t>(frame.shadows.size());
     PORT_STATE(io, passes);
@@ -5516,7 +5564,8 @@ bool motion_state(PortStateIo *io) {
     PORT_STATE(io, shown);
     PORT_STATE(io, before);
     PORT_STATE(io, g->before_lead);
-    if (!motion_values(io, g->models_before) || !motion_values(io, g->before_ui.instances) ||
+    if (!motion_values(io, g->models_before) || !skeletons_state(io, g->skeletons_before) ||
+        !motion_values(io, g->looks_before) || !motion_values(io, g->before_ui.instances) ||
         !motion_values(io, g->before_ui.vertices) || !g->prisms_before.state(io) ||
         !motion_values(io, frame.steps) || !motion_values(io, frame.draws) ||
         !motion_values(io, frame.feedback_rects) || !motion_values(io, frame.model_draws)) return false;

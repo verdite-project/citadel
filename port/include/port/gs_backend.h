@@ -119,6 +119,7 @@ typedef struct PortGsModel {
     const PortModelState *state;
     const PortModelTexture *texture;
     PortDrawMaterial surface;
+    PortDrawSkeleton skeleton; /* state->record->skeleton's; joints NULL: none */
 } PortGsModel;
 
 /* One active Sfx_DrawBillboard particle. Position is in the world, size is before projection,

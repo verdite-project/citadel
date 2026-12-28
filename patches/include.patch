@@ -225,7 +225,7 @@ index 195bb268da0ac13a4ea25c48ca7d5c8bb4128fa4..a853f4bf9cfd34991569af0e439c13de
          u32 drawn_groups, s16 group);
  MapObjArea *MapObj_Find(s32 area_id);
 diff --git a/include/game/mdl.h b/include/game/mdl.h
-index 6c7b42555de1b5cb764fc30864f11ce55567ae7d..5e0f9ad27a02cdfc6d7368827b99de62ac690513 100644
+index 6c7b42555de1b5cb764fc30864f11ce55567ae7d..afb883eb2702766d2efd4e9b5b82c0ed77fe1f47 100644
 --- a/include/game/mdl.h
 +++ b/include/game/mdl.h
 @@ -8,7 +8,7 @@
@@ -237,6 +237,17 @@ index 6c7b42555de1b5cb764fc30864f11ce55567ae7d..5e0f9ad27a02cdfc6d7368827b99de62
  
  /* An MdlInst holds two frames back to back after its header, each of bone_count + 1 bones. */
  #define MDL_FRAME_SIZE(n) ((n) * sizeof(MdlBone) + sizeof(MdlFrame))
+@@ -273,7 +273,9 @@ typedef struct {
+     u8 pad_8[8];
+     MdlLights lights;
+     s32 dma_offset;
+-    u8 pad_B4[0xC];
++    u32 posed_motion; /* PC: the motion its bones were last posed by, and the time in it (Mdl_AnimateAll) */
++    f32 posed_time;
++    u8 pad_BC[4];
+     MdlBone bones[1]; /* bone_count + 1 */
+ } MdlFrame;
+ 
 diff --git a/include/game/model.h b/include/game/model.h
 index 427d08ef88261e0d71b6c348c4cd0a677db8c637..88ac32e812b582b21c711bea19b0113a21cc6fc0 100644
 --- a/include/game/model.h

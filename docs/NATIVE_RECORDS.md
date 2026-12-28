@@ -68,6 +68,32 @@ The original boundaries remain available with `STA_SHADOW_PASS_FALLBACK=1`. Acro
 41 and the area 61 menu, all 28 paired images were identical. `STA_SHADOW_RECORD_FALLBACK=1`
 restores VU1 extrusion and `STA_SHADOWS=ps2` also selects the original packet mask.
 
+## Between the game's frames
+
+The game poses its models 30 times a second. A picture between two of its frames has every model part of the way
+from the frame before ([scn_skeleton.h](../port/gs/scene/scn_skeleton.h), since 28 December 2026):
+
+- The game hands over each model's whole skeleton, each bone with the one it hangs on (`port_draw_skeleton`). A joint
+  is moved in its parent's space, turned at an even rate, and put back on the parent where that is by then. A limb
+  swings in an arc and stays on its body. Moved each on its own in a straight line, as before, the bones of a fast
+  creature came out up to 75 units too short, and a mesh with one bone turning more than 46 degrees in a game frame,
+  or going more than 128 units, was not moved at all: a creature's arm jerked through its blow at 30 a second.
+- Joints on the root are moved on their own. The root of the player's arms turns with the view, and the joints on it
+  turn back.
+- A joint stays where the frame has it on its parent when it went more than 600 units (the fastest projectiles go
+  500, a teleport thousands) or turned more than 2.8 radians.
+- When the game changes to another animation without blending into it (the player's arms as an attack starts), the
+  new pose is there at once, as on the PS2, unless it is close to the old one.
+- A mesh come into view is moved too: its skeleton was known in the frame before.
+- Map parts and particles have no skeleton and are moved each on its own, within the same limits.
+- The light, the fog and the water's waves are moved with the model, and so are a batch's colours and a particle's
+  colour, size and spin. A particle's picture on its sheet and animated textures change as the game changes them.
+
+`STA_MOTION_CHECK=1` measures it: of every three game frames the outer two are taken as if the middle one had not been
+drawn, and the pose half way is compared with the game's own middle one. Over 40 seconds of random play in each of the
+28 areas the joints were 1.8 units off on average, 8.0 had they not been moved, though the gap is twice the real one.
+`native_check.py`'s `motion` stage holds it there. The PS2's path (`--draw ps2`) moves its batches as before.
+
 ## Running it
 
 ```text

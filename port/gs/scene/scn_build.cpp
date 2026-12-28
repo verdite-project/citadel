@@ -1692,6 +1692,15 @@ void Builder::draw_primitive(const GsPrim &prim, const ModelPacket *model, const
         if (scene.model_setups.empty() || scene.model_serial != pose.serial) {
             scene.model_setups.push_back(pose.setup);
             scene.model_motion.push_back(pose.motion);
+            if (pose.skeleton) {
+                // (a model's meshes, one after the other, share one)
+                if (scene.skeletons.list.empty() || scene.skeleton != pose.skeleton) {
+                    const ModelMotion &motion = pose.motion;
+                    scene.skeletons.add(pose.skeleton->get(), motion.key.view_fixed ? &motion.view : nullptr);
+                    scene.skeleton = pose.skeleton;
+                }
+                scene.model_motion.back().skeleton = static_cast<uint32_t>(scene.skeletons.list.size());
+            }
             scene.model_serial = pose.serial;
         }
         uint32_t index = static_cast<uint32_t>(scene.model_draws.size());
@@ -1703,6 +1712,8 @@ void Builder::draw_primitive(const GsPrim &prim, const ModelPacket *model, const
                                      model->pass, 0, draw_flags, 0, targets,
                                      {p.xyoffset[0] / 16.0f, p.xyoffset[1] / 16.0f}, model->material});
         scene.model_geometry.push_back(model->geometry);
+        scene.model_looks.push_back({model->geometry->key, static_cast<uint32_t>(scene.model_setups.size() - 1),
+                                     model->pass, model->material});
         s.end_batch();
         // Instance only adjacent particles with identical pipeline, texture and target.
         // An intervening step or an alpha-fail pass must retain its original order.

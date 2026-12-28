@@ -11,8 +11,6 @@
 namespace scn {
 namespace {
 
-using Vec3 = std::array<double, 3>;
-
 Vec3 column(const PortDrawMatrix &m, size_t c) {
     return {m[c][0], m[c][1], m[c][2]};
 }
@@ -23,22 +21,6 @@ double dot(const Vec3 &a, const Vec3 &b) {
 
 Vec3 cross(const Vec3 &a, const Vec3 &b) {
     return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
-}
-
-Vec3 scale(const Vec3 &v, double factor) {
-    return {v[0] * factor, v[1] * factor, v[2] * factor};
-}
-
-Vec3 subtract(const Vec3 &a, const Vec3 &b) {
-    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
-}
-
-Vec3 mix(const Vec3 &a, const Vec3 &b, double t) {
-    return {std::lerp(a[0], b[0], t), std::lerp(a[1], b[1], t), std::lerp(a[2], b[2], t)};
-}
-
-double length(const Vec3 &v) {
-    return std::sqrt(dot(v, v));
 }
 
 void multiply(const PortDrawMatrix &a, const PortDrawMatrix &b, PortDrawMatrix &out) {
@@ -66,64 +48,28 @@ void inverse_view(const PortDrawMatrix &view, PortDrawMatrix &out) {
     out[3][3] = 1;
 }
 
-struct Basis {
-    Vec3 axis[3];
-    double scale[3];
-    double handedness;
-};
+// The camera's: past these it jumped (scn_between.h)
+constexpr PoseLimits camera_limits = {between_max_turn, between_max_approach};
 
-bool basis_of(const PortDrawMatrix &m, Basis &out) {
-    for (size_t c = 0; c < 3; ++c) {
-        Vec3 v = column(m, c);
-        out.scale[c] = length(v);
-        if (!std::isfinite(out.scale[c]) || out.scale[c] < 1e-8 || m[c][3] != 0.0f ||
-            !std::isfinite(m[3][c])) {
-            return false;
-        }
-        out.axis[c] = scale(v, 1.0 / out.scale[c]);
-    }
-    out.handedness = dot(cross(out.axis[0], out.axis[1]), out.axis[2]);
-    return m[3][3] == 1.0f && std::abs(out.handedness) > 0.999;
-}
-
-double angle_between(const Basis &a, const Basis &b) {
-    double trace = dot(a.axis[0], b.axis[0]) + dot(a.axis[1], b.axis[1]) + dot(a.axis[2], b.axis[2]);
-    return std::acos(std::clamp((trace - 1.0) * 0.5, -1.0, 1.0));
-}
-
-// World and camera-relative poses are affine, with independent scale along each axis. Blending the normalized
-// axes and orthogonalizing keeps a bone rigid for port_model_setup's inverse and lighting.
-bool pose_between(const PortDrawMatrix &a, const PortDrawMatrix &b, float t, PortDrawMatrix &out) {
+// A matrix on its own (no skeleton): false when it jumped
+bool pose_between(const PortDrawMatrix &a, const PortDrawMatrix &b, float t, const PoseLimits &limits,
+                  PortDrawMatrix &out) {
     if (std::memcmp(a, b, sizeof(a)) == 0) {
         std::memcpy(out, b, sizeof(out));
         return true;
     }
-    Basis basis_a, basis_b;
-    if (!basis_of(a, basis_a) || !basis_of(b, basis_b) || basis_a.handedness * basis_b.handedness < 0 ||
-        angle_between(basis_a, basis_b) > between_max_turn ||
-        length(subtract(column(b, 3), column(a, 3))) > between_max_approach) {
+    const auto from = affine_of(a), to = affine_of(b);
+    const auto pose_from = from ? pose_of(*from) : std::nullopt;
+    const auto pose_to = to ? pose_of(*to) : std::nullopt;
+    const auto pose = pose_from && pose_to ? between(*pose_from, *pose_to, t, limits) : std::nullopt;
+    if (!pose) {
         return false;
     }
     if (t == 0.0f) {
         std::memcpy(out, a, sizeof(out));
-        return true;
+    } else {
+        matrix_of(affine_of(*pose), out);
     }
-    Vec3 x = mix(basis_a.axis[0], basis_b.axis[0], t);
-    x = scale(x, 1.0 / length(x));
-    Vec3 y = mix(basis_a.axis[1], basis_b.axis[1], t);
-    y = subtract(y, scale(x, dot(x, y)));
-    y = scale(y, 1.0 / length(y));
-    Vec3 z = scale(cross(x, y), std::copysign(1.0, basis_b.handedness));
-    Vec3 axes[] = {x, y, z};
-    for (size_t c = 0; c < 3; ++c) {
-        double s = std::lerp(basis_a.scale[c], basis_b.scale[c], t);
-        for (size_t r = 0; r < 3; ++r) {
-            out[c][r] = static_cast<float>(axes[c][r] * s);
-        }
-        out[c][3] = 0;
-        out[3][c] = std::lerp(a[3][c], b[3][c], t);
-    }
-    out[3][3] = 1;
     return true;
 }
 
@@ -153,17 +99,24 @@ void change_view(ModelMotion &motion, const PortDrawMatrix &view, const PortDraw
 
 bool view_between(const PortDrawMatrix &a, const PortDrawMatrix &b, float t, bool take_out_turn,
                   PortDrawMatrix &eye_b, PortDrawMatrix &eye) {
-    Basis basis_a, basis_b;
-    if (!basis_of(a, basis_a) || !basis_of(b, basis_b) || basis_a.handedness * basis_b.handedness < 0) {
+    const auto from = affine_of(a), to = affine_of(b);
+    const auto pose_a = from ? pose_of(*from) : std::nullopt;
+    const auto pose_b = to ? pose_of(*to) : std::nullopt;
+    if (!pose_a || !pose_b || pose_a->stretch[2][2] * pose_b->stretch[2][2] < 0) {
         return false;
     }
     PortDrawMatrix eye_a;
     inverse_view(a, eye_a);
     inverse_view(b, eye_b);
     if (!take_out_turn) {
-        return pose_between(eye_a, eye_b, t, eye);
+        return pose_between(eye_a, eye_b, t, camera_limits, eye);
     }
-    if (length(subtract(column(eye_a, 3), column(eye_b, 3))) > between_max_approach) {
+    double moved2 = 0;
+    for (size_t r = 0; r < 3; ++r) {
+        const double d = static_cast<double>(eye_b[3][r]) - eye_a[3][r];
+        moved2 += d * d;
+    }
+    if (moved2 > between_max_approach * between_max_approach) {
         return false;
     }
     std::memcpy(eye, eye_b, sizeof(eye));
@@ -217,15 +170,34 @@ void keep_view_pose(ModelMotion &motion, const PortDrawMatrix &eye) {
     }
 }
 
+// A model's bones where its skeleton's joints are: false, and nothing moved, when it has none or was not there
+bool bones_on(std::span<const JointMatrix> joints, const ModelMotion &model, const PortDrawMatrix &eye,
+              PortDrawRecord &record) {
+    const uint32_t count = std::min(model.record.bone_count, uint32_t{PORT_DRAW_BONES});
+    for (uint32_t i = 0; i < count; ++i) {
+        if (model.record.joints[i] >= joints.size()) {
+            return false;
+        }
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        std::memcpy(record.bones[i], joints[model.record.joints[i]].m, sizeof(record.bones[i]));
+        if (model.key.view_fixed) {
+            multiply(eye, record.bones[i], record.bones[i]);
+        }
+    }
+    return count != 0;
+}
+
 bool bones_between(const ModelMotion &a, const ModelMotion &b, float t, const PortDrawMatrix &eye,
-                   PortDrawRecord &record) {
+                   std::span<const JointMatrix> joints, PortDrawRecord &record) {
     const uint32_t count = b.record.bone_count;
     if (count == 0 || count > PORT_DRAW_BONES || count != a.record.bone_count ||
         a.record.vertex_format != b.record.vertex_format || a.record.morph_count != b.record.morph_count ||
         a.record.morph_mode != b.record.morph_mode) {
         return false;
     }
-    for (uint32_t i = 0; i < count; ++i) {
+    const bool hung = bones_on(joints, b, eye, record);
+    for (uint32_t i = 0; !hung && i < count; ++i) {
         PortDrawMatrix from, to;
         if (b.key.view_fixed) {
             multiply(a.view, a.record.bones[i], from);
@@ -234,7 +206,7 @@ bool bones_between(const ModelMotion &a, const ModelMotion &b, float t, const Po
             std::memcpy(from, a.record.bones[i], sizeof(from));
             std::memcpy(to, b.record.bones[i], sizeof(to));
         }
-        if (!pose_between(from, to, t, record.bones[i])) {
+        if (!pose_between(from, to, t, joint_limits, record.bones[i])) {
             return false;
         }
         if (b.key.view_fixed) {
@@ -273,6 +245,37 @@ void lights_between(const ModelMotion &a, ModelMotion &b, float t) {
             to.colour[j] = std::lerp(from.colour[j], to.colour[j], t);
         }
     }
+}
+
+template <size_t N>
+void mix(const float (&from)[N], const float (&to)[N], float t, float (&out)[N]) {
+    for (size_t i = 0; i < N; ++i) {
+        const float mixed = std::lerp(from[i], to[i], t);
+        out[i] = std::isfinite(mixed) ? mixed : to[i];
+    }
+}
+
+// (GsPkt_BeginFrame: the phase runs round from 1 to 0, where the wave is the same)
+float phase_between(float from, float to, float t) {
+    const float step = to - from < -0.5f ? to - from + 1.0f : to - from;
+    const float phase = from + step * t;
+    return phase > 1.0f ? phase - 1.0f : phase;
+}
+
+// The light, the fog and the water's waves a model is drawn with, which the game steps once a frame
+void surroundings_between(const ModelMotion &from, ModelMotion &motion, float t) {
+    const PortDrawLights &before = from.record.lights;
+    PortDrawLights &lights = motion.record.lights;
+    mix(before.ambient, lights.ambient, t, lights.ambient);
+    mix(before.extra_colour, lights.extra_colour, t, lights.extra_colour);
+    for (size_t i = 0; i < 4; ++i) {
+        mix(before.direction[i], lights.direction[i], t, lights.direction[i]);
+        mix(before.colour[i], lights.colour[i], t, lights.colour[i]);
+    }
+    mix(from.record.default_light, motion.record.default_light, t, motion.record.default_light);
+    mix(from.fog.params, motion.fog.params, t, motion.fog.params);
+    motion.waves.ripple[0] = phase_between(from.waves.ripple[0], motion.waves.ripple[0], t);
+    motion.waves.position[0] = phase_between(from.waves.position[0], motion.waves.position[0], t);
 }
 
 struct CameraTurn {
@@ -324,12 +327,19 @@ struct KeyHash {
 
 using ByKey = std::unordered_map<ModelMotionKey, size_t, KeyHash>;
 
-ByKey index_motion(std::span<const ModelMotion> entries) {
+enum class Layers { apart, alike };
+
+ModelMotionKey any_layer(ModelMotionKey key) {
+    key.layer = 0;
+    return key;
+}
+
+ByKey index_motion(std::span<const ModelMotion> entries, Layers layers) {
     ByKey by_key;
     by_key.reserve(entries.size());
     for (size_t i = 0; i < entries.size(); ++i) {
         if (entries[i].key.identity != 0) {
-            auto [found, inserted] = by_key.emplace(entries[i].key, i);
+            auto [found, inserted] = by_key.emplace(layers == Layers::alike ? any_layer(entries[i].key) : entries[i].key, i);
             if (!inserted) {
                 found->second = unpaired_model; // (two of a key: neither can be told from the other)
             }
@@ -376,14 +386,24 @@ ModelMotion capture_model_motion(const PortModelState &state, ModelMotionKey key
 }
 
 std::vector<size_t> pair_models(std::span<const ModelMotion> before, std::span<const ModelMotion> frame) {
-    const ByKey previous = index_motion(before);
-    const ByKey current = index_motion(frame);
+    const ByKey previous = index_motion(before, Layers::apart);
+    const ByKey current = index_motion(frame, Layers::apart);
+    // A mesh the game moved to another layer is the same mesh, unless it is drawn in several
+    const ByKey previous_any = index_motion(before, Layers::alike);
+    const ByKey current_any = index_motion(frame, Layers::alike);
     std::vector<size_t> pairs(frame.size(), unpaired_model);
     for (size_t i = 0; i < frame.size(); ++i) {
         const auto mine = current.find(frame[i].key);
         const auto theirs = previous.find(frame[i].key);
         if (mine != current.end() && mine->second != unpaired_model && theirs != previous.end()) {
             pairs[i] = theirs->second;
+        } else if (theirs == previous.end()) {
+            const auto mine_any = current_any.find(any_layer(frame[i].key));
+            const auto theirs_any = previous_any.find(any_layer(frame[i].key));
+            if (mine_any != current_any.end() && mine_any->second != unpaired_model &&
+                theirs_any != previous_any.end()) {
+                pairs[i] = theirs_any->second;
+            }
         }
     }
     return pairs;
@@ -391,6 +411,7 @@ std::vector<size_t> pair_models(std::span<const ModelMotion> before, std::span<c
 
 std::vector<PortModelSetup> model_setups_between(std::span<const ModelMotion> before,
                                                std::span<const ModelMotion> frame, std::span<const size_t> pairs,
+                                               const SkeletonMotion &skeletons,
                                                std::span<const PortModelSetup> frame_setups, float t,
                                                const MouseLeadFrame &before_lead, const MouseLeadFrame &drawn,
                                                std::optional<MouseTurn> turn, BetweenCount &between, LeadCount &lead) {
@@ -402,6 +423,7 @@ std::vector<PortModelSetup> model_setups_between(std::span<const ModelMotion> be
         return out;
     }
     CameraBetween camera(t, before_lead.valid && drawn.valid);
+    const std::vector<JointMatrix> joints = moving ? skeletons.at(t) : std::vector<JointMatrix>{};
     CameraTurn mouse = leading ? camera_turn(drawn, *turn) : CameraTurn{};
     for (size_t j = 0; j < frame.size(); ++j) {
         const ModelMotion &to = frame[j];
@@ -414,12 +436,19 @@ std::vector<PortModelSetup> model_setups_between(std::span<const ModelMotion> be
             const ModelMotion &from = paired ? before[pairs[j]] : before.front();
             camera.place(from.view, to.view);
             const bool camera_moves = before_lead.valid == drawn.valid && camera.known();
+            const auto hung_on = skeletons.joints_of(joints, to.skeleton);
             bool moved_bones = false;
-            if (!paired) {
+            if (!paired && camera_moves && bones_on(hung_on, to, camera.eye, motion.record)) {
+                // (a limb come into view: not drawn in the frame before, but its skeleton is known)
+                moved_bones = true;
+                changed = true;
+                ++between.moved;
+            } else if (!paired) {
                 ++between.unpaired;
             } else if (camera_moves && reflected_camera(from.camera[0]) == reflected_camera(to.camera[0]) &&
-                       bones_between(from, to, t, camera.eye, motion.record)) {
+                       bones_between(from, to, t, camera.eye, hung_on, motion.record)) {
                 lights_between(from, motion, t);
+                surroundings_between(from, motion, t);
                 moved_bones = true;
                 changed = true;
                 ++between.moved;
@@ -442,6 +471,44 @@ std::vector<PortModelSetup> model_setups_between(std::span<const ModelMotion> be
             const PortModelState state{&motion.record, motion.camera, &motion.view, &motion.fog, &motion.waves,
                                        motion.point_lights};
             out[j] = port_model_setup(&state);
+        }
+    }
+    return out;
+}
+
+std::vector<PortModelMaterial> materials_between(std::span<const ModelLook> before, std::span<const ModelLook> frame,
+                                                 std::span<const size_t> pairs, uint32_t particle_pass, float t) {
+    // (a model's draws lie together, in the order it was drawn)
+    std::unordered_map<size_t, std::vector<const ModelLook *>> by_model;
+    for (const ModelLook &look : before) {
+        by_model[look.setup].push_back(&look);
+    }
+    std::vector<PortModelMaterial> out;
+    out.reserve(frame.size());
+    for (const ModelLook &look : frame) {
+        out.push_back(look.material);
+        const auto found = look.setup < pairs.size() ? by_model.find(pairs[look.setup]) : by_model.end();
+        if (found == by_model.end()) {
+            continue;
+        }
+        const auto was = std::find_if(found->second.begin(), found->second.end(), [&](const ModelLook *l) {
+            return l->geometry == look.geometry && l->pass == look.pass;
+        });
+        if (was == found->second.end()) {
+            continue;
+        }
+        const auto &from = (*was)->material.rows;
+        auto &to = out.back().rows;
+        const bool particle = look.pass == particle_pass;
+        const bool same_picture = std::equal(std::begin(to[1]), std::end(to[1]), std::begin(from[1]));
+        const float spin = to[2][2];
+        mix(from[0], to[0], t, to[0]);
+        if (!particle) {
+            mix(from[1], to[1], t, to[1]);
+        }
+        mix(from[2], to[2], t, to[2]);
+        if (particle && !same_picture) {
+            to[2][2] = spin; // (a half turn further is the picture turned over: PortGsBillboard.flip_uv)
         }
     }
     return out;

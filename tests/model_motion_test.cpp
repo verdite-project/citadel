@@ -107,7 +107,7 @@ std::vector<PortModelSetup> between(const std::array<ModelMotion, A> &a, const s
     for (size_t i = 0; i < B; ++i) {
         setups[i] = setup(b[i]);
     }
-    return model_setups_between(a, b, pair_models(a, b), setups, t, from, to, turn, count, lead);
+    return model_setups_between(a, b, pair_models(a, b), {}, setups, t, from, to, turn, count, lead);
 }
 
 // Pairs that are not the two frames': the frame's own setups, nothing read past the frame before's models
@@ -118,10 +118,10 @@ void test_wrong_pairs() {
     BetweenCount count;
     LeadCount lead;
     const std::array<size_t, 1> few{0};
-    auto out = model_setups_between(a, b, few, setups, 0.5f, {}, {}, {}, count, lead);
+    auto out = model_setups_between(a, b, few, {}, setups, 0.5f, {}, {}, {}, count, lead);
     CHECK(out.size() == 2 && near(out[0].screen[0][3][0], 20) && count.moved == 0);
     const std::array<size_t, 2> past{0, 7};
-    out = model_setups_between(a, b, past, setups, 0.5f, {}, {}, {}, count, lead);
+    out = model_setups_between(a, b, past, {}, setups, 0.5f, {}, {}, {}, count, lead);
     CHECK(near(out[0].screen[0][3][0], 15) && near(out[1].screen[0][3][0], 30));
     CHECK(count.moved == 1 && count.unpaired == 1);
 }
@@ -151,17 +151,19 @@ void test_pairing() {
     BetweenCount count;
     LeadCount lead;
     auto out = between(a, b, 0.25f, count, lead);
-    CHECK(count.moved == 2 && count.cut == 0 && count.unpaired == 6);
+    // (5, moved to another layer, is still 5)
+    CHECK(count.moved == 3 && count.cut == 0 && count.unpaired == 5);
+    CHECK(near(out[4].screen[0][3][0], 29.25f));
     CHECK(near(out[0].screen[0][3][0], 32.5f));
     CHECK(near(out[1].screen[0][3][0], 12.5f));
-    for (size_t i = 2; i < b.size(); ++i) {
+    for (size_t i : {2, 3, 5, 6, 7}) {
         CHECK(out[i].screen[0][3][0] == b[i].record.bones[0][3][0]);
     }
 }
 
 void test_bones_and_cut() {
     std::array a{model(1, 0), model(2, 0), model(3, 0)};
-    std::array b{model(1, 16), model(2, 300), model(3, 6)};
+    std::array b{model(1, 16), model(2, 3000), model(3, 6)};
     auto &from = a[0].record;
     auto &to = b[0].record;
     from.bone_count = to.bone_count = 2;
@@ -187,7 +189,7 @@ void test_bones_and_cut() {
     CHECK(near(out[0].point_position[0][0], -4));
     CHECK(near(out[0].morph_weights[0][0], 0.5f));
     CHECK(near(out[0].morph_weights[0][1], 0.5f));
-    CHECK(out[1].screen[0][3][0] == 300 && out[2].screen[0][3][0] == 6);
+    CHECK(out[1].screen[0][3][0] == 3000 && out[2].screen[0][3][0] == 6);
     auto exact = between(a, b, 1.0f, count, lead);
     PortModelSetup wanted = setup(b[0]);
     CHECK(std::memcmp(&exact[0], &wanted, sizeof(wanted)) == 0);
@@ -339,9 +341,97 @@ void test_capture() {
     CHECK(captured.point_lights[0].position[0] == 23);
 }
 
+// A model on a skeleton: its bones are the joints', and a limb not drawn in the frame before moves with the rest
+void test_skeleton() {
+    std::array a{model(1, 0, 0)};
+    std::array b{model(1, 40, 0), model(1, 100, 1), model(2, 9, 0)};
+    Skeletons before, frame;
+    auto joints = [](float x, float turn) {
+        std::array<PortDrawJoint, 2> out{};
+        yaw(0, out[0].world);
+        yaw(turn, out[1].world);
+        out[0].world[3][0] = x;
+        out[1].world[3][0] = x + 60;
+        return out;
+    };
+    const auto was = joints(0, 0), is = joints(40, 2.0f);
+    before.add({1, 0, 0, was.data(), 2}, nullptr);
+    frame.add({1, 0, 0, is.data(), 2}, nullptr); // (a blow: 115 degrees in a game frame)
+    b[0].skeleton = b[1].skeleton = 1;
+    b[1].record.joints[0] = 1;
+    std::memcpy(b[1].record.bones[0], frame.joints[1].world, sizeof(PortDrawMatrix));
+    const std::array setups{setup(b[0]), setup(b[1]), setup(b[2])};
+    BetweenCount count;
+    LeadCount lead;
+    const auto pairs = pair_models(a, b);
+    auto out = model_setups_between(a, b, pairs, SkeletonMotion(before, frame), setups, 0.5f, {}, {}, {}, count, lead);
+    CHECK(count.moved == 2 && count.cut == 0 && count.unpaired == 1);
+    CHECK(near(out[0].screen[0][3][0], 20));
+    CHECK(near(out[1].screen[0][3][0], 80));
+    CHECK(near(out[1].screen[0][0][0], std::cos(1.0f)));
+    CHECK(out[2].screen[0][3][0] == 9);
+    // A joint number past the skeleton (a damaged state): moved without it
+    b[0].record.joints[0] = 5;
+    out = model_setups_between(a, b, pairs, SkeletonMotion(before, frame), setups, 0.25f, {}, {}, {}, count, lead);
+    CHECK(near(out[0].screen[0][3][0], 10));
+}
+
+// The light, the fog and the waves the game steps once a frame
+void test_surroundings() {
+    std::array a{model(1, 0)};
+    std::array b{model(1, 0)};
+    b[0].record.lights.ambient[1] = 8;
+    b[0].record.lights.colour[2][0] = 4;
+    a[0].fog.params[3] = 100;
+    b[0].fog.params[3] = 200;
+    a[0].waves.ripple[0] = 0.99f; // (round past 1)
+    b[0].waves.ripple[0] = 0.01f;
+    a[0].waves.position[0] = 0.5f;
+    b[0].waves.position[0] = 0.52f;
+    BetweenCount count;
+    LeadCount lead;
+    const auto out = between(a, b, 0.75f, count, lead);
+    ModelMotion wanted = b[0];
+    wanted.record.lights.ambient[1] = 6;
+    wanted.record.lights.colour[2][0] = 3;
+    wanted.fog.params[3] = 175;
+    wanted.waves.ripple[0] = 0.005f;
+    wanted.waves.position[0] = 0.515f;
+    const PortModelSetup expected = setup(wanted);
+    CHECK(near(out[0].ambient[1], expected.ambient[1]) && near(out[0].light_colour[2][0], 3));
+    CHECK(near(out[0].fog[3], 175));
+    CHECK(near(out[0].ripple[0], expected.ripple[0]) && near(out[0].position_wave[0], expected.position_wave[0]));
+}
+
+void test_materials() {
+    constexpr uint32_t particle = 3;
+    const std::array<size_t, 4> pairs{1, 0, unpaired_model, 0};
+    auto look = [](uint64_t geometry, uint32_t of, uint32_t pass, float value) {
+        ModelLook out{geometry, of, pass, {}};
+        for (auto &row : out.material.rows) {
+            std::fill(std::begin(row), std::end(row), value);
+        }
+        return out;
+    };
+    const std::array before{look(5, 0, 0, 0), look(6, 0, 0, 100), look(0, 1, particle, 10)};
+    std::array frame{look(0, 0, particle, 20), look(6, 1, 0, 200), look(5, 1, 1, 7), look(5, 2, 0, 9)};
+    auto out = materials_between(before, frame, pairs, particle, 0.5f);
+    CHECK(out.size() == 4);
+    CHECK(out[0].rows[0][3] == 15 && out[0].rows[2][0] == 15);
+    CHECK(out[0].rows[1][0] == 20 && out[0].rows[2][2] == 20); // (another picture of its sheet: not half of each)
+    CHECK(out[1].rows[0][0] == 150 && out[1].rows[1][0] == 150 && out[1].rows[2][3] == 150);
+    CHECK(out[2].rows[0][0] == 7 && out[3].rows[0][0] == 9); // (another pass; a model not there before)
+    std::fill(std::begin(frame[0].material.rows[1]), std::end(frame[0].material.rows[1]), 10.0f);
+    CHECK(materials_between(before, frame, pairs, particle, 0.5f)[0].rows[2][2] == 15);
+    CHECK(materials_between({}, frame, pairs, particle, 0.5f)[1].rows[0][0] == 200);
+}
+
 } // namespace
 
 int main() {
+    test_skeleton();
+    test_surroundings();
+    test_materials();
     test_pairing();
     test_wrong_pairs();
     test_two_cameras();

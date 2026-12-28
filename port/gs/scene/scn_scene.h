@@ -243,8 +243,11 @@ struct Scene {
     std::vector<Vertex> vertices;
     std::vector<PortModelSetup> model_setups;
     std::vector<ModelMotion> model_motion;
+    Skeletons skeletons; // model_motion's
+    std::shared_ptr<const KeptSkeleton> skeleton; // the last of them as it came, to know it again
     std::vector<UiInstance> ui_instances;
     std::vector<ModelDraw> model_draws;
+    std::vector<ModelLook> model_looks; // one per model_draw
     std::vector<std::shared_ptr<const ModelGeometry>> model_geometry; // one per model_draw
     uint64_t model_serial = 0;
     std::vector<MeshMatrices> mesh_matrices;
@@ -268,8 +271,11 @@ struct Scene {
         vertices.clear();
         model_setups.clear();
         model_motion.clear();
+        skeletons.clear();
+        skeleton.reset();
         ui_instances.clear();
         model_draws.clear();
+        model_looks.clear();
         model_geometry.clear();
         mesh_matrices.clear();
         mesh_instances.clear();

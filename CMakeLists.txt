@@ -422,7 +422,8 @@ add_library(sta_mouse_lead STATIC port/platform/mouse_lead.c)
 target_include_directories(sta_mouse_lead PUBLIC port/include)
 target_link_libraries(sta_mouse_lead PUBLIC m Threads::Threads)
 add_library(sta_scene_core STATIC port/gs/scene/scn_memory.cpp port/gs/scene/scn_blocks.cpp
-    port/gs/scene/scn_model_motion.cpp port/gs/scene/scn_model_mips.cpp port/gs/scene/scn_ui_motion.cpp
+    port/gs/scene/scn_model_motion.cpp port/gs/scene/scn_pose.cpp port/gs/scene/scn_skeleton.cpp port/gs/scene/scn_motion_check.cpp
+    port/gs/scene/scn_model_mips.cpp port/gs/scene/scn_ui_motion.cpp
     port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/scene/scn_shadow.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c
     port/platform/screen_shader.c)
 target_include_directories(sta_scene_core PUBLIC port/gs/scene port/gs/native port/include)
@@ -882,6 +883,10 @@ add_executable(model_motion_test tests/model_motion_test.cpp)
 target_link_libraries(model_motion_test PRIVATE sta_scene_core)
 set_target_properties(model_motion_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 add_test(NAME model_motion COMMAND model_motion_test)
+add_executable(skeleton_test tests/skeleton_test.cpp)
+target_link_libraries(skeleton_test PRIVATE sta_scene_core)
+set_target_properties(skeleton_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME skeleton COMMAND skeleton_test)
 
 add_executable(ui_motion_test tests/ui_motion_test.cpp)
 target_link_libraries(ui_motion_test PRIVATE sta_scene_core)

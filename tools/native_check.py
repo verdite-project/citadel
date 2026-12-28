@@ -12,6 +12,8 @@ Stages:
   textures  each file texture against the GS's decoder, each material against the GS's registers
   same_game the player stands in the same places as with --draw ps2: the drawing does not change the game
   geometry  the native draws against VU1's, picture by picture, with the filtering and fog set alike
+  motion    the poses made between game frames against the game's own (STA_MOTION_CHECK), over random play: near them,
+            no limb stretched, nothing that moves left out
   fog       no flash, and the same picture at the same moment at 60, 120 and 240 Hz
   states    a save state loaded while native draws are pending
   repeat    the same run twice gives the same pictures byte for byte
@@ -52,6 +54,9 @@ PART_SECONDS = 600
 # (docs/NATIVE_RECORDS.md, Visual review)
 GEOMETRY_ONLY = {"STA_NATIVE_MATERIALS": "0", "STA_TEXTURE_UPLOAD_FALLBACK": "1", "STA_SCREEN_RECORD_FALLBACK": "1"}
 WANDER_VBLANKS = 2400
+# The motion stage: how far off a joint may be on average, of what it would be unmoved; how many bones may be more than a
+# unit too long or short; how many batches left where the frame has them, though they were in the frame before
+MOTION_OFF, MOTION_STRETCHED, MOTION_CUT = 0.5, 0.001, 0.001
 # The pictures stage: a picture is averaged to blocks of 4 by 4, and a block is unlike when a colour is more than
 # BLOCK_LEVELS off. With the filtering and blending alike a few blocks of the 17,920 are (a wall lit along the wrong
 # diagonal made 160). As played, sharper textures alone make up to 546 (area 13's grass, whole blades where the PS2
@@ -200,6 +205,26 @@ class Checks:
             return len(first)
         return [partial(part, a) for a in self.areas((12,), (12, 63, 70))], "pictures the same twice"
 
+    def motion(self):
+        def part(area):
+            last = sta_runs.IN_AREA + WANDER_VBLANKS
+            log = self.play(f"motion_{area}", last,
+                            ["--draw", "native", "--frame-rate", "60", "--start-area", str(area),
+                             *sta_runs.presses(sta_runs.NEW_GAME + wandering(self.args.seed, area, last))],
+                            {"STA_MOTION_CHECK": "1"})
+            made = re.search(r"motion check: (\d+) moving joints, ([\d.]+) units off the game's own, ([\d.]+) had they not "
+                             r"been moved; (\d+) bones, (\d+) stretched", log)
+            batches = re.search(r"batches moved (\d+), cut (\d+), not in the frame before (\d+)", log)
+            if not made or not batches:
+                raise Failed(f"area {area}: no counts in the log")
+            off, unmade, bones, stretched = float(made[2]), float(made[3]), int(made[4]), int(made[5])
+            moved, cut = int(batches[1]), int(batches[2])
+            if off > MOTION_OFF * unmade or stretched > MOTION_STRETCHED * bones or cut > MOTION_CUT * moved:
+                raise Failed(f"area {area}, seed {self.args.seed}: joints {off:.2f} units off ({unmade:.2f} unmoved), "
+                             f"{stretched} of {bones} bones stretched, {cut} of {moved} batches cut")
+            return int(made[1])
+        return [partial(part, a) for a in self.areas((12, 13, 63), sta_runs.AREAS)], "moving joints near the game's own"
+
     def few_sets(self):
         def part(draw):
             for name, sets in (("few", "5"), ("usual", "4096")):
@@ -337,7 +362,7 @@ class Checks:
         return [part], "vblanks with no message"
 
 
-STAGES = ["shader", "coverage", "textures", "same_game", "geometry", "fog", "states", "repeat", "few_sets", "saves",
+STAGES = ["shader", "coverage", "textures", "same_game", "geometry", "motion", "fog", "states", "repeat", "few_sets", "saves",
           "slow_gpu", "wander", "pictures", "vulkan"]
 
 

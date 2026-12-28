@@ -157,6 +157,8 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     (the player walks about 14 a frame; a turn leaves it as it is), or whose origin, in view in both, moved more than
     half the screen, is a cut, drawn where the frame has it; when more batches are cuts than moved, the vblank shows the frame before, as
     the PS2. Batches not in the frame before (come into view) are drawn where the frame has them.
+  - **Native models** (`--draw native`) are moved by their skeletons, not by these rules: docs/NATIVE_RECORDS.md,
+    Between the game's frames.
   - **Stand-ins.** The frame's steps are recorded again, and everything they write goes into a stand-in: each surface
     drawn or filled (copied from the surface as the frame left it), its feedback copy, the textures decoded on the GPU,
     the GPU's copy of GS memory (4 MB, copied for a kept frame's first picture between, after

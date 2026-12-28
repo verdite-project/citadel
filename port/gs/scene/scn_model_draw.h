@@ -27,6 +27,7 @@ struct ModelPose {
     uint64_t serial;
     PortModelSetup setup;
     ModelMotion motion;
+    std::shared_ptr<const KeptSkeleton> skeleton; // shared by the meshes of one; empty: none
 };
 
 struct ModelImage {
@@ -101,6 +102,8 @@ class ModelPackets {
     };
     std::unordered_map<uint64_t, ImageEntry> images_;
     std::shared_ptr<ModelPose> pose_;
+    std::shared_ptr<const KeptSkeleton> skeleton_;
+    uint64_t skeleton_number_ = 0; // PortDrawRecord.skeleton of skeleton_
     uint64_t frame_ = 0;
     uint64_t billboard_serial_ = uint64_t{1} << 32;
     std::shared_ptr<ModelGeometry> quad_;
@@ -182,6 +185,13 @@ public:
             pose_->serial = m.serial;
             pose_->setup = *m.setup;
             pose_->motion = capture_model_motion(*m.state, {m.identity, 0, m.mesh, m.layer, m.view_fixed != 0});
+            if (m.skeleton.joints != nullptr) {
+                if (!skeleton_ || skeleton_number_ != m.state->record->skeleton) {
+                    skeleton_ = std::make_shared<const KeptSkeleton>(m.skeleton);
+                    skeleton_number_ = m.state->record->skeleton;
+                }
+                pose_->skeleton = skeleton_;
+            }
             if (align_map_origin(pose_->motion.record)) {
                 PortModelState state = *m.state;
                 state.record = &pose_->motion.record;
@@ -210,6 +220,7 @@ public:
 
     void vblank() {
         pose_.reset();
+        skeleton_.reset();
         if (++frame_ % 8 == 0) {
             std::erase_if(images_, [this](const auto &p) {
                 const auto kind = p.second.image->kind;
