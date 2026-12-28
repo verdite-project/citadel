@@ -29,7 +29,7 @@ check it works without a person, faster, and Citadel brought up to Holyland.
 4. Native the default (`--draw native`), if 1-3 pass.
 5. Slice 7: stop the work the native path no longer needs, measured before and after.
    a. (done in round 4) Clears drawn over by the next, and copies into a picture between's images that a clear covers.
-   b. Open: at 60 Hz and more a game frame is drawn twice, once unseen into the game's own surfaces
+   b. (decided in round 9: left, see there) At 60 Hz and more a game frame is drawn twice, once unseen into the game's own surfaces
       (`record_scene_unshown`) and once moved to its time: 3 drawings for 2 pictures at 60, 9 for 8 at 240. Almost
       always nobody reads the unseen one. To leave it out, keep it owed and draw it only when something reads those
       surfaces (a live picture, a save state, a scene that does not clear them first). The game alternates two
@@ -143,3 +143,24 @@ check it works without a person, faster, and Citadel brought up to Holyland.
   fallback anywhere in a run, movies, menus and loads included. None is left.
 - Two texture uploads a frame (the HUD's, 51 KB) still go into the GS memory nobody reads: the way back should a 2D
   batch ever not match its record. Left.
+
+### Round 9 (04:10-): random play as a check, and what it found
+
+- New stage `wander` in `native_check.py`: random walking, fighting, menus, deaths and returns to the title from every
+  area's start, for 2,400 vblanks. Once under ASan and UBSan with nothing left to the PS2's way, and once with each
+  draw's material and texture compared with what the PS2's packets set. `--seed N` plays another way.
+- It found, where no script had been:
+  - **A cartridge case thrown from a gun was too bright.** Its file names a blend it does not mark as used; the native
+    draw used it. A batch's record now holds the ALPHA really sent (`Mdl_RecordBlend`).
+  - A light map drawn after an effect wrote depth where the PS2 does not.
+  - After a death and a return to the title, menu sprites took their state from the GS, up to 200,000 triangles a run:
+    the blend and wrapping left by whatever was drawn before differ from a fresh start's. The picture was right.
+    `scn_ui_state.h` now says which such differences cannot show; the blend added in round 8 is gone again.
+  - The last frame of a session drew its texture animations the PS2's way (Game_Shutdown sends it without the loop's
+    texture reset).
+- And in the game's own code, under the sanitizers (only alignment in the game's packed files is passed over):
+  - `Pool_Compact` moved overlapping blocks with memcpy: memmove now.
+  - `Actor_SegmentToRay` read a motion's floats as aligned vectors; a light map turned a light below zero into a u32.
+- The `textures` stage's exception for area 64's wrapping is gone too.
+- Item 5b (the game's own unseen drawing at 60 Hz and more) is left as it is. It would save about a third of the GPU's
+  work at 60 Hz, but must hold up to two frames' textures and geometry, and a reader missed shows a wrong picture.

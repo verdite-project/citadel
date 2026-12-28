@@ -50,6 +50,21 @@ def run_fallback(log):
     return sum(int(fallback) + int(mismatches) for fallback, mismatches in found)
 
 
+def read_counts(counts, log):
+    """What a run drew and what it left to the PS2's way: its census file and its log"""
+    with counts.open() as f:
+        rows = {r[0]: int(r[1]) for r in csv.reader(f, delimiter="\t") if r and not r[0].startswith("#")}
+    found = {key: rows[source] for key, source in COUNTS.items()}
+    found["vu_runs"] = sum(n for label, n in rows.items() if label.startswith("VU1 0x")) + rows["VU1 runs at another start"]
+    found["run_fallback"] = run_fallback(log)
+    return found
+
+
+def left_to_ps2(row):
+    """The counts that must be zero and are not"""
+    return [f"{k}={row[k]}" for k in [*GATES, "ui_compat"] if row[k]]
+
+
 def run_case(args, item):
     name, (area, script, first, last) = item
     folder = args.out / name
@@ -71,11 +86,7 @@ def run_case(args, item):
     if f"stop: {last + 2} vblanks run" not in log or any(
             not (folder / f"frame_{t:06d}.png").is_file() for t in times):
         raise RuntimeError(f"{name} did not finish its capture")
-    with counts.open() as f:
-        rows = {r[0]: int(r[1]) for r in csv.reader(f, delimiter="\t") if r and not r[0].startswith("#")}
-    row = {"case": name, **{key: rows[source] for key, source in COUNTS.items()}}
-    row["vu_runs"] = sum(n for label, n in rows.items() if label.startswith("VU1 0x")) + rows["VU1 runs at another start"]
-    row["run_fallback"] = run_fallback(log)
+    row = {"case": name, **read_counts(counts, log)}
     return row
 
 
@@ -103,9 +114,7 @@ def main():
         for row in pool.map(lambda item: run_case(args, item), cases.items()):
             writer.writerow(row)
             f.flush()
-            active = [f"{k}={row[k]}" for k in GATES if row[k]]
-            if row["ui_compat"]:
-                active.append(f"ui_compat={row['ui_compat']}")
+            active = left_to_ps2(row)
             print(row["case"], row["models"], "batches", *active, flush=True)
             if active or not row["models"]:
                 failed.append(row["case"])

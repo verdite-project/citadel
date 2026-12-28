@@ -189,7 +189,7 @@ index 73ba1518c50ddc546b5b3f5eb484e66f4d3c4657..5fb6b2b4580cf59d812d2294d17e3f55
          sceVu0CopyVector(&entry->color, &vec_zero);
          glow_fx_slots[slot].radius = 0.0f;
 diff --git a/src/game/gfx/gs_packet.c b/src/game/gfx/gs_packet.c
-index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..18c87fcf25a08a5f1fe1e2149a3394b45eacc82f 100644
+index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..863b6ec2eccb97972869cc986e892a6f778d1497 100644
 --- a/src/game/gfx/gs_packet.c
 +++ b/src/game/gfx/gs_packet.c
 @@ -7,6 +7,13 @@
@@ -219,7 +219,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..18c87fcf25a08a5f1fe1e2149a3394b4
      gs_pkt.wp = dst + 1;
      *dst = zbuf;
      GsPkt_Flush();
-+    PortUiBlend blend = port_ui_set_blend(PORT_UI_BLEND_REPLACE); /* PC: the blend as the frame before a load left it */
++    PortUiBlend blend = port_ui_set_blend(PORT_UI_BLEND_ALPHA); /* PC: the draw records' (opaque) */
      Draw_Rect(0, 0, 0x280, 0x1C0, color);
 +    port_ui_set_blend(blend);
      GsPkt_PopLayerInline();
@@ -229,7 +229,7 @@ index 8d060346c8d167abb66ccd726fe80d3c6d2f4912..18c87fcf25a08a5f1fe1e2149a3394b4
      GsPkt_SetRegInline(0x47, 0x30000);
      GsPkt_SetRegInline(0x4E, 0x3A000118);
      GsPkt_Flush();
-+    PortUiBlend blend = port_ui_set_blend(PORT_UI_BLEND_ALPHA); /* PC: the blend as the frame before a movie left it */
++    PortUiBlend blend = port_ui_set_blend(PORT_UI_BLEND_ALPHA); /* PC: the draw records' (opaque) */
      Draw_Rect(0, 0, 0x280, 0x1C0, gs_clear_color);
 +    port_ui_set_blend(blend);
      GsPkt_PopLayerInline();

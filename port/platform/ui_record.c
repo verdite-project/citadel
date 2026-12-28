@@ -84,8 +84,8 @@ static PortDrawMaterial sprite_material(uint32_t prim, const PortModelTexture *t
     surface.depth_test = 1;
     surface.depth_write = (uint8_t)sprite_depth_write;
     surface.alpha_a = sprite_blend == PORT_UI_BLEND_SHADE ? 2 : 0;
-    surface.alpha_b = sprite_blend == PORT_UI_BLEND_ADDITIVE || sprite_blend == PORT_UI_BLEND_REPLACE ? 2 : 1;
-    surface.alpha_d = sprite_blend == PORT_UI_BLEND_REPLACE ? 2 : 1;
+    surface.alpha_b = sprite_blend == PORT_UI_BLEND_ADDITIVE ? 2 : 1;
+    surface.alpha_d = 1;
     if (texture) {
         uint32_t lod = (uint32_t)(tex1 >> 32) & 0xfffu;
         uint32_t minify_filter = (uint32_t)(tex1 >> 6) & 7u;

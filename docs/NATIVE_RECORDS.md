@@ -3,6 +3,7 @@
 The scene renderer draws from the record callbacks in [gs_backend.h](../port/include/port/gs_backend.h) by default
 (`--draw native`, since 28 December 2026). Use `--draw ps2` for the VU1 path.
 `python3 tools/native_check.py --out DIR` checks all of it without a person and exits with pass or fail.
+Its `wander` stage plays each area at random, the same way for the same `--seed`; another number finds other draws.
 The older `--native-draw` switch controls diversion of strips produced by VU1.
 
 ## Draw order and fallback
@@ -30,7 +31,9 @@ The game supplies blend factors, alpha and depth tests, depth writes, fog, wrapp
 colour modulation. The game also supplies per-pixel blending for texture animation. Use
 `STA_MATERIAL_CHECK=1` to compare effective draw state against the original registers. This check
 retains the uploads. UI also checks inherited state during normal play and uses the compatible
-material when a menu changes state outside the sprite queue.
+material when a menu changes state outside the sprite queue. It accepts inherited state that leaves
+the picture as recorded: either cover equation for an opaque untextured rectangle, and either wrap mode
+for a sprite read from within its texture ([scn_ui_state.h](../port/gs/scene/scn_ui_state.h)).
 
 [model_texture.c](../port/platform/model_texture.c) decodes level zero from TTIX entries for RGBA32,
 PSMT8 and PSMT4 with 32-bit CSM1 palettes. It validates the transfer dimensions and bounds, preserves

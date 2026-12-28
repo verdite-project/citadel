@@ -129,16 +129,6 @@ int main(void) {
     CHECK(surface.valid && surface.textured && surface.linear && surface.alpha_b == 2);
     CHECK(!surface.depth_write && surface.depth_test == 1);
 
-    /* The black between loads: the frame's own blend, As * Cs and nothing of the picture before */
-    CHECK(port_ui_set_blend(PORT_UI_BLEND_REPLACE) == PORT_UI_BLEND_ALPHA);
-    mark = port_ui_batch_material(&quad, 1, 0x15c, image, 0x20, packet, sizeof(packet) / 16);
-    CHECK(mark != 0 && port_ui_set_blend(PORT_UI_BLEND_ALPHA) == PORT_UI_BLEND_REPLACE);
-    port_ui_frame_sent();
-    port_ui_mark(mark & 0xffffu);
-    CHECK(port_ui_skip_run(0x786, vu, top));
-    CHECK(surface.valid && surface.blend);
-    CHECK(surface.alpha_a == 0 && surface.alpha_b == 2 && surface.alpha_c == 0 && surface.alpha_d == 2);
-
     /* The startup logo repeats on both axes. A later batch and a new session clamp again. */
     CHECK(port_ui_set_clamp(0) == 1);
     port_ui_quad(0, xy, uv, rgba, 0);

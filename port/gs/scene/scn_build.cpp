@@ -21,6 +21,7 @@
 #include "scn_between.h"
 #include "scn_blocks.h"
 #include "scn_shadow.h"
+#include "scn_ui_state.h"
 #include "scn_model_mips.h"
 
 extern "C" {
@@ -677,8 +678,9 @@ struct Builder::State {
                        static_cast<float>(image.height)};
     }
 
-    // Diagnostic only. Compare effective state rather than inactive register fields.
-    const char *check_material(const GsPrim &p, const PortDrawMaterial &m) const {
+    // Compare effective state rather than inactive register fields. A 2D draw's may differ where its picture does not
+    // (scn_ui_state.h).
+    const char *check_material(const GsPrim &p, const PortDrawMaterial &m, bool is_ui) const {
         uint64_t test = p.ctx.test;
         bool alpha = field(test, 0, 1) && field(test, 1, 3) != 1;
         bool fb_only = alpha && field(test, 1, 3) == 0 && field(test, 12, 2) == 1;
@@ -690,7 +692,11 @@ struct Builder::State {
         if (m.fog && m.fog_rgb != (p.fogcol & 0xFFFFFFu)) return "fog_rgb";
         if (m.blend != enabled(GS_PRIM_ABE)) return "blend";
         if (m.blend) {
-            if (choose_blend(m.alpha_a, m.alpha_b, m.alpha_c, m.alpha_d) != choose_blend(p.ctx.alpha)) return "equation";
+            const uint32_t equation = m.alpha_a | m.alpha_b << 2 | m.alpha_c << 4 | m.alpha_d << 6;
+            const bool same_cover = is_ui && !m.textured && covers_alike(p.v, equation, field(p.ctx.alpha, 0, 8));
+            if (!same_cover && choose_blend(m.alpha_a, m.alpha_b, m.alpha_c, m.alpha_d) != choose_blend(p.ctx.alpha)) {
+                return "equation";
+            }
             if (m.alpha_c == 2 && m.alpha_fix != field(p.ctx.alpha, 32, 8)) return "fix";
             if (m.pabe != (p.pabe & 1u)) return "pabe";
         }
@@ -701,8 +707,12 @@ struct Builder::State {
         if (m.depth_write != (field(test, 16, 1) && !field(p.ctx.zbuf, 32, 1) && !fb_only)) return "write";
         if (m.textured) {
             if (m.linear != linear_filter(p)) return "linear";
-            if (m.clamp_u != (field(p.ctx.clamp, 0, 2) != 0) ||
-                m.clamp_v != (field(p.ctx.clamp, 2, 2) != 0)) return "wrap";
+            const bool same_texels = is_ui && m.uv && within_texture(p.v, 1u << field(p.ctx.tex0, 26, 4),
+                                                                     1u << field(p.ctx.tex0, 30, 4));
+            if (!same_texels && (m.clamp_u != (field(p.ctx.clamp, 0, 2) != 0) ||
+                                 m.clamp_v != (field(p.ctx.clamp, 2, 2) != 0))) {
+                return "wrap";
+            }
             if (m.texture_alpha != field(p.ctx.tex0, 34, 1)) return "texture_alpha";
             if (m.texture_function != field(p.ctx.tex0, 35, 2)) return "texture_function";
             if (m.uv != enabled(GS_PRIM_FST)) return "uv";
@@ -720,7 +730,7 @@ struct Builder::State {
             return nullptr;
         }
         if (verify_materials || ui) {
-            if (const char *why = check_material(p, m)) {
+            if (const char *why = check_material(p, m, ui != nullptr)) {
                 ++stats.material_fallback[kind];
                 if (++stats.material_mismatches[kind] <= 12 && verify_materials) {
                     std::fprintf(stderr, "[port] material mismatch %s v%llu kind %u prim %x test %llx zbuf %llx "
@@ -1263,6 +1273,7 @@ void Builder::ui(const UiPacket &ui, const GsPrim &state) {
                        (prim.flags & GS_PRIM_IIP) ? v.rgba : quad.v[t + 2].rgba, v.u, v.v, 1.0f, 255.0f};
                 prim.v[k].x = fixed(out.x);
                 prim.v[k].y = fixed(out.y);
+                prim.v[k].rgba = out.rgba;
                 prim.v[k].uv = (static_cast<uint32_t>(fixed(v.u)) & 0x3FFFu) |
                                ((static_cast<uint32_t>(fixed(v.v)) & 0x3FFFu) << 16);
             }

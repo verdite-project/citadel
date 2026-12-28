@@ -1,7 +1,16 @@
 diff --git a/src/game/entity/actor.c b/src/game/entity/actor.c
-index d1187b8997128eb80098a0e49133ba00d230c673..e5798490a75558b892e6ff3c61720e5ebc4f072f 100644
+index d1187b8997128eb80098a0e49133ba00d230c673..cace96a7a7698524ec34d763af0a3e646b749763 100644
 --- a/src/game/entity/actor.c
 +++ b/src/game/entity/actor.c
+@@ -926,7 +926,7 @@ void Combat_UpdateAttack(MdlInst *inst, s32 motion, u8 bone, MdlMotionEvent *ev,
+     DrawCapsule capsule;
+ 
+     actor = ActorList_GetCurrent();
+-    part = Enemy_GetPart(actor, actor->collider_parts[bone + 0x18]);
++    part = Enemy_GetPart(actor, actor->bone_parts[bone]);
+     frame = MDL_FRAME(inst, gs_dbuff_index);
+     seg = &part->attack_seg[0];
+     values = &params[ev->param].f + ev->offset;
 @@ -989,7 +989,11 @@ void Combat_UpdateProjectile(f32 t, MdlInst *inst, s32 motion, u8 bone, MdlMotio
          starting = param[1].i;
          {

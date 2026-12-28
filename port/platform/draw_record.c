@@ -956,9 +956,10 @@ int port_draw_skip_run(uint32_t pc) {
     if (b->pass == PORT_PASS_LIGHT_MAP) {
         port_census_add(PORT_CENSUS_RECORD_LIGHT_MAP, 1);
         draw.texture = b->light_map;
-        /* The game's second context (GsPkt_ResetFrame) adds the light texture by source alpha. */
+        /* The game's second context (GsPkt_ResetFrame) adds the light texture by source alpha. An effect drawn before
+           leaves its depth writes off (Gfx_ResetBlendState). */
         draw.surface = (PortDrawMaterial){.valid = draw.texture != NULL, .textured = 1, .gouraud = 1,
-            .blend = 1, .alpha_b = 2, .alpha_d = 1, .depth_test = 2, .depth_write = 1, .linear = 1,
+            .blend = 1, .alpha_b = 2, .alpha_d = 1, .depth_test = 2, .depth_write = !chain.effect_reset, .linear = 1,
             .texture_alpha = 1, .context = 1};
         count_material(&draw.surface, draw.texture);
         draw.pass = PORT_MODEL_LIGHT_MAPPED;

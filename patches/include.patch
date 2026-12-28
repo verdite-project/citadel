@@ -237,6 +237,18 @@ index 6c7b42555de1b5cb764fc30864f11ce55567ae7d..5e0f9ad27a02cdfc6d7368827b99de62
  
  /* An MdlInst holds two frames back to back after its header, each of bone_count + 1 bones. */
  #define MDL_FRAME_SIZE(n) ((n) * sizeof(MdlBone) + sizeof(MdlFrame))
+diff --git a/include/game/model.h b/include/game/model.h
+index 427d08ef88261e0d71b6c348c4cd0a677db8c637..88ac32e812b582b21c711bea19b0113a21cc6fc0 100644
+--- a/include/game/model.h
++++ b/include/game/model.h
+@@ -83,6 +83,7 @@ MdlRes **Mdl_Load(MdlPool *mp, MemPoolBlock *file);
+ void Mdl_LoadAnimModels(MdlPoolArg pool, MemPoolBlock *file, MdlRes ****out_models,
+         u32 **out_counts, s32 **out_offsets);
+ void Mdl_Nop(void);
++void Mdl_RecordBlend(u64 alpha); /* PC: the ALPHA just sent, for the draw records (model.c) */
+ void Mdl_RegisterTexAnims(MdlRes **handle);
+ void Mdl_ReleaseTexAnims(MdlRes **handle);
+ void Mdl_RunMotionEvents(MdlInst *inst, s32 motion, f32 t0, f32 t1, MdlMotionEventFn cb);
 diff --git a/include/game/player.h b/include/game/player.h
 index 6dc85909e4e21a7b9af0f2a5ae11148d52aa3995..add8bf49b0bb0a451ea34f70c0200e2907520480 100644
 --- a/include/game/player.h

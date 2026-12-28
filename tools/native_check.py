@@ -18,6 +18,8 @@ Stages:
   few_sets  the pictures with descriptor pools of 5 sets, filled at once, the same as with the usual ones
   saves     the ending played to its save screen, saved to the card and loaded; and left without a save
   slow_gpu  on Mesa's software renderer, far too slow for it, the game at 60 Hz as fast as at 30
+  wander    random walking, fighting and menus from each area's start: under ASan and UBSan where that build is, with
+            nothing left to the PS2's way, and once more with each draw compared with the PS2's state
   vulkan    the validation layer, synchronization included, over a stretch of play
 
 --quick keeps each stage and plays fewer areas. The parts of the stages run --jobs at a time. The pictures of a stage
@@ -29,6 +31,7 @@ import filecmp
 from functools import partial
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import subprocess
@@ -36,6 +39,7 @@ import sys
 import time
 
 import motion_compare
+import native_census
 import sta_runs
 
 TOOLS = Path(__file__).resolve().parent
@@ -43,6 +47,11 @@ PART_SECONDS = 600
 # The PS2's filtering, fog and screen passes on both sides, so that what is left to differ is the geometry
 # (docs/NATIVE_RECORDS.md, Visual review)
 GEOMETRY_ONLY = {"STA_NATIVE_MATERIALS": "0", "STA_TEXTURE_UPLOAD_FALLBACK": "1", "STA_SCREEN_RECORD_FALLBACK": "1"}
+WANDER_VBLANKS = 2400
+# What the hands do while wandering: in the world, and once SELECT has opened the menus
+WANDER = {"lup": 12, "rleft": 5, "rright": 5, "lleft": 2, "lright": 2, "ldown": 1, "rup": 1, "rdown": 1, "l1": 4, "r1": 4,
+          "l2": 1, "r2": 1, "circle": 4, "square": 2, "triangle": 2, "start": 1, "select": 1}
+MENUS = {"up": 3, "down": 5, "left": 2, "right": 2, "circle": 4, "square": 1, "triangle": 1, "cross": 1}
 SOFTWARE_VULKAN = Path("/usr/share/vulkan/icd.d/lvp_icd.x86_64.json")
 # SDL's own swapchain semaphores, not the renderer's
 KNOWN_VALIDATION = ("VUID-vkQueueSubmit-pSignalSemaphores-00067",)
@@ -113,21 +122,7 @@ class Checks:
         def part(area):
             log = self.area(f"textures_{area}", area, 5000, 5001,
                             env={"STA_MATERIAL_CHECK": "1", "STA_MODEL_TEXTURE_CHECK": "1"})
-            rows = re.findall(r"(model|light map|particle|UI) materials: (\d+) native, (\d+) fallback, (\d+) mis", log)
-            images = re.search(r"native textures: .* (\d+) fallback draws, (\d+) mismatches", log)
-            if len(rows) != 4 or not images:
-                raise Failed(f"area {area}: no counts in the log")
-            # (while it checks, the 2D keeps its original uploads and counts them as fallback: only the world's
-            # fallbacks are faults here, and the coverage stage counts the 2D's in normal play)
-            # and so does the 2D's edge: checking keeps the animated textures' packets, which leave the GS repeating
-            # where the game-over screen's sprites (area 64) say clamp: only the texel past their edge differs
-            reasons = set(re.findall(r"material mismatch (.+?) v\d+", log))
-            wrong = [r for r in rows if (r[0] != "UI" and (int(r[2]) or int(r[3])))]
-            wrong += sorted(reasons - {"wrap"})
-            ui_fallback = int(rows[3][2])
-            if wrong or int(images[1]) > ui_fallback or int(images[2]):
-                raise Failed(f"area {area}: {wrong or images[0]}")
-            return sum(int(r[1]) for r in rows)
+            return checked_draws(area, log)
         return [partial(part, a) for a in self.areas((10, 70), sta_runs.AREAS)], "draws with no mismatch"
 
     def same_game(self):
@@ -230,6 +225,49 @@ class Checks:
             return round(100 * at_30 / at_60)
         return [part], "% of the 30 Hz speed at 60 Hz"
 
+    def wander(self):
+        sanitized = Path(sta_runs.ROOT) / "out" / "linux-clang-asan" / "citadel"
+        exe = self.args.exe if self.args.quick or not sanitized.exists() else str(sanitized)
+
+        def part(area):
+            name = f"wander_{area}"
+            (self.folder / name).mkdir()
+            counts = self.folder / name / "census.tsv"
+            last = sta_runs.IN_AREA + WANDER_VBLANKS
+            log_path = self.folder / f"{name}.log"
+            try:
+                sta_runs.run(exe, self.args.disc, last,
+                             ["--renderer", "scene", "--draw", "native", "--frame-rate", "60", "--start-area", str(area),
+                              *sta_runs.presses(sta_runs.NEW_GAME + wandering(self.args.seed, area, last))],
+                             log_path=log_path,
+                             env={"STA_DATA_DIR": str(self.folder / name), "STA_DRAW_CENSUS": str(counts),
+                                  "STA_DRAW_CENSUS_FROM": str(sta_runs.IN_AREA), "ASAN_OPTIONS": "detect_leaks=0"})
+            except SystemExit: # (the program failed: its log says of what)
+                pass
+            log = log_path.read_text(errors="replace")
+            # (the game's own code reads its files' packed values where they lie, which these CPUs allow)
+            faults = [line for line in re.findall(r".*runtime error: .*|.*ERROR: AddressSanitizer.*", log)
+                      if not ("/decomp_src/" in line and "misaligned address" in line)]
+            if f"stop: {last} vblanks run" not in log:
+                faults.append("did not play to the end")
+            else:
+                faults += native_census.left_to_ps2(native_census.read_counts(counts, log))
+            if faults:
+                raise Failed(f"area {area}, seed {self.args.seed}: {'; '.join(faults[:3])}")
+            return WANDER_VBLANKS
+
+        def compared(area):
+            """The same way again, each draw's material and texture compared with what the PS2's packets set"""
+            last = sta_runs.IN_AREA + WANDER_VBLANKS
+            log = self.play(f"wander_{area}_compared", last,
+                            ["--draw", "native", "--frame-rate", "60", "--start-area", str(area),
+                             *sta_runs.presses(sta_runs.NEW_GAME + wandering(self.args.seed, area, last))],
+                            {"STA_MATERIAL_CHECK": "1", "STA_MODEL_TEXTURE_CHECK": "1"})
+            checked_draws(area, log)
+            return WANDER_VBLANKS
+        return ([partial(way, a) for a in self.areas((10, 70, 91), sta_runs.AREAS) for way in (part, compared)],
+                f"vblanks of wandering ({'the build given' if exe == self.args.exe else 'ASan and UBSan'}; compared)")
+
     def vulkan(self):
         def part():
             log = self.area("vulkan", 70, 5000, 5004, env={"VK_INSTANCE_LAYERS": "VK_LAYER_KHRONOS_validation",
@@ -245,7 +283,51 @@ class Checks:
 
 
 STAGES = ["shader", "coverage", "textures", "same_game", "geometry", "fog", "states", "repeat", "few_sets", "saves",
-          "slow_gpu", "vulkan"]
+          "slow_gpu", "wander", "vulkan"]
+
+
+def checked_draws(area, log):
+    """How many draws a run with the material and texture checks on compared, none of them unlike the PS2's"""
+    rows = re.findall(r"(model|light map|particle|UI) materials: (\d+) native, (\d+) fallback, (\d+) mis", log)
+    images = re.search(r"native textures: .* (\d+) fallback draws, (\d+) mismatches", log)
+    if len(rows) != 4 or not images:
+        raise Failed(f"area {area}: no counts in the log")
+    # (while it checks, the 2D keeps its original uploads and counts them as fallback: only the world's fallbacks are
+    # faults here, and the coverage and wander stages count the 2D's in normal play)
+    wrong = [" ".join(r) for r in rows if int(r[3]) or (r[0] != "UI" and int(r[2]))]
+    wrong += sorted(set(re.findall(r"material mismatch (.+?) v\d+", log)))
+    ui_fallback = int(rows[3][2])
+    if wrong or int(images[1]) > ui_fallback or int(images[2]):
+        raise Failed(f"area {area}: {wrong or images[0]}")
+    return sum(int(r[1]) for r in rows)
+
+
+def wandering(seed, area, last):
+    """A script of presses from the area's start on, the same for the same seed and area"""
+    hand = random.Random(f"{seed}/{area}")
+    script, at = [], sta_runs.IN_AREA + 10
+
+    def tap(button, wait):
+        nonlocal at
+        script.append(f"{at}:{button}:4")
+        at += wait
+
+    while at < last:
+        button = hand.choices(list(WANDER), WANDER.values())[0]
+        if button == "start": # (the pause, and on again)
+            tap(button, hand.randint(20, 60))
+            tap(button, 20)
+        elif button == "select":
+            tap(button, 40)
+            for _ in range(hand.randint(3, 12)):
+                tap(hand.choices(list(MENUS), MENUS.values())[0], hand.randint(8, 30))
+            for _ in range(5): # (out of the deepest)
+                tap("cross", 25)
+        else:
+            held = hand.randint(3, 12) if hand.random() < 0.3 else hand.randint(20, 90)
+            script.append(f"{at}:{button}:{held}")
+            at += hand.randint(5, held + 5) # (often before the last is let go of)
+    return script
 
 
 def clear_pictures(folder, stage):
@@ -268,6 +350,7 @@ def main():
     parser.add_argument("--disc")
     parser.add_argument("--stages", default=",".join(STAGES))
     parser.add_argument("--jobs", type=int, default=6, help="games at once (each: 250 MB, 100 MB of the GPU's)")
+    parser.add_argument("--seed", type=int, default=1, help="of the wandering: another number, another way")
     parser.add_argument("--quick", action="store_true")
     args = parser.parse_args()
     if args.stages == "list":
