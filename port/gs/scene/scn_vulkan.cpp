@@ -71,6 +71,7 @@ extern "C" {
 #include "scn_pull.h"
 #include "scn_render_size.h"
 #include "scn_turn_lead.h"
+#include "scn_clear.h"
 #include "scn_repeat.h"
 #include "scn_build.h"
 #include "scn_shadow.h"
@@ -1809,7 +1810,8 @@ bool make_vram_stand_in(StandIns &s, const Scene &frame, bool whole_always) {
     return true;
 }
 
-// A stand-in for each surface the frame's steps write (draws' targets, fills), as the frame left it, and for the GPU's
+// A stand-in for each surface the frame's steps write (draws' targets, fills), as the frame left it (any content where
+// the frame clears it whole first), and for the GPU's
 // copy of GS memory; false when one could not be made
 bool make_stand_ins(StandIns &s, const Scene &frame) {
     static const bool whole_always = std::getenv("STA_SCENE_STANDIN_WHOLE") != nullptr;
@@ -1827,6 +1829,7 @@ bool make_stand_ins(StandIns &s, const Scene &frame) {
         }
     }
     if (needs_vram && !make_vram_stand_in(s, frame, whole_always)) return false;
+    const std::vector<uint32_t> cleared = whole_always ? std::vector<uint32_t>{} : cleared_first(frame);
     for (uint32_t id : written) {
         auto live = g->surfaces.find(id);
         if (live == g->surfaces.end() || s.surfaces.count(id) != 0) {
@@ -1838,7 +1841,9 @@ bool make_stand_ins(StandIns &s, const Scene &frame) {
         if (stand_in.image.image == VK_NULL_HANDLE) {
             return false;
         }
-        copy_whole(live->second.image, stand_in.image);
+        if (std::find(cleared.begin(), cleared.end(), id) == cleared.end()) {
+            copy_whole(live->second.image, stand_in.image);
+        }
         s.surfaces.emplace(id, stand_in);
     }
     return true;

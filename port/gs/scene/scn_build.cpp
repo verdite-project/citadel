@@ -7,6 +7,7 @@
 // content; a texture that is a surface's buffer is sampled from the surface's image; anything else is decoded on the
 // GPU from its copy.
 #include "scn_build.h"
+#include "scn_clear.h"
 
 #include <algorithm>
 #include <optional>
@@ -1378,6 +1379,11 @@ void Builder::screen_layer(UiPacket &ui) {
         }
     }
     draw.vertex_count = static_cast<uint32_t>(scene.vertices.size()) - draw.first_vertex;
+    if (!scene.steps.empty() && scene.steps.back().kind == Step::Kind::draw &&
+        clears_over(scene.draws[scene.steps.back().index], draw)) {
+        scene.draws[scene.steps.back().index] = draw; // (in the place of the clear before it)
+        return;
+    }
     scene.draws.push_back(draw);
     s.add_step(Step::Kind::draw, static_cast<uint32_t>(scene.draws.size() - 1));
     ++s.stats.draws;

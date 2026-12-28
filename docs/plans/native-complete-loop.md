@@ -28,6 +28,12 @@ check it works without a person, faster, and Citadel brought up to Holyland.
 3. Whatever 1 and 2 find.
 4. Native the default (`--draw native`), if 1-3 pass.
 5. Slice 7: stop the work the native path no longer needs, measured before and after.
+   a. (done in round 4) Clears drawn over by the next, and copies into a picture between's images that a clear covers.
+   b. Open: at 60 Hz and more a game frame is drawn twice, once unseen into the game's own surfaces
+      (`record_scene_unshown`) and once moved to its time: 3 drawings for 2 pictures at 60, 9 for 8 at 240. Almost
+      always nobody reads the unseen one. To leave it out, keep it owed and draw it only when something reads those
+      surfaces (a live picture, a save state, a scene that does not clear them first). The game alternates two
+      buffers, so two frames can be owed at once, their textures and geometry held as long. Helps slow GPUs at 60.
 6. Holyland's features and fixes that Citadel lacks (its log from 2026-12-09 to 27; for each, look first whether
    Citadel has it or needs it), in the order they matter to a player:
    a. (done in round 3) Settings and saves survive: a broken settings.json set aside (30ffe1a3), a failed write retried (b78358a7,
@@ -80,3 +86,12 @@ check it works without a person, faster, and Citadel brought up to Holyland.
 - A slow GPU no longer slows the game at 60 Hz and above (docs/SCENE_RENDERER.md, "The game first"): 29% of full speed
   before, 73% after, on a software renderer standing in for one. Differs from Holyland: Citadel always waited at every
   vblank, so it never fell seconds behind; what cost it was the vblank's own picture, which gives way too.
+
+### Round 4 (03:08): what native still does that nobody sees
+
+- Measured on the GPU step by step (`STA_SCENE_STEP_TIMES`), 3x, area 91: 1.7 ms a picture. A frame clears the whole
+  screen three times running (33 us each), and a picture between first copied the colour and depth images (100 us)
+  that the clear then covers. Both gone (`port/gs/scene/scn_clear.h`, new): 1.87 to 1.73 ms a picture there, 1.81 to
+  1.67 in area 70. 658 pictures of 11 areas, those between at 240 Hz too, the same byte for byte as the build before.
+- The dearest effect is the glow (up to 290 us). Its passes made one would round differently: left.
+- What still goes as PS2 packets a frame: about 70 KB, two texture uploads of it; 0.6 ms of the game's thread for all.

@@ -14,6 +14,7 @@
 #include "scn_blocks.h"
 #include "scn_budget.h"
 #include "scn_pull.h"
+#include "scn_clear.h"
 #include "scn_repeat.h"
 #include "scn_turn_lead.h"
 #include "scn_build.h"
@@ -905,6 +906,46 @@ static void test_gives_way() {
     CHECK(rest.resting(now) && !rest.resting(now + 1.05));
 }
 
+// Whole-screen clears (scn_clear.h): told from anything that leaves some of what was there
+static void test_clears() {
+    Draw clear;
+    clear.colour = 1;
+    clear.depth = 2;
+    clear.constants.flags = DRAW_SCREEN_CLEAR;
+    clear.constants.target_size[0] = 640;
+    clear.constants.target_size[1] = 448;
+    clear.pipeline.depth_test = clear.pipeline.depth_write = true;
+    clear.pipeline.depth_compare = 1;
+    clear.scissor[2] = 639;
+    clear.scissor[3] = 447;
+    Draw depth_only = clear, inset = clear, other = clear, blended = clear, tested = clear;
+    depth_only.pipeline.colour_mask = 0;
+    inset.scissor[1] = 32;
+    inset.scissor[3] = 447 - 32;
+    other.colour = 3;
+    blended.pipeline.blend.enable = true;
+    tested.pipeline.depth_compare = 2;
+    CHECK(clears_all(clear) && clears_all(depth_only));
+    CHECK(!clears_all(inset) && !clears_all(blended) && !clears_all(tested) && !clears_all(Draw{}));
+    CHECK(clears_over(clear, clear) && clears_over(depth_only, clear) && clears_over(depth_only, depth_only));
+    CHECK(!clears_over(clear, depth_only)); // (its colour stays)
+    CHECK(!clears_over(clear, other) && !clears_over(clear, inset) && !clears_over(inset, clear));
+
+    Scene s;
+    auto add = [&s](const Draw &d) {
+        s.steps.push_back({Step::Kind::draw, static_cast<uint32_t>(s.draws.size()), no_surface});
+        s.draws.push_back(d);
+    };
+    CHECK(cleared_first(s).empty());
+    add(depth_only);
+    CHECK(cleared_first(s) == std::vector<uint32_t>{2});
+    add(clear);
+    CHECK((cleared_first(s) == std::vector<uint32_t>{2, 2, 1}));
+    add(Draw{});
+    add(other); // (after a draw that may have read it)
+    CHECK((cleared_first(s) == std::vector<uint32_t>{2, 2, 1}));
+}
+
 // A vblank shown again (scn_repeat.h): only a scene that sends nothing, lets go of no buffer shown and reads out the
 // same as the last picture
 static void test_repeat() {
@@ -1588,6 +1629,7 @@ int main() {
     test_budget();
     test_pull();
     test_gives_way();
+    test_clears();
     test_turn_lead();
     test_repeat();
     test_vu_float();
