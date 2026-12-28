@@ -53,13 +53,15 @@ PART_SECONDS = 600
 GEOMETRY_ONLY = {"STA_NATIVE_MATERIALS": "0", "STA_TEXTURE_UPLOAD_FALLBACK": "1", "STA_SCREEN_RECORD_FALLBACK": "1"}
 WANDER_VBLANKS = 2400
 # The pictures stage: a picture is averaged to blocks of 4 by 4, and a block is unlike when a colour is more than
-# BLOCK_LEVELS off: sharper textures and fire's finer blending made 253 at most in the seeds tried. A layer of moss lost from a pillar made
-# 865 of the 17,920, a wall lit along the wrong diagonal 520.
+# BLOCK_LEVELS off. With the filtering and blending alike a few blocks of the 17,920 are (a wall lit along the wrong
+# diagonal made 160). As played, sharper textures alone make up to 546 (area 13's grass, whole blades where the PS2
+# draws dashes), and a layer of moss lost from a pillar made 865.
 # Set aside, since native differs in them on purpose: the light (STA_SAME_LIGHT), and glows so near the eye that their
 # places wrap on the PS2 and they go out at once, where native lets them fade (area 43's mist). The textures, geometry
 # and wander stages check the glows.
 SAME_PICTURE = {"STA_SAME_LIGHT": "1", "STA_BILLBOARD_RECORD_FALLBACK": "1"}
-PICTURES_EVERY, BLOCK_LEVELS, BLOCKS_UNLIKE = 49, 20, 350
+PICTURES_EVERY, BLOCK_LEVELS = 49, 20
+PICTURE_KINDS = {"alike": ({**GEOMETRY_ONLY, **SAME_PICTURE}, 60), "played": (SAME_PICTURE, 700)} # (blocks unlike at most)
 # What the hands do while wandering: in the world, and once SELECT has opened the menus
 WANDER = {"lup": 12, "rleft": 5, "rright": 5, "lleft": 2, "lright": 2, "ldown": 1, "rup": 1, "rdown": 1, "l1": 4, "r1": 4,
           "l2": 1, "r2": 1, "circle": 4, "square": 2, "triangle": 2, "start": 1, "select": 1}
@@ -254,18 +256,23 @@ class Checks:
             last = sta_runs.IN_AREA + WANDER_VBLANKS
             moments = range(sta_runs.IN_AREA + 61, last - 2, PICTURES_EVERY)
             presses = sta_runs.presses(sta_runs.NEW_GAME + wandering(self.args.seed, area, last))
-            for draw in ("native", "ps2"):
-                name = f"pictures_{area}_{draw}"
-                self.play(name, last, ["--draw", draw, "--frame-rate", "30", "--start-area", str(area),
+            def draw(kind, how, env):
+                name = f"pictures_{area}_{kind}"
+                self.play(name, last, ["--draw", how, "--frame-rate", "30", "--start-area", str(area),
                                        "--dump-frames", str(self.folder / name),
-                                       "--dump-at", ",".join(map(str, moments)), *presses], SAME_PICTURE)
-            for at in moments:
-                native, ps2 = (blocks(self.folder / f"pictures_{area}_{draw}" / f"frame_{at:06d}.png")
-                               for draw in ("native", "ps2"))
-                unlike = int((abs(native - ps2).max(axis=2) > BLOCK_LEVELS).sum())
-                if unlike > BLOCKS_UNLIKE:
-                    raise Failed(f"area {area}, seed {self.args.seed}, vblank {at}: {unlike} blocks unlike the PS2's")
-            return len(moments)
+                                       "--dump-at", ",".join(map(str, moments)), *presses], env)
+                return self.folder / name
+
+            ps2 = draw("ps2", "ps2", SAME_PICTURE)
+            for kind, (env, most) in PICTURE_KINDS.items():
+                native = draw(kind, "native", env)
+                for at in moments:
+                    picture = f"frame_{at:06d}.png"
+                    unlike = int((abs(blocks(native / picture) - blocks(ps2 / picture)).max(axis=2) > BLOCK_LEVELS).sum())
+                    if unlike > most:
+                        raise Failed(f"area {area}, seed {self.args.seed}, vblank {at}, {kind}: {unlike} blocks unlike "
+                                     "the PS2's")
+            return len(moments) * len(PICTURE_KINDS)
         return [partial(part, a) for a in self.areas((12, 61, 91), sta_runs.AREAS)], "pictures as the PS2's way"
 
     def wander(self):

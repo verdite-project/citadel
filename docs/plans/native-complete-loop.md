@@ -176,7 +176,7 @@ check it works without a person, faster, and Citadel brought up to Holyland.
 - Speed at 240 Hz against round 8's end, three runs each: area 70 228-240 ms a second (232-238 before), 91 298-320
   (285-315): no change.
 
-### Round 10 (06:15-): random play's pictures against the PS2's way
+### Round 10 (06:15-09:15): random play's pictures against the PS2's way
 
 - Whole pictures at random moments differed hugely in many areas: the scenery missing with `--draw ps2` and in the
   reference, there with native. Known and meant: an area entered with no light in reach divides by zero, and the bad
@@ -197,3 +197,12 @@ check it works without a person, faster, and Citadel brought up to Holyland.
   before (still: 158,245 pixels against 158,244).
 - Seed 21 under ASan: the shop read item -1 of an empty list (area 61). Fixed, and the item menu's like it.
 - `native_check.py` in full on d5b4aff (seed 21), fourteen stages, all areas: passed. ctest 74 of 74, normal and ASan+UBSan.
+- Seeds 22 to 24 (`wander`, ASan and UBSan, and `pictures`): one picture over the limit, area 13's grass: the GS's
+  filter breaks its blades into dashes, native draws them whole; with the filtering alike 0 to 3 blocks differ. The
+  stage now compares twice: filtering and blending alike, at most 60 blocks, and as played, at most 700. Seeds 8 and 22
+  pass both. Only this stage changed after the full check above; the full check was not run again.
+
+### Stopped (09:15)
+
+Left for the owner: play it; then slice 7 (the PS2 path's removal). Not run: a Windows build, a visible window, a real
+controller, a 90 or 120 Hz screen, real audio.
