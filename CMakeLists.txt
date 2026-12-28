@@ -412,7 +412,8 @@ endforeach()
 # the draw records' maths (native renderer step 2b): model vertices converted once, placed as VU1 would, made-up draws
 # to check them by. Read by the game's record check and the scene renderer's GPU check (STA_SCENE_MODEL_CHECK).
 add_library(sta_model_maths STATIC port/platform/model_maths.c port/platform/model_vertices.c
-    port/platform/model_samples.c port/platform/model_texture.c)
+    port/platform/model_samples.c port/platform/model_texture.c
+    port/platform/texture_layer.c)
 target_include_directories(sta_model_maths PUBLIC port/include)
 target_compile_options(sta_model_maths PRIVATE -Wall -Wextra -Wshadow)
 target_link_libraries(sta_model_maths PUBLIC m)
@@ -645,6 +646,9 @@ add_executable(model_texture_test tests/model_texture_test.cpp)
 target_link_libraries(model_texture_test PRIVATE sta_scene_core)
 set_target_properties(model_texture_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 add_test(NAME model_texture COMMAND model_texture_test)
+add_executable(texture_layer_test tests/texture_layer_test.c port/platform/texture_layer.c)
+target_include_directories(texture_layer_test PRIVATE port/include)
+add_test(NAME texture_layer COMMAND texture_layer_test)
 add_executable(mouse_lead_test tests/mouse_lead_test.c port/platform/mouse_lead.c port/math/libvu0.c)
 target_include_directories(mouse_lead_test PRIVATE port/include)
 target_compile_options(mouse_lead_test PRIVATE -Wall -Wextra -Wshadow)

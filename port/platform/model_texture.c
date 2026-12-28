@@ -2,6 +2,7 @@
    the linear image and CLUT in two transfer records. Only the original tightly packed layouts are accepted.
    The texture table and the file can move between building the draw and running its chain. Keep only RGBA. */
 #include "port/model_texture.h"
+#include "port/texture_layer.h"
 #include "draw_state.h"
 
 #include <stdlib.h>
@@ -205,64 +206,21 @@ void port_texture_animation_begin(uint32_t slot, uint64_t tex0, uint32_t width, 
     }
 }
 
-static int component(uint32_t rgba, int lane) {
-    return (rgba >> (8 * lane)) & 255u;
-}
-
-static uint32_t saturate(int v) {
-    return v < 0 ? 0 : v > 255 ? 255 : (uint32_t)v;
-}
-
 /* TexAnim_DrawFrame emits one rectangle, or a 4x4 grid for a wave. The game supplies
    each scroll and wave offset, already applied to the rectangle's source coordinates. */
 void port_texture_animation_rect(const PortTextureLayer *layer, int x0, int y0, int x1, int y1,
                                  int u0, int v0, int u1, int v1) {
+    const PortTextureRect rect = {x0, y0, x1, y1, u0, v0, u1, v1};
+
     if (!animation) {
         return;
     }
-    const PortModelTexture *src = layer->source;
-    if (!src || !src->rgba || !src->width || !src->height || x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0 ||
-        (uint32_t)x1 > animation->texture.width || (uint32_t)y1 > animation->texture.height ||
-        layer->a > 2 || layer->b > 2 || layer->c > 2 || layer->d > 2 || ((src->tex0 >> 35) & 3u)) {
+    if (!port_texture_layer_valid(layer, &rect, animation->texture.width, animation->texture.height)) {
         free(animation);
         animation = NULL;
         return;
     }
-    const uint32_t mx = src->width - 1, my = src->height - 1;
-    const int offset = layer->linear ? 8 : 0;
-    const int tcc = (int)(src->tex0 >> 34) & 1;
-    const int du = (u1 & 0x3FFF) - (u0 & 0x3FFF), dv = (v1 & 0x3FFF) - (v0 & 0x3FFF);
-    for (int y = y0; y < y1; y++) {
-        int v = (v0 & 0x3FFF) - offset + (y - y0) * dv / (y1 - y0);
-        uint32_t row = ((uint32_t)(v >> 4) & my) * src->width;
-        uint32_t next = ((uint32_t)((v >> 4) + 1) & my) * src->width;
-        for (int x = x0; x < x1; x++) {
-            int u = (u0 & 0x3FFF) - offset + (x - x0) * du / (x1 - x0);
-            uint32_t col = (uint32_t)(u >> 4) & mx, right = (col + 1) & mx;
-            int fx = u & 15, fy = v & 15;
-            uint32_t *dst = &animation->pixels[(size_t)y * animation->texture.width + x];
-            uint32_t colour = 0;
-            for (int lane = 3; lane >= 0; lane--) {
-                int texel = component(src->rgba[row + col], lane);
-                if (layer->linear) {
-                    int a = texel * (16 - fx) + component(src->rgba[row + right], lane) * fx;
-                    int b = component(src->rgba[next + col], lane) * (16 - fx) + component(src->rgba[next + right], lane) * fx;
-                    texel = (a * (16 - fy) + b * fy) / 256;
-                }
-                int f = component(layer->colour, lane);
-                if (lane != 3 || tcc) {
-                    f = (int)saturate(texel * f / 128);
-                }
-                if (lane != 3 && layer->blend && (!layer->pabe || (colour >> 31))) {
-                    int values[] = {f, component(*dst, lane), 0};
-                    int factor[] = {component(colour, 3), component(*dst, 3), layer->fix};
-                    f = values[layer->d] + (((values[layer->a] - values[layer->b]) * factor[layer->c]) >> 7);
-                }
-                colour |= saturate(f) << (8 * lane);
-            }
-            *dst = colour;
-        }
-    }
+    port_texture_layer_draw(layer, &rect, animation->pixels, animation->texture.width);
 }
 
 int port_texture_animation_end(void) {
