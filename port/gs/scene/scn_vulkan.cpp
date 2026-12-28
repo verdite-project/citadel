@@ -3283,7 +3283,8 @@ void put_models(Recorder &r, const Scene &scene, std::span<const PortModelSetup>
         draws[i].first_vertex = geo.first_vertex;
         draws[i].targets_first = geo.first_target;
         if (!g->depth_float) {
-            draws[i].flags &= ~model_draw_over_map; // 16-bit depth ties by itself
+            // 16-bit depth ties by itself (written from the scene's copy: the arena's memory is slow to read)
+            draws[i].flags = scene.model_draws[i].flags & ~model_draw_over_map;
         }
     }
 }
