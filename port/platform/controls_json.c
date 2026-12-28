@@ -75,6 +75,14 @@ void port_controls_from_json(const cJSON *object, PortControls *controls) {
         press->valuedouble <= PORT_TRIGGER_PRESS_MAX) {
         controls->trigger_press = (int)press->valuedouble;
     }
+    {
+        const cJSON *speed = cJSON_GetObjectItemCaseSensitive(object, "stick_turn_speed");
+
+        if (cJSON_IsNumber(speed) && speed->valuedouble >= PORT_STICK_TURN_SPEED_MIN &&
+            speed->valuedouble <= PORT_STICK_TURN_SPEED_MAX) {
+            controls->stick_turn_speed = (int)speed->valuedouble;
+        }
+    }
     controls->invert_stick_x = read_flag(object, "invert_stick_x", controls->invert_stick_x);
     controls->invert_stick_y = read_flag(object, "invert_stick_y", controls->invert_stick_y);
     controls->mouse_look = read_flag(object, "mouse_look", controls->mouse_look);
@@ -126,6 +134,7 @@ cJSON *port_controls_to_json(const PortControls *controls) {
         return NULL;
     }
     ok = cJSON_AddNumberToObject(object, "trigger_press", controls->trigger_press) != NULL &&
+         cJSON_AddNumberToObject(object, "stick_turn_speed", controls->stick_turn_speed) != NULL &&
          cJSON_AddBoolToObject(object, "invert_stick_x", controls->invert_stick_x) != NULL &&
          cJSON_AddBoolToObject(object, "invert_stick_y", controls->invert_stick_y) != NULL &&
          cJSON_AddBoolToObject(object, "mouse_look", controls->mouse_look) != NULL &&
@@ -149,7 +158,7 @@ cJSON *port_controls_to_json(const PortControls *controls) {
 
 int port_controls_same(const PortControls *a, const PortControls *b) {
     return memcmp(a->bindings, b->bindings, sizeof(a->bindings)) == 0 && a->trigger_press == b->trigger_press &&
-           a->invert_stick_x == b->invert_stick_x && a->invert_stick_y == b->invert_stick_y &&
+           a->stick_turn_speed == b->stick_turn_speed && a->invert_stick_x == b->invert_stick_x && a->invert_stick_y == b->invert_stick_y &&
            a->mouse_look == b->mouse_look && a->mouse_sensitivity == b->mouse_sensitivity &&
            a->invert_y == b->invert_y && a->mouse_lead == b->mouse_lead && a->play_preset == b->play_preset;
 }

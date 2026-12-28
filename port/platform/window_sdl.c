@@ -398,6 +398,7 @@ static void state_save(void) {
 }
 
 static void state_load(void) {
+    port_play_stop_auto_walk(); /* (a loaded game starts standing still) */
     port_state_request_load(0);
 }
 
@@ -406,7 +407,10 @@ static void game_save(void) {
     port_quick_request_save(port_options.quick_slot);
 }
 
-static void game_load(void) { port_quick_request_load(port_options.quick_slot); }
+static void game_load(void) {
+    port_play_stop_auto_walk();
+    port_quick_request_load(port_options.quick_slot);
+}
 
 static void toggle_fullscreen(void) {
     port_window_set_fullscreen(!port_window_fullscreen());
@@ -1010,21 +1014,27 @@ PortPadState port_input_host_state(void) {
 static uint32_t play_held_as_menu_closed;
 _Static_assert(PLAY_ACTION_COUNT <= 32, "a bit per play action");
 
-void port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
+uint32_t port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
     uint32_t held = 0;
+    uint32_t from_stick;
+    int focused;
 
     if (window == NULL) {
         memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
-        return;
+        return 0;
     }
-    port_controls_read_play(SDL_GetKeyboardFocus() == window, gamepad, out);
+    focused = SDL_GetKeyboardFocus() == window;
+    from_stick = port_controls_read_play(focused, gamepad, out);
+    if (!focused || port_overlay_holds_input() || dev_menu_holds_input()) {
+        port_play_stop_auto_walk();
+    }
     for (int i = 0; i < PLAY_ACTION_COUNT; i++) {
         held |= out[i] > 0.0f ? 1u << i : 0u;
     }
     if (port_overlay_holds_input() || dev_menu_holds_input()) {
         play_held_as_menu_closed = held;
         memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
-        return;
+        return 0;
     }
     play_held_as_menu_closed &= held;
     for (int i = 0; i < PLAY_ACTION_COUNT; i++) {
@@ -1032,4 +1042,5 @@ void port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
             out[i] = 0.0f;
         }
     }
+    return from_stick;
 }

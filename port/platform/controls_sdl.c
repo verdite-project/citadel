@@ -61,6 +61,7 @@ static const struct {
     /* the play actions: their defaults are a preset's (port_controls_apply_preset) */
     [ACTION_WALK_FORWARD] = {"walk_forward", "Walk forward", 0, STICK_NONE, 0, {0}},
     [ACTION_WALK_BACK] = {"walk_back", "Walk back", 0, STICK_NONE, 0, {0}},
+    [ACTION_AUTO_WALK] = {"auto_walk", "Walk forward (toggle)", 0, STICK_NONE, 0, {0}},
     [ACTION_TURN_LEFT] = {"turn_left", "Turn left", 0, STICK_NONE, 0, {0}},
     [ACTION_TURN_RIGHT] = {"turn_right", "Turn right", 0, STICK_NONE, 0, {0}},
     [ACTION_STRAFE_LEFT] = {"strafe_left", "Step left", 0, STICK_NONE, 0, {0}},
@@ -225,6 +226,7 @@ PortControls port_controls_defaults(void) {
         memcpy(controls.bindings[action], actions[action].defaults, sizeof(controls.bindings[action]));
     }
     controls.trigger_press = PORT_TRIGGER_PRESS_DEFAULT;
+    controls.stick_turn_speed = PORT_STICK_TURN_SPEED_DEFAULT;
     controls.invert_stick_x = 0;
     controls.invert_stick_y = 0;
     controls.mouse_look = 1;
@@ -242,6 +244,9 @@ void port_controls_set(const PortControls *controls) {
     table = *controls;
     if (table.trigger_press < PORT_TRIGGER_PRESS_MIN || table.trigger_press > PORT_TRIGGER_PRESS_MAX) {
         table.trigger_press = PORT_TRIGGER_PRESS_DEFAULT;
+    }
+    if (table.stick_turn_speed < PORT_STICK_TURN_SPEED_MIN || table.stick_turn_speed > PORT_STICK_TURN_SPEED_MAX) {
+        table.stick_turn_speed = PORT_STICK_TURN_SPEED_DEFAULT;
     }
     table.invert_stick_x = table.invert_stick_x != 0;
     table.invert_stick_y = table.invert_stick_y != 0;
@@ -630,11 +635,11 @@ static float binding_amount(int binding, const void *devices) {
     return binding_down(binding, d->keys, d->mouse, d->gamepad) ? 1.0f : 0.0f;
 }
 
-void port_controls_read_play(int keyboard_focused, void *sdl_gamepad, float out[PLAY_ACTION_COUNT]) {
+uint32_t port_controls_read_play(int keyboard_focused, void *sdl_gamepad, float out[PLAY_ACTION_COUNT]) {
     Devices devices = {keyboard_focused ? SDL_GetKeyboardState(NULL) : NULL,
                        keyboard_focused ? SDL_GetMouseState(NULL, NULL) : 0, sdl_gamepad};
 
-    play_action_amounts(port_controls(), binding_amount, &devices, out);
+    return play_action_amounts(port_controls(), binding_amount, &devices, out);
 }
 
 /* The binding an event presses (BINDING_NONE: none). Triggers: crossing the press point upward. */

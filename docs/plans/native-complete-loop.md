@@ -45,7 +45,7 @@ check it works without a person, faster, and Citadel brought up to Holyland.
       (cbc75071), a scene's records made once for its pictures between (ed69f276), the block hash in four lanes
       (1df04d4e), widescreen's packet copies (f79742a1), the DMA's polling (df595887).
    e. Automatic scale (3d016a98 and before it); frame rates 40 and 45 and Quit to Desktop (476fdb9b).
-   f. Controls: right stick speed 0.5x and 0.75x (edf6e571), run and walk-forward toggles (ce669eb4, 3b771dd8),
+   f. (done in round 5; menus already step on the press, a run toggle has nothing to do here) Controls: right stick speed 0.5x and 0.75x (edf6e571), run and walk-forward toggles (ce669eb4, 3b771dd8),
       menus take each quick tap (a4b342e0).
 
 ## Log
@@ -95,3 +95,10 @@ check it works without a person, faster, and Citadel brought up to Holyland.
   1.67 in area 70. 658 pictures of 11 areas, those between at 240 Hz too, the same byte for byte as the build before.
 - The dearest effect is the glow (up to 290 us). Its passes made one would round differently: left.
 - What still goes as PS2 packets a frame: about 70 KB, two texture uploads of it; 0.6 ms of the game's thread for all.
+
+### Round 5 (03:18): Holyland's controls
+
+- Stick Turn Speed, 0.5x to 3x (Controls). Differs from Holyland: it is for any stick bound to turning or looking, not
+  only the right one, and multiplies the turn, not the amount, so the dead zone does not grow at 0.5x.
+- Walk forward (toggle), a play action with no key at first.
+- 71 of 71 tests in both builds, native_check --quick all twelve stages. Not tried with a real controller.

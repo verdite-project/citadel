@@ -176,6 +176,7 @@ PortPadState port_input_devices(void) {
     return port_input_host_state();
 }
 
-void port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
+uint32_t port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
     memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
+    return 0;
 }

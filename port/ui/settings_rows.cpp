@@ -935,6 +935,15 @@ void set_invert_stick_y(int on) {
     c.invert_stick_y = on;
     port_controls_set(&c);
 }
+// (in percent of the game's speed)
+constexpr Choice stick_turn_speeds[] = {{"0.5x", 50}, {"0.75x", 75}, {"1x (the PS2's)", 100}, {"1.5x", 150},
+                                        {"2x", 200}, {"2.5x", 250}, {"3x", 300}};
+int get_stick_turn_speed() { return port_controls()->stick_turn_speed; }
+void set_stick_turn_speed(int percent) {
+    PortControls c = controls_now();
+    c.stick_turn_speed = percent;
+    port_controls_set(&c);
+}
 int get_trigger_press() { return port_controls()->trigger_press; }
 void set_trigger_press(int percent) {
     PortControls c = controls_now();
@@ -985,6 +994,13 @@ const SettingRow controls_rows[] = {
      {},
      get_invert_stick_y,
      set_invert_stick_y},
+    {"Stick Turn Speed",
+     "How fast a stick turns you and looks up and down. Keys, buttons and the mouse are not changed.",
+     RowKind::choice,
+     stick_turn_speeds,
+     {},
+     get_stick_turn_speed,
+     set_stick_turn_speed},
     {"Trigger Press Point",
      "How far the triggers are pulled before they press, when bound as buttons (L2 and R2). Lower presses sooner.",
      RowKind::number,

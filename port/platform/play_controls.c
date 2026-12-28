@@ -49,19 +49,27 @@ float play_stick_amount(uint8_t byte, int toward_high) {
     return (float)abs(sample) / 97.0f; /* (98/97 at 0xFF, as the game's) */
 }
 
-void play_action_amounts(const PortControls *controls, PlayBindingAmount amount_of, const void *devices,
+uint32_t play_action_amounts(const PortControls *controls, PlayBindingAmount amount_of, const void *devices,
                          float out[PLAY_ACTION_COUNT]) {
+    uint32_t from_stick = 0;
+
     for (int i = 0; i < PLAY_ACTION_COUNT; i++) {
         float most = 0.0f;
+        int by_stick = 0;
 
         for (int slot = 0; slot < BINDING_SLOTS; slot++) {
             int binding = controls->bindings[PORT_ACTION_PLAY_FIRST + i][slot];
             float amount = binding != BINDING_NONE ? amount_of(binding, devices) : 0.0f;
 
-            most = amount > most ? amount : most;
+            if (amount > most) {
+                most = amount;
+                by_stick = BINDING_KIND(binding) == BINDING_STICK;
+            }
         }
         out[i] = most;
+        from_stick |= by_stick ? UINT32_C(1) << i : 0u;
     }
+    return from_stick;
 }
 
 static float amount(const float amounts[PLAY_ACTION_COUNT], int action) {
@@ -69,11 +77,16 @@ static float amount(const float amounts[PLAY_ACTION_COUNT], int action) {
 }
 
 /* The player code's amounts, in PlayerAxis's order (game/player.h) */
+#define PLAY_AXIS_FORWARD 2
 static const int axis_actions[PLAY_AXIS_COUNT] = {
     ACTION_TURN_RIGHT,   ACTION_TURN_LEFT,   ACTION_WALK_FORWARD, ACTION_WALK_BACK,
     ACTION_STRAFE_LEFT,  ACTION_STRAFE_RIGHT, ACTION_LOOK_UP,     ACTION_LOOK_DOWN,
     ACTION_ATTACK_RIGHT, ACTION_ATTACK_LEFT, ACTION_ATTACK_UP,   ACTION_ATTACK_DOWN,
 };
+
+int play_axis_action(int player_axis) {
+    return axis_actions[player_axis];
+}
 
 /* The button actions as the pad's bits the player code checks under Type 4 */
 static const struct {
@@ -101,11 +114,34 @@ void play_game_input(const float amounts[PLAY_ACTION_COUNT], float axis[PLAY_AXI
 #define LOWER_HOLD_FRAMES 10
 #define LOWER_HOLD_AMOUNT 0.5f
 
+void play_latch_moved(PlayLatch *latch) {
+    latch->reads_since_play = 0;
+}
+
+/* Whether the player walks on by itself after this read */
+static int auto_walk_after(PlayLatch *latch, const float amounts[PLAY_ACTION_COUNT]) {
+    int held = amount(amounts, ACTION_AUTO_WALK) >= PLAY_HELD_AMOUNT;
+    int pressed = held && !latch->auto_walk_held;
+
+    latch->auto_walk_held = held;
+    if (latch->reads_since_play < 2) {
+        latch->reads_since_play++;
+    }
+    if (latch->reads_since_play > 1 || amount(amounts, ACTION_WALK_BACK) > 0.0f) {
+        return 0;
+    }
+    return latch->auto_walk != pressed;
+}
+
 PlayFrame play_latch_frame(PlayLatch *latch, const float amounts[PLAY_ACTION_COUNT], int lower_on_controller) {
     PlayFrame frame;
     uint16_t pressed_by_rule = 0;
 
     play_game_input(amounts, frame.axis, &frame.held);
+    latch->auto_walk = auto_walk_after(latch, amounts);
+    if (latch->auto_walk) {
+        frame.axis[PLAY_AXIS_FORWARD] = 1.0f;
+    }
     if (amount(amounts, ACTION_LOOK_UP) > 0.0f && amount(amounts, ACTION_LOOK_DOWN) > 0.0f) {
         frame.held |= PAD_R3;
     }

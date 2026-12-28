@@ -8,11 +8,13 @@
 #include "port/play_input.h"
 
 static float captured[PLAY_ACTION_COUNT];
+static uint32_t captured_from_stick; /* a bit per play action whose amount a stick gave */
+static uint32_t frame_from_stick;    /* the same, of the game's frame */
 static PlayLatch latch;
 static PlayFrame frame;
 
 void port_play_capture(void) {
-    port_play_host_amounts(captured);
+    captured_from_stick = port_play_host_amounts(captured);
 }
 
 /* whether a controller's slot of Lower weapon has a binding (Types 1 and 2 have none: Attack down held lowers) */
@@ -29,12 +31,28 @@ static int lower_weapon_on_controller(void) {
 
 void port_play_latch(void) {
     frame = play_latch_frame(&latch, captured, lower_weapon_on_controller());
+    frame_from_stick = captured_from_stick;
+}
+
+void port_play_stop_auto_walk(void) {
+    latch.auto_walk = 0;
+}
+
+float port_play_view_speed(int player_axis) {
+    if (port_input_scripted() || player_axis < 0 || player_axis >= PLAY_AXIS_COUNT) {
+        return 1.0f;
+    }
+    if (!(frame_from_stick & (UINT32_C(1) << (play_axis_action(player_axis) - PORT_ACTION_PLAY_FIRST)))) {
+        return 1.0f;
+    }
+    return (float)port_controls()->stick_turn_speed / 100.0f;
 }
 
 int port_play_input(float axis[12], unsigned *pressed, unsigned *held) {
     if (port_input_scripted()) {
         return 0;
     }
+    play_latch_moved(&latch);
     memcpy(axis, frame.axis, sizeof(frame.axis));
     *pressed = frame.pressed;
     *held = frame.held;
