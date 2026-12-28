@@ -52,6 +52,9 @@ WANDER_VBLANKS = 2400
 WANDER = {"lup": 12, "rleft": 5, "rright": 5, "lleft": 2, "lright": 2, "ldown": 1, "rup": 1, "rdown": 1, "l1": 4, "r1": 4,
           "l2": 1, "r2": 1, "circle": 4, "square": 2, "triangle": 2, "start": 1, "select": 1}
 MENUS = {"up": 3, "down": 5, "left": 2, "right": 2, "circle": 4, "square": 1, "triangle": 1, "cross": 1}
+# A load and each change of resolution make the surfaces drawn into anew, once, from the GS memory they were kept in:
+# up to 13 MB each time, with the pictures between. Nothing else may read it.
+REBUILT_BYTES = 40_000_000
 # How the picture is made meanwhile: one of each, by the seed (the PS2's own first)
 WANDER_PICTURES = (
     (["--frame-rate", "60"], ["--frame-rate", "30"], ["--frame-rate", "144"], ["--frame-rate", "240"]),
@@ -247,7 +250,7 @@ class Checks:
             try:
                 sta_runs.run(exe, self.args.disc, last,
                              ["--renderer", "scene", "--draw", "native", "--start-area", str(area),
-                              *wandering_picture(self.args.seed, area),
+                              *wandering_picture(self.args.seed, area), *interruptions(self.args.seed, area, last),
                               *sta_runs.presses(sta_runs.NEW_GAME + wandering(self.args.seed, area, last))],
                              log_path=log_path,
                              env={"STA_DATA_DIR": str(self.folder / name), "STA_DRAW_CENSUS": str(counts),
@@ -261,7 +264,10 @@ class Checks:
             if f"stop: {last} vblanks run" not in log:
                 faults.append("did not play to the end")
             else:
-                faults += native_census.left_to_ps2(native_census.read_counts(counts, log))
+                row = native_census.read_counts(counts, log)
+                if row["gs_bytes"] <= REBUILT_BYTES:
+                    row["gs_bytes"] = 0
+                faults += native_census.left_to_ps2(row)
             if faults:
                 raise Failed(f"area {area}, seed {self.args.seed}: {'; '.join(faults[:3])}")
             return WANDER_VBLANKS
@@ -271,6 +277,7 @@ class Checks:
             last = sta_runs.IN_AREA + WANDER_VBLANKS
             log = self.play(f"wander_{area}_compared", last,
                             ["--draw", "native", "--start-area", str(area), *wandering_picture(self.args.seed, area),
+                             *interruptions(self.args.seed, area, last),
                              *sta_runs.presses(sta_runs.NEW_GAME + wandering(self.args.seed, area, last))],
                             {"STA_MATERIAL_CHECK": "1", "STA_MODEL_TEXTURE_CHECK": "1"})
             checked_draws(area, log)
@@ -316,6 +323,17 @@ def wandering_picture(seed, area):
     """The options a wander's picture is made with, the same for the same seed and area"""
     hand = random.Random(f"{seed}/{area}/picture")
     return [option for choices in WANDER_PICTURES for option in hand.choice(choices)]
+
+
+def interruptions(seed, area, last):
+    """What a player may do at any moment besides, the same for the same seed and area: a save and later its load, quick
+    or exact, and another resolution twice"""
+    hand = random.Random(f"{seed}/{area}/interruptions")
+    kind = hand.choice(("quick", "state"))
+    save, load = sorted(hand.sample(range(sta_runs.IN_AREA + 100, last - 200), 2))
+    acts = [f"{kind}-save@{save}", f"{kind}-load@{max(load, save + 60)}"]
+    acts += [f"scale{hand.randint(1, 3)}@{hand.randrange(sta_runs.IN_AREA + 50, last - 50)}" for _ in range(2)]
+    return ["--debug-at", ",".join(acts)]
 
 
 def wandering(seed, area, last):

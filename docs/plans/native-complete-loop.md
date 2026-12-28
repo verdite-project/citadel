@@ -167,6 +167,9 @@ check it works without a person, faster, and Citadel brought up to Holyland.
   At once: the flicker filter and TV mode (`--flicker-filter`, `--ps2-scanout`) went the PS2's way. Both are native
   (`PORT_LAYER_ECHO`, new `PORT_LAYER_SHIFT`). TV mode moves the even rows alone, as the reference does (8 pixels at the
   same place); `--draw ps2` still moves them all, as the scene renderer knows no SCANMSK.
+- Then a save and its load (quick or exact) and two changes of resolution at random moments. Seeds 1 to 3 with the
+  settings, 4 and 5 with these too, every area under ASan and UBSan: one empty copy in the renderer's rescaling, no
+  other fault. A load or a rescale rebuilds the surfaces from the GS memory once; the stage allows that and no more.
 - The `textures` stage's exception for area 64's wrapping is gone too.
 - Item 5b (the game's own unseen drawing at 60 Hz and more) is left as it is. It would save about a third of the GPU's
   work at 60 Hz, but must hold up to two frames' textures and geometry, and a reader missed shows a wrong picture.

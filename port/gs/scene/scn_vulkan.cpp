@@ -5628,6 +5628,9 @@ struct MemoryState {
     static void move(PortStateIo *io, void *data, size_t size) {
         auto *m = reinterpret_cast<MemoryState *>(io); // (io is the first member)
         auto *p = static_cast<uint8_t *>(data);
+        if (size == 0) {
+            return; // (an empty vector's: data may be null)
+        }
         if (!io->loading) {
             m->bytes.insert(m->bytes.end(), p, p + size);
             return;
