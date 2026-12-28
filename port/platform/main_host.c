@@ -124,7 +124,9 @@ static void usage(void) {
         "  --vu1 c|interp|check  (developers) VU1's programs in C (the default), interpreted, or both,\n"
         "                     compared run by run\n"
         "  --language ja|en   original Japanese disc text or built-in English by Mord of Swoonlight\n"
-        "  --draw native|ps2  experimental model records or the default VU1 path (--renderer scene)\n"
+        "  --draw native|ps2  with --renderer scene: drawn from the game's own models, effects, 2D and screen passes\n"
+        "                     (native, the default), or from what VU1 and the GS are given (ps2, to compare;\n"
+        "                     docs/NATIVE_RECORDS.md)\n"
         "  --native-draw on|off  with --renderer scene: VU1's mesh batches drawn from their vertices and matrices\n"
         "                     by the GPU, not from the strips VU1 makes of them (on)\n"
         "  --frame-rate 30|60-360|screen with --renderer scene and --native-draw on: 60 draws a picture between\n"
@@ -248,6 +250,7 @@ static void set_defaults(void) {
     port_options.anisotropy = PORT_ANISO_OFF;
     port_options.screen_look = port_screen_look_defaults();
     port_options.native_draw = 1;
+    port_options.draw_native = 1;
     port_options.frame_rate = 60;
     port_options.game_speed_q = PORT_GAME_SPEED_LEAST_Q;
     port_options.hud_fade = PORT_HUD_FADE_OFF;

@@ -28,7 +28,18 @@ check it works without a person, faster, and Citadel brought up to Holyland.
 3. Whatever 1 and 2 find.
 4. Native the default (`--draw native`), if 1-3 pass.
 5. Slice 7: stop the work the native path no longer needs, measured before and after.
-6. Holyland's features and fixes that Citadel lacks: list them, then port in the order they matter to a player.
+6. Holyland's features and fixes that Citadel lacks (its log from 2026-12-09 to 27; for each, look first whether
+   Citadel has it or needs it), in the order they matter to a player:
+   a. Settings and saves survive: a broken settings.json set aside (30ffe1a3), a failed write retried (b78358a7,
+      6993db9c), a crash's left-over .tmp (7da591c3, 42a46ac8).
+   b. Sound comes back after the computer sleeps (16ef25bb); stopping all sounds and the voices' flags (6dfde1d2).
+   c. A renderer that cannot keep up lowers the rate, not the game (4dfe023d).
+   d. Speed: waits slept to the moment (c79d6a71), a native batch joined to the last (e8f0ee40), a part as one mesh
+      (cbc75071), a scene's records made once for its pictures between (ed69f276), the block hash in four lanes
+      (1df04d4e), widescreen's packet copies (f79742a1), the DMA's polling (df595887).
+   e. Automatic scale (3d016a98 and before it); frame rates 40 and 45 and Quit to Desktop (476fdb9b).
+   f. Controls: right stick speed 0.5x and 0.75x (edf6e571), run and walk-forward toggles (ce669eb4, 3b771dd8),
+      menus take each quick tap (a4b342e0).
 
 ## Log
 
@@ -41,4 +52,17 @@ check it works without a person, faster, and Citadel brought up to Holyland.
   ferryman). VU1's run left the game's floats rounding to nearest. Fixed by the owner's own unmerged 1ba6ef0, brought
   over: 0.4% there, 0.14% in area 11 (was 2.4%).
 - All nine stages pass. Not run yet: Windows.
+
+### Round 2 (02:35-02:50): a lost GPU found and fixed; native the default (backlog 3 and 4)
+
+- Found while timing: `--draw ps2` at 3x with 16x anisotropy in area 91 lost the GPU (the kernel reset its ring; the
+  desktop went on). A picture there needs more than 4096 descriptor sets; past them the draws went on with nothing
+  bound. Fixed: `SetPools` adds pools as a picture fills them and never hands out nothing. The same run now ends well,
+  the kernel's log empty. New stage `few_sets` (pools of 5). Those were the owner's own settings.
+- Native is the default. The setting is a new key, `draw_path`: every settings.json has `"draw": "ps2"` written by the
+  old default, not chosen.
+- 240 Hz at 3x, SMAA, 16x, 16:9, pictures between made of 1260 offered: area 12 ps2 0, native 1250; area 70 ps2 391,
+  native 1249; area 91 native 1246.
+- Rule added: a new GPU path runs first on the software renderer (`VK_DRIVER_FILES` with lvp_icd), then alone, with
+  `journalctl -k` read after.
 

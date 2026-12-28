@@ -164,7 +164,7 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
             s.english = 0;
         }
     }
-    const cJSON *draw = cJSON_GetObjectItemCaseSensitive(root, "draw");
+    const cJSON *draw = cJSON_GetObjectItemCaseSensitive(root, "draw_path");
     if (cJSON_IsString(draw) && (strcmp(draw->valuestring, "native") == 0 || strcmp(draw->valuestring, "ps2") == 0)) {
         s.draw_native = strcmp(draw->valuestring, "native") == 0;
     }
@@ -252,7 +252,7 @@ char *port_settings_text(const PortSettings *settings) {
         port_hud_fade_choice(settings->hud_fade) == NULL ||
         cJSON_AddStringToObject(root, "hud_fade", port_hud_fade_choice(settings->hud_fade)->name) == NULL ||
         cJSON_AddStringToObject(root, "language", settings->english ? "en" : "ja") == NULL ||
-        cJSON_AddStringToObject(root, "draw", settings->draw_native ? "native" : "ps2") == NULL ||
+        cJSON_AddStringToObject(root, "draw_path", settings->draw_native ? "native" : "ps2") == NULL ||
         cJSON_AddBoolToObject(root, "native_draw", settings->native_draw) == NULL ||
         cJSON_AddBoolToObject(root, "ps2_scanout", settings->ps2_scanout) == NULL ||
         cJSON_AddBoolToObject(root, "flicker_filter", settings->flicker_filter) == NULL ||

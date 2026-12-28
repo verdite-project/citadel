@@ -1,7 +1,8 @@
 # Native model and effect records
 
-Use `--renderer scene --draw native` to run the game through the record callbacks in
-[gs_backend.h](../port/include/port/gs_backend.h). Use `--draw ps2` for the VU1 path.
+The scene renderer draws from the record callbacks in [gs_backend.h](../port/include/port/gs_backend.h) by default
+(`--draw native`, since 28 December 2026). Use `--draw ps2` for the VU1 path.
+`python3 tools/native_check.py --out DIR` checks all of it without a person and exits with pass or fail.
 The older `--native-draw` switch controls diversion of strips produced by VU1.
 
 ## Draw order and fallback
@@ -64,13 +65,13 @@ The original boundaries remain available with `STA_SHADOW_PASS_FALLBACK=1`. Acro
 41 and the area 61 menu, all 28 paired images were identical. `STA_SHADOW_RECORD_FALLBACK=1`
 restores VU1 extrusion and `STA_SHADOWS=ps2` also selects the original packet mask.
 
-## Running the experimental renderer
+## Running it
 
 ```text
 citadel --disc PATH --renderer scene --draw native --render-size 2560x1440 --widescreen=16:9
 ```
 
-The setting `"draw": "native"` selects this path on restart. The default is `"ps2"`. The independent
+The setting `"draw_path": "ps2"` selects the VU1 path on restart. The default is `"native"`. The independent
 `--renderer native` switch selects the older compute renderer. A fixed `--render-size WIDTHxHEIGHT` accepts
 640 to 3840 pixels across and 448 to 2160 down, including non-integer multiples of 640x448. The 3D targets,
 depth, UI and post-processing use this raster. Set the widescreen shape separately. Omit the fixed size

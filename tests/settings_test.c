@@ -275,10 +275,11 @@ int main(void) {
     CHECK(port_settings_parse("{\"language\":true}", defaults).english == 0);
     CHECK(port_settings_parse("{}", chosen).english == 1);
     chosen.draw_native = 1;
-    CHECK(port_settings_parse("{\"draw\":\"ps2\"}", chosen).draw_native == 0);
-    CHECK(port_settings_parse("{\"draw\":\"native\"}", defaults).draw_native == 1);
-    CHECK(port_settings_parse("{\"draw\":\"bad\"}", chosen).draw_native == 1);
-    CHECK(port_settings_parse("{\"draw\":false}", chosen).draw_native == 1);
+    CHECK(port_settings_parse("{\"draw_path\":\"ps2\"}", chosen).draw_native == 0);
+    CHECK(port_settings_parse("{\"draw_path\":\"native\"}", defaults).draw_native == 1);
+    CHECK(port_settings_parse("{\"draw_path\":\"bad\"}", chosen).draw_native == 1);
+    CHECK(port_settings_parse("{\"draw_path\":false}", chosen).draw_native == 1);
+    CHECK(port_settings_parse("{\"draw\":\"ps2\"}", chosen).draw_native == 1); /* (the old key: not a choice) */
     defaults.volumes = port_volumes_defaults();
     chosen.volumes = (PortVolumes){{90, 50, 25, 70, 0}, 0};
     chosen.screen_look.value[PORT_LOOK_RETRO_TINT] = PORT_RETRO_TINT_AMBER;

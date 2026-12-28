@@ -48,7 +48,9 @@ typedef struct {
                               (port/ui/setup_model.hpp's SETUP_VERSION; 0: never, and it shows) */
     PortVolumes volumes;   /* "audio": {"volume", "mute", "music", "effects", "area_music", "menu_sounds"}
                               (port/include/port/volume.h; Holyland's "volume" and "mute"): live */
-    int draw_native; /* "draw": "native" for model records, "ps2" for VU1 */
+    int draw_native; /* "draw_path": "native" from the game's own draws, "ps2" from VU1's and the GS's packets. (Until
+                        2026-12-28 "draw", which every settings.json holds as "ps2", the default it was written with:
+                        that key is left unread, so that the default now reaches them) */
     int english; /* "language": "ja" (original) or "en" */
 } PortSettings;
 

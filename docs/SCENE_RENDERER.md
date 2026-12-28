@@ -1,6 +1,6 @@
 # The scene renderer
 
-The experimental record path uses `--renderer scene --draw native`. See [native renderer controls and coverage](NATIVE_RECORDS.md).
+By default it draws from the game's own records (`--draw native`); what follows here is `--draw ps2`. See [native renderer controls and coverage](NATIVE_RECORDS.md).
 
 `--renderer scene` (port/gs/scene/). Holyland's direction for Citadel: draw the game's frames the way a PC game
 draws, on the GPU's own rasteriser, depth test and blending, instead of emulating the GS pixel by pixel. Slice 1
