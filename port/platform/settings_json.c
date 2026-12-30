@@ -9,6 +9,7 @@
 #include "port/fov.h"
 #include "port/game_speed.h"
 #include "port/gs_backend.h"
+#include "port/crosshair.h"
 #include "port/hud_fade.h"
 #include "port/pacing.h"
 #include "port/platform.h"
@@ -192,6 +193,12 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
 
         s.hud_fade = chosen >= 0 ? chosen : fallback.hud_fade;
     }
+    {
+        const cJSON *crosshair = cJSON_GetObjectItemCaseSensitive(root, "crosshair");
+        int chosen = cJSON_IsString(crosshair) ? port_crosshair_from_name(crosshair->valuestring) : -1;
+
+        s.crosshair = chosen >= 0 ? chosen : fallback.crosshair;
+    }
     s.fullscreen = read_bool(root, "fullscreen", fallback.fullscreen);
     s.sharp = read_bool(root, "sharp", fallback.sharp);
     s.extended_stats = read_bool(root, "extended_stats", fallback.extended_stats);
@@ -262,6 +269,8 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddNumberToObject(root, "game_speed", (double)settings->game_speed_q / PORT_GAME_SPEED_LEAST_Q) == NULL ||
         port_hud_fade_choice(settings->hud_fade) == NULL ||
         cJSON_AddStringToObject(root, "hud_fade", port_hud_fade_choice(settings->hud_fade)->name) == NULL ||
+        port_crosshair_choice(settings->crosshair) == NULL ||
+        cJSON_AddStringToObject(root, "crosshair", port_crosshair_choice(settings->crosshair)->name) == NULL ||
         cJSON_AddStringToObject(root, "language", settings->english ? "en" : "ja") == NULL ||
         cJSON_AddStringToObject(root, "draw_path", settings->draw_native ? "native" : "ps2") == NULL ||
         cJSON_AddBoolToObject(root, "native_draw", settings->native_draw) == NULL ||

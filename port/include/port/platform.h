@@ -41,6 +41,7 @@ typedef struct {
     int extended_stats;      /* --extended-stats: the panel (F6), the hit log, the creature's bar
                                 (port/include/port/stats.h) */
     int hud_fade;            /* --hud-fade: the HUD's fade when idle, PORT_HUD_FADE_* (port/include/port/hud_fade.h) */
+    int crosshair;           /* --crosshair: PORT_CROSSHAIR_* (port/include/port/crosshair.h); 0 off */
     int game_speed_q;        /* --game-speed: the game's clock in play, in quarters (4 the PS2's 1x, 8 2x;
                                 port/include/port/game_speed.h) */
     int pause_when_open;     /* the player menu holds the game while it is open (its Pause While Open row): 1 */

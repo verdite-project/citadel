@@ -56,6 +56,7 @@ static PortSettings now(void) {
     s.adaptive_sync = port_options.adaptive_sync;
     s.game_speed_q = port_options.game_speed_q;
     s.hud_fade = port_options.hud_fade;
+    s.crosshair = port_options.crosshair;
     s.extended_stats = port_options.extended_stats;
     s.pause_when_open = port_options.pause_when_open;
     s.quick_slot = port_options.quick_slot;
@@ -171,6 +172,7 @@ void port_settings_load(void) {
                              port_options.adaptive_sync,
                              port_options.extended_stats,
                              port_options.hud_fade,
+                             port_options.crosshair,
                              port_options.game_speed_q,
                              port_automap,
                              port_controls_defaults(),
@@ -210,6 +212,7 @@ void port_settings_load(void) {
     port_options.adaptive_sync = settings.kept.adaptive_sync;
     port_options.game_speed_q = settings.kept.game_speed_q;
     port_options.hud_fade = settings.kept.hud_fade;
+    port_options.crosshair = settings.kept.crosshair;
     port_options.pause_when_open = settings.kept.pause_when_open;
     port_options.quick_slot = settings.kept.quick_slot;
     port_options.setup_version = settings.kept.setup_version;
@@ -262,6 +265,7 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.adaptive_sync, was->adaptive_sync, is->adaptive_sync);
     changed |= take(&settings.kept.game_speed_q, was->game_speed_q, is->game_speed_q);
     changed |= take(&settings.kept.hud_fade, was->hud_fade, is->hud_fade);
+    changed |= take(&settings.kept.crosshair, was->crosshair, is->crosshair);
     changed |= take(&settings.kept.extended_stats, was->extended_stats, is->extended_stats);
     changed |= take(&settings.kept.pause_when_open, was->pause_when_open, is->pause_when_open);
     changed |= take(&settings.kept.english, was->english, is->english);

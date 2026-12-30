@@ -5,6 +5,7 @@
 
 #include "port/auto_scale.h"
 #include "port/platform.h"
+#include "port/crosshair.h"
 #include "port/hud_fade.h"
 #include "port/settings.h"
 #include "port/anisotropy.h"
@@ -30,6 +31,7 @@ static PortSettings defaults;
 static int same(PortSettings a, PortSettings b) {
     return a.renderer == b.renderer && a.scale == b.scale && a.frame_rate == b.frame_rate && a.vsync == b.vsync &&
            a.adaptive_sync == b.adaptive_sync && a.game_speed_q == b.game_speed_q && a.hud_fade == b.hud_fade &&
+           a.crosshair == b.crosshair &&
            a.extended_stats == b.extended_stats && a.pause_when_open == b.pause_when_open &&
            a.quick_slot == b.quick_slot && a.setup_version == b.setup_version &&
            memcmp(&a.automap, &b.automap, sizeof(a.automap)) == 0 && a.native_draw == b.native_draw &&
@@ -247,6 +249,7 @@ int main(void) {
                               0,
                               0,
                               PORT_HUD_FADE_OFF,
+                              PORT_CROSSHAIR_OFF,
                               4,
                               {0, 1, 0, 28, 40, 85},
                               port_controls_defaults(),
@@ -270,6 +273,7 @@ int main(void) {
                            1,
                            1,
                            PORT_HUD_FADE_HIDE,
+                           PORT_CROSSHAIR_ALWAYS,
                            6,
                            {1, 0, 3, 40, 100, 60},
                            port_controls_defaults(),
@@ -390,6 +394,19 @@ int main(void) {
     CHECK(s.hud_fade == defaults.hud_fade);
     s = port_settings_parse("{\"hud_fade\": 2}", defaults);
     CHECK(s.hud_fade == defaults.hud_fade);
+    for (int i = 0; i < PORT_CROSSHAIR_COUNT; i++) {
+        PortSettings chosen = defaults;
+        char *kept;
+
+        chosen.crosshair = i;
+        kept = port_settings_text(&chosen);
+        CHECK(kept != NULL && port_settings_parse(kept, defaults).crosshair == i);
+        free(kept);
+    }
+    s = port_settings_parse("{\"crosshair\": \"laser\"}", defaults);
+    CHECK(s.crosshair == defaults.crosshair);
+    s = port_settings_parse("{\"crosshair\": 2}", defaults);
+    CHECK(s.crosshair == defaults.crosshair);
     s = port_settings_parse("{\"game_speed\": 1.75}", defaults);
     CHECK(s.game_speed_q == 7);
     s = port_settings_parse("{\"game_speed\": 3}", defaults);
