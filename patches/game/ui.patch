@@ -4158,15 +4158,16 @@ diff --git a/src/game/ui/text_draw_glyphs.c b/src/game/ui/text_draw_glyphs.c
 diff --git a/src/game/ui/shop_dialog_draw.c b/src/game/ui/shop_dialog_draw.c
 --- a/src/game/ui/shop_dialog_draw.c
 +++ b/src/game/ui/shop_dialog_draw.c
-@@ -3,6 +3,7 @@
+@@ -3,6 +3,8 @@
  #include "sdk/stdio.h"
  #include "game/item.h"
  #include "game/player.h"
++#include "port/language.h"
 +#include "port/ui_record.h"
  
  #ifdef __clang__
  /* Retail uses the shop messages as format strings. */
-@@ -32,11 +33,13 @@
+@@ -32,11 +34,13 @@
  
      GsPkt_BeginAD();
      GsPkt_SetReg(0x42, 0x46);
@@ -4180,6 +4181,36 @@ diff --git a/src/game/ui/shop_dialog_draw.c b/src/game/ui/shop_dialog_draw.c
      GsPkt_Flush();
  }
  
+@@ -53,8 +57,10 @@
+     col.b[3] = (s32)MenuDialog_GetAlpha();
+     ShopDialog_DrawText(320.0f, 150.0f, 1.1f, Msg_GetText(MSG_SHOP_REPAIR), 1, &col);
+     ShopDialog_DrawText(320.0f, 180.0f, 1.1f, DbItem_GetName(shop_deal.item), 1, &col);
+-    sprintf(buf, Msg_GetText(MSG_SHOP_HP_COST));
+-    ShopDialog_DrawText(250.0f, 210.0f, 1.0f, buf, 0, &col);
++    if (!port_english()) {
++        sprintf(buf, Msg_GetText(MSG_SHOP_HP_COST));
++        ShopDialog_DrawText(250.0f, 210.0f, 1.0f, buf, 0, &col);
++    }
+     id = shop_deal.item;
+     repair_cost = 0;
+     items = Item_GetTable();
+@@ -78,8 +84,14 @@
+         }
+     }
+ 
+-    sprintf(buf, "%d", cost);
+-    ShopDialog_DrawText(340.0f, 210.0f, 1.0f, buf, 0, &col);
++    /* PC: the Japanese line leaves a gap for the number, the English one would be drawn over */
++    if (port_english()) {
++        sprintf(buf, "Consume %d HP", cost);
++        ShopDialog_DrawText(320.0f, 210.0f, 1.0f, buf, 1, &col);
++    } else {
++        sprintf(buf, "%d", cost);
++        ShopDialog_DrawText(340.0f, 210.0f, 1.0f, buf, 0, &col);
++    }
+     strcpy(buf, Msg_GetText(MSG_SHOP_CONFIRM_PAY));
+     ShopDialog_DrawText(320.0f, 240.0f, 1.0f, buf, 1, &col);
+ }
 diff --git a/src/game/ui/hud_splatter.c b/src/game/ui/hud_splatter.c
 --- a/src/game/ui/hud_splatter.c
 +++ b/src/game/ui/hud_splatter.c
