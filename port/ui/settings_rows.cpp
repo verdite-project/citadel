@@ -17,6 +17,7 @@ extern "C" {
 #include "port/automap.h"
 #include "port/auto_scale.h"
 #include "port/controls.h"
+#include "port/crosshair.h"
 #include "port/fov.h"
 #include "port/game_speed.h"
 #include "port/hud_fade.h"
@@ -56,12 +57,14 @@ const PortHudArea *hud_entry(int i) { return port_hud_area(i); }
 const PortAntiAlias *antialias_entry(int i) { return port_antialias(i); }
 const PortScreenShader *screen_entry(int i) { return port_screen_shader(i); }
 const PortHudFadeChoice *hud_fade_entry(int i) { return port_hud_fade_choice(i); }
+const PortCrosshairChoice *crosshair_entry(int i) { return port_crosshair_choice(i); }
 
 const auto shapes = labelled<PORT_SHAPE_COUNT>(shape_entry);
 const auto hud_areas = labelled<PORT_HUD_COUNT>(hud_entry);
 const auto antialias_methods = labelled<PORT_AA_COUNT>(antialias_entry);
 const auto screen_shaders = labelled<PORT_SCREEN_COUNT>(screen_entry);
 const auto hud_fades = labelled<PORT_HUD_FADE_COUNT>(hud_fade_entry);
+const auto crosshairs = labelled<PORT_CROSSHAIR_COUNT>(crosshair_entry);
 
 constexpr Choice scales[] = {{"Automatic", PORT_SCALE_AUTO},
                              {"1x (640 x 448)", 1},   {"2x (1280 x 896)", 2},  {"3x (1920 x 1344)", 3},
@@ -816,6 +819,8 @@ const SettingRow report_rows[] = {
 
 int get_hud_fade() { return port_options.hud_fade; }
 void set_hud_fade(int fade) { port_hud_fade_set(fade); }
+int get_crosshair() { return port_options.crosshair; }
+void set_crosshair(int crosshair) { port_options.crosshair = crosshair; }
 int get_extended_stats() { return port_options.extended_stats; }
 void set_extended_stats(int on) { port_stats_set_on(on); }
 int get_automap() { return port_automap.enabled; }
@@ -855,6 +860,10 @@ const SettingRow interface_rows[] = {
      "values, the ailments' time left and resistance, and the equipment's wear.\nThe hits dealt and taken show low "
      "on the left, and the health of the creature last hit at the top.",
      RowKind::toggle, off_on, {}, get_extended_stats, set_extended_stats},
+    {"Cheat: Crosshair",
+     "The game's own crosshair, which it leaves off, in the middle of the picture, where shots go.\n"
+     "With Guns Raised: while a gun, bow or crossbow is up. Always: with any weapon or none.",
+     RowKind::choice, crosshairs, {}, get_crosshair, set_crosshair},
     {"Automap",
      "A map drawn from the world's own floors and walls, that fills in with what you see as you explore. M shows "
      "all of it, the game held under it: drag or arrows to move, the wheel to zoom, Page Up and Down for the levels "

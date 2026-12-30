@@ -22,6 +22,7 @@
 #include "port/frame_profiler.h"
 #include "port/game_speed.h"
 #include "port/host.h"
+#include "port/crosshair.h"
 #include "port/hud_fade.h"
 #include "port/input.h"
 #include "port/log_ring.h"
@@ -52,6 +53,8 @@ const char *__asan_default_options(void) {
 #endif
 
 PortOptions port_options;
+
+int port_crosshair(void) { return port_options.crosshair; }
 
 /* (the developer menu's Log tab keeps the line too: port/include/port/log_ring.h) */
 void port_log(const char *fmt, ...) {
@@ -140,6 +143,7 @@ static void usage(void) {
         "                     play half again as fast; pauses, menus and movies, the music and sounds keep 1\n"
         "  --hud-fade WHAT    the HUD's fade when idle: off (the default, the PS2's), dim or hide; an attack,\n"
         "                     a spell, a hit or healing brings it back (docs/HUD_FADE.md)\n"
+        "  --crosshair WHAT   a crosshair in the middle, a cheat: off (the default), guns (with one raised) or always\n"
         "  --automap          a map of the area that fills in as you explore: M for the whole map, a minimap in\n"
         "                     a corner (docs/AUTOMAP.md)\n"
         "  --automap-cheats WHAT[,WHAT] the map also gives away: items, mechanisms, enemies,\n"
@@ -255,6 +259,7 @@ static void set_defaults(void) {
     port_options.frame_rate = 60;
     port_options.game_speed_q = PORT_GAME_SPEED_LEAST_Q;
     port_options.hud_fade = PORT_HUD_FADE_OFF;
+    port_options.crosshair = PORT_CROSSHAIR_OFF;
     port_options.pause_when_open = 1;
     port_automap = port_automap_defaults();
     port_options.dump_every = 1;
@@ -423,6 +428,14 @@ static void parse_options(int argc, char **argv) {
                 exit(2);
             }
             port_options.hud_fade = fade;
+        } else if (strcmp(arg, "--crosshair") == 0 && i + 1 < argc) {
+            int crosshair = port_crosshair_from_name(argv[++i]);
+
+            if (crosshair < 0) {
+                fprintf(stderr, "--crosshair wants off, guns or always, not %s\n", argv[i]);
+                exit(2);
+            }
+            port_options.crosshair = crosshair;
         } else if (strcmp(arg, "--automap") == 0) {
             port_automap.enabled = 1;
         } else if (strcmp(arg, "--automap-cheats") == 0 && i + 1 < argc) {
