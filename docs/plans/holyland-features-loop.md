@@ -228,8 +228,8 @@ Holyland's launcher's; Citadel has none of them), the cheats and the trailer's c
 - Holyland's mouse look: `port/include/port/mouse_look.h`, `mouse_look.c` (motion from the window's thread to the
   game's through atomics), the window holding the mouse (relative mode) while the game is in play, the keyboard is
   the window's and the developer menu is shut, let go a quarter second out of play. The game adds the turn in
-  Player_Update after the pad's turn and tilt and before its own tilt limits (STA: yaw positive right, tilt negative
-  up, found from Camera_LookAt). Settings: mouse_look (on, as Holyland's), mouse_sensitivity, invert_y.
+  Player_Update after the pad's turn and tilt and before its own tilt limits (STA: yaw positive right, tilt taken as
+  negative up; wrong, it is positive up: turned around 2026-12-30). Settings: mouse_look (on, as Holyland's), mouse_sensitivity, invert_y.
 - Deviations: no instant mouse look (Holyland's mouse_lead draws the turn into the pictures between frames, which
   Citadel does not make); no twin-stick or stick turn speed of the port's: STA's own Control Type 4 is twin-stick
   (left stick moves and strafes, right stick turns and tilts), at the game's speed; no click to take the mouse back

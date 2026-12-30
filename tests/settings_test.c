@@ -88,6 +88,7 @@ static void controls(void) {
     chosen.controls.mouse_sensitivity = 2.5;
     chosen.controls.invert_y = 1;
     char *text = port_settings_text(&chosen);
+    CHECK(text != NULL && strstr(text, "\"mouse_invert_y\"") != NULL && strstr(text, "\"invert_y\"") == NULL);
     CHECK(text != NULL && strstr(text, "\"cross\"") != NULL && strstr(text, "\"circle\"") == NULL);
     CHECK(same(port_settings_parse(text, defaults), chosen));
     free(text);
@@ -112,6 +113,10 @@ static void controls(void) {
     CHECK(s.controls.stick_turn_speed == PORT_STICK_TURN_SPEED_MAX);
     s = port_settings_parse("{\"controls\": {\"mouse_sensitivity\": 0.5, \"mouse_look\": false}}", defaults);
     CHECK(s.controls.mouse_sensitivity == 0.5 && s.controls.mouse_look == 0);
+    s = port_settings_parse("{\"controls\": {\"invert_y\": true}}", defaults); /* (the old name: left out) */
+    CHECK(s.controls.invert_y == 0);
+    s = port_settings_parse("{\"controls\": {\"invert_y\": false, \"mouse_invert_y\": true}}", defaults);
+    CHECK(s.controls.invert_y == 1);
     play_preset_settings();
 }
 

@@ -14,7 +14,8 @@
    with port_controls_set before the window opens; changed by the player menu on the game's thread after that.
 
    settings.json: "controls": {"trigger_press": 50, "stick_turn_speed": 100, "invert_stick_x": false, "invert_stick_y": false,
-                               "mouse_look": true, "mouse_sensitivity": 1.0, "invert_y": false, "mouse_lead": false,
+                               "mouse_look": true, "mouse_sensitivity": 1.0, "mouse_invert_y": false,
+                               "mouse_lead": false,
                                "play_preset": "type_4",
                                "bindings": {"cross": ["key:Backspace", "none", "pad:a", "none"], ...}}
    "bindings" holds only the actions that differ from their defaults (a play action's: its preset's), each as its four
@@ -147,7 +148,7 @@ typedef struct {
     int invert_stick_y; /* up for down */
     int mouse_look;     /* port/include/port/mouse_look.h: 0 or 1 */
     double mouse_sensitivity; /* PORT_MOUSE_SENSITIVITY_MIN to _MAX: 1.0 is 0.15 degrees a pixel */
-    int invert_y;       /* the mouse's tilt turned around (0 or 1) */
+    int invert_y;       /* the mouse's tilt turned around: up looks down (0 or 1) */
     int mouse_lead;     /* instant mouse look (port/include/port/mouse_lead.h): 0 (the default) or 1 */
     int play_preset;    /* the PlayPreset the play actions' slots started from (port/include/port/play_controls.h) */
 } PortControls;

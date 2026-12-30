@@ -88,7 +88,7 @@ profiler) are not rebound.
 In play the window holds the mouse, and moving it turns and tilts the view, on top of the play actions' turning
 (Holyland's mouse look, `port/include/port/mouse_look.h`). It is let go in the menus, with the developer menu open,
 when the game is paused and when the window loses the keyboard. Settings: `mouse_look` (on), `mouse_sensitivity` (1.0
-is 0.15 degrees a pixel, 0.05 to 10), `invert_y`. Runs that press buttons by script get none.
+is 0.15 degrees a pixel, 0.05 to 10), `mouse_invert_y` (off: the mouse moved up looks up). Runs that press buttons by script get none.
 
 ## Changing them
 
@@ -102,7 +102,7 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
     "invert_stick_y": false,
     "mouse_look": true,
     "mouse_sensitivity": 1.0,
-    "invert_y": false,
+    "mouse_invert_y": false,
     "play_preset": "type_4",
     "bindings": {
         "fire": ["mouse:left", "none", "trigger:righttrigger", "none"],

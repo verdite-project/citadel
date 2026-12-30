@@ -86,7 +86,8 @@ void port_controls_from_json(const cJSON *object, PortControls *controls) {
     controls->invert_stick_x = read_flag(object, "invert_stick_x", controls->invert_stick_x);
     controls->invert_stick_y = read_flag(object, "invert_stick_y", controls->invert_stick_y);
     controls->mouse_look = read_flag(object, "mouse_look", controls->mouse_look);
-    controls->invert_y = read_flag(object, "invert_y", controls->invert_y);
+    /* ("invert_y" until 2026-12-30, left out: up looked down then, so it was turned on to put that right) */
+    controls->invert_y = read_flag(object, "mouse_invert_y", controls->invert_y);
     controls->mouse_lead = read_flag(object, "mouse_lead", controls->mouse_lead);
     {
         const cJSON *sensitivity = cJSON_GetObjectItemCaseSensitive(object, "mouse_sensitivity");
@@ -139,7 +140,7 @@ cJSON *port_controls_to_json(const PortControls *controls) {
          cJSON_AddBoolToObject(object, "invert_stick_y", controls->invert_stick_y) != NULL &&
          cJSON_AddBoolToObject(object, "mouse_look", controls->mouse_look) != NULL &&
          cJSON_AddNumberToObject(object, "mouse_sensitivity", controls->mouse_sensitivity) != NULL &&
-         cJSON_AddBoolToObject(object, "invert_y", controls->invert_y) != NULL &&
+         cJSON_AddBoolToObject(object, "mouse_invert_y", controls->invert_y) != NULL &&
          cJSON_AddBoolToObject(object, "mouse_lead", controls->mouse_lead) != NULL &&
          cJSON_AddStringToObject(object, "play_preset", play_preset_id(controls->play_preset)) != NULL;
     bindings = ok ? cJSON_AddObjectToObject(object, "bindings") : NULL;
