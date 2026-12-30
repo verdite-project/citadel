@@ -47,6 +47,7 @@ static PortSettings now(void) {
     s.sharp = port_window_is_open() ? port_window_sharp() : settings.kept.sharp;
     s.widescreen = port_options.widescreen;
     s.widescreen_hud = port_options.widescreen_hud;
+    s.widescreen_menus = port_options.widescreen_menus;
     s.fov = port_options.fov;
     s.antialias = port_options.antialias;
     s.anisotropy = port_options.anisotropy;
@@ -163,6 +164,7 @@ void port_settings_load(void) {
                              0,
                              port_options.widescreen,
                              port_options.widescreen_hud,
+                             port_options.widescreen_menus,
                              port_options.fov,
                              port_options.antialias,
                              port_options.anisotropy,
@@ -203,6 +205,7 @@ void port_settings_load(void) {
     port_options.flicker_filter = settings.kept.flicker_filter;
     port_options.widescreen = settings.kept.widescreen;
     port_options.widescreen_hud = settings.kept.widescreen_hud;
+    port_options.widescreen_menus = settings.kept.widescreen_menus;
     port_options.fov = settings.kept.fov;
     port_options.antialias = settings.kept.antialias;
     port_options.anisotropy = settings.kept.anisotropy;
@@ -257,6 +260,7 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.sharp, was->sharp, is->sharp);
     changed |= take(&settings.kept.widescreen, was->widescreen, is->widescreen);
     changed |= take(&settings.kept.widescreen_hud, was->widescreen_hud, is->widescreen_hud);
+    changed |= take(&settings.kept.widescreen_menus, was->widescreen_menus, is->widescreen_menus);
     changed |= take(&settings.kept.fov, was->fov, is->fov);
     changed |= take(&settings.kept.antialias, was->antialias, is->antialias);
     changed |= take(&settings.kept.anisotropy, was->anisotropy, is->anisotropy);

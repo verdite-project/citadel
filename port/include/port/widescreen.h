@@ -171,6 +171,38 @@ static inline double port_shape_hud_fraction(PortShape picture, int area) {
     return fraction < 1.0 ? fraction : 1.0;
 }
 
+/* ---- The menus' (port_options.widescreen_menus, STA's) -------------------------------------------------------------
+   Where the game's menus lay out in a wide picture: their parts spread over it (the stats against the left edge, the
+   lists against the right, port_menu_place), or all in the 4:3 middle. */
+enum {
+    PORT_MENUS_SPREAD,  /* "spread" */
+    PORT_MENUS_CENTRED, /* the 4:3 middle ("centred"), the PS2's layout */
+    PORT_MENUS_COUNT
+};
+
+typedef struct {
+    const char *name;  /* settings.json's "widescreen_menus" */
+    const char *label; /* the player menu's */
+} PortMenusChoice;
+
+static inline const PortMenusChoice *port_menus_choice(int menus) {
+    static const PortMenusChoice choices[PORT_MENUS_COUNT] = {
+        {"spread", "Spread Out"},     /* PORT_MENUS_SPREAD (in the enum's order) */
+        {"centred", "4:3 (Centred)"}, /* PORT_MENUS_CENTRED */
+    };
+    return menus >= 0 && menus < PORT_MENUS_COUNT ? &choices[menus] : NULL;
+}
+
+/* The choice named name, or -1 for none */
+static inline int port_menus_from_name(const char *name) {
+    for (int m = 0; name != NULL && m < PORT_MENUS_COUNT; m++) {
+        if (strcmp(port_menus_choice(m)->name, name) == 0) {
+            return m;
+        }
+    }
+    return -1;
+}
+
 /* ---- The game's marks (Holyland's PORT_GS_REG_WIDESCREEN) ---------------------------------------------------------
    With widescreen on, the game's patches say what 2D follows with an A+D write to PORT_GS_REG_WIDESCREEN, a GS
    register address the GS does not have (the renderers ignore it; with widescreen off it is never sent), in its
@@ -181,6 +213,30 @@ static inline double port_shape_hud_fraction(PortShape picture, int area) {
 #define PORT_WIDESCREEN_HUD_SIDES 4 /* (STA's) the HUD: each piece against the HUD area's edge on its own side of the
                                        frame's middle (STA draws its gauges and its stance figure in one batch;
                                        Holyland marks each side, _HUD_LEFT 2 and _HUD_RIGHT 3) */
+/* (STA's) a menu's part, with the menus spread (the game's Ui_SetSection). Unlike the 2D's, its art is not cut at the
+   4:3 frame's edge: it goes on as far as it is drawn, to the picture's edge. */
+#define PORT_WIDESCREEN_MENU_CENTRE 5     /* in the middle */
+#define PORT_WIDESCREEN_MENU_LEFT 6       /* against the menus' area's left edge */
+#define PORT_WIDESCREEN_MENU_RIGHT 7      /* against its right edge */
+#define PORT_WIDESCREEN_MENU_LEFT_EDGE 8  /* against the picture's own left edge: the vines, whose ends are off it */
+#define PORT_WIDESCREEN_MENU_RIGHT_EDGE 9 /* against its right edge */
+
+/* Where a menu's part is squeezed about: -1 the frame's left edge, 0 its middle, 1 its right edge; and how far it is
+   moved to the right after, in 12.4 (*moved). The menus' area is at most 21:9 wide, centred (the HUD's area of that
+   name): on a wider picture the parts would be too far apart to read together. 0 (*side, *moved kept) for a mark that
+   is no menu part's. */
+static inline int port_menu_place(PortShape picture, int mark, int *side, int *moved) {
+    int inset = (int)(0x1400 * (1.0 - port_shape_hud_fraction(picture, PORT_HUD_21_9)) + 0.5);
+
+    if (mark < PORT_WIDESCREEN_MENU_CENTRE || mark > PORT_WIDESCREEN_MENU_RIGHT_EDGE) {
+        return 0;
+    }
+    *side = mark == PORT_WIDESCREEN_MENU_CENTRE                                          ? 0
+            : mark == PORT_WIDESCREEN_MENU_LEFT || mark == PORT_WIDESCREEN_MENU_LEFT_EDGE ? -1
+                                                                                          : 1;
+    *moved = mark == PORT_WIDESCREEN_MENU_LEFT ? inset : mark == PORT_WIDESCREEN_MENU_RIGHT ? -inset : 0;
+    return 1;
+}
 
 /* ---- The shape in use (port/platform/widescreen.c) ------------------------------------------------------------- */
 /* (the window's thread) The window's size in pixels, as it shows the picture: Fill follows it */
@@ -194,6 +250,13 @@ float port_widescreen_squeeze(void);
 /* (the game's thread) How far the HUD area's edges are in from the picture's, in the frame's 12.4 units as the
    squeezed 2D is laid out (0 for the screen edges; 16:9's 4:3 middle: 0x500): port_options.widescreen_hud's */
 int port_widescreen_hud_inset(void);
+/* (the game's thread) 1 when the game's menus are spread over a wide picture (port_options.widescreen_menus) */
+int port_widescreen_menus_spread(void);
+/* (the game's, ui_draw.c) What the menus draw next is this part's, a PORT_WIDESCREEN_MENU_* or _2D: nothing unless this
+   picture's menu is spread (Ui_BeginSections, Menu_Draw; Ui_SectionsOn) */
+void Ui_BeginSections(int on);
+int Ui_SectionsOn(void);
+void Ui_SetSection(int section);
 
 #ifdef __cplusplus
 }

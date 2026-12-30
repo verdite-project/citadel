@@ -184,6 +184,7 @@ static void usage(void) {
         "  --widescreen[=SHAPE]  a wider picture: 16:9 (bare), off, 16:10, 21:9, 32:9 or fill (the window's\n"
         "                     shape); the 3D world seen wider, as Holyland's (docs/WIDESCREEN.md)\n"
         "  --widescreen-hud-centred  with --widescreen, the HUD in the 4:3 middle, not at the picture's edges\n"
+        "  --widescreen-menus-centred  with --widescreen, the menus in the 4:3 middle, not spread over the picture\n"
         "  --fov N            the 3D view's field across at 4:3, 30 to 120 degrees (75, the game's own; wider\n"
         "                     sees more at the sides, narrower zooms in; docs/FIELD_OF_VIEW.md)\n"
         "  --antialias MODE   the picture's anti-aliasing with the scene renderer: off (the default, the picture\n"
@@ -348,6 +349,8 @@ static void parse_options(int argc, char **argv) {
             port_options.antialias = method;
         } else if (strcmp(arg, "--widescreen-hud-centred") == 0) {
             port_options.widescreen_hud = PORT_HUD_CENTRED;
+        } else if (strcmp(arg, "--widescreen-menus-centred") == 0) {
+            port_options.widescreen_menus = PORT_MENUS_CENTRED;
         } else if (strncmp(arg, "--widescreen=", 13) == 0) {
             port_options.widescreen = port_shape_from_name(arg + 13);
             if (port_options.widescreen < 0) {

@@ -54,6 +54,7 @@ template <int Count, typename Entry> std::array<Choice, Count> labelled(Entry (*
 
 const PortShapeChoice *shape_entry(int i) { return port_shape_choice(i); }
 const PortHudArea *hud_entry(int i) { return port_hud_area(i); }
+const PortMenusChoice *menus_entry(int i) { return port_menus_choice(i); }
 const PortAntiAlias *antialias_entry(int i) { return port_antialias(i); }
 const PortScreenShader *screen_entry(int i) { return port_screen_shader(i); }
 const PortHudFadeChoice *hud_fade_entry(int i) { return port_hud_fade_choice(i); }
@@ -61,6 +62,7 @@ const PortCrosshairChoice *crosshair_entry(int i) { return port_crosshair_choice
 
 const auto shapes = labelled<PORT_SHAPE_COUNT>(shape_entry);
 const auto hud_areas = labelled<PORT_HUD_COUNT>(hud_entry);
+const auto menu_layouts = labelled<PORT_MENUS_COUNT>(menus_entry);
 const auto antialias_methods = labelled<PORT_AA_COUNT>(antialias_entry);
 const auto screen_shaders = labelled<PORT_SCREEN_COUNT>(screen_entry);
 const auto hud_fades = labelled<PORT_HUD_FADE_COUNT>(hud_fade_entry);
@@ -90,6 +92,8 @@ int get_widescreen() { return port_options.widescreen; }
 void set_widescreen(int shape) { port_options.widescreen = shape; }
 int get_hud() { return port_options.widescreen_hud; }
 void set_hud(int area) { port_options.widescreen_hud = area; }
+int get_menus() { return port_options.widescreen_menus; }
+void set_menus(int menus) { port_options.widescreen_menus = menus; }
 bool widescreen_on() { return port_options.widescreen != PORT_SHAPE_4_3; }
 int get_fov() { return port_options.fov; }
 void set_fov(int degrees) { port_options.fov = degrees; }
@@ -125,6 +129,19 @@ const SettingRow display_rows[] = {
      {},
      get_hud,
      set_hud,
+     nullptr,
+     nullptr,
+     nullptr,
+     widescreen_on},
+    {"Menus in Widescreen",
+     "Where the game's own menus sit when the picture is wider than 4:3: spread out, the stats at the left and the "
+     "lists at the right, or in the 4:3 middle as the PS2 lays them out.\nOn a picture wider than 21:9 they spread "
+     "over its 21:9 middle.",
+     RowKind::choice,
+     menu_layouts,
+     {},
+     get_menus,
+     set_menus,
      nullptr,
      nullptr,
      nullptr,

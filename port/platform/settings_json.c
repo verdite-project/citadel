@@ -219,6 +219,12 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
 
         s.widescreen_hud = area >= 0 ? area : fallback.widescreen_hud;
     }
+    {
+        const cJSON *menus = cJSON_GetObjectItemCaseSensitive(root, "widescreen_menus");
+        int choice = cJSON_IsString(menus) ? port_menus_from_name(menus->valuestring) : -1;
+
+        s.widescreen_menus = choice >= 0 ? choice : fallback.widescreen_menus;
+    }
     s.fov = read_int(root, "fov", (Range){PORT_FOV_LEAST, PORT_FOV_MOST}, fallback.fov);
     {
         const cJSON *aa = cJSON_GetObjectItemCaseSensitive(root, "antialias");
@@ -290,6 +296,10 @@ char *port_settings_text(const PortSettings *settings) {
                                 port_hud_area(settings->widescreen_hud) != NULL
                                     ? port_hud_area(settings->widescreen_hud)->name
                                     : "corner") == NULL ||
+        cJSON_AddStringToObject(root, "widescreen_menus",
+                                port_menus_choice(settings->widescreen_menus) != NULL
+                                    ? port_menus_choice(settings->widescreen_menus)->name
+                                    : "spread") == NULL ||
         cJSON_AddNumberToObject(root, "fov", settings->fov) == NULL ||
         cJSON_AddStringToObject(root, "antialias",
                                 port_antialias(settings->antialias) != NULL ? port_antialias(settings->antialias)->name

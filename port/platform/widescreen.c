@@ -34,6 +34,10 @@ int port_widescreen_hud_inset(void) {
     return (int)(0x1400 * (1.0 - fraction) + 0.5); /* (half the 640-wide frame, 12.4) */
 }
 
+int port_widescreen_menus_spread(void) {
+    return port_widescreen() && port_options.widescreen_menus == PORT_MENUS_SPREAD;
+}
+
 float port_widescreen_squeeze(void) {
     PortShape shape = port_picture_shape();
 

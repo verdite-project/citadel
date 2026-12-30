@@ -201,6 +201,37 @@ static int anchor_of(const GsSqueeze *squeeze, const GsSqueezePath *p, unsigned 
     return right;
 }
 
+/* A menu's part (PORT_WIDESCREEN_MENU_*, port_menu_place): not cut at the frame's edge, as the picture goes on past
+   it. Left alone: an untextured vertex at or past an edge (a fill); a piece (four vertices: STA draws a menu's
+   sprites as strips of four) wholly off the frame, at a side: what the game has parked there. */
+static void squeeze_menu_run(GsSqueeze *squeeze, GsSqueezePath *p, int side, int moved) {
+    int left = (int)squeeze->frame_offset_x;
+    int right = left + (int)squeeze->frame_width * 16;
+    int anchor = (left + right + side * (right - left)) / 2;
+    int on_frame = 0;
+
+    for (unsigned i = 0; i < p->run_count; i++) {
+        uint8_t *xyz = p->run[i].xyz;
+        int x = get_field(xyz, 0);
+
+        if (i % 4 == 0) {
+            on_frame = side == 0;
+            for (unsigned n = i; n < i + 4 && n < p->run_count; n++) {
+                int corner = get_field(p->run[n].xyz, 0);
+
+                on_frame |= corner > left && corner < right;
+            }
+        }
+        if (!on_frame) {
+            continue;
+        }
+        if ((p->prim & PRIM_TME) || (x > left && x < right)) {
+            set_field(xyz, 0, port_shape_squeeze_x(squeeze->shape, x, anchor) + moved);
+        }
+    }
+    p->run_count = 0;
+}
+
 /* The run ended: its vertices squeezed. Left alone: a run wholly off the frame (what the game parks off the
    screen); an untextured vertex at or past an edge (a fill reaching the edge). Cut at the edge first: a textured
    strip's or sprite's vertex past it. */
@@ -211,7 +242,12 @@ static void squeeze_run(GsSqueeze *squeeze, int path) {
     int textured = (p->prim & PRIM_TME) != 0;
     int cuttable = textured && ((p->prim & PRIM_TYPE) == PRIM_STRIP || (p->prim & PRIM_TYPE) == PRIM_SPRITE);
     int on_frame = 0;
+    int side, menu_moved;
 
+    if (port_menu_place(squeeze->shape, squeeze->mark, &side, &menu_moved)) {
+        squeeze_menu_run(squeeze, p, side, menu_moved);
+        return;
+    }
     for (unsigned i = 0; i < p->run_count; i++) {
         int x = get_field(p->run[i].xyz, 0);
 

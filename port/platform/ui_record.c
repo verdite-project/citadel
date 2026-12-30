@@ -370,8 +370,27 @@ void port_ui_widescreen(PortGsUiQuad *quads, uint32_t count, uint32_t prim, Port
     const int cut = textured && (type == 4u || type == 6u);
     const uint32_t corners = type == 3u ? 3u : 4u;
     uint32_t i, k;
+    int side, moved;
 
     if (count == 0 || denominator <= 0 || numerator == denominator) {
+        return;
+    }
+    if (port_menu_place(shape, mark, &side, &moved)) { /* a menu's part, as squeeze_menu_run (gs_squeeze.c) */
+        const float anchor = center + (float)side * (UI_X1 - UI_X0) * 0.5f;
+
+        scale = (float)numerator / (float)denominator;
+        for (i = 0; i < count; ++i) {
+            on_frame = side == 0;
+            for (k = 0; k < corners; ++k) {
+                on_frame |= quads[i].v[k].x > UI_X0 && quads[i].v[k].x < UI_X1;
+            }
+            for (k = 0; k < corners && on_frame; ++k) {
+                PortGsUiVertex *dst = &quads[i].v[k];
+                if (textured || (dst->x > UI_X0 && dst->x < UI_X1)) {
+                    dst->x = anchor + (dst->x - anchor) * scale + (float)moved / 16.0f;
+                }
+            }
+        }
         return;
     }
     for (i = 0; i < count; ++i) {
