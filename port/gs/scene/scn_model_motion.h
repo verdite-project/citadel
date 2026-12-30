@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -50,6 +51,12 @@ struct ModelLook {
 bool align_map_origin(PortDrawRecord &record);
 
 ModelMotion capture_model_motion(const PortModelState &state, ModelMotionKey key);
+
+// The game moved its whole world by `by` after this frame (port_world_moved): the frame's models, view, lights and
+// skeletons put where they would have been had it been moved already, for the next frame to be moved from. A model
+// drawn by the map's camera has its Y the other way up. The cameras are left: only their axes are read of a frame
+// before.
+void move_world(std::span<ModelMotion> models, Skeletons &skeletons, const std::array<double, 3> &by);
 
 // For each of the frame's models its place in `before`, or unpaired_model: one of its key in each frame, and no more.
 // The same for every moment between the two frames, so it is made once for all their pictures.

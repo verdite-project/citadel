@@ -13,6 +13,7 @@
 #include "port/gs_backend.h"
 #include "port/shadow_pass.h"
 #include "port/ui_record.h"
+#include "port/world_move.h"
 
 #define RECORDS 4096u /* powers of two that divide 32768: a MARK's 15 bits name one slot */
 #define STATES 4096u
@@ -446,6 +447,7 @@ static void plan_transfers(void) {
 }
 
 void port_draw_frame_sent(void) {
+    port_world_frame_sent();
     port_ui_frame_sent();
     sent_shadow = before_shadow;
     before_shadow = (DrawShadowPlan){0};

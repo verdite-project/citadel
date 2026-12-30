@@ -65,6 +65,7 @@ extern "C" {
 #include "port/savestate.h"
 #include "port/screen_shader.h"
 #include "port/thread_name.h"
+#include "port/world_move.h"
 #include "port/zones.h"
 }
 #include "scn_between.h"
@@ -410,6 +411,7 @@ struct VkState {
     // instant mouse look (port/include/port/mouse_lead.h): the frames' marks, as their vblanks posted them (valid 0:
     // off, or not the player's view)
     MouseLeadFrame scene_lead{}, frame_lead{}, before_lead{};
+    PortWorldMove scene_world{}, frame_world{}; // where the world was: the scene's, the kept frame's
     LeadCount lead_count;
     uint64_t world_triangles_turned = 0; // (Scene::world_points': instant mouse look's)
     TurnLead turn_lead; // when instant mouse look takes the hand for a picture (lead_matrices)
@@ -4378,6 +4380,11 @@ void keep_frame(uint64_t vblank) {
     if (g->frame_vblank != 0) {
         g->models_before.swap(g->frame.model_motion);
         std::swap(g->skeletons_before, g->frame.skeletons);
+        const auto &to = g->scene_world.by, &from = g->frame_world.by;
+        const std::array<double, 3> moved = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+        if (!resume && moved != std::array<double, 3>{}) {
+            move_world(g->models_before, g->skeletons_before, moved);
+        }
         g->looks_before.swap(g->frame.model_looks);
         g->before_ui = keep_ui_motion(g->frame.ui_instances, g->frame.vertices);
         g->before.instances = g->frame.mesh_instances;
@@ -4409,6 +4416,7 @@ void keep_frame(uint64_t vblank) {
         }
     }
     g->frame_vblank = vblank;
+    g->frame_world = g->scene_world;
     g->frame_serial++;
     if (g->motion_check) {
         g->motion_check->frame(g->frame.skeletons, vblank);
@@ -4679,6 +4687,7 @@ struct VblankPicture {
     bool never_shown = false; // (PortGsFrame::never_shown)
     int frame_rate = 30;
     MouseLeadFrame lead{};        // instant mouse look's mark of the frame sent this vblank (valid 0: off)
+    PortWorldMove world{};    // where the frame sent has the world
     PortGsFrame *frame = nullptr; // with reply: the sender's, filled before it is answered
     Reply *reply = nullptr;
 };
@@ -5241,6 +5250,7 @@ void vsync_now(VblankPicture &v) {
     }
     uint64_t vblank = ++g->vblanks;
     g->scene_lead = v.lead;
+    g->scene_world = v.world;
     note_shown(g->scanout);
     bool game_frame = port_pacing_makes_between(g->frame_rate) && (has_mesh_draw(g->scene) || !g->scene.ui_instances.empty());
     bool nothing = sends_nothing(g->scene);
@@ -5995,6 +6005,7 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
         v.want &= ~static_cast<unsigned>(PORT_GS_IMAGE);
     }
     v.frame_rate = th->frame_rate.load(std::memory_order_relaxed);
+    v.world = port_world_move();
     if (port_pacing_makes_between(v.frame_rate)) { // (the mark is the player's view only with the setting on: port_mouse_look_lead)
         v.lead = port_mouse_lead_newest_frame();
     }

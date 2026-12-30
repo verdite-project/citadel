@@ -235,6 +235,54 @@ void test_camera() {
     }
 }
 
+// The game moves its world's origin as the player comes into another area: the pictures between are as they would be
+// without it, in place of a cut
+void test_moved_world() {
+    MouseLeadFrame frame = projections();
+    for (int i = 0; i < 2; ++i) { // (the map's camera, i 1, has the world's Y the other way up)
+        std::array a{model(1, 0), model(2, 0)}, b{model(1, 6), model(2, 0)};
+        for (size_t k = 0; k < 2; ++k) {
+            a[k].record.bones[0][3][2] = b[k].record.bones[0][3][2] = 20;
+            a[k].record.point_light_count = b[k].record.point_light_count = 1;
+            a[k].point_lights[0].position[0] = 2;
+            b[k].point_lights[0].position[0] = 4;
+            yaw(0.1f, a[k].view);
+            yaw(0.2f, b[k].view);
+            b[k].view[3][1] = -16;
+            project(a[k], frame, i);
+            project(b[k], frame, i);
+        }
+        BetweenCount count{};
+        LeadCount lead{};
+        const auto wanted = between(a, b, 0.5f, count, lead);
+        CHECK(count.moved == 2 && count.cut == 0);
+
+        const std::array<double, 3> by = {-1200, 400, 9200};
+        Skeletons skeletons;
+        skeletons.list = {{1, 0, 1, 0, 0, 0, 0}, {2, 1, 1, 1, 0, 0, 0}};
+        skeletons.joints.resize(2);
+        auto was = a;
+        move_world(was, skeletons, by);
+        CHECK(skeletons.joints[0].world[3][0] == -1200 && skeletons.joints[1].world[3][0] == 0);
+        Skeletons none;
+        move_world(b, none, by);
+        for (auto &m : b) {
+            project(m, frame, i);
+        }
+        count = {};
+        between(a, b, 0.5f, count, lead);
+        CHECK(count.moved == 0 && count.cut == 2);
+        count = {};
+        const auto out = between(was, b, 0.5f, count, lead);
+        CHECK(count.moved == 2 && count.cut == 0);
+        for (size_t k = 0; k < 2; ++k) {
+            CHECK(std::abs(out[k].screen[0][3][0] - wanted[k].screen[0][3][0]) < 4);
+            CHECK(std::abs(out[k].screen[0][3][1] - wanted[k].screen[0][3][1]) < 4);
+            CHECK(std::abs(out[k].screen[0][3][3] - wanted[k].screen[0][3][3]) < 0.01f);
+        }
+    }
+}
+
 void test_lead() {
     MouseLeadFrame from = projections(), to = projections();
     to.view.yaw_rad = 1.2f;
@@ -438,6 +486,7 @@ int main() {
     test_bones_and_cut();
     test_lights();
     test_camera();
+    test_moved_world();
     test_lead();
     test_layered_map_faces();
     test_capture();

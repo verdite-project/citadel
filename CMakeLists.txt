@@ -418,7 +418,7 @@ target_include_directories(sta_model_maths PUBLIC port/include)
 target_compile_options(sta_model_maths PRIVATE -Wall -Wextra -Wshadow)
 target_link_libraries(sta_model_maths PUBLIC m)
 target_link_libraries(sta_port PUBLIC sta_model_maths)
-add_library(sta_mouse_lead STATIC port/platform/mouse_lead.c)
+add_library(sta_mouse_lead STATIC port/platform/mouse_lead.c port/platform/world_move.c)
 target_include_directories(sta_mouse_lead PUBLIC port/include)
 target_link_libraries(sta_mouse_lead PUBLIC m Threads::Threads)
 add_library(sta_scene_core STATIC port/gs/scene/scn_memory.cpp port/gs/scene/scn_blocks.cpp
@@ -631,7 +631,7 @@ add_executable(draw_layers_test tests/draw_layers_test.c port/platform/draw_laye
 target_include_directories(draw_layers_test PRIVATE port/include)
 target_compile_options(draw_layers_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME draw_layers COMMAND draw_layers_test)
-add_executable(draw_record_test tests/draw_record_test.c port/platform/draw_record.c port/platform/draw_record_check.c
+add_executable(draw_record_test tests/draw_record_test.c port/platform/draw_record.c port/platform/world_move.c port/platform/draw_record_check.c
     port/platform/draw_census.c port/platform/ui_record.c)
 target_include_directories(draw_record_test PRIVATE port/include port/platform)
 target_link_libraries(draw_record_test PRIVATE sta_model_maths m)
@@ -858,7 +858,7 @@ if(SDL3_FOUND) # the play actions' presets (port/include/port/play_controls.h): 
     add_test(NAME play_controls COMMAND play_controls_test)
 endif()
 add_executable(vu1_programs_test tests/vu1_programs_test.c ${vu1_sources} port/platform/vif1.c port/platform/draw_census.c
-    port/platform/draw_record.c port/platform/draw_record_check.c port/platform/ui_record.c)
+    port/platform/draw_record.c port/platform/world_move.c port/platform/draw_record_check.c port/platform/ui_record.c)
 target_include_directories(vu1_programs_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(vu1_programs_test PRIVATE sta_model_maths m)
 add_test(NAME vu1_programs COMMAND vu1_programs_test)

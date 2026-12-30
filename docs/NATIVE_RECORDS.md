@@ -82,6 +82,8 @@ from the frame before ([scn_skeleton.h](../port/gs/scene/scn_skeleton.h), since 
   turn back.
 - A joint stays where the frame has it on its parent when it went more than 600 units (the fastest projectiles go
   500, a teleport thousands) or turned more than 2.8 radians.
+- As the player comes into another area the game moves its whole world to that area's origin (`Map_RecenterWorld`).
+  The frame before is moved by as much (`port_world_moved`, `move_world`), so the pictures go on through it.
 - When the game changes to another animation without blending into it (the player's arms as an attack starts), the
   new pose is there at once, as on the PS2, unless it is close to the old one.
 - A mesh come into view is moved too: its skeleton was known in the frame before.

@@ -297,3 +297,23 @@ index a3528c11034655b824cbc4237ac05e5439d6d3f7..8f9b82a52474b727a0e017de50c3b1fb
  
      if (!SndDrv_CallArgs(SND_TARGET_STRM, 1, STRM_CMD_OPEN_FILE, ch, buf_size)) {
          SndDrv_CallArgs(SND_TARGET_STRM, 1, STRM_CMD_CLOSE_FILE, ch);
+diff --git a/src/game/sound/sound_emitter.c b/src/game/sound/sound_emitter.c
+index 0c658f1bee3ba7a10030fd4d4d9bbb91c533e441..b9a4f1cd6e6a1fc91576038a00abf45c10bc9ee6 100644
+--- a/src/game/sound/sound_emitter.c
++++ b/src/game/sound/sound_emitter.c
+@@ -306,6 +306,15 @@ static void SndEmit_Update3D(SndEmitter *emitter) {
+     f32 unused;
+     f32 box_dist;
+ 
++#if !PLATFORM_PS2
++    /* PC: nothing ever moves this kind's sounds on from pitch 0, where they stand still, and their volume is never
++       worked out (vol below). All that was heard of them was their start, at full volume until the first voice
++       parameters reached the driver: a burst at each crossing between two areas that have them (11 and 12). */
++    if (emitter->type == SND_EMITTER_SPHERE) {
++        return;
++    }
++#endif
++
+     sceVu0ApplyMatrix(&rel, &frame_view, &emitter->pos);
+     if (emitter->use_box == 0) {
+         dist = sceVu0InnerProduct(&rel, &rel);
