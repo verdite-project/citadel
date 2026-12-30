@@ -4547,19 +4547,20 @@ index 4630cb5094114978c11c43cb0a8ac947387b7897..b9a1df8c02bc2332065c44d6fde358c1
      for (i = 0; i < text_glyph_count; i++) {
          glyph = &text_glyphs[i];
 diff --git a/src/game/ui/shop_dialog_draw.c b/src/game/ui/shop_dialog_draw.c
-index d451293b11ac78b4ad36797490f2cf2a76b29659..a6ce22f05ec16ba23e1215fbf6b50839940d7ad3 100644
+index d451293b11ac78b4ad36797490f2cf2a76b29659..3569b738b6a86ca73308534472e474bd88a39683 100644
 --- a/src/game/ui/shop_dialog_draw.c
 +++ b/src/game/ui/shop_dialog_draw.c
-@@ -3,6 +3,8 @@
+@@ -3,6 +3,9 @@
  #include "sdk/stdio.h"
  #include "game/item.h"
  #include "game/player.h"
++#include "port/language.h"
 +#include "port/ui_record.h"
 +#include "port/widescreen.h"
  
  #ifdef __clang__
  /* Retail uses the shop messages as format strings. */
-@@ -30,13 +32,16 @@ void ShopDialog_DrawBackground(MenuEvent *ev) {
+@@ -30,13 +33,16 @@ void ShopDialog_DrawBackground(MenuEvent *ev) {
          ev->dialog = MENU_DIALOG_CLOSING;
      }
  
@@ -4576,6 +4577,36 @@ index d451293b11ac78b4ad36797490f2cf2a76b29659..a6ce22f05ec16ba23e1215fbf6b50839
      GsPkt_Flush();
  }
  
+@@ -53,8 +59,10 @@ void ShopDialog_DrawRepair(MenuEvent *ev) {
+     col.b[3] = (s32)MenuDialog_GetAlpha();
+     ShopDialog_DrawText(320.0f, 150.0f, 1.1f, Msg_GetText(MSG_SHOP_REPAIR), 1, &col);
+     ShopDialog_DrawText(320.0f, 180.0f, 1.1f, DbItem_GetName(shop_deal.item), 1, &col);
+-    sprintf(buf, Msg_GetText(MSG_SHOP_HP_COST));
+-    ShopDialog_DrawText(250.0f, 210.0f, 1.0f, buf, 0, &col);
++    if (!port_english()) {
++        sprintf(buf, Msg_GetText(MSG_SHOP_HP_COST));
++        ShopDialog_DrawText(250.0f, 210.0f, 1.0f, buf, 0, &col);
++    }
+     id = shop_deal.item;
+     repair_cost = 0;
+     items = Item_GetTable();
+@@ -78,8 +86,14 @@ void ShopDialog_DrawRepair(MenuEvent *ev) {
+         }
+     }
+ 
+-    sprintf(buf, "%d", cost);
+-    ShopDialog_DrawText(340.0f, 210.0f, 1.0f, buf, 0, &col);
++    /* PC: the Japanese line leaves a gap for the number, the English one would be drawn over */
++    if (port_english()) {
++        sprintf(buf, "Consume %d HP", cost);
++        ShopDialog_DrawText(320.0f, 210.0f, 1.0f, buf, 1, &col);
++    } else {
++        sprintf(buf, "%d", cost);
++        ShopDialog_DrawText(340.0f, 210.0f, 1.0f, buf, 0, &col);
++    }
+     strcpy(buf, Msg_GetText(MSG_SHOP_CONFIRM_PAY));
+     ShopDialog_DrawText(320.0f, 240.0f, 1.0f, buf, 1, &col);
+ }
 diff --git a/src/game/ui/hud_splatter.c b/src/game/ui/hud_splatter.c
 index 8bfe1d769a4eb0d7723dab7a9ad33ab1da28577f..6b8090635860e4d58ab9cf90a7cc1e2ce36d67d6 100644
 --- a/src/game/ui/hud_splatter.c
