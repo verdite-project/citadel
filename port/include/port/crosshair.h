@@ -20,6 +20,10 @@ typedef enum {
     PORT_CROSSHAIR_COUNT
 } PortCrosshair;
 
+/* The setting now, a PORT_CROSSHAIR_* (main_host.c). For the game's player.c, which has the game's own <stdlib.h>:
+   port/platform.h can bring in the host's (<xmmintrin.h>), and the two clash. */
+int port_crosshair(void);
+
 typedef struct {
     const char *name;  /* settings.json's and the command line's */
     const char *label; /* the player menu's */

@@ -54,6 +54,8 @@ const char *__asan_default_options(void) {
 
 PortOptions port_options;
 
+int port_crosshair(void) { return port_options.crosshair; }
+
 /* (the developer menu's Log tab keeps the line too: port/include/port/log_ring.h) */
 void port_log(const char *fmt, ...) {
     uint32_t mode = port_host_float_begin();
