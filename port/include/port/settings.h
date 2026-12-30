@@ -28,6 +28,7 @@ typedef struct {
     int sharp;       /* the picture scaled with each pixel a block: 0 or 1 */
     int widescreen;  /* PORT_SHAPE_* (port/include/port/widescreen.h): "off", "16:9", ... */
     int widescreen_hud; /* PORT_HUD_* (port/include/port/widescreen.h): "corner", "centred", "16:9", "21:9" */
+    int widescreen_menus; /* PORT_MENUS_* (port/include/port/widescreen.h): "spread", "centred" */
     int fov;            /* the 3D view's field across at 4:3, degrees (port/include/port/fov.h): 30 to 120 */
     int antialias;      /* PORT_AA_* (port/include/port/antialias.h): "off", "fxaa", "smaa" */
     int anisotropy;     /* 1 (off), 2, 4, 8 or 16 (port/include/port/anisotropy.h) */

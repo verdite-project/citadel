@@ -2,7 +2,7 @@
 
 `--widescreen` (16:9) or `--widescreen=SHAPE` (`off`, `16:9`, `16:10`, `21:9`, `32:9`, `fill`: the window's own
 shape, between 4:3 and 32:9), or `"widescreen": "16:9"` in settings.json. Holyland's shapes
-(`port/include/port/widescreen.h`, unchanged but for its menu labels' translation).
+(`port/include/port/widescreen.h`, unchanged but for its menu labels' translation and the menus' part, STA's).
 
 The game still draws into the PS2's 640 x 448 frame, but sees the world wider: its projections (Camera_UpdateView,
 patched) are squeezed across by the shape, three quarters at 16:9, with their clip regions as wide on the screen as
@@ -17,7 +17,8 @@ port's widescreen is on, so the two never widen the picture twice.
 
 The HUD, the menus, the text and the title pictures are laid out for 4:3; as Holyland does, they are squeezed back
 across as their vertices go to the renderers (`port/platform/gs_squeeze.c`), about the frame's middle, so they keep
-their shape: in the middle of the wide picture, with the world filling the sides. Which drawing is 2D:
+their shape: in the middle of the wide picture, with the world filling the sides (the HUD and the menus spread over
+it, below). Which drawing is 2D:
 
 - STA draws its HUD, menus and text through one VU1 program (at 0x786, `vu1_prim.c`) that kicks the game's packet as
   it is; while it runs, PATH1 counts as 2D (`port_gs_kicks_from`, `PORT_GS_KICKS_2D`). PATH2 and PATH3 are always 2D. The world's other
@@ -39,7 +40,7 @@ and its height cut in proportion, so the art is cut where the PS2 cut it rather 
 ## The HUD
 
 As Holyland's, the HUD lays out against the edges of a HUD area: the picture's edges by default, or
-`--widescreen-hud-centred` (the 4:3 middle, where the menus are), or `"widescreen_hud"` in settings.json: `corner`,
+`--widescreen-hud-centred` (the 4:3 middle), or `"widescreen_hud"` in settings.json: `corner`,
 `centred`, `16:9`, `21:9` (an area at most so wide, centred). The health and magic gauges go to its top left, the
 stance figure to its bottom right.
 
@@ -48,6 +49,27 @@ chain before and after the HUD (an A+D write to `PORT_GS_REG_WIDESCREEN`, 0x7E, 
 only while widescreen is on. STA draws its gauges and its stance figure in one batch, so where Holyland marks each
 side, STA's mark (`PORT_WIDESCREEN_HUD_SIDES`) sends each piece to the edge on its own side of the middle. The
 message box and its text are drawn before the mark, and stay in the middle.
+
+## The menus
+
+The menus are split into parts that spread over the wide picture ("Menus in Widescreen" in the player menu, on by
+default). `--widescreen-menus-centred`, or `"widescreen_menus": "centred"` in settings.json (`spread` else), keeps them
+in the 4:3 middle, as before. The parts:
+
+- left: the stats, the weight, HP and MP; an item's picture and count; the soul pot's page; an option page's rows; the
+  save slots.
+- right: every list with its scroll bar, the weapon view, the item's description, the databook's pictures, the help.
+- the middle: the equipment figure and what lies on it, message and confirmation boxes, the card's choice, the pause
+  text, the map sheet, game over. The title and what opens from it stay whole in the middle, on their 4:3 picture.
+
+The game says which part it draws, as with the HUD: each drawing function calls `Ui_SetSection` (ui_draw.c, patched),
+which draws what was held back and writes a `PORT_WIDESCREEN_MENU_*` mark; `port_menu_place` says where that is, for
+both ways of drawing. A part's art is not cut at the 4:3 frame's edge, as the picture goes on past it. The parts spread
+over at most 21:9, centred: on a wider picture they would be too far apart to read together. The vines that run off the
+sides stay at the picture's own edges (`_LEFT_EDGE`, `_RIGHT_EDGE`).
+
+On the PS2 a list's rows above the chosen one step to the right, under the scroll bar and off the picture's edge. With
+the menus spread they stand straight above it, so all of a row shows (UiAnim_Draw).
 
 ## Drawn finer across
 

@@ -207,8 +207,29 @@ static void the_hud_by_side(void) {
     check(c.x[0] == squeezed(0x6E00), "the 2D after the HUD not in the middle");
 }
 
+static void the_menus_parts(void) {
+    GsSqueeze s = setup();
+    const int across[2] = {LEFT - 0x400, 0x7400}, off[2] = {RIGHT + 0x100, RIGHT + 0x500}, u[2] = {0, 0x800};
+    Corners c;
+
+    s.hud_inset = 0x500; /* (the HUD's only) */
+    write_register(&s, 2, PORT_GS_REG_WIDESCREEN, PORT_WIDESCREEN_MENU_LEFT);
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, across, u);
+    check(c.x[0] == squeezed_about(across[0], LEFT) && c.x[1] == squeezed_about(across[1], LEFT),
+          "a menu's left part not against the left edge, or cut there");
+    write_register(&s, 2, PORT_GS_REG_WIDESCREEN, PORT_WIDESCREEN_MENU_RIGHT);
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, across, u);
+    check(c.x[1] == squeezed_about(across[1], RIGHT), "a menu's right part not against the right edge");
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, off, u);
+    check(c.x[0] == off[0] && c.x[1] == off[1], "what a menu parks off the frame moved");
+    write_register(&s, 2, PORT_GS_REG_WIDESCREEN, PORT_WIDESCREEN_MENU_CENTRE);
+    c = packed_pair(&s, 1, PRIM_SPRITE | PRIM_TME, across, u);
+    check(c.x[0] == squeezed(across[0]) && c.x[1] == squeezed(across[1]), "a menu's middle part cut or not in the middle");
+}
+
 int main(void) {
     the_frames_2d();
+    the_menus_parts();
     the_hud_by_side();
     left_alone();
     the_shadow_mask();

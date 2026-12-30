@@ -81,6 +81,19 @@ int main(void) {
     port_ui_widescreen(&centered, 1, 0x15c, wide, PORT_WIDESCREEN_2D, 0);
     port_ui_widescreen(&sided, 1, 0x15c, wide, PORT_WIDESCREEN_HUD_SIDES, 4);
     CHECK(centered.v[0].x == 1820.0f && sided.v[0].x == 1744.0f);
+    PortGsUiQuad part = quad;
+    port_ui_widescreen(&part, 1, 0x15c, wide, PORT_WIDESCREEN_MENU_CENTRE, 4);
+    CHECK(part.v[0].x == 1820.0f);
+    part = quad;
+    port_ui_widescreen(&part, 1, 0x15c, wide, PORT_WIDESCREEN_MENU_LEFT, 4);
+    CHECK(part.v[0].x == 1740.0f); /* against the edge: the HUD's inset is not the menus' */
+    part = quad;
+    port_ui_widescreen(&part, 1, 0x15c, wide, PORT_WIDESCREEN_MENU_RIGHT, 4);
+    CHECK(part.v[0].x == 1900.0f);
+    part = quad;
+    part.v[0].x = part.v[1].x = 1628.0f; /* across the 4:3 frame's edge: not cut there */
+    port_ui_widescreen(&part, 1, 0x15c, wide, PORT_WIDESCREEN_MENU_CENTRE, 0);
+    CHECK(part.v[0].x == 1733.0f && part.v[0].u == quad.v[0].u);
     CHECK(centered.v[0].y == quad.v[0].y && sided.v[0].u == quad.v[0].u);
     port_ui_forget();
     port_ui_mark(mark & 0xffffu);

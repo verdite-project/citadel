@@ -37,7 +37,8 @@ static int same(PortSettings a, PortSettings b) {
            memcmp(&a.automap, &b.automap, sizeof(a.automap)) == 0 && a.native_draw == b.native_draw &&
            a.draw_native == b.draw_native && a.english == b.english &&
            a.ps2_scanout == b.ps2_scanout && a.flicker_filter == b.flicker_filter && a.fullscreen == b.fullscreen && a.sharp == b.sharp &&
-           a.widescreen == b.widescreen && a.widescreen_hud == b.widescreen_hud && a.fov == b.fov &&
+           a.widescreen == b.widescreen && a.widescreen_hud == b.widescreen_hud &&
+           a.widescreen_menus == b.widescreen_menus && a.fov == b.fov &&
            a.antialias == b.antialias && a.anisotropy == b.anisotropy && a.screen_shader == b.screen_shader &&
            memcmp(&a.screen_look, &b.screen_look, sizeof(a.screen_look)) == 0 &&
            memcmp(&a.volumes, &b.volumes, sizeof(a.volumes)) == 0 && port_controls_same(&a.controls, &b.controls);
@@ -240,6 +241,7 @@ int main(void) {
                               0,
                               PORT_SHAPE_4_3,
                               PORT_HUD_EDGES,
+                              PORT_MENUS_SPREAD,
                               PORT_FOV_GAME,
                               PORT_AA_OFF,
                               PORT_ANISO_OFF,
@@ -264,6 +266,7 @@ int main(void) {
                            1,
                            PORT_SHAPE_21_9,
                            PORT_HUD_16_9,
+                           PORT_MENUS_CENTRED,
                            90,
                            PORT_AA_FXAA,
                            8,
@@ -331,6 +334,10 @@ int main(void) {
     CHECK(s.widescreen_hud == PORT_HUD_CENTRED);
     s = port_settings_parse("{\"widescreen_hud\": \"middle\"}", defaults);
     CHECK(s.widescreen_hud == PORT_HUD_EDGES);
+    s = port_settings_parse("{\"widescreen_menus\": \"centred\"}", defaults);
+    CHECK(s.widescreen_menus == PORT_MENUS_CENTRED);
+    s = port_settings_parse("{\"widescreen_menus\": \"left\"}", defaults);
+    CHECK(s.widescreen_menus == PORT_MENUS_SPREAD);
     /* the automap's own object: each key in its range, the rest kept */
     s = port_settings_parse("{\"automap\": {\"enabled\": true, \"size\": 30, \"zoom\": 500, \"corner\": 2}}", defaults);
     CHECK(s.automap.enabled == 1 && s.automap.minimap_size == 30 && s.automap.minimap_zoom == 40 &&

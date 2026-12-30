@@ -95,6 +95,33 @@ int main(void) {
           "16:9 in 16:10 is not the edges");
     check(port_shape_hud_fraction(wide, -1) == 1.0, "an unknown area is not the edges");
 
+    /* the menus: names; each mark's side, and how far in from it: none up to 21:9, a 21:9 area's in 32:9 */
+    for (int m = 0; m < PORT_MENUS_COUNT; m++) {
+        const PortMenusChoice *menus = port_menus_choice(m);
+        check(menus != NULL && port_menus_from_name(menus->name) == m, "a menus' layout whose name does not find it");
+    }
+    check(port_menus_choice(PORT_MENUS_COUNT) == NULL && port_menus_from_name("left") == -1 &&
+              port_menus_from_name(NULL) == -1,
+          "a menus' layout past the table");
+    int side = 5, moved = 5;
+    check(!port_menu_place(wide, PORT_WIDESCREEN_2D, &side, &moved) &&
+              !port_menu_place(wide, PORT_WIDESCREEN_HUD_SIDES, &side, &moved) && side == 5 && moved == 5,
+          "a mark that is no menu's placed");
+    static const struct {
+        int mark, side, moved; /* moved: at 32:9, half of what 21:9 leaves of the frame's 0x2800 */
+    } parts[] = {{PORT_WIDESCREEN_MENU_CENTRE, 0, 0},
+                 {PORT_WIDESCREEN_MENU_LEFT, -1, 0x6AB},
+                 {PORT_WIDESCREEN_MENU_RIGHT, 1, -0x6AB},
+                 {PORT_WIDESCREEN_MENU_LEFT_EDGE, -1, 0},
+                 {PORT_WIDESCREEN_MENU_RIGHT_EDGE, 1, 0}};
+    for (int i = 0; i < 5; i++) {
+        for (int c = PORT_SHAPE_16_9; c <= PORT_SHAPE_32_9; c++) {
+            check(port_menu_place(port_shape_of(c, 0, 0), parts[i].mark, &side, &moved) && side == parts[i].side &&
+                      moved == (c == PORT_SHAPE_32_9 ? parts[i].moved : 0),
+                  "a menu's part out of its place");
+        }
+    }
+
     if (failures == 0) {
         printf("widescreen_test: ok\n");
     }

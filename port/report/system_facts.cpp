@@ -97,9 +97,9 @@ std::string run_facts() {
     out += format("Game speed: %.2fx (now %.2fx)%s\n",
                   static_cast<double>(port_options.game_speed_q) / PORT_GAME_SPEED_LEAST_Q, port_game_speed_now(),
                   port_options.fast ? ", --fast" : "");
-    out += format("Widescreen: %d (HUD %d), field of view %d, anti-aliasing %d, anisotropy %d, screen shader %d\n",
-                  port_options.widescreen, port_options.widescreen_hud, port_options.fov, port_options.antialias,
-                  port_options.anisotropy, port_options.screen_shader);
+    out += format("Widescreen: %d (HUD %d, menus %d), field of view %d, anti-aliasing %d, anisotropy %d, screen shader %d\n",
+                  port_options.widescreen, port_options.widescreen_hud, port_options.widescreen_menus, port_options.fov,
+                  port_options.antialias, port_options.anisotropy, port_options.screen_shader);
     return out;
 }
 

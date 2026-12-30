@@ -27,7 +27,8 @@
    The game's marks (PORT_GS_REG_WIDESCREEN, port/include/port/widescreen.h) place the HUD: after
    PORT_WIDESCREEN_HUD_SIDES, each piece (a sprite, or a run of other primitives) is squeezed about the frame's
    edge on its side of the middle and moved in by hud_inset, against the HUD area's edge; after PORT_WIDESCREEN_2D,
-   about the middle again.
+   about the middle again; after a PORT_WIDESCREEN_MENU_*, a menu's part, where port_menu_place says, and not cut at
+   the frame's edge.
 
    No state of its own beyond the GsSqueeze it is given; the caller's thread. */
 #ifndef PORT_GS_SQUEEZE_H
@@ -72,7 +73,7 @@ typedef struct {
     uint32_t frame_offset_x;  /* the frame's draw offset X (12.4): the frame's left edge */
     uint32_t frame_width;     /* in pixels (640) */
     int hud_inset;            /* the HUD area's edges in from the frame's, 12.4 (port_widescreen_hud_inset) */
-    int mark;                 /* the game's last mark: PORT_WIDESCREEN_2D or _HUD_SIDES (one for all paths: the
+    int mark;                 /* the game's last mark: PORT_WIDESCREEN_2D, ... (one for all paths: the
                                  port runs VIF1's chain in order, VU1's kicks within it) */
     int squeezed_paths;       /* bit n: PATHn is 2D */
     GsSqueezePath paths[4];

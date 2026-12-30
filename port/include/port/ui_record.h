@@ -52,7 +52,8 @@ void port_ui_trace_packet(const void *data, size_t bytes, uint32_t layer);
 void port_ui_set_renderer(int (*draw)(const PortGsUi *));
 void port_ui_forget(void);
 
-/* Apply the current display's 2D anchors to a batch known to target the presentation framebuffer. */
+/* Apply the current display's 2D anchors to a batch known to target the presentation framebuffer. inset: the HUD
+   area's (PORT_WIDESCREEN_HUD_SIDES). */
 void port_ui_widescreen(PortGsUiQuad *quads, uint32_t count, uint32_t prim, PortShape shape, int mark,
                         float inset);
 

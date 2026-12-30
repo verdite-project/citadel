@@ -58,6 +58,7 @@ typedef struct {
     const char *dump_at;     /* --dump-at V,V,...: only these vblanks' pictures dumped (with --dump-frames) */
     int widescreen;          /* --widescreen[=SHAPE]: PORT_SHAPE_* (port/include/port/widescreen.h); 0 off */
     int widescreen_hud;      /* --widescreen-hud-centred: PORT_HUD_* (port/include/port/widescreen.h); 0 the edges */
+    int widescreen_menus;    /* --widescreen-menus-centred: PORT_MENUS_* (port/include/port/widescreen.h); 0 spread */
     int fov;                 /* --fov N: the 3D view's field across at 4:3, degrees (port/include/port/fov.h; 75) */
     int antialias;           /* --antialias MODE: PORT_AA_* (port/include/port/antialias.h); 0 off */
     int anisotropy;          /* --anisotropy N: 1 (off), 2, 4, 8 or 16 (port/include/port/anisotropy.h) */
