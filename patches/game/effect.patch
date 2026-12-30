@@ -30,6 +30,53 @@ index d2fd25ee75df3f16ec9a927f9b45179758765a8c..4f0e3a03f0ae4ef30e2b3a52464ab6dd
          *pkt = tag;
          light_tex_calls++;
      }
+diff --git a/src/game/effect/fx_proc.c b/src/game/effect/fx_proc.c
+index 8a251786a2cfbaad0b7ccdef64f5781631148991..f7df8121a396d747175c4fa95911511881be98ad 100644
+--- a/src/game/effect/fx_proc.c
++++ b/src/game/effect/fx_proc.c
+@@ -947,8 +947,8 @@ void FxProc_PlaceAheadOfPlayer(FxParticle *part) {
+ void FxProc_ReleaseChild(FxParticle *part) {
+     FxProcState state;
+ 
+-    state.w = part->state.w;
+-    if (state.child != NULL) {
++    state = part->state; /* PC: the whole pointer; the PS2's code moves it as the 32-bit w */
++    if (state.w != 0) {
+         Sfx_RequestStop(state.child);
+         part->state.child = NULL;
+     }
+@@ -1090,7 +1090,7 @@ found:
+     part->work.z = t;
+     if (part->state.w == 0) {
+         state.child = Sfx_Spawn((s32)part->params[2], 0, 0, 0);
+-        part->state.w = state.w;
++        part->state = state; /* PC: the whole pointer; the PS2's code moves it as the 32-bit w */
+     }
+ 
+     if (hit) {
+@@ -1118,7 +1118,7 @@ found:
+         }
+ 
+         if (part->state.w) {
+-            state2.w = part->state.w;
++            state2 = part->state; /* PC: as above */
+             Sfx_SetPosition(state2.child, &hit_pos);
+         }
+ 
+diff --git a/src/game/effect/light_tex.c b/src/game/effect/light_tex.c
+index a3207b6a904f4f0a229d7f6979991b4ac9919da3..930a366b06f29551388666ca973084bd53321fac 100644
+--- a/src/game/effect/light_tex.c
++++ b/src/game/effect/light_tex.c
+@@ -100,7 +100,8 @@ static inline void LightTex_BuildInline(
+             texel.z = 255.0f;
+         }
+ 
+-        *(*out)++ = (u32)texel.z << 16 | ((u32)texel.x | (u32)texel.y << 8) | 0x80000000;
++        /* PC: by way of s32, as the EE converts: a light below zero is not a u32's */
++        *(*out)++ = (u32)(s32)texel.z << 16 | ((u32)(s32)texel.x | (u32)(s32)texel.y << 8) | 0x80000000;
+     }
+ }
+ 
 diff --git a/src/game/effect/sfx_all.c b/src/game/effect/sfx_all.c
 index 210b50489f2e8a1fccdfada0801b6b148a233665..bc360aafa58771f73999b78a67616c2648d3779e 100644
 --- a/src/game/effect/sfx_all.c
@@ -98,7 +145,7 @@ index a881449fe65d3e6383e0e3ac61d6b16dc0a12cf9..53486f23d8c6646902f720a907f3d573
  
      sceVu0CopyMatrix((Mtx *)inst, &mtx_identity);
 diff --git a/src/game/effect/sfx_draw.c b/src/game/effect/sfx_draw.c
-index 8ee0f7e8655012c795c6887a26a9ade56acc338c..7a5c0c902ac704204ae28f0b07e2c67b3c5b1101 100644
+index 8ee0f7e8655012c795c6887a26a9ade56acc338c..2ea26ef30723638712fd5f599beacce8b32ebc7a 100644
 --- a/src/game/effect/sfx_draw.c
 +++ b/src/game/effect/sfx_draw.c
 @@ -4,6 +4,15 @@
@@ -135,7 +182,15 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..7a5c0c902ac704204ae28f0b07e2c67b
  void Sfx_DrawMesh(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDraw *draw) {
      u16 idx;
      s32 i;
-@@ -185,6 +205,7 @@ body: {
+@@ -119,6 +139,7 @@ body: {
+         GsPkt_SetReg(0x42, 0x44);
+         GsPkt_SetReg(0x49, 0);
+         GsPkt_Flush();
++        Mdl_RecordBlend(0x44); /* PC: the draw records' */
+         level = u2f(prim->a) / 127.0f;
+         if (!emitter->no_fog) {
+             MapFog *r;
+@@ -185,6 +206,7 @@ body: {
          tag.w[3] = 4096.0f * u2f(prim->a);
          pkt[1].q = tag.q;
          GsPkt_Commit();
@@ -143,7 +198,7 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..7a5c0c902ac704204ae28f0b07e2c67b
          if (prims->inst && (*(*prims->inst)->res)->motion_count) {
              Mdl_AnimateAll(*prims->inst, 0, 0.033333335f * part->frame);
          }
-@@ -209,7 +230,7 @@ cond:
+@@ -209,7 +231,7 @@ cond:
          goto body;
      }
  
@@ -152,7 +207,7 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..7a5c0c902ac704204ae28f0b07e2c67b
  }
  
  void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDraw *draw) {
-@@ -242,7 +263,12 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -242,7 +264,12 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
      s32 raised;
      s32 ofs;
  
@@ -165,7 +220,7 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..7a5c0c902ac704204ae28f0b07e2c67b
          Tex_Bind(node->tex);
          GsPkt_CloseChain();
      }
-@@ -326,6 +352,30 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -326,6 +353,30 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
  
              tag.q = 0;
              tag.w[0] = 0x10000001;
@@ -196,7 +251,7 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..7a5c0c902ac704204ae28f0b07e2c67b
              tag.w[3] = 0x6C018000;
              q[0] = tag;
              f = 0.0f;
-@@ -345,7 +395,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -345,7 +396,7 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
              q[3] = tag;
              tag.q = 0;
              tag.w[0] = 0x30000003;
@@ -205,7 +260,7 @@ index 8ee0f7e8655012c795c6887a26a9ade56acc338c..7a5c0c902ac704204ae28f0b07e2c67b
              tag.w[3] = 0x6C03C002;
              q[4] = tag;
              tag.q = 0;
-@@ -357,5 +407,5 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
+@@ -357,5 +408,5 @@ void Sfx_DrawBillboard(FxInstance *inst, FxNode *node, FxEmitter *emitter, FxDra
          GsPkt_CloseChain();
      }
  

@@ -61,7 +61,7 @@ def play(args, name, case):
     vblanks = ",".join(str(v) for v in range(first | 1, last + 1, step))
     extra = ["--start-area", str(area)] if area is not None else []
     out = sta_runs.run(args.exe, args.disc, last + 2,
-                       ["--compare-renderers", "--dump-frames", folder, "--dump-at", vblanks] + extra +
+                       ["--compare-renderers", "--draw", "ps2", "--dump-frames", folder, "--dump-at", vblanks] + extra +
                        sta_runs.presses(presses) + args.extra,
                        log_path=os.path.join(folder, "log.txt"))
     found = []

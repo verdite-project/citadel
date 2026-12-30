@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/auto_scale.h"
 #include "port/automap.h"
 #include "port/debug_at.h"
 #include "port/flash_recorder.h"
@@ -110,11 +111,23 @@ static void do_menu_playstation(void) {
     port_overlay_menu_press("pad-playstation"); /* (as if a PlayStation controller were used: its pictures) */
 }
 
-/* The menu's Resolution at N (applied at the next vblank's start) */
+/* The menu's Resolution at N, or PORT_SCALE_AUTO (applied at the next vblank's start) */
 static void scale_to(int scale) {
     if (!port_gs_set_scale(scale)) {
         port_log("debug-at: this renderer does not change its scale live (%dx at the next start)", scale);
     }
+}
+
+static void do_window_720(void) {
+    port_window_set_size(1280, 720);
+}
+
+static void do_window_1440(void) {
+    port_window_set_size(2560, 1440);
+}
+
+static void do_scale_auto(void) {
+    scale_to(PORT_SCALE_AUTO);
 }
 
 static void do_scale1(void) {
@@ -187,6 +200,9 @@ static const struct {
     {"menu-playstation", do_menu_playstation},
     {"menu-sound", do_menu_sound},
     {"setup", do_setup},
+    {"window-720", do_window_720},
+    {"window-1440", do_window_1440},
+    {"scale-auto", do_scale_auto},
     {"scale1", do_scale1},
     {"scale2", do_scale2},
     {"scale3", do_scale3},

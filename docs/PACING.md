@@ -11,12 +11,17 @@ the scene renderer can draw pictures between those, with the 3D moved part of th
 | Option | settings.json | What it does |
 |---|---|---|
 | `--frame-rate 30` | `"frame_rate": 30` | each game frame shown twice, as the PS2 |
-| `--frame-rate 60` to `360` | `"frame_rate": 144` | that many pictures a second (60 is the default) |
+| `--frame-rate 40` to `360` | `"frame_rate": 144` | that many pictures a second (60 is the default) |
 | `--frame-rate screen` | `"frame_rate": "screen"` | as many as the screen refreshes (60 when not known) |
 | `--vsync` | `"vsync": true` | the window waits for the screen's refresh: no tearing |
 | `--adaptive-sync` | `"adaptive_sync": true` | for a VRR screen: VSync, and the rate kept under the top of the screen's range |
 
 The developer menu's frame rate list also has 144 and "the screen's".
+
+40 and 45 (Holyland's 476fdb9b) are for screens they divide: 45 on a 90 Hz one, 40 on a 120 Hz one. With VSync each
+picture is timed for every second or third refresh, always the same ones (`port_pacing_refreshes_each`). A vblank with
+no picture due draws none, so 40 costs the GPU less than 60 (area 70 at 3x: 1.24 ms a vblank against 1.59). Unlike
+Holyland's, a picture is not held back to its turn when it is ready early: it is begun half a refresh before it.
 
 ## How the pictures are timed
 

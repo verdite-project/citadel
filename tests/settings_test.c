@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "port/auto_scale.h"
 #include "port/platform.h"
 #include "port/hud_fade.h"
 #include "port/settings.h"
@@ -78,6 +79,7 @@ static void controls(void) {
     chosen.controls.bindings[ACTION_L2][3] = BINDING_JOY | 200;
     chosen.controls.bindings[ACTION_GAME_SAVE][0] = BINDING_NONE;
     chosen.controls.trigger_press = 20;
+    chosen.controls.stick_turn_speed = 75;
     chosen.controls.invert_stick_y = 1;
     chosen.controls.mouse_look = 0;
     chosen.controls.mouse_sensitivity = 2.5;
@@ -101,6 +103,10 @@ static void controls(void) {
                  sizeof(defaults.controls.bindings[ACTION_CROSS])) == 0);
     s = port_settings_parse("{\"controls\": {\"mouse_sensitivity\": 50, \"mouse_look\": 1}}", defaults);
     CHECK(s.controls.mouse_sensitivity == 1.0 && s.controls.mouse_look == 1); /* (out of range; not a bool) */
+    s = port_settings_parse("{\"controls\": {\"stick_turn_speed\": 49}}", defaults);
+    CHECK(s.controls.stick_turn_speed == PORT_STICK_TURN_SPEED_DEFAULT); /* (under the slowest) */
+    s = port_settings_parse("{\"controls\": {\"stick_turn_speed\": 300}}", defaults);
+    CHECK(s.controls.stick_turn_speed == PORT_STICK_TURN_SPEED_MAX);
     s = port_settings_parse("{\"controls\": {\"mouse_sensitivity\": 0.5, \"mouse_look\": false}}", defaults);
     CHECK(s.controls.mouse_sensitivity == 0.5 && s.controls.mouse_look == 0);
     play_preset_settings();
@@ -275,10 +281,11 @@ int main(void) {
     CHECK(port_settings_parse("{\"language\":true}", defaults).english == 0);
     CHECK(port_settings_parse("{}", chosen).english == 1);
     chosen.draw_native = 1;
-    CHECK(port_settings_parse("{\"draw\":\"ps2\"}", chosen).draw_native == 0);
-    CHECK(port_settings_parse("{\"draw\":\"native\"}", defaults).draw_native == 1);
-    CHECK(port_settings_parse("{\"draw\":\"bad\"}", chosen).draw_native == 1);
-    CHECK(port_settings_parse("{\"draw\":false}", chosen).draw_native == 1);
+    CHECK(port_settings_parse("{\"draw_path\":\"ps2\"}", chosen).draw_native == 0);
+    CHECK(port_settings_parse("{\"draw_path\":\"native\"}", defaults).draw_native == 1);
+    CHECK(port_settings_parse("{\"draw_path\":\"bad\"}", chosen).draw_native == 1);
+    CHECK(port_settings_parse("{\"draw_path\":false}", chosen).draw_native == 1);
+    CHECK(port_settings_parse("{\"draw\":\"ps2\"}", chosen).draw_native == 1); /* (the old key: not a choice) */
     defaults.volumes = port_volumes_defaults();
     chosen.volumes = (PortVolumes){{90, 50, 25, 70, 0}, 0};
     chosen.screen_look.value[PORT_LOOK_RETRO_TINT] = PORT_RETRO_TINT_AMBER;
@@ -299,6 +306,13 @@ int main(void) {
     /* each value of its kind and range taken, the others the defaults' */
     PortSettings s = port_settings_parse("{\"scale\": 2, \"frame_rate\": 120, \"sharp\": true}", defaults);
     CHECK(s.scale == 2 && s.frame_rate == 120 && s.sharp == 1 && s.renderer == PORT_RENDERER_SCENE);
+    s = port_settings_parse("{\"scale\": \"auto\"}", s);
+    CHECK(s.scale == PORT_SCALE_AUTO);
+    {
+        char *text = port_settings_text(&s);
+        CHECK(text != NULL && strstr(text, "\"auto\"") != NULL && same(port_settings_parse(text, defaults), s));
+        free(text);
+    }
     s = port_settings_parse("{\"scale\": 9, \"frame_rate\": 400, \"renderer\": \"vulkan\", \"native_draw\": 0,"
                             " \"fullscreen\": \"yes\", \"scale\": 2.5}",
                             defaults);
@@ -383,6 +397,8 @@ int main(void) {
     s = port_settings_parse("{\"frame_rate\": 144}", defaults);
     CHECK(s.frame_rate == 144);
     s = port_settings_parse("{\"frame_rate\": 45}", defaults);
+    CHECK(s.frame_rate == 45);
+    s = port_settings_parse("{\"frame_rate\": 35}", defaults);
     CHECK(s.frame_rate == defaults.frame_rate);
     {
         PortSettings screen = defaults;

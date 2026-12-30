@@ -58,6 +58,7 @@ extern "C" {
 #include "port/model_maths.h"
 #include "port/model_samples.h"
 #include "port/model_vertices.h"
+#include "port/pacing.h"
 #include "port/platform.h"
 #include "port/play_priority.h"
 #include "port/profile.h"
@@ -67,10 +68,12 @@ extern "C" {
 #include "port/zones.h"
 }
 #include "scn_between.h"
+#include "scn_motion_check.h"
 #include "scn_budget.h"
 #include "scn_pull.h"
 #include "scn_render_size.h"
 #include "scn_turn_lead.h"
+#include "scn_clear.h"
 #include "scn_repeat.h"
 #include "scn_build.h"
 #include "scn_shadow.h"
@@ -111,7 +114,7 @@ namespace {
 constexpr int slot_count = 3;
 constexpr VkDeviceSize arena_align = 256;
 constexpr int between_slot_count = 8; // pictures between in flight or waiting to be shown (3 a vblank at most)
-constexpr uint32_t sets_per_slot = 4096;
+constexpr uint32_t sets_per_pool = 4096;
 constexpr uint32_t table_size = 128; // scn_model.frag
 constexpr VkFormat colour_format = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr uint32_t mask_words = block_count / 32;
@@ -178,11 +181,30 @@ enum class Readback { none, small, full };
 // A slot's GPU timestamps, for the budget (scn_budget.h): its work begun and done
 enum Stamp : uint32_t { stamp_begun, stamp_done, stamp_count };
 
+// The descriptor sets of one slot's picture: a pool, and more made as a picture fills them, all kept for the next.
+// The rendering thread's.
+class SetPools {
+public:
+    // A set of this layout, good until reset(). Never null: a set left out is a draw with nothing bound, which the
+    // GPU answers by reading memory it does not have (area 91 at 3x with 16x anisotropy lost the GPU, 2026-12-28), so
+    // when the driver has no room left even for a new pool the program stops here.
+    VkDescriptorSet allocate(VkDescriptorSetLayout layout);
+    bool make_first() { return !pools_.empty() || add(); }
+    bool reset();
+    void destroy();
+
+private:
+    bool add();
+
+    std::vector<VkDescriptorPool> pools_;
+    size_t current_ = 0; // the pool allocated from: those before it are full
+};
+
 struct Slot {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
-    VkDescriptorPool sets = VK_NULL_HANDLE;
+    SetPools sets;
     Buffer arena;   // vertices, texels, block bytes, masks: written by the CPU, read by the GPU
     Image picture;  // the picture (g->picture_side square): shader-read-only between vblanks, for the window
     Image drawn;    // the picture as the scanout made it, on its way to picture (anti-aliased, screen shaded; made
@@ -370,6 +392,12 @@ struct VkState {
     FrameUi before_ui;
     uint64_t ui_moved = 0;
     std::vector<ModelMotion> models_before;
+    Skeletons skeletons_before; // models_before's
+    std::vector<ModelLook> looks_before;
+    std::vector<size_t> model_pairs;   // (model_pairs_now) the kept frame's models in models_before
+    SkeletonMotion skeleton_motion;    // (likewise) and its skeletons' way from skeletons_before
+    std::optional<MotionCheck> motion_check; // STA_MOTION_CHECK
+    uint64_t model_pairs_serial = 0;   // the frame_serial they are of; 0: none made
     FrameMeshes before;          // the frame before's batches
     // the frame before's shadow volumes (each ShadowPass's vertices), moved toward the frame's in a picture between as
     // its meshes are: a shadow drawn where the frame has it while the body under it moves on jiggled at each frame
@@ -404,8 +432,10 @@ struct VkState {
     std::deque<Slot *> in_flight; // submitted and not seen done, in order
     uint64_t serial = 0;
     struct {
-        uint64_t offered = 0, made = 0, passed = 0, later_nearer = 0, none = 0, no_room = 0;
+        uint64_t offered = 0, made = 0, passed = 0, later_nearer = 0, none = 0, no_room = 0, game_first = 0;
     } pulled; // (the log at the end)
+    BetweenRest between_rest;
+    uint64_t own_left_out = 0; // vblanks' own pictures of no new game frame, left out as the renderer was behind
 
     // A vblank shown again (scn_repeat.h)
     LastPicture last_own; // the last vblank's own picture made, from its scene (not a picture between)
@@ -1312,18 +1342,90 @@ struct SetWrites {
     }
 };
 
+// How many sets a pool holds: STA_SCENE_SETS_PER_POOL=N (developers) makes them small, so that a check fills them
+uint32_t sets_a_pool() {
+    static const uint32_t sets = [] {
+        const char *asked = std::getenv("STA_SCENE_SETS_PER_POOL");
+        const long n = asked != nullptr ? std::strtol(asked, nullptr, 10) : 0;
+        return n > 0 && n < static_cast<long>(sets_per_pool) ? static_cast<uint32_t>(n) : sets_per_pool;
+    }();
+    return sets;
+}
+
+bool SetPools::add() {
+    const uint32_t sets = sets_a_pool();
+    const VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sets * 6},
+                                           {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets * 3 + table_size * 4},
+                                           {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets}};
+    VkDescriptorPoolCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+
+    info.maxSets = sets;
+    info.poolSizeCount = 3;
+    info.pPoolSizes = sizes;
+    if (!check(vt().vkCreateDescriptorPool(g->device, &info, nullptr, &pool), "vkCreateDescriptorPool")) {
+        return false;
+    }
+    pools_.push_back(pool);
+    if (pools_.size() == 2 && sets == sets_per_pool) {
+        std::fprintf(stderr, "[port] scene renderer: a picture of more than %u draws with textures of their own\n", sets);
+    }
+    return true;
+}
+
+VkDescriptorSet SetPools::allocate(VkDescriptorSetLayout layout) {
+    VkDescriptorSetAllocateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    VkResult result = VK_ERROR_OUT_OF_POOL_MEMORY;
+
+    info.descriptorSetCount = 1;
+    info.pSetLayouts = &layout;
+    for (bool just_made = false;;) {
+        if (current_ == pools_.size()) {
+            if (just_made || !add()) {
+                break; // (not even a new pool holds one)
+            }
+            just_made = true;
+        }
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        info.descriptorPool = pools_[current_];
+        result = vt().vkAllocateDescriptorSets(g->device, &info, &set);
+        if (result == VK_SUCCESS) {
+            return set;
+        }
+        if (result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL) {
+            break;
+        }
+        current_++;
+    }
+    check(result, "vkAllocateDescriptorSets");
+    std::fprintf(stderr, "[port] scene renderer: no room for a draw's textures; Citadel stops\n");
+    std::fflush(stderr);
+    std::_Exit(3);
+}
+
+bool SetPools::reset() {
+    for (size_t i = 0; i < pools_.size() && i <= current_; i++) {
+        if (!check(vt().vkResetDescriptorPool(g->device, pools_[i], 0), "vkResetDescriptorPool")) {
+            return false;
+        }
+    }
+    current_ = 0;
+    return true;
+}
+
+void SetPools::destroy() {
+    for (VkDescriptorPool pool : pools_) {
+        vt().vkDestroyDescriptorPool(g->device, pool, nullptr);
+    }
+    pools_.clear();
+    current_ = 0;
+}
+
 VkDescriptorSet make_set(const SetWrites &w) {
-    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    VkDescriptorSet set = VK_NULL_HANDLE;
+    const VkDescriptorSet set = rec().sets.allocate(g->set_layout);
     VkWriteDescriptorSet writes[10];
     uint32_t n = 0;
 
-    alloc.descriptorPool = rec().sets;
-    alloc.descriptorSetCount = 1;
-    alloc.pSetLayouts = &g->set_layout;
-    if (!check(vt().vkAllocateDescriptorSets(g->device, &alloc, &set), "vkAllocateDescriptorSets")) {
-        return VK_NULL_HANDLE;
-    }
     for (int i = 0; i < 6; i++) {
         if (w.has_buffer[i]) {
             writes[n] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -1379,7 +1481,7 @@ bool begin_slot(Slot &slot, PictureKind kind) {
     slot.began_s = port_wall_seconds();
     info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (!check(vt().vkResetCommandPool(g->device, slot.pool, 0), "vkResetCommandPool") ||
-        !check(vt().vkResetDescriptorPool(g->device, slot.sets, 0), "vkResetDescriptorPool") ||
+        !slot.sets.reset() ||
         !check(vt().vkBeginCommandBuffer(slot.cmd, &info), "vkBeginCommandBuffer")) {
         return false;
     }
@@ -1716,7 +1818,8 @@ bool make_vram_stand_in(StandIns &s, const Scene &frame, bool whole_always) {
     return true;
 }
 
-// A stand-in for each surface the frame's steps write (draws' targets, fills), as the frame left it, and for the GPU's
+// A stand-in for each surface the frame's steps write (draws' targets, fills), as the frame left it (any content where
+// the frame clears it whole first), and for the GPU's
 // copy of GS memory; false when one could not be made
 bool make_stand_ins(StandIns &s, const Scene &frame) {
     static const bool whole_always = std::getenv("STA_SCENE_STANDIN_WHOLE") != nullptr;
@@ -1734,6 +1837,7 @@ bool make_stand_ins(StandIns &s, const Scene &frame) {
         }
     }
     if (needs_vram && !make_vram_stand_in(s, frame, whole_always)) return false;
+    const std::vector<uint32_t> cleared = whole_always ? std::vector<uint32_t>{} : cleared_first(frame);
     for (uint32_t id : written) {
         auto live = g->surfaces.find(id);
         if (live == g->surfaces.end() || s.surfaces.count(id) != 0) {
@@ -1745,7 +1849,9 @@ bool make_stand_ins(StandIns &s, const Scene &frame) {
         if (stand_in.image.image == VK_NULL_HANDLE) {
             return false;
         }
-        copy_whole(live->second.image, stand_in.image);
+        if (std::find(cleared.begin(), cleared.end(), id) == cleared.end()) {
+            copy_whole(live->second.image, stand_in.image);
+        }
         s.surfaces.emplace(id, stand_in);
     }
     return true;
@@ -1942,15 +2048,7 @@ struct Recorder {
             model_slots.clear();
             return;
         }
-        VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        alloc.descriptorPool = rec().sets;
-        alloc.descriptorSetCount = 1;
-        alloc.pSetLayouts = &g->table_layout;
-        VkDescriptorSet table;
-        if (!check(vt().vkAllocateDescriptorSets(g->device, &alloc, &table), "model image table")) {
-            model_slots.clear();
-            return;
-        }
+        const VkDescriptorSet table = rec().sets.allocate(g->table_layout);
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = table;
         write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -1961,10 +2059,6 @@ struct Recorder {
         SetWrites buffers;
         model_buffers(buffers);
         model_set = make_set(buffers);
-        if (!model_set) {
-            model_slots.clear();
-            return;
-        }
         vt().vkCmdBindDescriptorSets(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, g->layout, 1, 1, &table, 0, nullptr);
         g->peak_table = std::max(g->peak_table, static_cast<uint32_t>(slots.size()));
     }
@@ -2044,9 +2138,6 @@ struct Recorder {
             d.grazing && (grazing_taps() > PORT_ANISO_OFF || (g->native_materials && d.pipeline.model))
                 ? grazing_samplers(grazing_taps()) : nullptr;
         VkDescriptorSet set = key.indexed ? model_set : texture_set(d, grazing);
-        if (!set) {
-            return;
-        }
         if (set != bound_set) {
             bind_set(VK_PIPELINE_BIND_POINT_GRAPHICS, set);
             bound_set = set;
@@ -3139,7 +3230,9 @@ void print_step_times(const Scene &s, Slot &slot, bool between) {
 // Upload immutable geometry once per backing buffer. Append to disjoint ranges while
 // it is in flight. When full, pack the live scene again, keeping the old allocation
 // until this slot's fence has passed. Vertices and morph targets share the buffer.
-void put_models(Recorder &r, const Scene &scene, std::span<const PortModelSetup> setups) {
+// materials: one of the scene's model_draws each, or empty for their own.
+void put_models(Recorder &r, const Scene &scene, std::span<const PortModelSetup> setups,
+                std::span<const PortModelMaterial> materials) {
     if (scene.model_draws.empty()) {
         return;
     }
@@ -3196,8 +3289,12 @@ void put_models(Recorder &r, const Scene &scene, std::span<const PortModelSetup>
         }
         draws[i].first_vertex = geo.first_vertex;
         draws[i].targets_first = geo.first_target;
+        if (i < materials.size()) {
+            draws[i].material = materials[i];
+        }
         if (!g->depth_float) {
-            draws[i].flags &= ~model_draw_over_map; // 16-bit depth ties by itself
+            // 16-bit depth ties by itself (written from the scene's copy: the arena's memory is slow to read)
+            draws[i].flags = scene.model_draws[i].flags & ~model_draw_over_map;
         }
     }
 }
@@ -3205,8 +3302,9 @@ void put_models(Recorder &r, const Scene &scene, std::span<const PortModelSetup>
 // The arena's part every recording of the scene puts there first, its meshes placed by `matrices` (the scene's own,
 // or moved for a picture between)
 void put_scene(Recorder &r, const Scene &s, const std::vector<MeshMatrices> &matrices,
-               const std::vector<Vertex> *vertices = nullptr, std::span<const PortModelSetup> models = {}) {
-    put_models(r, s, models.empty() ? std::span<const PortModelSetup>(s.model_setups) : models);
+               const std::vector<Vertex> *vertices = nullptr, std::span<const PortModelSetup> models = {},
+               std::span<const PortModelMaterial> materials = {}) {
+    put_models(r, s, models.empty() ? std::span<const PortModelSetup>(s.model_setups) : models, materials);
     const std::vector<Vertex> &v = vertices != nullptr ? *vertices : s.vertices;
     r.vertices_at = r.arena.put(v.data(), v.size() * sizeof(Vertex));
     r.vertices = v;
@@ -3358,20 +3456,13 @@ bool create_slot(Slot &slot) {
     VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sets_per_slot * 6},
-                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets_per_slot * 3 + table_size * 4},
-                                     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets_per_slot}};
-    VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
 
     pool.queueFamilyIndex = g->family;
     alloc.commandBufferCount = 1;
     alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    dp.maxSets = sets_per_slot;
-    dp.poolSizeCount = 3;
-    dp.pPoolSizes = sizes;
     if (!check(vt().vkCreateCommandPool(g->device, &pool, nullptr, &slot.pool), "vkCreateCommandPool") ||
         !check(vt().vkCreateFence(g->device, &fence, nullptr, &slot.fence), "vkCreateFence") ||
-        !check(vt().vkCreateDescriptorPool(g->device, &dp, nullptr, &slot.sets), "vkCreateDescriptorPool")) {
+        !slot.sets.make_first()) {
         return false;
     }
     alloc.commandPool = slot.pool;
@@ -3413,9 +3504,7 @@ void destroy_slot(Slot &slot) {
     if (slot.stamps != VK_NULL_HANDLE) {
         vt().vkDestroyQueryPool(g->device, slot.stamps, nullptr);
     }
-    if (slot.sets != VK_NULL_HANDLE) {
-        vt().vkDestroyDescriptorPool(g->device, slot.sets, nullptr);
-    }
+    slot.sets.destroy();
     if (slot.fence != VK_NULL_HANDLE) {
         vt().vkDestroyFence(g->device, slot.fence, nullptr);
     }
@@ -3573,7 +3662,10 @@ int scene_open(PortGsPacing pacing, uint32_t scale_x, uint32_t scale_y) {
     g->pacing = pacing;
     const char *materials = std::getenv("STA_NATIVE_MATERIALS");
     g->native_materials = port_options.draw_native && (!materials || std::strcmp(materials, "0") != 0);
-    g->depth_float = g->native_materials && std::getenv("STA_NATIVE_D16") == nullptr;
+    g->depth_float = g->native_materials && std::getenv("STA_NATIVE_D32") != nullptr;
+    if (std::getenv("STA_MOTION_CHECK") != nullptr) {
+        g->motion_check.emplace();
+    }
     g->native_history = port_options.draw_native && !port_options.compare_renderers && !port_options.record_gs &&
                         port_options.vu1 == PORT_VU1_C && !std::getenv("STA_SCREEN_RECORD_FALLBACK") &&
                         (!std::getenv("STA_NATIVE_UI") || std::strcmp(std::getenv("STA_NATIVE_UI"), "0") != 0);
@@ -3960,6 +4052,16 @@ void scene_close() {
                          static_cast<unsigned long long>(g->between_count.cut),
                          static_cast<unsigned long long>(g->between_count.unpaired));
         }
+        if (g->motion_check) {
+            const MotionCheck::Found &found = g->motion_check->found();
+            const double joints = found.joints != 0 ? static_cast<double>(found.joints) : 1.0;
+            std::fprintf(stderr,
+                         "[port] scene renderer: motion check: %llu moving joints, %.3f units off the game's own, "
+                         "%.3f had they not been moved; %llu bones, %llu stretched\n",
+                         static_cast<unsigned long long>(found.joints), found.off / joints, found.unmade / joints,
+                         static_cast<unsigned long long>(found.bones),
+                         static_cast<unsigned long long>(found.stretched));
+        }
         if (g->lead_count.turned + g->lead_count.other != 0) {
             std::fprintf(stderr,
                          "[port] scene renderer: instant mouse look: batches turned %llu, fixed to the view %llu, "
@@ -3974,14 +4076,19 @@ void scene_close() {
             std::fprintf(stderr,
                          "[port] scene renderer: pictures between by pull: %llu offered, %llu made; left out: %llu "
                          "passed, %llu for a nearer moment, %llu with none to make (a cut, no frame), %llu with no room "
-                         "on the GPU by their time; a picture between %.2f ms to record, %.2f on the GPU (planned)\n",
+                         "on the GPU by their time, %llu for the game's own (the renderer behind); a picture between %.2f ms to record, %.2f on the GPU (planned)\n",
                          static_cast<unsigned long long>(g->pulled.offered),
                          static_cast<unsigned long long>(g->pulled.made),
                          static_cast<unsigned long long>(g->pulled.passed),
                          static_cast<unsigned long long>(g->pulled.later_nearer),
                          static_cast<unsigned long long>(g->pulled.none),
                          static_cast<unsigned long long>(g->pulled.no_room),
+                         static_cast<unsigned long long>(g->pulled.game_first),
                          g->budget.cpu_s(PictureKind::between) * 1e3, g->budget.gpu_s(PictureKind::between) * 1e3);
+        }
+        if (g->own_left_out != 0) {
+            std::fprintf(stderr, "[port] scene renderer: %llu vblanks' pictures left out, the renderer behind the game\n",
+                         static_cast<unsigned long long>(g->own_left_out));
         }
         if (g->textures_most.count != 0) {
             std::fprintf(stderr, "[port] scene renderer: at most %zu textures held, %.1f MB\n", g->textures_most.count,
@@ -4170,6 +4277,8 @@ void release_frame() {
     g->frame_lead.valid = 0;
     g->before_lead.valid = 0;
     g->models_before.clear();
+    g->skeletons_before.clear();
+    g->looks_before.clear();
     g->before_ui = {};
     g->before.instances.clear();
     g->before.matrices.clear();
@@ -4268,6 +4377,8 @@ void keep_frame(uint64_t vblank) {
     g->frame_lead = g->scene_lead;
     if (g->frame_vblank != 0) {
         g->models_before.swap(g->frame.model_motion);
+        std::swap(g->skeletons_before, g->frame.skeletons);
+        g->looks_before.swap(g->frame.model_looks);
         g->before_ui = keep_ui_motion(g->frame.ui_instances, g->frame.vertices);
         g->before.instances = g->frame.mesh_instances;
         g->before.matrices = g->frame.mesh_matrices;
@@ -4276,6 +4387,8 @@ void keep_frame(uint64_t vblank) {
         g->frame_interval = vblank - g->frame_vblank;
     } else {
         g->models_before.clear();
+        g->skeletons_before.clear();
+        g->looks_before.clear();
         g->before_ui = {};
         g->before.instances.clear();
         g->before.matrices.clear();
@@ -4297,14 +4410,17 @@ void keep_frame(uint64_t vblank) {
     }
     g->frame_vblank = vblank;
     g->frame_serial++;
+    if (g->motion_check) {
+        g->motion_check->frame(g->frame.skeletons, vblank);
+    }
 }
 
 // The time of a picture `phase` of a vblank after vblank's own, from the frame before (0) to the kept frame (1); -1
-// when it has none: at 60 a second and more, from the kept frame's own vblank (its picture there t = 0, the frame
+// when it has none: with pictures between on, from the kept frame's own vblank (its picture there t = 0, the frame
 // before, or a tick on) to before the next is due (by the frames' own interval, 2 to 4 vblanks), with a frame before
 // it to move from
 float between_time(uint64_t vblank, float phase) {
-    if (g->frame_rate < 60 || g->frame_vblank == 0 || g->frame_interval < 2 || g->frame_interval > 4 ||
+    if (!port_pacing_makes_between(g->frame_rate) || g->frame_vblank == 0 || g->frame_interval < 2 || g->frame_interval > 4 ||
         (g->before.instances.empty() && g->models_before.empty() && g->before_ui.instances.empty()) || vblank < g->frame_vblank) {
         return -1.0f;
     }
@@ -4335,6 +4451,7 @@ uint32_t frame_target() {
 struct PictureMotion {
     std::vector<MeshMatrices> meshes;
     std::vector<PortModelSetup> models;
+    std::vector<PortModelMaterial> materials; // with models: one of the frame's model_draws each
     bool ui = false;
     bool empty() const { return !ui && meshes.empty() && models.empty(); }
 };
@@ -4360,7 +4477,8 @@ bool record_between(Slot &slot, const Scanout &scan, unsigned want, const Pictur
     const bool placed_moved = placed_between(g->frame, g->between_t, moved_vertices);
     g->between_t = 1.0f;
     g->between_turn.reset();
-    put_scene(r, g->frame, motion.meshes, placed_moved ? &moved_vertices : nullptr, motion.models);
+    put_scene(r, g->frame, motion.meshes, placed_moved ? &moved_vertices : nullptr, motion.models,
+              motion.materials);
     record_steps(r, g->frame);
     Scanout shows = scan;
     for (Scanout::Circuit &c : shows.c) {
@@ -4460,6 +4578,16 @@ bool lead_matrices(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &sh
     return count.turned != 0;
 }
 
+// The kept frame's models paired with the frame before's, made at its first picture between
+std::span<const size_t> model_pairs_now() {
+    if (g->model_pairs_serial != g->frame_serial) {
+        g->model_pairs = pair_models(g->models_before, g->frame.model_motion);
+        g->skeleton_motion = SkeletonMotion(g->skeletons_before, g->frame.skeletons);
+        g->model_pairs_serial = g->frame_serial;
+    }
+    return g->model_pairs;
+}
+
 // The kept frame's matrices moved to time t, when its batches can be: empty when they cannot (no target to show, or
 // a cut: more batches jumped than moved)
 PictureMotion moved_matrices(float t, uint32_t &target, double shown_s) {
@@ -4482,8 +4610,10 @@ PictureMotion moved_matrices(float t, uint32_t &target, double shown_s) {
     if (!g->frame.model_setups.empty()) {
         BetweenCount models{};
         LeadCount lead{};
-        moved.models = model_setups_between(g->models_before, g->frame.model_motion, g->frame.model_setups, t,
-                                            g->before_lead, g->frame_lead, g->between_turn, models, lead);
+        const auto pairs = model_pairs_now();
+        moved.models = model_setups_between(g->models_before, g->frame.model_motion, pairs, g->skeleton_motion,
+                                            g->frame.model_setups, t, g->before_lead, g->frame_lead, g->between_turn, models, lead);
+        moved.materials = materials_between(g->looks_before, g->frame.model_looks, pairs, model_billboard, t);
         count.moved += models.moved;
         count.cut += models.cut;
         count.unpaired += models.unpaired;
@@ -4546,6 +4676,7 @@ struct VblankPicture {
     unsigned want = 0;
     double shown_s = 0; // (PortGsFrame::shown_s)
     float phase = 0;    // (PortGsFrame::phase)
+    bool never_shown = false; // (PortGsFrame::never_shown)
     int frame_rate = 30;
     MouseLeadFrame lead{};        // instant mouse look's mark of the frame sent this vblank (valid 0: off)
     PortGsFrame *frame = nullptr; // with reply: the sender's, filled before it is answered
@@ -4703,6 +4834,12 @@ public:
         std::lock_guard<std::mutex> hold(lock_);
         vblanks_done_++;
         idle_.notify_all();
+    }
+
+    // (the renderer's thread) The vblanks sent and not done, the one being drawn too
+    uint64_t vblanks_behind() {
+        std::lock_guard<std::mutex> hold(lock_);
+        return vblanks_sent_ - vblanks_done_;
     }
 
     // (the game's thread) Its vblank's answer (0 if the thread went first)
@@ -5029,6 +5166,34 @@ void wait_to_turn(const VblankPicture &v) {
     std::this_thread::sleep_for(std::chrono::duration<double>(wait_s));
 }
 
+// (the renderer's thread) How the vblank's own picture is drawn
+enum class OwnPicture : uint8_t {
+    moved,    // between the game's frames at its time, where it can be
+    as_it_is, // the game's frame as it was sent, as at 30
+    left_out, // none: the window keeps the one it has
+};
+
+// (the renderer's thread) Only a window's timed picture gives way (scn_pull.h): dumps, comparing and --fast draw all
+OwnPicture own_picture(const VblankPicture &v, bool game_frame, bool nothing) {
+    const bool for_window = (v.want & PORT_GS_IMAGE) != 0 || v.never_shown;
+    if (v.reply != nullptr || v.shown_s <= 0 || !for_window || !port_pacing_makes_between(g->frame_rate) || !th->own_thread) {
+        return OwnPicture::moved;
+    }
+    double now = port_wall_seconds();
+    bool new_scene = game_frame || !nothing;
+    bool leave_out = !new_scene && gives_way(th->inbox.vblanks_behind() - 1);
+    if (!new_scene) {
+        g->between_rest.vblank(now, leave_out);
+    }
+    if (leave_out) {
+        return OwnPicture::left_out;
+    }
+    if (v.never_shown) { // (a new scene still goes into the game's own surfaces)
+        return new_scene ? OwnPicture::as_it_is : OwnPicture::left_out;
+    }
+    return g->between_rest.resting(now) ? OwnPicture::as_it_is : OwnPicture::moved;
+}
+
 // (the renderer's thread) A vblank: its scene built and recorded (or its picture the last one's again), its picture
 // handed out, the sender answered
 void vsync_now(VblankPicture &v) {
@@ -5066,7 +5231,7 @@ void vsync_now(VblankPicture &v) {
         g->counted = now;
     }
     // (the next vblank's draws: the rate as this vblank has it)
-    g->builder->set_pictures_between(g->frame_rate >= 60);
+    g->builder->set_pictures_between(port_pacing_makes_between(g->frame_rate) != 0);
     if (const char *t = std::getenv("STA_SCENE_TRACE"); t != nullptr && std::strtoull(t, nullptr, 10) == g->vblanks) {
         trace(g->scene, g->scanout);
     }
@@ -5077,7 +5242,7 @@ void vsync_now(VblankPicture &v) {
     uint64_t vblank = ++g->vblanks;
     g->scene_lead = v.lead;
     note_shown(g->scanout);
-    bool game_frame = g->frame_rate >= 60 && (has_mesh_draw(g->scene) || !g->scene.ui_instances.empty());
+    bool game_frame = port_pacing_makes_between(g->frame_rate) && (has_mesh_draw(g->scene) || !g->scene.ui_instances.empty());
     bool nothing = sends_nothing(g->scene);
     // A newly loaded frame first has its assets uploaded. Those steps
     // are not a camera cut. Keep the restored history until the next draw.
@@ -5090,7 +5255,9 @@ void vsync_now(VblankPicture &v) {
     if (game_frame) {
         keep_frame(vblank); // (its picture, as every other, a picture between from the frame before: make_own)
     }
-    float t = game_frame || nothing || replay ? between_time(vblank, v.phase) : -1.0f;
+    const OwnPicture own = own_picture(v, game_frame, nothing);
+    const bool timed = own == OwnPicture::moved && (game_frame || nothing || replay);
+    float t = timed ? between_time(vblank, v.phase) : -1.0f;
     if (std::getenv("STA_SCENE_BETWEEN_LOG") != nullptr && t < 0.0f) {
         std::fprintf(stderr, "[port] no between at vblank %llu: %s, kept frame %llu, interval %llu, batches before %zu\n",
                      static_cast<unsigned long long>(vblank), nothing ? "nothing sent" : "a scene that is no frame",
@@ -5103,7 +5270,12 @@ void vsync_now(VblankPicture &v) {
     }
     PictureMotion moved = t >= 0.0f ? moved_matrices(t, target, v.shown_s) : PictureMotion{};
     bool again = !game_frame && moved.empty() && repeats_vblank(v);
-    if (again && !repeat_check()) {
+    if (own == OwnPicture::left_out) {
+        g->own_left_out += v.never_shown ? 0 : 1;
+        if (v.want & PORT_GS_SMALL) {
+            th->pixels.again();
+        }
+    } else if (again && !repeat_check()) {
         show_again(v);
     } else {
         make_own(v, game_frame ? g->frame : g->scene, moved, target, again);
@@ -5189,6 +5361,10 @@ Slot *render_between(const BetweenPicture &b) {
 // would be ready no later; handed out to be shown at its time
 void between_now(const BetweenPicture &b) {
     g->pulled.offered++;
+    if (gives_way(th->inbox.vblanks_behind()) || g->between_rest.resting(port_wall_seconds())) {
+        g->pulled.game_first++;
+        return;
+    }
     for (;;) {
         double now = port_wall_seconds();
         if (now >= g->budget.begin_at_s(PictureKind::between, b.shown_s)) {
@@ -5323,6 +5499,15 @@ bool motion_values(PortStateIo *io, std::vector<T> &values) {
     return true;
 }
 
+bool skeletons_state(PortStateIo *io, Skeletons &skeletons) {
+    if (!motion_values(io, skeletons.list) || !motion_values(io, skeletons.joints)) {
+        return false;
+    }
+    return std::all_of(skeletons.list.begin(), skeletons.list.end(), [&](const Skeleton &s) {
+        return s.first <= skeletons.joints.size() && s.count <= skeletons.joints.size() - s.first;
+    });
+}
+
 bool motion_state(PortStateIo *io) {
     PORT_STATE(io, g->vblanks);
     Scene &frame = g->frame;
@@ -5337,7 +5522,8 @@ bool motion_state(PortStateIo *io) {
     if (!when) return true;
     auto &lead = g->frame_vblank ? g->frame_lead : g->resume_lead;
     PORT_STATE(io, lead);
-    if (!motion_values(io, frame.model_motion) || !motion_values(io, frame.ui_instances) ||
+    if (!motion_values(io, frame.model_motion) || !skeletons_state(io, frame.skeletons) ||
+        !motion_values(io, frame.model_looks) || !motion_values(io, frame.ui_instances) ||
         !motion_values(io, frame.vertices)) return false;
     uint32_t passes = static_cast<uint32_t>(frame.shadows.size());
     PORT_STATE(io, passes);
@@ -5378,7 +5564,8 @@ bool motion_state(PortStateIo *io) {
     PORT_STATE(io, shown);
     PORT_STATE(io, before);
     PORT_STATE(io, g->before_lead);
-    if (!motion_values(io, g->models_before) || !motion_values(io, g->before_ui.instances) ||
+    if (!motion_values(io, g->models_before) || !skeletons_state(io, g->skeletons_before) ||
+        !motion_values(io, g->looks_before) || !motion_values(io, g->before_ui.instances) ||
         !motion_values(io, g->before_ui.vertices) || !g->prisms_before.state(io) ||
         !motion_values(io, frame.steps) || !motion_values(io, frame.draws) ||
         !motion_values(io, frame.feedback_rects) || !motion_values(io, frame.model_draws)) return false;
@@ -5491,6 +5678,9 @@ struct MemoryState {
     static void move(PortStateIo *io, void *data, size_t size) {
         auto *m = reinterpret_cast<MemoryState *>(io); // (io is the first member)
         auto *p = static_cast<uint8_t *>(data);
+        if (size == 0) {
+            return; // (an empty vector's: data may be null)
+        }
         if (!io->loading) {
             m->bytes.insert(m->bytes.end(), p, p + size);
             return;
@@ -5800,8 +5990,12 @@ int scene_vsync(const uint64_t *privileged, int field_parity, PortGsFrame *frame
     v.want = frame != nullptr ? frame->want : 0u;
     v.shown_s = frame != nullptr ? frame->shown_s : 0;
     v.phase = frame != nullptr ? frame->phase : 0.0f;
+    v.never_shown = frame != nullptr && frame->never_shown != 0;
+    if (v.never_shown) {
+        v.want &= ~static_cast<unsigned>(PORT_GS_IMAGE);
+    }
     v.frame_rate = th->frame_rate.load(std::memory_order_relaxed);
-    if (v.frame_rate >= 60) { // (the mark is the player's view only with the setting on: port_mouse_look_lead)
+    if (port_pacing_makes_between(v.frame_rate)) { // (the mark is the player's view only with the setting on: port_mouse_look_lead)
         v.lead = port_mouse_lead_newest_frame();
     }
     bool waits = frame != nullptr && ((frame->want & PORT_GS_PIXELS) || g->pacing == PORT_GS_PICTURE_SAME_VBLANK);
@@ -5868,7 +6062,8 @@ void scene_set_screen(int shader, const PortScreenLook *look) {
 }
 
 void scene_set_frame_rate(int pictures_a_second) {
-    int rate = pictures_a_second < 60 ? 30 : std::min(pictures_a_second, 360); // (port/include/port/pacing.h's)
+    int rate = port_pacing_makes_between(pictures_a_second) ? std::min<int>(pictures_a_second, PORT_PACING_MOST)
+                                                            : PORT_PACING_PS2;
     if (rate != th->frame_rate.load(std::memory_order_relaxed)) {
         if (rate == 30) {
             std::fprintf(stderr, "[port] scene renderer: no pictures between the game's frames (30 a second, as the "
@@ -5925,6 +6120,19 @@ int scene_set_scale(uint32_t scale_x, uint32_t scale_y) {
     return post(change, false) && th->inbox.wait_reply(reply) == 1 ? 1 : 0;
 }
 
+int scene_auto_scale_most() {
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(g->physical, &props);
+    switch (props.deviceType) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+        return PORT_GS_SCALE_MOST;
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+        return 2;
+    default:
+        return 1;
+    }
+}
+
 // (any thread) the GPU and its driver, for a problem report
 void scene_describe(char *out, size_t size) {
     if (size == 0) {
@@ -5978,4 +6186,5 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_billboard,
                                                  scn::scene_shadow_volume,
                                                  scn::scene_ui,
-                                                 scn::scene_capture_between};
+                                                 scn::scene_capture_between,
+                                                 scn::scene_auto_scale_most};

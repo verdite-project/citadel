@@ -238,7 +238,7 @@ static void try_pad(PortPadState state) {
         }
 
         /* the button actions (the rules' bits from the frame, as play_latch_frame gives them) */
-        PlayLatch latch = {0, 0};
+        PlayLatch latch = {0};
         PlayFrame frame = play_latch_frame(&latch, amounts, 1);
         const uint16_t face = PAD_CIRCLE | PAD_CROSS | PAD_TRIANGLE | PAD_SQUARE | PAD_START | PAD_SELECT;
         Weapon game = game_weapon(type, &pad, want);
@@ -288,7 +288,7 @@ static void presets_play_as_the_types(void) {
 /* ---- The game's frame --------------------------------------------------------------------------------------------- */
 static void frames(void) {
     float amounts[PLAY_ACTION_COUNT] = {0};
-    PlayLatch latch = {0, 0};
+    PlayLatch latch = {0};
     PlayFrame frame;
 
     /* a press is the first frame held */
@@ -328,6 +328,68 @@ static void frames(void) {
     CHECK((frame.held & PAD_R3) && (frame.pressed & PAD_R3));
 }
 
+/* One read of the pad in play: the frame, taken by the player code */
+static PlayFrame play_frame(PlayLatch *latch, const float amounts[PLAY_ACTION_COUNT]) {
+    PlayFrame frame = play_latch_frame(latch, amounts, 1);
+
+    play_latch_moved(latch);
+    return frame;
+}
+
+/* Walk forward (toggle): on at a press, off at the next, at Walk back and when play stops */
+static void auto_walk(void) {
+    float amounts[PLAY_ACTION_COUNT] = {0};
+    float *key = &amounts[ACTION_AUTO_WALK - PORT_ACTION_PLAY_FIRST];
+    float *back = &amounts[ACTION_WALK_BACK - PORT_ACTION_PLAY_FIRST];
+    PlayLatch latch = {0};
+
+    CHECK(play_frame(&latch, amounts).axis[AXIS_FORWARD] == 0.0f);
+    *key = 1.0f;
+    CHECK(play_frame(&latch, amounts).axis[AXIS_FORWARD] == 1.0f);
+    CHECK(play_frame(&latch, amounts).axis[AXIS_FORWARD] == 1.0f); /* (held: one press) */
+    *key = 0.0f;
+    CHECK(play_frame(&latch, amounts).axis[AXIS_FORWARD] == 1.0f);
+    *key = 1.0f;
+    CHECK(play_frame(&latch, amounts).axis[AXIS_FORWARD] == 0.0f);
+
+    *key = 0.0f;
+    play_frame(&latch, amounts);
+    *key = 1.0f;
+    play_frame(&latch, amounts);
+    *key = 0.0f;
+    *back = 0.3f;
+    CHECK(play_frame(&latch, amounts).axis[AXIS_FORWARD] == 0.0f);
+    *back = 0.0f;
+    CHECK(play_frame(&latch, amounts).axis[AXIS_FORWARD] == 0.0f); /* (and it stays off) */
+
+    *key = 1.0f;
+    CHECK(play_frame(&latch, amounts).axis[AXIS_FORWARD] == 1.0f);
+    *key = 0.0f;
+    play_latch_frame(&latch, amounts, 1); /* a menu: read after read, nobody moved */
+    CHECK(play_latch_frame(&latch, amounts, 1).axis[AXIS_FORWARD] == 0.0f);
+    *key = 1.0f; /* (pressed there: nothing) */
+    CHECK(play_latch_frame(&latch, amounts, 1).axis[AXIS_FORWARD] == 0.0f);
+    play_latch_moved(&latch);
+    CHECK(play_frame(&latch, amounts).axis[AXIS_FORWARD] == 0.0f);
+}
+
+/* Which actions a stick gave the amount of: the turn, not the same turn from a button */
+static void amounts_from_a_stick(void) {
+    const uint32_t turn_left = UINT32_C(1) << (ACTION_TURN_LEFT - PORT_ACTION_PLAY_FIRST);
+    PortControls controls = port_controls_defaults();
+    float amounts[PLAY_ACTION_COUNT];
+    PortPadState state = {0, CENTRE, CENTRE, 0x00, CENTRE};
+
+    CHECK(play_action_amounts(&controls, fake_amount, &state, amounts) == turn_left);
+    state.rx = CENTRE;
+    CHECK(play_action_amounts(&controls, fake_amount, &state, amounts) == 0);
+    port_controls_apply_preset(&controls, PLAY_PRESET_TYPE_1);
+    state.buttons = PAD_LEFT;
+    CHECK(play_action_amounts(&controls, fake_amount, &state, amounts) == 0);
+    CHECK(amounts[ACTION_TURN_LEFT - PORT_ACTION_PLAY_FIRST] == 1.0f);
+    CHECK(play_axis_action(AXIS_TURN_LEFT) == ACTION_TURN_LEFT && play_axis_action(AXIS_LOOK_UP) == ACTION_LOOK_UP);
+}
+
 static void stick_curve(void) {
     CHECK(play_stick_amount(0x80, 0) == 0.0f && play_stick_amount(0x80, 1) == 0.0f);
     CHECK(play_stick_amount(0x00, 0) == 1.0f && play_stick_amount(0x00, 1) == 0.0f);
@@ -343,6 +405,8 @@ int main(void) {
     stick_curve();
     presets_play_as_the_types();
     frames();
+    auto_walk();
+    amounts_from_a_stick();
     if (failures != 0) {
         fprintf(stderr, "play_controls_test: %d failures (%d pads)\n", failures, pads_tried);
         return 1;

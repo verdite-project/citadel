@@ -47,6 +47,9 @@ typedef struct {
                                on the pictures' clock it is shown at a tick up to one after the vblank's moment,
                                port/include/port/pacing.h): a renderer making pictures between shows it at that
                                phase, as it does its pictures between */
+    int never_shown;        /* asked: no tick of the pictures' clock falls in this vblank (45 pictures a second, a game
+                               speed), so its picture is not shown: a renderer with take_picture
+                               hands none out, and need not draw it */
 } PortGsFrame;
 
 /* A renderer's Vulkan device, for a window that draws on it (port/include/port/window.h). The instance has the
@@ -116,6 +119,7 @@ typedef struct PortGsModel {
     const PortModelState *state;
     const PortModelTexture *texture;
     PortDrawMaterial surface;
+    PortDrawSkeleton skeleton; /* state->record->skeleton's; joints NULL: none */
 } PortGsModel;
 
 /* One active Sfx_DrawBillboard particle. Position is in the world, size is before projection,
@@ -175,7 +179,8 @@ typedef struct PortGsUiQuad {
 typedef enum PortLayerKind {
     PORT_LAYER_NONE, PORT_LAYER_PREPARE, PORT_LAYER_BLUR, PORT_LAYER_WATER,
     PORT_LAYER_ECHO, PORT_LAYER_FILTER, PORT_LAYER_CLEAR, PORT_LAYER_DEPTH,
-    PORT_LAYER_HISTORY, PORT_LAYER_FLASH, PORT_LAYER_LETTERBOX, PORT_LAYER_BRIGHTEN, PORT_LAYER_MOVIE
+    PORT_LAYER_HISTORY, PORT_LAYER_FLASH, PORT_LAYER_LETTERBOX, PORT_LAYER_BRIGHTEN, PORT_LAYER_MOVIE,
+    PORT_LAYER_SHIFT /* the source moved, on the even rows only (an interlaced TV's next field) */
 } PortLayerKind;
 typedef struct PortScreenLayer {
     PortLayerKind kind;
@@ -278,6 +283,9 @@ typedef struct {
     /* Headless diagnostics only. Render the requested phase of the last
        vblank and wait for its pixels. Zero means there is no such picture. */
     int (*capture_between)(PortGsFrame *frame);
+    /* The most the automatic resolution (port/include/port/auto_scale.h) draws down on this GPU: a card of its own
+       PORT_GS_SCALE_MOST, one in the processor 2, a software one 1. After open. NULL: 1. */
+    int (*auto_scale_most)(void);
 } PortGsRenderer;
 
 extern const PortGsRenderer port_gs_native;   /* port/gs/native/gs_vulkan.c */

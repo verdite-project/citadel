@@ -13,18 +13,19 @@
    The table is a value (PortControls): read from settings.json at the start (port/include/port/settings.h) and set
    with port_controls_set before the window opens; changed by the player menu on the game's thread after that.
 
-   settings.json: "controls": {"trigger_press": 50, "invert_stick_x": false, "invert_stick_y": false,
+   settings.json: "controls": {"trigger_press": 50, "stick_turn_speed": 100, "invert_stick_x": false, "invert_stick_y": false,
                                "mouse_look": true, "mouse_sensitivity": 1.0, "invert_y": false, "mouse_lead": false,
                                "play_preset": "type_4",
                                "bindings": {"cross": ["key:Backspace", "none", "pad:a", "none"], ...}}
    "bindings" holds only the actions that differ from their defaults (a play action's: its preset's), each as its four
    slots.
 
-   Not here (Holyland's, later or not for STA): Holyland's twin-stick turn speed, the mods' keys. */
+   Not here (Holyland's, later or not for STA): the mods' keys. */
 #ifndef PORT_CONTROLS_H
 #define PORT_CONTROLS_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "port/input.h"
 
@@ -70,6 +71,7 @@ typedef enum {
        play in place of the pad; the menus never see them */
     ACTION_WALK_FORWARD,
     ACTION_WALK_BACK,
+    ACTION_AUTO_WALK,    /* a press walks on forward by itself, the next (or walking back) stops; no key at first */
     ACTION_TURN_LEFT,
     ACTION_TURN_RIGHT,
     ACTION_STRAFE_LEFT,
@@ -132,9 +134,15 @@ enum {
 #define PORT_TRIGGER_PRESS_MAX 95
 #define PORT_TRIGGER_PRESS_DEFAULT 50
 
+/* Stick Turn Speed: how fast a stick bound to turning or looking turns the view, in percent of the game's speed */
+#define PORT_STICK_TURN_SPEED_MIN 50
+#define PORT_STICK_TURN_SPEED_MAX 300
+#define PORT_STICK_TURN_SPEED_DEFAULT 100
+
 typedef struct {
     int bindings[ACTION_COUNT][BINDING_SLOTS];
     int trigger_press;  /* PORT_TRIGGER_PRESS_MIN to _MAX */
+    int stick_turn_speed; /* PORT_STICK_TURN_SPEED_MIN to _MAX */
     int invert_stick_x; /* the controller's right stick turned around, left for right (0 or 1) */
     int invert_stick_y; /* up for down */
     int mouse_look;     /* port/include/port/mouse_look.h: 0 or 1 */
@@ -179,8 +187,8 @@ const PortControls *port_controls(void);
    (an SDL_Gamepad, or NULL) hold now, as the pad. The port's own actions and the play actions are not in it. */
 PortPadState port_controls_read(int keyboard_focused, void *sdl_gamepad);
 /* (port/platform/window_sdl.c) The same devices read through the play actions' slots: each one's amount, 0 to 1
-   (out[action - PORT_ACTION_PLAY_FIRST]) */
-void port_controls_read_play(int keyboard_focused, void *sdl_gamepad, float out[PLAY_ACTION_COUNT]);
+   (out[action - PORT_ACTION_PLAY_FIRST]); returns the actions a stick gave the amount of, a bit each */
+uint32_t port_controls_read_play(int keyboard_focused, void *sdl_gamepad, float out[PLAY_ACTION_COUNT]);
 /* (port/platform/window_sdl.c) The port's own action an SDL event presses (a key not repeated, a mouse button, a
    controller's button or trigger or extra button going down), or -1 */
 int port_controls_host_action(const void *sdl_event);

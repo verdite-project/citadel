@@ -15,6 +15,7 @@ extern "C" {
 #include "port/anisotropy.h"
 #include "port/antialias.h"
 #include "port/automap.h"
+#include "port/auto_scale.h"
 #include "port/controls.h"
 #include "port/fov.h"
 #include "port/game_speed.h"
@@ -62,11 +63,14 @@ const auto antialias_methods = labelled<PORT_AA_COUNT>(antialias_entry);
 const auto screen_shaders = labelled<PORT_SCREEN_COUNT>(screen_entry);
 const auto hud_fades = labelled<PORT_HUD_FADE_COUNT>(hud_fade_entry);
 
-constexpr Choice scales[] = {{"1x (640 x 448)", 1},   {"2x (1280 x 896)", 2},  {"3x (1920 x 1344)", 3},
+constexpr Choice scales[] = {{"Automatic", PORT_SCALE_AUTO},
+                             {"1x (640 x 448)", 1},   {"2x (1280 x 896)", 2},  {"3x (1920 x 1344)", 3},
                              {"4x (2560 x 1792)", 4}, {"5x (3200 x 2240)", 5}, {"6x (3840 x 2688)", 6}};
-static_assert(std::size(scales) == PORT_GS_SCALE_MOST);
+static_assert(std::size(scales) == PORT_GS_SCALE_MOST + 1);
 constexpr Choice anisotropy_taps[] = {{"Off", 1}, {"2x", 2}, {"4x", 4}, {"8x", 8}, {"16x", 16}};
 constexpr Choice frame_rates[] = {{"30 (the PS2's)", 30},
+                                  {"40", 40},
+                                  {"45", 45},
                                   {"60", 60},
                                   {"120", 120},
                                   {"144", 144},
@@ -154,7 +158,12 @@ const SettingRow display_rows[] = {
 bool scene_renderer() { return port_gs_makes_pictures_between() != 0; }
 bool between_pictures() { return scene_renderer() && (port_options.draw_native || port_options.native_draw); }
 bool scales_live() { return port_gs_scales_live() != 0; }
-int get_scale() { return port_options.scale; }
+int get_scale() { return port_gs_scale_chosen(); }
+void describe_scale(int scale, char *out, size_t size) {
+    if (scale == PORT_SCALE_AUTO) {
+        std::snprintf(out, size, "Automatic (%dx)", port_options.scale);
+    }
+}
 void set_scale(int scale) { port_gs_set_scale(scale); }
 int get_frame_rate() { return port_options.frame_rate; }
 void set_frame_rate(int rate) { port_gs_set_frame_rate(rate); }
@@ -264,19 +273,19 @@ constexpr std::array<Choice, std::size(retro_presets)> retro_preset_choices = []
 const SettingRow graphics_rows[] = {
     {"Resolution",
      "A multiple of the PS2's 640 x 448 the 3D is drawn at, then fitted to the window. Higher is sharper and asks more "
-     "of the graphics card.",
+     "of the graphics card.\nAutomatic: as large as the window shows it.",
      RowKind::choice,
      scales,
      {},
      get_scale,
      set_scale,
      nullptr,
-     nullptr,
+     describe_scale,
      nullptr,
      scales_live},
     {"Frame Rate",
      "Pictures a second in play. Above 30, pictures are drawn between the game's own, its 3D moved part of the way.\n"
-     "The Screen's: as many as the screen shows.",
+     "The Screen's: as many as the screen shows. 40 is even on a 120 Hz screen, 45 on a 90 Hz one.",
      RowKind::choice,
      frame_rates,
      {},
@@ -935,6 +944,15 @@ void set_invert_stick_y(int on) {
     c.invert_stick_y = on;
     port_controls_set(&c);
 }
+// (in percent of the game's speed)
+constexpr Choice stick_turn_speeds[] = {{"0.5x", 50}, {"0.75x", 75}, {"1x (the PS2's)", 100}, {"1.5x", 150},
+                                        {"2x", 200}, {"2.5x", 250}, {"3x", 300}};
+int get_stick_turn_speed() { return port_controls()->stick_turn_speed; }
+void set_stick_turn_speed(int percent) {
+    PortControls c = controls_now();
+    c.stick_turn_speed = percent;
+    port_controls_set(&c);
+}
 int get_trigger_press() { return port_controls()->trigger_press; }
 void set_trigger_press(int percent) {
     PortControls c = controls_now();
@@ -985,6 +1003,13 @@ const SettingRow controls_rows[] = {
      {},
      get_invert_stick_y,
      set_invert_stick_y},
+    {"Stick Turn Speed",
+     "How fast a stick turns you and looks up and down. Keys, buttons and the mouse are not changed.",
+     RowKind::choice,
+     stick_turn_speeds,
+     {},
+     get_stick_turn_speed,
+     set_stick_turn_speed},
     {"Trigger Press Point",
      "How far the triggers are pulled before they press, when bound as buttons (L2 and R2). Lower presses sooner.",
      RowKind::number,
@@ -1145,12 +1170,20 @@ std::array<SettingRow, BINDING_ROWS> make_binding_rows() noexcept {
 
 const auto binding_rows = make_binding_rows();
 
+// ---- Quit -----------------------------------------------------------------------------------------------------------
+// (a section of its own, the last: easy to find, and never a press away from a setting)
+
+const SettingRow quit_rows[] = {
+    {"Quit to Desktop", "Closes Citadel. Play since your last save is lost.", RowKind::action, {}, {}, nullptr, nullptr,
+     port_window_ask_quit},
+};
+
 const SettingTab tabs[] = {
     {"display", "Display", display_rows},        {"graphics", "Graphics", graphics_rows},
     {"interface", "Interface", interface_rows},  {"sound", "Sound", sound_rows},
     {"controls", "Controls", controls_rows},
     {"bindings", "Key Bindings", binding_rows},  {"gameplay", "Gameplay", gameplay_rows},
-    {"report", "Report a Problem", report_rows},
+    {"report", "Report a Problem", report_rows}, {"quit", "Quit", quit_rows},
 };
 
 } // namespace

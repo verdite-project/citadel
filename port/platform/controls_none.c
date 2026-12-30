@@ -11,6 +11,7 @@ PortControls port_controls_defaults(void) {
 
     memset(&controls, 0, sizeof(controls));
     controls.trigger_press = PORT_TRIGGER_PRESS_DEFAULT;
+    controls.stick_turn_speed = PORT_STICK_TURN_SPEED_DEFAULT;
     controls.mouse_sensitivity = 1.0;
     controls.play_preset = PLAY_PRESET_DEFAULT;
     return controls;
@@ -75,10 +76,11 @@ PortPadState port_controls_read(int keyboard_focused, void *sdl_gamepad) {
     return state;
 }
 
-void port_controls_read_play(int keyboard_focused, void *sdl_gamepad, float out[PLAY_ACTION_COUNT]) {
+uint32_t port_controls_read_play(int keyboard_focused, void *sdl_gamepad, float out[PLAY_ACTION_COUNT]) {
     (void)keyboard_focused;
     (void)sdl_gamepad;
     memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
+    return 0;
 }
 
 int port_controls_host_action(const void *sdl_event) {

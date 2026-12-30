@@ -1,7 +1,9 @@
 # Native model and effect records
 
-Use `--renderer scene --draw native` to run the game through the record callbacks in
-[gs_backend.h](../port/include/port/gs_backend.h). Use `--draw ps2` for the VU1 path.
+The scene renderer draws from the record callbacks in [gs_backend.h](../port/include/port/gs_backend.h) by default
+(`--draw native`, since 28 December 2026). Use `--draw ps2` for the VU1 path.
+`python3 tools/native_check.py --out DIR` checks all of it without a person and exits with pass or fail.
+Its `wander` stage plays each area at random, the same way for the same `--seed`; another number finds other draws.
 The older `--native-draw` switch controls diversion of strips produced by VU1.
 
 ## Draw order and fallback
@@ -29,7 +31,9 @@ The game supplies blend factors, alpha and depth tests, depth writes, fog, wrapp
 colour modulation. The game also supplies per-pixel blending for texture animation. Use
 `STA_MATERIAL_CHECK=1` to compare effective draw state against the original registers. This check
 retains the uploads. UI also checks inherited state during normal play and uses the compatible
-material when a menu changes state outside the sprite queue.
+material when a menu changes state outside the sprite queue. It accepts inherited state that leaves
+the picture as recorded: either cover equation for an opaque untextured rectangle, and either wrap mode
+for a sprite read from within its texture ([scn_ui_state.h](../port/gs/scene/scn_ui_state.h)).
 
 [model_texture.c](../port/platform/model_texture.c) decodes level zero from TTIX entries for RGBA32,
 PSMT8 and PSMT4 with 32-bit CSM1 palettes. It validates the transfer dimensions and bounds, preserves
@@ -64,13 +68,39 @@ The original boundaries remain available with `STA_SHADOW_PASS_FALLBACK=1`. Acro
 41 and the area 61 menu, all 28 paired images were identical. `STA_SHADOW_RECORD_FALLBACK=1`
 restores VU1 extrusion and `STA_SHADOWS=ps2` also selects the original packet mask.
 
-## Running the experimental renderer
+## Between the game's frames
+
+The game poses its models 30 times a second. A picture between two of its frames has every model part of the way
+from the frame before ([scn_skeleton.h](../port/gs/scene/scn_skeleton.h), since 28 December 2026):
+
+- The game hands over each model's whole skeleton, each bone with the one it hangs on (`port_draw_skeleton`). A joint
+  is moved in its parent's space, turned at an even rate, and put back on the parent where that is by then. A limb
+  swings in an arc and stays on its body. Moved each on its own in a straight line, as before, the bones of a fast
+  creature came out up to 75 units too short, and a mesh with one bone turning more than 46 degrees in a game frame,
+  or going more than 128 units, was not moved at all: a creature's arm jerked through its blow at 30 a second.
+- Joints on the root are moved on their own. The root of the player's arms turns with the view, and the joints on it
+  turn back.
+- A joint stays where the frame has it on its parent when it went more than 600 units (the fastest projectiles go
+  500, a teleport thousands) or turned more than 2.8 radians.
+- When the game changes to another animation without blending into it (the player's arms as an attack starts), the
+  new pose is there at once, as on the PS2, unless it is close to the old one.
+- A mesh come into view is moved too: its skeleton was known in the frame before.
+- Map parts and particles have no skeleton and are moved each on its own, within the same limits.
+- The light, the fog and the water's waves are moved with the model, and so are a batch's colours and a particle's
+  colour, size and spin. A particle's picture on its sheet and animated textures change as the game changes them.
+
+`STA_MOTION_CHECK=1` measures it: of every three game frames the outer two are taken as if the middle one had not been
+drawn, and the pose half way is compared with the game's own middle one. Over 40 seconds of random play in each of the
+28 areas the joints were 1.8 units off on average, 8.0 had they not been moved, though the gap is twice the real one.
+`native_check.py`'s `motion` stage holds it there. The PS2's path (`--draw ps2`) moves its batches as before.
+
+## Running it
 
 ```text
 citadel --disc PATH --renderer scene --draw native --render-size 2560x1440 --widescreen=16:9
 ```
 
-The setting `"draw": "native"` selects this path on restart. The default is `"ps2"`. The independent
+The setting `"draw_path": "ps2"` selects the VU1 path on restart. The default is `"native"`. The independent
 `--renderer native` switch selects the older compute renderer. A fixed `--render-size WIDTHxHEIGHT` accepts
 640 to 3840 pixels across and 448 to 2160 down, including non-integer multiples of 640x448. The 3D targets,
 depth, UI and post-processing use this raster. Set the widescreen shape separately. Omit the fixed size
@@ -84,13 +114,18 @@ original draw or by fog carry. The GPU check treats a visibility mismatch as a f
 fog intensities match exactly.
 
 The maps draw many faces twice, in two meshes, one over the other: the same three corners, often in
-another order. The GS's whole-number Z ties there and the later mesh shows. In D32F the depth of the two
-differed in its last bits, by the order the corners were clipped and rasterised in, and the pair flashed as
-the idle view swayed (area 33's glowing cracks). `scn_model.vert` takes each triangle's corners in the order
-of their model positions (`corner_in_order`), so both faces have the same depth and the depth test ties as
-the GS's. Faces that share a plane but not their three corners can still differ by rounding.
-The order also picks the diagonal of a face clipped at the picture's edge, which moves its light and fog by
-a few levels (15 at most over the 28 area starts, areas 70 and 91 as near to paraLLEl-GS as before).
+another order. The GS's whole-number Z ties there and the later mesh shows; native's 16-bit depth does the same.
+A triangle's corners are taken in the strip's order, as VU1's clipper takes them. (While the depth was D32F they were
+sorted by place, or area 33's glowing cracks flashed. That moved the diagonals of a face clipped at the picture's edge,
+and with them its light: a wall of area 60 twice as bright in one corner. With D16 the cracks are as still either way.)
+
+Since 2026-12-28 native drawing has the 16-bit depth of the game's own Z buffers (`D16_UNORM`; Holyland's
+`depth-by-layers.md` came to the same). Whole numbers tie by themselves, wherever two surfaces come within a level, and
+the later draw shows. D32F lost layers the maps lay over a surface as meshes of their own: the moss on area 61's
+pillars. Over 1,344 pictures of random play in 28 areas, where the two depths drew differently D16 was nearer the PS2's
+way in 2,844 blocks of 4 by 4 pixels and D32F in 4; pixels that flicker (standing, turning and walking, 60 Hz, 3x) were
+as many with either. `STA_NATIVE_D32=1` brings D32F back to compare (its
+cracks flash), and the rest of this section, up to the pairing of poses, is about it.
 
 Objects set into the map lie in its planes too: a wall that breaks can cover the map's own wall and ceiling around
 the hole (area 43), cut into other triangles and placed by a matrix of its own. The game draws an area's parts
@@ -100,7 +135,7 @@ either way, and the ceiling came through the wall in patches that changed as the
 that is not a map part (`model_draw_over_map`, from `PORT_DRAW_MAP_PART`) is therefore taken as half a level nearer
 (`nearer_levels` in `scn_model.vert`); particles keep their depth. Half, since whole numbers put a surface d levels
 behind another (0 <= d <= 1) at the same Z in a share 1 - d of the places: up to half a level the object shows more
-often than not. `STA_NATIVE_D16=1` ties by itself and gets none.
+often than not. D16 ties by itself and gets none.
 
 Still left to rounding: two parts of the map that overlap without sharing their corners, and two objects that do.
 Where two areas are loaded, the second's parts are drawn after the first's objects and would win those ties on the
@@ -125,14 +160,15 @@ The history surface keeps its logical 320x224 address and receives twice the den
 The copy and flash use the full image, with separate records for the brightness fade and letterbox
 bars. Radial blur and glow sample one full-resolution image for every ring, including the tint and
 optional softening. The water pass uses the game's 10x7 grid, interpolated offsets and letterbox
-bounds. Echo and colour filter draws remain in layer order. An in-place layer takes a single
+bounds. Echo and colour filter draws remain in layer order; the flicker filter is an echo half a pixel off, and the
+TV mode's shift draws the even rows of the frame before. An in-place layer takes a single
 snapshot. Movie frames go straight to transient RGBA textures. Native clears replace the two
 environment sprites and ten depth strips. Dual rendering retains the original packets.
 
 ## Isolating differences
 
 - `STA_NATIVE_MATERIALS=0` keeps the previous pixel arithmetic and depth format for geometry comparisons.
-- `STA_NATIVE_D16=1` restores the original depth format independently of material shading.
+- `STA_NATIVE_D32=1` gives native drawing a float depth instead of the game's 16 bits.
 - `STA_BILLBOARD_RECORD_FALLBACK=1` restores the VU1 billboard path for motion comparisons.
 - `STA_NATIVE_UI=0` sends UI and screen draws through their original packets.
 - `STA_SCREEN_RECORD_FALLBACK=1` isolates the screen passes while leaving UI records enabled.
@@ -226,7 +262,7 @@ For a geometry-only comparison set `STA_NATIVE_MATERIALS=0`, `STA_TEXTURE_UPLOAD
 and `STA_SCREEN_RECORD_FALLBACK=1`. The diagnostic path reproduces wrapped billboard corners
 and the original per-vertex and particle colour conversion. When VU1 also runs it reads the point
 lights at the same instant as the reference. Normal rendering uses frame-stable light records, unwrapped particle
-positions, floating-point shading, D32F and the native screen layers.
+positions, floating-point shading, D32F (until 2026-12-28) and the native screen layers.
 
 With those layers isolated, 32-frame 30 Hz runs of `tools/native_motion.py` with 32-pixel tiles
 passed the default spatial and temporal thresholds for the boatman and areas 11, 70 and 91. With
@@ -258,7 +294,8 @@ throughout that sequence.
 Normal native rendering keeps the last valid blend for a zero-weight update and still publishes it
 to the active buffer. The reference, packet recording, dual-renderer comparison and
 `STA_NATIVE_MATERIALS=0` retain the original inputs. Consequently, use a normal native run to
-judge the correction. The before/after census captures changed in 18 area starts and the area 61
+judge the correction. `STA_SAME_LIGHT=1`, to compare whole pictures, gives
+every way of drawing the corrected fog, and native drawing the point lights a frame ahead, as VU1 reads them. The before/after census captures changed in 18 area starts and the area 61
 menu. All 20 paired PS2 draw captures from areas 43 and 63 remained identical.
 
 Run `python tools/native_fog_test.py --out out/fog --render-size 2560x1440` with `STA_DISC` set.

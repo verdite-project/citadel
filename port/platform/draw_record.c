@@ -22,6 +22,8 @@
 #define MARK_BITS 0x7FFFu
 #define BILLBOARD_MARK (VIF_MARK | 0x10000u) /* MARK's unused NUM field distinguishes the effects */
 #define PARTICLES 8192u
+#define SKELETONS 2048u /* (a frame draws a few hundred models at most) */
+#define JOINTS 32768u
 
 typedef struct {
     const void *sprite;
@@ -49,6 +51,14 @@ static DrawRecordKept records[RECORDS];
 static DrawBatchKept batches[BATCHES];
 static DrawStateKept states[STATES];
 static DrawPointLightsKept point_light_sets[POINT_LIGHT_SETS];
+typedef struct {
+    PortDrawSkeleton is; /* (without its joints) */
+    uint64_t first;      /* its first joint's serial */
+} Skeleton;
+
+static Skeleton skeletons[SKELETONS];
+static PortDrawJoint joints[JOINTS];
+static uint64_t skeleton_serial, joint_serial;
 static uint64_t record_serial; /* the next one's */
 static uint64_t batch_serial;
 static uint64_t state_serial;
@@ -130,8 +140,19 @@ void port_draw_billboard_material(uint32_t mark, const PortDrawMaterial *surface
     }
 }
 
+/* STA_SAME_LIGHT, to compare whole pictures: the PS2's way of drawing gets the native fog, and native drawing the
+   point lights as VU1 reads them, a frame ahead */
+static int same_light(void) {
+    static int same = -1;
+
+    if (same < 0) {
+        same = getenv("STA_SAME_LIGHT") != NULL;
+    }
+    return same;
+}
+
 int port_draw_blend_fog(float total) {
-    return !native_fog || total != 0.0f;
+    return !(native_fog || same_light()) || total != 0.0f;
 }
 
 int port_draw_native_on(void) {
@@ -452,6 +473,40 @@ void port_draw_frame_sent(void) {
     }
 }
 
+/* NULL: none, or its joints are written over */
+static const Skeleton *skeleton_of(uint64_t number) {
+    const Skeleton *s = &skeletons[(number - 1) % SKELETONS];
+
+    return number != 0 && number <= skeleton_serial && skeleton_serial - number < SKELETONS &&
+                           joint_serial - s->first <= JOINTS
+                   ? s
+                   : NULL;
+}
+
+uint64_t port_draw_skeleton(const PortDrawSkeleton *skeleton) {
+    const uint32_t count = skeleton->count;
+    const size_t bytes = count * sizeof(joints[0]);
+    const Skeleton *last = skeleton_of(skeleton_serial);
+    const uint32_t to_end = JOINTS - (uint32_t)(joint_serial % JOINTS);
+
+    if (!port_draw_records_on() || count == 0 || count > PORT_DRAW_JOINTS) {
+        return 0;
+    }
+    if (last != NULL && last->is.identity == skeleton->identity && last->is.count == count &&
+        last->is.motion == skeleton->motion && last->is.motion_s == skeleton->motion_s &&
+        memcmp(&joints[last->first % JOINTS], skeleton->joints, bytes) == 0) {
+        return skeleton_serial;
+    }
+    if (to_end < count) {
+        joint_serial += to_end; /* (kept in one piece) */
+    }
+    skeletons[skeleton_serial % SKELETONS] = (Skeleton){*skeleton, joint_serial};
+    skeletons[skeleton_serial % SKELETONS].is.joints = NULL;
+    memcpy(&joints[joint_serial % JOINTS], skeleton->joints, bytes);
+    joint_serial += count;
+    return ++skeleton_serial;
+}
+
 uint32_t port_draw_model(const PortDrawRecord *record) {
     DrawRecordKept *kept;
 
@@ -741,7 +796,7 @@ static int prepare(const DrawRecordKept *k) {
     /* VU1 sees the live double-buffered Glow table at DMA time. Match that
        input for the vertex comparison. Native motion keeps the frame's own
        lights, frozen when the game handed over the frame. */
-    if (compare_lighting && r->point_light_count && lights) {
+    if ((compare_lighting || same_light()) && r->point_light_count && lights) {
         for (uint32_t i = 0; i < r->point_light_count; ++i) {
             chain.reference_lights[i] = *lights->at[i];
         }
@@ -942,6 +997,12 @@ int port_draw_skip_run(uint32_t pc) {
     draw.batch = b->index;
     draw.serial = (uint32_t)k->serial;
     draw.state = &chain.inputs;
+    if (skeleton_of(k->record.skeleton) != NULL) {
+        const Skeleton *skeleton = skeleton_of(k->record.skeleton);
+
+        draw.skeleton = skeleton->is;
+        draw.skeleton.joints = &joints[skeleton->first % JOINTS];
+    }
     if (b->prim & PORT_PRIM_TEXTURED) {
         draw.texture = b->texture;
         port_census_add(draw.texture ? PORT_CENSUS_MODEL_TEXTURE : PORT_CENSUS_MODEL_TEXTURE_FALLBACK, 1);
@@ -956,9 +1017,10 @@ int port_draw_skip_run(uint32_t pc) {
     if (b->pass == PORT_PASS_LIGHT_MAP) {
         port_census_add(PORT_CENSUS_RECORD_LIGHT_MAP, 1);
         draw.texture = b->light_map;
-        /* The game's second context (GsPkt_ResetFrame) adds the light texture by source alpha. */
+        /* The game's second context (GsPkt_ResetFrame) adds the light texture by source alpha. An effect drawn before
+           leaves its depth writes off (Gfx_ResetBlendState). */
         draw.surface = (PortDrawMaterial){.valid = draw.texture != NULL, .textured = 1, .gouraud = 1,
-            .blend = 1, .alpha_b = 2, .alpha_d = 1, .depth_test = 2, .depth_write = 1, .linear = 1,
+            .blend = 1, .alpha_b = 2, .alpha_d = 1, .depth_test = 2, .depth_write = !chain.effect_reset, .linear = 1,
             .texture_alpha = 1, .context = 1};
         count_material(&draw.surface, draw.texture);
         draw.pass = PORT_MODEL_LIGHT_MAPPED;
@@ -1004,6 +1066,7 @@ void draw_record_reset(void) {
     shadow_pass_active = 0;
     previous = submitted = (DrawCursor){0};
     record_serial = 0;
+    skeleton_serial = joint_serial = 0;
     batch_serial = 0;
     state_serial = 0;
     point_light_serial = 0;
@@ -1014,6 +1077,30 @@ void draw_record_reset(void) {
 
 static uint64_t kept_from(uint64_t first, uint64_t end, uint64_t size) {
     return end > size && end - size > first ? end - size : first;
+}
+
+/* The skeletons the kept records name, from the first one's on (the numbers only rise) */
+static int skeletons_state(PortStateIo *io, uint64_t first_record) {
+    uint64_t number = 0;
+
+    PORT_STATE(io, skeleton_serial);
+    PORT_STATE(io, joint_serial);
+    for (uint64_t i = first_record; i < record_serial && number == 0; i++) {
+        number = records[i % RECORDS].record.skeleton;
+    }
+    if (number == 0) {
+        return 1;
+    }
+    for (number = kept_from(number - 1, skeleton_serial, SKELETONS); number < skeleton_serial; number++) {
+        Skeleton *s = &skeletons[number % SKELETONS];
+
+        PORT_STATE(io, *s);
+        if (s->is.count > PORT_DRAW_JOINTS || s->first % JOINTS + s->is.count > JOINTS) {
+            return 0;
+        }
+        port_state_bytes(io, &joints[s->first % JOINTS], s->is.count * sizeof(joints[0]));
+    }
+    return 1;
 }
 
 /* Vblank is never inside a DMA transfer. The in-progress frame and the
@@ -1049,6 +1136,9 @@ int port_draw_pending(PendingDrawState *s) {
 
     for (uint64_t i = kept_from(previous.records, record_serial, RECORDS); i < record_serial; ++i) {
         PORT_STATE(io, records[i % RECORDS]);
+    }
+    if (!skeletons_state(io, kept_from(previous.records, record_serial, RECORDS))) {
+        return 0;
     }
     for (uint64_t i = kept_from(previous.states, state_serial, STATES); i < state_serial; ++i) {
         PORT_STATE(io, states[i % STATES]);

@@ -107,7 +107,7 @@ static void usage(void) {
         "  --renderer NAME    scene: the scene renderer, Vulkan 1.3's rasteriser (the default); native: the\n"
         "                     port's Vulkan 1.1 compute renderer; gs: paraLLEl-GS, the reference; none: draw nothing\n"
         "  --scale 1-6        with --renderer scene: draw at 1 to 6 times the PS2's size (1; the menu's Resolution,\n"
-        "                     live)\n"
+        "                     live); auto: as large as the window shows it\n"
         "  --render-size WIDTHxHEIGHT  fixed native scene raster, from 640x448 through 3840x2160\n"
         "  --compare-renderers draw with the renderer chosen and paraLLEl-GS; --dump-frames writes each one's\n"
         "                     picture and says how they differ\n"
@@ -124,7 +124,9 @@ static void usage(void) {
         "  --vu1 c|interp|check  (developers) VU1's programs in C (the default), interpreted, or both,\n"
         "                     compared run by run\n"
         "  --language ja|en   original Japanese disc text or built-in English by Mord of Swoonlight\n"
-        "  --draw native|ps2  experimental model records or the default VU1 path (--renderer scene)\n"
+        "  --draw native|ps2  with --renderer scene: drawn from the game's own models, effects, 2D and screen passes\n"
+        "                     (native, the default), or from what VU1 and the GS are given (ps2, to compare;\n"
+        "                     docs/NATIVE_RECORDS.md)\n"
         "  --native-draw on|off  with --renderer scene: VU1's mesh batches drawn from their vertices and matrices\n"
         "                     by the GPU, not from the strips VU1 makes of them (on)\n"
         "  --frame-rate 30|60-360|screen with --renderer scene and --native-draw on: 60 draws a picture between\n"
@@ -164,7 +166,8 @@ static void usage(void) {
         "  --profile-at V:S:FILE (developers) a profile run from vblank V for S seconds, saved to FILE\n"
         "  --debug-at WHAT@V[,...] (developers) at vblank V as if a key were pressed: flash (F8), profiler\n"
         "                     (Shift+P), run, slowest, save (its Shift+H, U, B), shot (the window to a PNG),\n"
-        "                     scale1 to scale6 (the menu's Resolution), quick-save, quick-load, state-save,\n"
+        "                     scale1 to scale6, scale-auto (the menu's Resolution),\n"
+        "                     window-720, window-1440 (the window's size), quick-save, quick-load, state-save,\n"
         "                     state-load (F2, F4, F5, F7)\n"
         "  --state-save-at V[:SLOT],...  save a state at vblank V (to slot SLOT, 0 by default; docs/SAVE_STATES.md)\n"
         "  --state-load [V:]SLOT  load slot SLOT's state before the game starts (or at vblank V)\n"
@@ -248,6 +251,7 @@ static void set_defaults(void) {
     port_options.anisotropy = PORT_ANISO_OFF;
     port_options.screen_look = port_screen_look_defaults();
     port_options.native_draw = 1;
+    port_options.draw_native = 1;
     port_options.frame_rate = 60;
     port_options.game_speed_q = PORT_GAME_SPEED_LEAST_Q;
     port_options.hud_fade = PORT_HUD_FADE_OFF;
@@ -369,7 +373,8 @@ static void parse_options(int argc, char **argv) {
                 exit(2);
             }
         } else if (strcmp(arg, "--scale") == 0 && i + 1 < argc) {
-            port_options.scale = (int)strtol(argv[++i], NULL, 10);
+            port_options.scale_auto = strcmp(argv[++i], "auto") == 0;
+            port_options.scale = port_options.scale_auto ? 1 : (int)strtol(argv[i], NULL, 10);
             if (port_options.scale < 1 || port_options.scale > PORT_GS_SCALE_MOST) {
                 usage();
                 exit(2);
@@ -395,7 +400,8 @@ static void parse_options(int argc, char **argv) {
             long rate = strcmp(argv[++i], "screen") == 0 ? PORT_PACING_SCREEN : strtol(argv[i], &end, 10);
 
             if ((end != NULL && (end == argv[i] || *end != '\0')) || !port_pacing_valid(rate)) {
-                fprintf(stderr, "--frame-rate wants 30, 60 to %d or screen, not %s\n", PORT_PACING_MOST, argv[i]);
+                fprintf(stderr, "--frame-rate wants 30, %d to %d or screen, not %s\n", PORT_PACING_LEAST,
+                        PORT_PACING_MOST, argv[i]);
                 exit(2);
             }
             port_options.frame_rate = (int)rate;

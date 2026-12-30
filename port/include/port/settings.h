@@ -19,7 +19,7 @@ extern "C" {
 
 typedef struct {
     int renderer;    /* PORT_RENDERER_*: from the next start */
-    int scale;       /* the scene renderer's, 1 to 6 (PORT_GS_SCALE_MOST): live (Graphics > Resolution) */
+    int scale;       /* the scene renderer's, 1 to 6 (PORT_GS_SCALE_MOST) or PORT_SCALE_AUTO: live (Graphics > Resolution) */
     int frame_rate;  /* 30, 60 to 360, or "screen" (PORT_PACING_SCREEN): port/include/port/pacing.h */
     int native_draw; /* 0 or 1 */
     int ps2_scanout; /* 0 or 1 */
@@ -48,7 +48,9 @@ typedef struct {
                               (port/ui/setup_model.hpp's SETUP_VERSION; 0: never, and it shows) */
     PortVolumes volumes;   /* "audio": {"volume", "mute", "music", "effects", "area_music", "menu_sounds"}
                               (port/include/port/volume.h; Holyland's "volume" and "mute"): live */
-    int draw_native; /* "draw": "native" for model records, "ps2" for VU1 */
+    int draw_native; /* "draw_path": "native" from the game's own draws, "ps2" from VU1's and the GS's packets. (Until
+                        2026-12-28 "draw", which every settings.json holds as "ps2", the default it was written with:
+                        that key is left unread, so that the default now reaches them) */
     int english; /* "language": "ja" (original) or "en" */
 } PortSettings;
 
@@ -78,7 +80,7 @@ void port_settings_poll(void);
 int port_settings_active(void);
 /* 1 when this run read a settings.json that was there (the first-start setup offers Current Settings) */
 int port_settings_found(void);
-/* (the developer menu) The renderer (PORT_RENDERER_*) and scale (1 to 6) the next start takes: kept in settings.json
+/* (the developer menu) The renderer (PORT_RENDERER_*) and scale (1 to 6, or PORT_SCALE_AUTO) the next start takes: kept in settings.json
    now, this run's unchanged. Nothing when the run keeps no settings. */
 void port_settings_set_next_start(int renderer, int scale);
 /* What the next start takes (this run's when nothing was chosen) */

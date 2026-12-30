@@ -76,13 +76,14 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | Section | Rows | Sets |
 | --- | --- | --- |
 | Display | Fullscreen, Widescreen, HUD Placement, Field of View, Sharp Pixels | `docs/WIDESCREEN.md`, `docs/FIELD_OF_VIEW.md` |
-| Graphics | Resolution (1x to 6x, live), Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, PS2 Scanout, Screen Shader; with Hyllian CRT its CRT rows, with Retro its Retro and VHS rows | `docs/PACING.md`, `docs/SCENE_RENDERER.md` |
+| Graphics | Resolution (Automatic, or 1x to 6x; live), Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, PS2 Scanout, Screen Shader; with Hyllian CRT its CRT rows, with Retro its Retro and VHS rows | `docs/PACING.md`, `docs/SCENE_RENDERER.md` |
 | Interface | HUD Fade, Extended Stats, Automap and the minimap's rows | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md`, `docs/AUTOMAP.md` |
 | Sound | Master Volume, Mute; Volumes: Music and Movies, Area Music, Sound Effects, Menu Sounds | below, "Sound" |
-| Controls | Controller: Invert Right Stick X / Y, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis | `docs/CONTROLS.md` |
+| Controls | Controller: Invert Right Stick X / Y, Stick Turn Speed, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis | `docs/CONTROLS.md` |
 | Key Bindings | Control Preset, Reset to Defaults; each action's four slots, under Movement, Combat, Actions, Menus: The Controller's Buttons, Menus: The Sticks, The Port's Own | `docs/CONTROLS.md` |
 | Gameplay | Game Language, Game Speed, Quick Save Slot, Quick Save, Quick Load, Earlier Save, Load Earlier Save, Pause While Open | `docs/PACING.md` |
 | Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |
+| Quit | Quit to Desktop: the same way out as closing the window | |
 
 **Game Language** switches between Japanese and Mord of Swoonlight's English translation.
 On the original disc, the next text lookup or movie frame uses the chosen language. An open dialogue

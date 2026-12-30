@@ -1,5 +1,5 @@
 diff --git a/src/game/enemy/enemy_list.c b/src/game/enemy/enemy_list.c
-index ddec7bbf4b9005895e5f7692a7713ae7bfbaa92b..c9dd717497d4a758848338218e4c54cf11f1fe3d 100644
+index ddec7bbf4b9005895e5f7692a7713ae7bfbaa92b..37e5d8daa7e404c1320500d46ded0b2c7e02ee12 100644
 --- a/src/game/enemy/enemy_list.c
 +++ b/src/game/enemy/enemy_list.c
 @@ -28,6 +28,14 @@ s32 enemy_list_unused;
@@ -29,7 +29,35 @@ index ddec7bbf4b9005895e5f7692a7713ae7bfbaa92b..c9dd717497d4a758848338218e4c54cf
      memset((void *)&enemy_data_table, 0, sizeof(EnemyDataTable));
      for (i = 10; i >= 0; i--) {
          enemy_data_table.entries[i].key = -1;
-@@ -292,7 +304,7 @@ u8 Enemy_GetAttachMatrix(Actor *actor, ActorCtl *ctl, Mtx *out) {
+@@ -196,18 +208,21 @@ void Actor_TransformRay(Vec *out_start, Vec *out_dir, Mtx *m, Vec *start, Vec *d
+ }
+ 
+ void Actor_SegmentToRay(Vec *from, Vec *to, Vec *out_start, Vec *out_dir, f32 radius) {
++    /* PC: the ends lie among a motion's parameters, aligned as floats and not as Vecs */
++    const f32 *a = (const f32 *)from;
++    const f32 *b = (const f32 *)to;
+     Vec start;
+     Vec end;
+     Vec dir;
+     f32 len;
+ 
+-    start.x = from->x;
+-    start.y = from->y;
+-    start.z = from->z;
++    start.x = a[0];
++    start.y = a[1];
++    start.z = a[2];
+     start.w = 0.0f;
+-    end.x = to->x;
+-    end.y = to->y;
+-    end.z = to->z;
++    end.x = b[0];
++    end.y = b[1];
++    end.z = b[2];
+     end.w = 0.0f;
+     sceVu0SubVector(&dir, &end, &start);
+     len = sqrtf(sceVu0InnerProduct(&dir, &dir));
+@@ -292,7 +307,7 @@ u8 Enemy_GetAttachMatrix(Actor *actor, ActorCtl *ctl, Mtx *out) {
          }
  
          if (actor->id == 0) {
@@ -38,7 +66,7 @@ index ddec7bbf4b9005895e5f7692a7713ae7bfbaa92b..c9dd717497d4a758848338218e4c54cf
                      TRIGGER_STEP);
          }
      }
-@@ -549,10 +561,15 @@ void Enemy_Draw(Actor *actor) {
+@@ -549,10 +564,15 @@ void Enemy_Draw(Actor *actor) {
  
      for (i = 0; i < actor->mesh_count; i++) {
          part_idx = actor->bone_draw_parts[i];
@@ -54,7 +82,7 @@ index ddec7bbf4b9005895e5f7692a7713ae7bfbaa92b..c9dd717497d4a758848338218e4c54cf
              part_mode = part_def->draw_mode;
          }
  
-@@ -567,11 +584,20 @@ void Enemy_Draw(Actor *actor) {
+@@ -567,11 +587,20 @@ void Enemy_Draw(Actor *actor) {
          }
  
          part_idx = actor->bone_hit_parts[i];
@@ -75,7 +103,7 @@ index ddec7bbf4b9005895e5f7692a7713ae7bfbaa92b..c9dd717497d4a758848338218e4c54cf
  
          if (part->sfx == NULL) {
              continue;
-@@ -604,7 +630,9 @@ static inline void Actor_SetDrawnInline(Actor *actor, s32 value) {
+@@ -604,7 +633,9 @@ static inline void Actor_SetDrawnInline(Actor *actor, s32 value) {
  }
  
  void Enemies_DrawAll(void) {
@@ -86,7 +114,7 @@ index ddec7bbf4b9005895e5f7692a7713ae7bfbaa92b..c9dd717497d4a758848338218e4c54cf
      s32 i;
      Actor ***slot;
  
-@@ -1068,17 +1096,17 @@ void EnemyData_Parse(Actor **handle, MdlRes **model) {
+@@ -1068,17 +1099,17 @@ void EnemyData_Parse(Actor **handle, MdlRes **model) {
              switch (child->tag) {
              case TAG_CBDA:
                  block = &child->block;

@@ -63,12 +63,15 @@ float play_stick_amount(uint8_t byte, int toward_high);
 
 /* One binding's amount now, 0 to 1, from whatever `devices` is */
 typedef float (*PlayBindingAmount)(int binding, const void *devices);
-/* Each play action's amount (out[action - PORT_ACTION_PLAY_FIRST]): the largest of its slots' */
-void play_action_amounts(const PortControls *controls, PlayBindingAmount amount_of, const void *devices,
+/* Each play action's amount (out[action - PORT_ACTION_PLAY_FIRST]): the largest of its slots'. Returns the actions
+   whose amount a stick gave, bit 1 << (action - PORT_ACTION_PLAY_FIRST) each (Stick Turn Speed is for those). */
+uint32_t play_action_amounts(const PortControls *controls, PlayBindingAmount amount_of, const void *devices,
                          float out[PLAY_ACTION_COUNT]);
 
 /* The player code's twelve amounts (PlayerAxis's order, game/player.h) */
 #define PLAY_AXIS_COUNT 12
+/* The play action behind one of them (0 to PLAY_AXIS_COUNT - 1) */
+int play_axis_action(int player_axis);
 /* An action held as a button: its amount from here up */
 #define PLAY_HELD_AMOUNT 0.5f
 /* The player code's input from the play actions' amounts: its twelve amounts, and the pad's bits (port/input.h's
@@ -86,25 +89,35 @@ typedef struct {
 /* What carries from one of the game's reads to the next */
 typedef struct {
     uint16_t held;           /* the last frame's bits */
+    int auto_walk;           /* walking forward by itself */
+    int auto_walk_held;      /* Walk forward (toggle) was down at the last read */
+    int reads_since_play;    /* the game's reads since the player last moved by one (play_latch_moved) */
     int attack_down_frames;  /* frames in a row Attack down was held, with no controller button to lower */
 } PlayLatch;
 
-/* One of the game's reads: the frame from the amounts captured, with the presses since the last read and two of the
-   game's own Type 1 and 2 rules kept for presets that leave them their buttons:
+/* One of the game's reads: the frame from the amounts captured, with the presses since the last read and these
+   rules, the first and last the game's own Type 1 and 2's, kept for presets that leave them their buttons:
    - Look up and Look down held together bring the view level (R3), as L2 + R2 did;
+   - Walk forward (toggle) pressed in play walks on at full amount until pressed again, until Walk back, or until play
+     stops (a menu or a message reads the pad and moves nobody: a second read with no play_latch_moved between);
    - with no controller button for Lower weapon, Attack down held for 10 frames lowers the gun (a press of L1), as the
      right stick held down did. `lower_on_controller`: whether a controller slot of Lower weapon has a binding. */
+/* The player code took the frame: the game is in play */
+void play_latch_moved(PlayLatch *latch);
 PlayFrame play_latch_frame(PlayLatch *latch, const float amounts[PLAY_ACTION_COUNT], int lower_on_controller);
 
 /* ---- The game's reads (port/platform/play_input.c) ---------------------------------------------------------------- */
 
 /* (port/platform/window_sdl.c; none without a window) What the host's devices give each play action now; all 0 while
-   the player menu or the developer menu holds input, and an action held as they closed stays 0 until let go */
-void port_play_host_amounts(float out[PLAY_ACTION_COUNT]);
+   the player menu or the developer menu holds input, and an action held as they closed stays 0 until let go. Returns
+   the actions a stick gave the amount of, as play_action_amounts. */
+uint32_t port_play_host_amounts(float out[PLAY_ACTION_COUNT]);
 /* (port/sdk/libpad.c, each vblank, with the pad) the host's amounts captured */
 void port_play_capture(void);
 /* (port/sdk/libpad.c, scePadRead of port 0) the game reads the pad: the captured amounts become its frame */
 void port_play_latch(void);
+/* (the game's thread) Automatic walking ends: the window or a menu took the input away, or another game was loaded */
+void port_play_stop_auto_walk(void);
 
 #ifdef __cplusplus
 }

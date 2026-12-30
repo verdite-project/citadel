@@ -244,6 +244,7 @@ add_library(sta_port STATIC
     port/platform/picture_shrink.c
     port/platform/settings.c
     port/platform/settings_json.c
+    port/platform/settings_file.c
     port/platform/controls_json.c
     port/platform/play_controls.c
     port/platform/play_input.c
@@ -251,6 +252,7 @@ add_library(sta_port STATIC
     port/platform/widescreen.c
     port/platform/fov.c
     port/platform/pacing.c
+    port/platform/auto_scale.c
     port/platform/game_speed.c
     port/platform/hud_fade.c
     port/platform/stats.c
@@ -410,7 +412,8 @@ endforeach()
 # the draw records' maths (native renderer step 2b): model vertices converted once, placed as VU1 would, made-up draws
 # to check them by. Read by the game's record check and the scene renderer's GPU check (STA_SCENE_MODEL_CHECK).
 add_library(sta_model_maths STATIC port/platform/model_maths.c port/platform/model_vertices.c
-    port/platform/model_samples.c port/platform/model_texture.c)
+    port/platform/model_samples.c port/platform/model_texture.c
+    port/platform/texture_layer.c)
 target_include_directories(sta_model_maths PUBLIC port/include)
 target_compile_options(sta_model_maths PRIVATE -Wall -Wextra -Wshadow)
 target_link_libraries(sta_model_maths PUBLIC m)
@@ -419,7 +422,8 @@ add_library(sta_mouse_lead STATIC port/platform/mouse_lead.c)
 target_include_directories(sta_mouse_lead PUBLIC port/include)
 target_link_libraries(sta_mouse_lead PUBLIC m Threads::Threads)
 add_library(sta_scene_core STATIC port/gs/scene/scn_memory.cpp port/gs/scene/scn_blocks.cpp
-    port/gs/scene/scn_model_motion.cpp port/gs/scene/scn_model_mips.cpp port/gs/scene/scn_ui_motion.cpp
+    port/gs/scene/scn_model_motion.cpp port/gs/scene/scn_pose.cpp port/gs/scene/scn_skeleton.cpp port/gs/scene/scn_motion_check.cpp
+    port/gs/scene/scn_model_mips.cpp port/gs/scene/scn_ui_motion.cpp
     port/gs/scene/scn_blend.cpp port/gs/scene/scn_build.cpp port/gs/scene/scn_between.cpp port/gs/scene/scn_shadow.cpp port/gs/native/gs_front.c port/gs/native/gs_swizzle.c
     port/platform/screen_shader.c)
 target_include_directories(sta_scene_core PUBLIC port/gs/scene port/gs/native port/include)
@@ -593,6 +597,9 @@ add_executable(pacing_test tests/pacing_test.c port/platform/pacing.c port/platf
 target_include_directories(pacing_test PRIVATE port/include)
 target_link_libraries(pacing_test PRIVATE m)
 add_test(NAME pacing COMMAND pacing_test)
+add_executable(auto_scale_test tests/auto_scale_test.c port/platform/auto_scale.c)
+target_include_directories(auto_scale_test PRIVATE port/include)
+add_test(NAME auto_scale COMMAND auto_scale_test)
 add_executable(game_speed_test tests/game_speed_test.c port/platform/game_speed.c tests/game_speed_stubs.c)
 target_include_directories(game_speed_test PRIVATE port/include)
 target_link_libraries(game_speed_test PRIVATE m)
@@ -640,6 +647,13 @@ add_executable(model_texture_test tests/model_texture_test.cpp)
 target_link_libraries(model_texture_test PRIVATE sta_scene_core)
 set_target_properties(model_texture_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 add_test(NAME model_texture COMMAND model_texture_test)
+add_executable(ui_state_test tests/ui_state_test.cpp)
+target_link_libraries(ui_state_test PRIVATE sta_scene_core)
+set_target_properties(ui_state_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME ui_state COMMAND ui_state_test)
+add_executable(texture_layer_test tests/texture_layer_test.c port/platform/texture_layer.c)
+target_include_directories(texture_layer_test PRIVATE port/include)
+add_test(NAME texture_layer COMMAND texture_layer_test)
 add_executable(mouse_lead_test tests/mouse_lead_test.c port/platform/mouse_lead.c port/math/libvu0.c)
 target_include_directories(mouse_lead_test PRIVATE port/include)
 target_compile_options(mouse_lead_test PRIVATE -Wall -Wextra -Wshadow)
@@ -720,7 +734,8 @@ add_test(NAME quick_info COMMAND quick_info_test)
 add_executable(quick_load_rules_test tests/quick_load_rules_test.c port/platform/quick_load_rules.c)
 target_include_directories(quick_load_rules_test PRIVATE port/include)
 add_test(NAME quick_load_rules COMMAND quick_load_rules_test)
-add_executable(memory_card_test tests/memory_card_test.c port/sdk/libmc.c port/sdk/mc_path.c)
+add_executable(memory_card_test tests/memory_card_test.c port/sdk/libmc.c port/sdk/mc_path.c
+    port/platform/file_replace.c)
 target_include_directories(memory_card_test PRIVATE port/include ${STA_SRC}/include)
 add_test(NAME memory_card COMMAND memory_card_test)
 add_executable(data_dir_test tests/data_dir_test.c port/platform/data_dir.c)
@@ -811,6 +826,11 @@ add_test(NAME vblank_list COMMAND vblank_list_test)
 add_executable(picture_shrink_test tests/picture_shrink_test.c port/platform/picture_shrink.c)
 target_include_directories(picture_shrink_test PRIVATE port/include)
 add_test(NAME picture_shrink COMMAND picture_shrink_test)
+add_executable(settings_file_test tests/settings_file_test.c port/platform/settings_file.c
+    port/platform/file_replace.c third_party/cjson/cJSON.c)
+target_include_directories(settings_file_test PRIVATE port/include third_party/cjson)
+target_link_libraries(settings_file_test PRIVATE m)
+add_test(NAME settings_file COMMAND settings_file_test)
 add_executable(settings_test tests/settings_test.c port/platform/settings_json.c port/platform/screen_shader.c
     port/platform/pacing.c port/platform/adaptive_sync.c port/platform/game_speed.c tests/game_speed_stubs.c
     port/platform/controls_json.c port/platform/play_controls.c
@@ -863,6 +883,10 @@ add_executable(model_motion_test tests/model_motion_test.cpp)
 target_link_libraries(model_motion_test PRIVATE sta_scene_core)
 set_target_properties(model_motion_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 add_test(NAME model_motion COMMAND model_motion_test)
+add_executable(skeleton_test tests/skeleton_test.cpp)
+target_link_libraries(skeleton_test PRIVATE sta_scene_core)
+set_target_properties(skeleton_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+add_test(NAME skeleton COMMAND skeleton_test)
 
 add_executable(ui_motion_test tests/ui_motion_test.cpp)
 target_link_libraries(ui_motion_test PRIVATE sta_scene_core)
@@ -890,7 +914,8 @@ if(Python3_FOUND AND STA_CLANG_QUERY AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 
 # gs_replay (tools/gs_replay.c): a --record-gs recording played into a renderer without the game
-add_executable(gs_replay tools/gs_replay.c port/platform/draw_census.c port/platform/png.c port/platform/host_time.c)
+add_executable(gs_replay tools/gs_replay.c port/platform/draw_census.c port/platform/png.c port/platform/host_time.c
+    port/platform/pacing.c port/platform/adaptive_sync.c)
 target_include_directories(gs_replay PRIVATE port/include)
 target_link_libraries(gs_replay PRIVATE sta_scene sta_native sta_gs sta_gs_stream sta_profile m)
 if(WIN32)

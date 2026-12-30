@@ -97,6 +97,7 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
 ```json
 "controls": {
     "trigger_press": 50,
+    "stick_turn_speed": 100,
     "invert_stick_x": false,
     "invert_stick_y": false,
     "mouse_look": true,
@@ -129,6 +130,8 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
   `left_left`, `left_right`, `right_up`, ...: a stick pushed one way, by how far; as a button, past half way), or
   `none`.
 - `trigger_press`: how far a trigger is pulled before it presses, 5 to 95 percent (50).
+- `stick_turn_speed`: how fast a stick bound to turning or looking does it, 50 to 300 percent of the game's speed (100).
+  The dead zones stay where they are; keys, buttons and the mouse keep the game's speed.
 - `invert_stick_x`, `invert_stick_y`: the controller's right stick turned around.
 - An unknown action, binding or preset is logged and left as it was. The start's log names the preset and the actions
   rebound.
@@ -184,3 +187,9 @@ round a circle to 1,200 degrees a second, fitting the yaw each picture shows to 
 the picture is handed out, each picture within 0.57 degrees of that (99th percentile; before: 33 ms, set; 17.5 with the
 reads every half millisecond but the vblanks' own pictures turned as the vblank came, 10 to 17 ms before their time).
 `STA_MOUSE_LEAD_LOG`'s last column is the lead.
+
+## Walk forward (toggle)
+
+The play action `auto_walk` has no key until the player gives it one (Key Bindings, under Movement). A press walks
+forward by itself; the next press stops, and so do walking back, a menu, a message, a load and leaving the window.
+Holyland also has a toggle for running; here a full push of the stick, or a key, already runs.

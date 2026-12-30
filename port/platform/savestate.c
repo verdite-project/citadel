@@ -72,7 +72,7 @@
 #endif
 
 #define STATE_MAGIC "STASTATE"
-#define STATE_VERSION 2 /* scene GS section includes the pending native frame */
+#define STATE_VERSION 3 /* the draw records' skeletons, and the native frame's */
 #define BLOCK_SIZE 0x400000u
 #define MAX_SAVE_AT 64
 #define PATH_BYTES 1100

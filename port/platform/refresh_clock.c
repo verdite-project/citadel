@@ -143,7 +143,11 @@ double refresh_clock_period_s(const RefreshClock *clock) {
 }
 
 double refresh_clock_next_s(const RefreshClock *clock, double at_s) {
-    double t = at_s - clock->origin_s - clock->phase_s;
+    return refresh_clock_next_of_s(clock, at_s, 1);
+}
 
-    return clock->origin_s + clock->phase_s + ceil(t / clock->period_s - 1e-9) * clock->period_s;
+double refresh_clock_next_of_s(const RefreshClock *clock, double at_s, int every) {
+    double t = at_s - clock->origin_s - clock->phase_s, step = clock->period_s * every;
+
+    return clock->origin_s + clock->phase_s + ceil(t / step - 1e-9) * step;
 }

@@ -310,12 +310,26 @@ int port_window_refresh_hz(void) {
     return window != NULL ? screen_hz : 0;
 }
 
-int port_window_refresh(double *at_s, double *period_s) {
+void port_window_set_size(int width, int height) {
+    if (window != NULL && !SDL_SetWindowSize(window, width, height)) {
+        port_log("window: %s", SDL_GetError());
+    }
+}
+
+void port_window_ask_quit(void) {
+    SDL_Event quit = {.type = SDL_EVENT_QUIT};
+
+    if (!SDL_PushEvent(&quit)) {
+        port_log("window: could not quit: %s", SDL_GetError());
+    }
+}
+
+int port_window_refresh(int every, double *at_s, double *period_s) {
     if (window == NULL || !waits_for_screen || !refresh_clock_locked(&refresh)) {
         return 0;
     }
-    *period_s = refresh_clock_period_s(&refresh);
-    *at_s = refresh_clock_next_s(&refresh, port_wall_seconds());
+    *period_s = every * refresh_clock_period_s(&refresh);
+    *at_s = refresh_clock_next_of_s(&refresh, port_wall_seconds(), every);
     return 1;
 }
 
@@ -341,7 +355,7 @@ int port_window_open(const PortGsDevice *gpu) {
     port_log("window: SDL's %s renderer%s", SDL_GetRendererName(renderer),
              shared_surface != 0 ? ", on the renderer's device (pictures shown from the GPU)" : "");
     vertices_shared = strcmp(SDL_GetRendererName(renderer), "vulkan") == 0;
-    vertex_slots = (PortVertexSlots){0};
+    vertex_slots = (PortVertexSlots){port_vertex_slots_flush_kind(SDL_GetVersion()), 0};
     learn_screen();
     if (dev_menu_init(window, renderer) != 0) {
         port_log("window: no developer menu");
@@ -398,6 +412,7 @@ static void state_save(void) {
 }
 
 static void state_load(void) {
+    port_play_stop_auto_walk(); /* (a loaded game starts standing still) */
     port_state_request_load(0);
 }
 
@@ -406,7 +421,10 @@ static void game_save(void) {
     port_quick_request_save(port_options.quick_slot);
 }
 
-static void game_load(void) { port_quick_request_load(port_options.quick_slot); }
+static void game_load(void) {
+    port_play_stop_auto_walk();
+    port_quick_request_load(port_options.quick_slot);
+}
 
 static void toggle_fullscreen(void) {
     port_window_set_fullscreen(!port_window_fullscreen());
@@ -564,6 +582,18 @@ static SDL_FRect picture_rect(void) {
     rect.x = ((float)width - rect.w) / 2.0f;
     rect.y = ((float)height - rect.h) / 2.0f;
     return rect;
+}
+
+int port_window_picture_size(int *width, int *height) {
+    SDL_FRect rect;
+
+    if (renderer == NULL) {
+        return 0;
+    }
+    rect = picture_rect();
+    *width = (int)(rect.w + 0.5f);
+    *height = (int)(rect.h + 0.5f);
+    return 1;
 }
 
 static void set_scale_mode(SDL_Texture *t) {
@@ -898,7 +928,7 @@ void port_window_forget_pictures(void) {
 }
 
 void port_window_present_later(const PortGsImage *image) {
-    PortGsFrame frame = {0, 0, NULL, PORT_GS_IMAGE, *image, 0, 0.0f};
+    PortGsFrame frame = {0, 0, NULL, PORT_GS_IMAGE, *image, 0, 0.0f, 0};
 
     if (window == NULL || !take(&frame)) {
         return;
@@ -1010,21 +1040,27 @@ PortPadState port_input_host_state(void) {
 static uint32_t play_held_as_menu_closed;
 _Static_assert(PLAY_ACTION_COUNT <= 32, "a bit per play action");
 
-void port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
+uint32_t port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
     uint32_t held = 0;
+    uint32_t from_stick;
+    int focused;
 
     if (window == NULL) {
         memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
-        return;
+        return 0;
     }
-    port_controls_read_play(SDL_GetKeyboardFocus() == window, gamepad, out);
+    focused = SDL_GetKeyboardFocus() == window;
+    from_stick = port_controls_read_play(focused, gamepad, out);
+    if (!focused || port_overlay_holds_input() || dev_menu_holds_input()) {
+        port_play_stop_auto_walk();
+    }
     for (int i = 0; i < PLAY_ACTION_COUNT; i++) {
         held |= out[i] > 0.0f ? 1u << i : 0u;
     }
     if (port_overlay_holds_input() || dev_menu_holds_input()) {
         play_held_as_menu_closed = held;
         memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
-        return;
+        return 0;
     }
     play_held_as_menu_closed &= held;
     for (int i = 0; i < PLAY_ACTION_COUNT; i++) {
@@ -1032,4 +1068,5 @@ void port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
             out[i] = 0.0f;
         }
     }
+    return from_stick;
 }

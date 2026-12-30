@@ -14,6 +14,7 @@
 #include "scn_blocks.h"
 #include "scn_budget.h"
 #include "scn_pull.h"
+#include "scn_clear.h"
 #include "scn_repeat.h"
 #include "scn_turn_lead.h"
 #include "scn_build.h"
@@ -861,6 +862,90 @@ static void test_pull() {
     CHECK(made + passed + nearer == 240);
 }
 
+// The game first (scn_pull.h): a renderer behind gives way, and pictures between rest where half of them do
+static void test_gives_way() {
+    CHECK(!gives_way(0));
+    CHECK(!gives_way(1)); // (the vblank sent ahead of its time)
+    CHECK(gives_way(2));
+
+    const double vblank = 1.0 / 30.0; // (every second one shows no new frame)
+    BetweenRest rest;
+    double now = 100.0;
+    for (int i = 0; i < 300; i++, now += vblank) { // one in five left out: tried on
+        rest.vblank(now, i % 5 == 0);
+        CHECK(!rest.resting(now));
+    }
+    // all of them left out: rests once judged, then longer each time, never past the most
+    double tried = 0, rested = 0, longest = 0;
+    for (int i = 0; i < 120 * 30; i++, now += vblank) {
+        if (rest.resting(now)) {
+            rested += vblank;
+            continue;
+        }
+        double before = now;
+        rest.vblank(now, true);
+        tried += vblank;
+        if (rest.resting(now)) {
+            double until = now;
+            while (rest.resting(until)) {
+                until += 0.01;
+            }
+            longest = std::max(longest, until - before);
+        }
+    }
+    CHECK(tried < 10.0 && rested > 110.0);
+    CHECK(longest > 15.9 && longest < 16.1);
+    // well again: tried on after the last rest, and a rest much later is a short one
+    for (int i = 0; i < 40 * 30; i++, now += vblank) {
+        rest.vblank(now, false);
+    }
+    CHECK(!rest.resting(now));
+    for (int i = 0; !rest.resting(now) && i < 5 * 30; i++, now += vblank) {
+        rest.vblank(now, true);
+    }
+    CHECK(rest.resting(now) && !rest.resting(now + 1.05));
+}
+
+// Whole-screen clears (scn_clear.h): told from anything that leaves some of what was there
+static void test_clears() {
+    Draw clear;
+    clear.colour = 1;
+    clear.depth = 2;
+    clear.constants.flags = DRAW_SCREEN_CLEAR;
+    clear.constants.target_size[0] = 640;
+    clear.constants.target_size[1] = 448;
+    clear.pipeline.depth_test = clear.pipeline.depth_write = true;
+    clear.pipeline.depth_compare = 1;
+    clear.scissor[2] = 639;
+    clear.scissor[3] = 447;
+    Draw depth_only = clear, inset = clear, other = clear, blended = clear, tested = clear;
+    depth_only.pipeline.colour_mask = 0;
+    inset.scissor[1] = 32;
+    inset.scissor[3] = 447 - 32;
+    other.colour = 3;
+    blended.pipeline.blend.enable = true;
+    tested.pipeline.depth_compare = 2;
+    CHECK(clears_all(clear) && clears_all(depth_only));
+    CHECK(!clears_all(inset) && !clears_all(blended) && !clears_all(tested) && !clears_all(Draw{}));
+    CHECK(clears_over(clear, clear) && clears_over(depth_only, clear) && clears_over(depth_only, depth_only));
+    CHECK(!clears_over(clear, depth_only)); // (its colour stays)
+    CHECK(!clears_over(clear, other) && !clears_over(clear, inset) && !clears_over(inset, clear));
+
+    Scene s;
+    auto add = [&s](const Draw &d) {
+        s.steps.push_back({Step::Kind::draw, static_cast<uint32_t>(s.draws.size()), no_surface});
+        s.draws.push_back(d);
+    };
+    CHECK(cleared_first(s).empty());
+    add(depth_only);
+    CHECK(cleared_first(s) == std::vector<uint32_t>{2});
+    add(clear);
+    CHECK((cleared_first(s) == std::vector<uint32_t>{2, 2, 1}));
+    add(Draw{});
+    add(other); // (after a draw that may have read it)
+    CHECK((cleared_first(s) == std::vector<uint32_t>{2, 2, 1}));
+}
+
 // A vblank shown again (scn_repeat.h): only a scene that sends nothing, lets go of no buffer shown and reads out the
 // same as the last picture
 static void test_repeat() {
@@ -1501,6 +1586,25 @@ static void test_screen_layers() {
     CHECK(d[5].texture == d[4].colour && d[4].texture == d[5].colour);
     CHECK(d[5].source == TextureSource::surface && d[5].scissor[3] == 447);
 
+    // The TV's next field: the other frame a pixel and a half lower, on even rows, its first row out of reach
+    PortGsUiQuad &moved = packet.quads[0];
+    for (unsigned k = 0; k < 4; ++k) {
+        moved.v[k].u = (k & 2) ? 640.0f : 0.0f;
+        moved.v[k].v = (k & 1) ? 448.0f : 0.0f;
+        moved.v[k].x = moved.v[k].u;
+        moved.v[k].y = moved.v[k].v + 1.5f;
+    }
+    packet.screen = {PORT_LAYER_SHIFT, 0, 0x8C0};
+    builder.screen_layer(packet);
+    builder.vblank(regs, scene, scan);
+    CHECK(scene.draws.size() == 1 && scene.draws[0].vertex_count == 223 * 6);
+    CHECK(scene.draws[0].source == TextureSource::surface && !scene.draws[0].pipeline.blend.enable);
+    for (uint32_t i = 0; i < scene.draws[0].vertex_count; ++i) {
+        const Vertex &v = scene.vertices[scene.draws[0].first_vertex + i];
+        const auto row = static_cast<int>(scene.draws[0].first_vertex + i) / 6 * 2 + 2;
+        CHECK((v.y == row || v.y == row + 1) && v.t == v.y - 1.5f);
+    }
+
     std::vector<uint8_t> video(640 * 448 * 4, 0x21);
     PortGsUi transfer{};
     transfer.screen.kind = PORT_LAYER_MOVIE;
@@ -1543,6 +1647,8 @@ int main() {
     test_off_picture();
     test_budget();
     test_pull();
+    test_gives_way();
+    test_clears();
     test_turn_lead();
     test_repeat();
     test_vu_float();

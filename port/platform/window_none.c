@@ -88,11 +88,25 @@ int port_window_open_url(const char *url) {
     return 0;
 }
 
+void port_window_ask_quit(void) {}
+
+void port_window_set_size(int width, int height) {
+    (void)width;
+    (void)height;
+}
+
+int port_window_picture_size(int *width, int *height) {
+    (void)width;
+    (void)height;
+    return 0;
+}
+
 int port_window_refresh_hz(void) {
     return 0;
 }
 
-int port_window_refresh(double *at_s, double *period_s) {
+int port_window_refresh(int every, double *at_s, double *period_s) {
+    (void)every;
     (void)at_s;
     (void)period_s;
     return 0;
@@ -176,6 +190,7 @@ PortPadState port_input_devices(void) {
     return port_input_host_state();
 }
 
-void port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
+uint32_t port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
     memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
+    return 0;
 }

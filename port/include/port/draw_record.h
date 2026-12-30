@@ -108,8 +108,30 @@ typedef struct PortDrawLights {
 #define PORT_DRAW_BONES 4         /* the mesh's own matrix and up to three more it blends (skinned) */
 #define PORT_DRAW_MORPH_WEIGHTS 8 /* the base shape's, then one a target */
 
+/* A joint of a model's skeleton, for the pictures between game frames (port/gs/scene/scn_skeleton.h) */
+typedef struct PortDrawJoint {
+    float world[4][4]; /* where the game has it, as bones below */
+    uint32_t parent;   /* the joint it hangs on, before it in the skeleton; its own number: on none */
+} PortDrawJoint;
+
+typedef struct PortDrawSkeleton {
+    uint64_t identity; /* its model's, as PortDrawRecord's */
+    uint32_t motion;   /* the animation it is posed by, and how far in that is; below 0 while the game blends into it */
+    float motion_s;
+    const PortDrawJoint *joints;
+    uint32_t count;
+} PortDrawSkeleton;
+
+/* The skeleton the meshes drawn next hang on: a copy, kept as long as their records. Returns its number for
+   PortDrawRecord.skeleton (the last one's again when nothing in it changed), or 0 when records are off or there are
+   too many joints. */
+#define PORT_DRAW_JOINTS 256 /* a model's most (MdlBone.index is a byte) */
+uint64_t port_draw_skeleton(const PortDrawSkeleton *skeleton);
+
 typedef struct PortDrawRecord {
     uint64_t identity;                      /* instance serial, carried with the MdlInst through pool compaction */
+    uint64_t skeleton;                      /* port_draw_skeleton's; 0: none, its bones stand alone */
+    uint32_t joints[PORT_DRAW_BONES];       /* with a skeleton: which of its joints each of bones is */
     uint32_t mesh;                          /* the mesh's index in its model */
     uint32_t flags;                         /* PORT_DRAW_* */
     PortVertexFormat vertex_format;
@@ -183,7 +205,8 @@ typedef struct PortDrawBatch {
 int port_draw_records_on(void);
 int port_draw_native_on(void);
 /* Whether to update the weighted fog blend. A zero-weight native frame
-   reuses the previous blend. Keep unmodified inputs for packet comparisons. */
+   reuses the previous blend. Keep unmodified inputs for packet comparisons,
+   unless STA_SAME_LIGHT is set: then every way of drawing has the corrected fog. */
 int port_draw_blend_fog(float total);
 /* A mesh drawn: the record is copied (and takes the waves and point lights set last). Returns the VIF
    code for its set-up packet's first tag: the record's MARK, or 0 (a NOP) when records are off. */

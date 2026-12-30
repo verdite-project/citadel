@@ -354,6 +354,7 @@ static void test_materials(void) {
     CHECK(received[0].surface.valid && received[0].surface.fog_rgb == 0x563412);
     CHECK(received[0].surface.alpha_ref == 42 && !received[0].surface.depth_write);
     CHECK(received[1].surface.context == 1 && received[1].texture == light);
+    CHECK(!received[1].surface.depth_write); /* off in both contexts after an effect */
     CHECK(received[1].surface.blend && received[1].surface.alpha_b == 2);
     port_census_frame(1);
     CHECK(port_census_tally(PORT_CENSUS_MATERIAL_NATIVE).total == 2);

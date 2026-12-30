@@ -46,7 +46,9 @@ typedef struct {
     int pause_when_open;     /* the player menu holds the game while it is open (its Pause While Open row): 1 */
     int quick_slot;          /* the slot the quick save keys use (the menu's Quick Save Slot row): 0 */
     int setup_version;       /* the first-start setup gone through, settings.json's (port/ui/setup_model.hpp): 0 */
-    int scale;               /* --scale 1 through 6: the scene renderer's pictures against the GS's size */
+    int scale;               /* --scale 1 through 6: the scene renderer's pictures against the GS's size (what it
+                                draws at now, with scale_auto too) */
+    int scale_auto;          /* --scale auto: scale follows the window's size (port/include/port/auto_scale.h) */
     uint32_t render_width, render_height; /* --render-size WIDTHxHEIGHT: a fixed native scene raster, or 0 */
     const char *record_gs;   /* --record-gs FILE: what the GS is given, recorded (port/include/port/gs_stream.h) */
     long long record_from;   /* --record-from V: from vblank V (0) */
@@ -296,10 +298,12 @@ void port_gs_set_frame_rate(int pictures_a_second);
 /* The picture's options, live (the player menu's rows, port/ui/settings_rows.cpp): each sets port_options and tells
    the renderer, from its next picture on; a renderer without it says so once asked for more than off */
 void port_gs_set_antialias(int method);
-/* The scale the renderer draws at (1 to PORT_GS_SCALE_MOST), from the next vblank: asked now, done at its start
+/* The scale the renderer draws at (1 to PORT_GS_SCALE_MOST, or PORT_SCALE_AUTO: as the window's size asks), from the next vblank: asked now, done at its start
    (the window's pictures let go of, the renderer's made again). 1 when the renderer can change it live; 0 when it
    draws at the scale it started with (nothing changed). */
 int port_gs_set_scale(int scale);
+/* The scale chosen: port_options.scale, or PORT_SCALE_AUTO */
+int port_gs_scale_chosen(void);
 /* 1 when the renderer changes its scale live (PortGsRenderer::set_scale) */
 int port_gs_scales_live(void);
 void port_gs_set_anisotropy(int taps);

@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "port/anisotropy.h"
 #include "port/antialias.h"
+#include "port/auto_scale.h"
 #include "port/fov.h"
 #include "port/game_speed.h"
 #include "port/gs_backend.h"
@@ -56,6 +57,15 @@ static int read_frame_rate(const cJSON *object, int fallback) {
     }
     int rate = read_int(object, "frame_rate", (Range){PORT_PACING_PS2, PORT_PACING_MOST}, fallback);
     return port_pacing_valid(rate) ? rate : fallback;
+}
+
+/* A number (1 to PORT_GS_SCALE_MOST) or "auto" */
+static int read_scale(const cJSON *object, int fallback) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, "scale");
+    if (cJSON_IsString(item) && strcmp(item->valuestring, "auto") == 0) {
+        return PORT_SCALE_AUTO;
+    }
+    return read_int(object, "scale", (Range){1, PORT_GS_SCALE_MOST}, fallback);
 }
 
 static int read_renderer(const cJSON *object, int fallback) {
@@ -164,11 +174,11 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
             s.english = 0;
         }
     }
-    const cJSON *draw = cJSON_GetObjectItemCaseSensitive(root, "draw");
+    const cJSON *draw = cJSON_GetObjectItemCaseSensitive(root, "draw_path");
     if (cJSON_IsString(draw) && (strcmp(draw->valuestring, "native") == 0 || strcmp(draw->valuestring, "ps2") == 0)) {
         s.draw_native = strcmp(draw->valuestring, "native") == 0;
     }
-    s.scale = read_int(root, "scale", (Range){1, PORT_GS_SCALE_MOST}, fallback.scale);
+    s.scale = read_scale(root, fallback.scale);
     s.frame_rate = read_frame_rate(root, fallback.frame_rate);
     s.native_draw = read_bool(root, "native_draw", fallback.native_draw);
     s.ps2_scanout = read_bool(root, "ps2_scanout", fallback.ps2_scanout);
@@ -242,7 +252,8 @@ char *port_settings_text(const PortSettings *settings) {
         return NULL;
     }
     if (cJSON_AddStringToObject(root, "renderer", renderer_name(settings->renderer)) == NULL ||
-        cJSON_AddNumberToObject(root, "scale", settings->scale) == NULL ||
+        (settings->scale == PORT_SCALE_AUTO ? cJSON_AddStringToObject(root, "scale", "auto") == NULL
+                                            : cJSON_AddNumberToObject(root, "scale", settings->scale) == NULL) ||
         (settings->frame_rate == PORT_PACING_SCREEN
              ? cJSON_AddStringToObject(root, "frame_rate", "screen") == NULL
              : cJSON_AddNumberToObject(root, "frame_rate", settings->frame_rate) == NULL) ||
@@ -252,7 +263,7 @@ char *port_settings_text(const PortSettings *settings) {
         port_hud_fade_choice(settings->hud_fade) == NULL ||
         cJSON_AddStringToObject(root, "hud_fade", port_hud_fade_choice(settings->hud_fade)->name) == NULL ||
         cJSON_AddStringToObject(root, "language", settings->english ? "en" : "ja") == NULL ||
-        cJSON_AddStringToObject(root, "draw", settings->draw_native ? "native" : "ps2") == NULL ||
+        cJSON_AddStringToObject(root, "draw_path", settings->draw_native ? "native" : "ps2") == NULL ||
         cJSON_AddBoolToObject(root, "native_draw", settings->native_draw) == NULL ||
         cJSON_AddBoolToObject(root, "ps2_scanout", settings->ps2_scanout) == NULL ||
         cJSON_AddBoolToObject(root, "flicker_filter", settings->flicker_filter) == NULL ||

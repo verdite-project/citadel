@@ -8,4 +8,9 @@
    (--press): then the game maps the pad itself, as Type 4. */
 int port_play_input(float axis[12], unsigned *pressed, unsigned *held);
 
+/* What the player code multiplies a turn or a look by, given its PlayerAxis (PLAYER_AXIS_TURN_RIGHT, _TURN_LEFT,
+   _LOOK_UP, _LOOK_DOWN): Stick Turn Speed when a stick gave that amount, else 1 (keys, buttons, a pad script). It is
+   the speed that changes, not the amount, so the game's dead zones stay where they are. */
+float port_play_view_speed(int player_axis);
+
 #endif

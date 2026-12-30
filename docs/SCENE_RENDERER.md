@@ -1,6 +1,6 @@
 # The scene renderer
 
-The experimental record path uses `--renderer scene --draw native`. See [native renderer controls and coverage](NATIVE_RECORDS.md).
+By default it draws from the game's own records (`--draw native`); what follows here is `--draw ps2`. See [native renderer controls and coverage](NATIVE_RECORDS.md).
 
 `--renderer scene` (port/gs/scene/). Holyland's direction for Citadel: draw the game's frames the way a PC game
 draws, on the GPU's own rasteriser, depth test and blending, instead of emulating the GS pixel by pixel. Slice 1
@@ -157,6 +157,8 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     (the player walks about 14 a frame; a turn leaves it as it is), or whose origin, in view in both, moved more than
     half the screen, is a cut, drawn where the frame has it; when more batches are cuts than moved, the vblank shows the frame before, as
     the PS2. Batches not in the frame before (come into view) are drawn where the frame has them.
+  - **Native models** (`--draw native`) are moved by their skeletons, not by these rules: docs/NATIVE_RECORDS.md,
+    Between the game's frames.
   - **Stand-ins.** The frame's steps are recorded again, and everything they write goes into a stand-in: each surface
     drawn or filled (copied from the surface as the frame left it), its feedback copy, the textures decoded on the GPU,
     the GPU's copy of GS memory (4 MB, copied for a kept frame's first picture between, after
@@ -212,6 +214,21 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     out only when its moment has passed or the next moment offered would be ready no later (`pull_choice`). Nothing is
     left out for a predicted cost, nothing retried. Each is drawn into a slot of its own (eight, with their images), the
     kept frame moved to (vblanks since it + phase) / its interval.
+  - **The game first** (`gives_way` and `BetweenRest` in `scn_pull.h`, 2026-12-28; Holyland's issue 397). The game waits
+    for a renderer two vblanks behind, so on a GPU too slow for the rate chosen every picture of no new game frame
+    slowed the game. While more than one vblank waits behind the one being drawn, those are left out: the pictures
+    between, and the vblank's own where it shows no new frame (the window keeps the one it has). Where half of them go
+    in half a second they rest (1 s, doubling to 16), and each game frame is drawn once as it is, as at 30; at 60 and
+    more it is drawn twice. Only a window's timed pictures: dumps, comparing and `--fast` draw all. Measured on
+    llvmpipe with four cores, 400 vblanks of play, the game's speed against full:
+
+    | | area 70 at 30 / 60 / 240 Hz | area 12 at 30 / 60 / 240 Hz |
+    |---|---|---|
+    | before | 71 / 29 / 27 % | 74 / 30 / 29 % |
+    | after | 69 / 73 / 67 % | 73 / 77 / 71 % |
+
+    On the RX 9070 XT (3x, SMAA, 16x anisotropy, 16:9, 240 Hz, areas 12, 70 and 91) none is left out for it: 1,346 of
+    1,350 pictures between made, or 1,347.
   - **Measured** (RX 9070 XT, the walk, a real window at 1x; 10,000 vblanks; the profiler over vblanks 5500 to 10000):
 
     | | committed (slice 4) at 60 | slice 5 at 60 | slice 5 at 240 |
@@ -328,7 +345,7 @@ which slice 2 took away.
 
 ## Changing the scale in play
 
-Graphics > Resolution in the player menu (1x to 6x), the developer menu's Picture > Scale, or `--debug-at scaleN@V`
+Graphics > Resolution in the player menu (Automatic, 1x to 6x), the developer menu's Picture > Scale, or `--debug-at scaleN@V`
 change the scale live (`PortGsRenderer::set_scale`, `port_gs_set_scale`). The game's thread asks at a vblank's start;
 the window first lets go of its textures of the renderer's pictures (`port_window_forget_pictures`), then the
 renderer's thread, with the GPU idle, saves the GS as a save state into memory, lets go of every image a picture's or
@@ -337,6 +354,11 @@ spares), makes the slots' pictures at the new size and loads the state back, whi
 again at the new scale. The pictures handed out and not yet shown are dropped, so the change shows one frame late.
 When the new pictures cannot be made (GPU memory full) it says so and goes back to the old scale. The other
 renderers draw at the scale they started with (the row is dimmed for them).
+
+**Automatic** (`--scale auto`, `"scale": "auto"`; a new player's choice; Holyland's): the scale follows the size the
+window shows the picture at (`port/include/port/auto_scale.h`): 2x at 1080 lines, 3x at 1440, 5x at 2160, with no more
+pixels across than the window shows; at most 2x on a GPU in the processor and 1x on a software one. A new size is
+taken once it has stayed for a quarter of a second. A scale chosen before stays as it was.
 
 ## Using it
 

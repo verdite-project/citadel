@@ -7,6 +7,7 @@
 // content; a texture that is a surface's buffer is sampled from the surface's image; anything else is decoded on the
 // GPU from its copy.
 #include "scn_build.h"
+#include "scn_clear.h"
 
 #include <algorithm>
 #include <optional>
@@ -20,6 +21,7 @@
 #include "scn_between.h"
 #include "scn_blocks.h"
 #include "scn_shadow.h"
+#include "scn_ui_state.h"
 #include "scn_model_mips.h"
 
 extern "C" {
@@ -676,8 +678,9 @@ struct Builder::State {
                        static_cast<float>(image.height)};
     }
 
-    // Diagnostic only. Compare effective state rather than inactive register fields.
-    const char *check_material(const GsPrim &p, const PortDrawMaterial &m) const {
+    // Compare effective state rather than inactive register fields. A 2D draw's may differ where its picture does not
+    // (scn_ui_state.h).
+    const char *check_material(const GsPrim &p, const PortDrawMaterial &m, bool is_ui) const {
         uint64_t test = p.ctx.test;
         bool alpha = field(test, 0, 1) && field(test, 1, 3) != 1;
         bool fb_only = alpha && field(test, 1, 3) == 0 && field(test, 12, 2) == 1;
@@ -689,7 +692,11 @@ struct Builder::State {
         if (m.fog && m.fog_rgb != (p.fogcol & 0xFFFFFFu)) return "fog_rgb";
         if (m.blend != enabled(GS_PRIM_ABE)) return "blend";
         if (m.blend) {
-            if (choose_blend(m.alpha_a, m.alpha_b, m.alpha_c, m.alpha_d) != choose_blend(p.ctx.alpha)) return "equation";
+            const uint32_t equation = m.alpha_a | m.alpha_b << 2 | m.alpha_c << 4 | m.alpha_d << 6;
+            const bool same_cover = is_ui && !m.textured && covers_alike(p.v, equation, field(p.ctx.alpha, 0, 8));
+            if (!same_cover && choose_blend(m.alpha_a, m.alpha_b, m.alpha_c, m.alpha_d) != choose_blend(p.ctx.alpha)) {
+                return "equation";
+            }
             if (m.alpha_c == 2 && m.alpha_fix != field(p.ctx.alpha, 32, 8)) return "fix";
             if (m.pabe != (p.pabe & 1u)) return "pabe";
         }
@@ -700,8 +707,12 @@ struct Builder::State {
         if (m.depth_write != (field(test, 16, 1) && !field(p.ctx.zbuf, 32, 1) && !fb_only)) return "write";
         if (m.textured) {
             if (m.linear != linear_filter(p)) return "linear";
-            if (m.clamp_u != (field(p.ctx.clamp, 0, 2) != 0) ||
-                m.clamp_v != (field(p.ctx.clamp, 2, 2) != 0)) return "wrap";
+            const bool same_texels = is_ui && m.uv && within_texture(p.v, 1u << field(p.ctx.tex0, 26, 4),
+                                                                     1u << field(p.ctx.tex0, 30, 4));
+            if (!same_texels && (m.clamp_u != (field(p.ctx.clamp, 0, 2) != 0) ||
+                                 m.clamp_v != (field(p.ctx.clamp, 2, 2) != 0))) {
+                return "wrap";
+            }
             if (m.texture_alpha != field(p.ctx.tex0, 34, 1)) return "texture_alpha";
             if (m.texture_function != field(p.ctx.tex0, 35, 2)) return "texture_function";
             if (m.uv != enabled(GS_PRIM_FST)) return "uv";
@@ -719,7 +730,7 @@ struct Builder::State {
             return nullptr;
         }
         if (verify_materials || ui) {
-            if (const char *why = check_material(p, m)) {
+            if (const char *why = check_material(p, m, ui != nullptr)) {
                 ++stats.material_fallback[kind];
                 if (++stats.material_mismatches[kind] <= 12 && verify_materials) {
                     std::fprintf(stderr, "[port] material mismatch %s v%llu kind %u prim %x test %llx zbuf %llx "
@@ -1262,6 +1273,7 @@ void Builder::ui(const UiPacket &ui, const GsPrim &state) {
                        (prim.flags & GS_PRIM_IIP) ? v.rgba : quad.v[t + 2].rgba, v.u, v.v, 1.0f, 255.0f};
                 prim.v[k].x = fixed(out.x);
                 prim.v[k].y = fixed(out.y);
+                prim.v[k].rgba = out.rgba;
                 prim.v[k].uv = (static_cast<uint32_t>(fixed(v.u)) & 0x3FFFu) |
                                ((static_cast<uint32_t>(fixed(v.v)) & 0x3FFFu) << 16);
             }
@@ -1284,6 +1296,27 @@ void Builder::ui(const UiPacket &ui, const GsPrim &state) {
 // Keep the entire water grid or stack of glow rings in a single draw.
 // The source remains immutable for all its copies, including on an in-between
 // picture. Only an effect sampling the frame it draws into needs a snapshot.
+// An upright quad's part on each even row of the picture, as the GS draws it with SCANMSK 3
+static void push_even_rows(std::vector<Vertex> &out, const PortGsUiQuad &quad, const Rect &picture) {
+    const PortGsUiVertex &top = quad.v[0], &bottom = quad.v[1];
+    if (!(bottom.y > top.y)) {
+        return;
+    }
+    const float step = (bottom.v - top.v) / (bottom.y - top.y);
+    for (int32_t row = picture.y0 & ~1; row <= picture.y1; row += 2) {
+        const float y0 = std::max(static_cast<float>(row), top.y);
+        const float y1 = std::min(static_cast<float>(row + 1), bottom.y);
+        if (y0 >= y1) {
+            continue;
+        }
+        for (unsigned i : {0u, 1u, 2u, 1u, 2u, 3u}) {
+            const PortGsUiVertex &v = quad.v[i];
+            const float y = (i & 1) ? y1 : y0;
+            out.push_back({v.x, y, 0, v.rgba, v.u, top.v + (y - top.y) * step, 1.0f, 255.0f});
+        }
+    }
+}
+
 void Builder::screen_layer(UiPacket &ui) {
     if (ui.quads.empty()) return;
     State &s = *s_;
@@ -1371,6 +1404,10 @@ void Builder::screen_layer(UiPacket &ui) {
         c.flags = DRAW_SCREEN_CLEAR;
     } else {
         for (const PortGsUiQuad &q : ui.quads) {
+            if (layer.kind == PORT_LAYER_SHIFT) {
+                push_even_rows(scene.vertices, q, frame);
+                continue;
+            }
             for (unsigned i : {0u, 1u, 2u, 1u, 2u, 3u}) {
                 const auto &v = q.v[i];
                 scene.vertices.push_back({v.x, v.y, 0, v.rgba, v.u, v.v, 1.0f, 255.0f});
@@ -1378,6 +1415,11 @@ void Builder::screen_layer(UiPacket &ui) {
         }
     }
     draw.vertex_count = static_cast<uint32_t>(scene.vertices.size()) - draw.first_vertex;
+    if (!scene.steps.empty() && scene.steps.back().kind == Step::Kind::draw &&
+        clears_over(scene.draws[scene.steps.back().index], draw)) {
+        scene.draws[scene.steps.back().index] = draw; // (in the place of the clear before it)
+        return;
+    }
     scene.draws.push_back(draw);
     s.add_step(Step::Kind::draw, static_cast<uint32_t>(scene.draws.size() - 1));
     ++s.stats.draws;
@@ -1650,6 +1692,15 @@ void Builder::draw_primitive(const GsPrim &prim, const ModelPacket *model, const
         if (scene.model_setups.empty() || scene.model_serial != pose.serial) {
             scene.model_setups.push_back(pose.setup);
             scene.model_motion.push_back(pose.motion);
+            if (pose.skeleton) {
+                // (a model's meshes, one after the other, share one)
+                if (scene.skeletons.list.empty() || scene.skeleton != pose.skeleton) {
+                    const ModelMotion &motion = pose.motion;
+                    scene.skeletons.add(pose.skeleton->get(), motion.key.view_fixed ? &motion.view : nullptr);
+                    scene.skeleton = pose.skeleton;
+                }
+                scene.model_motion.back().skeleton = static_cast<uint32_t>(scene.skeletons.list.size());
+            }
             scene.model_serial = pose.serial;
         }
         uint32_t index = static_cast<uint32_t>(scene.model_draws.size());
@@ -1661,6 +1712,8 @@ void Builder::draw_primitive(const GsPrim &prim, const ModelPacket *model, const
                                      model->pass, 0, draw_flags, 0, targets,
                                      {p.xyoffset[0] / 16.0f, p.xyoffset[1] / 16.0f}, model->material});
         scene.model_geometry.push_back(model->geometry);
+        scene.model_looks.push_back({model->geometry->key, static_cast<uint32_t>(scene.model_setups.size() - 1),
+                                     model->pass, model->material});
         s.end_batch();
         // Instance only adjacent particles with identical pipeline, texture and target.
         // An intervening step or an alpha-fail pass must retain its original order.

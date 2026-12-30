@@ -7,6 +7,11 @@
    since the last sceMcGetInfo, -2 unformatted, -3 no space, -4 no such file or directory (or one already there,
    for sceMcMkdir), -5 a file that is open or not allowed, -7 too many open files, -10 no card.
 
+   A file opened for writing is written beside its place, "<file>.citadel-new", which starts as a copy of the old one,
+   and takes its place when it is closed with every write whole: a crash or a full disk leaves the old save as it was.
+   The game never sees such a file. (Holyland's port/platform/save_files.c keeps a .bak of the old save too; here one
+   step replaces it, so there is never a moment without a save.)
+
    Names come from the game's save code and save data, so each is checked (port/sdk/mc_path.c) before it
    becomes a host path. Game's thread only. */
 #include <dirent.h>
@@ -20,6 +25,7 @@
 #include <direct.h>
 #endif
 
+#include "port/file_replace.h"
 #include "port/host.h"
 #include "port/mc_path.h"
 #include "port/memory_card.h"
@@ -44,6 +50,8 @@
 #define MC_FREE_CLUSTERS 8000 /* of 1 KB: an empty 8 MB card */
 #define MC_MAX_OPEN 16
 
+#define MC_NEW_SUFFIX ".citadel-new"
+
 #define MC_ATTR_FILE 0x8497 /* readable, writable, executable, a file, closed, on a PS2 card */
 #define MC_ATTR_DIR 0x8427  /* readable, writable, executable, a directory, on a PS2 card */
 
@@ -56,7 +64,9 @@ static int result_command;
 
 static struct {
     FILE *file;
-    int writes; /* opened for writing */
+    int writes; /* opened for writing: `file` is host_path's MC_NEW_SUFFIX */
+    int failed; /* a write fell short: the old file stays */
+    char host_path[MC_PATH_MAX];
 } open_files[MC_MAX_OPEN];
 
 static uint64_t written_at; /* port_script_vblank when the save menu last said it writes, plus 1 (0: never) */
@@ -176,11 +186,87 @@ int sceMcSync(int mode, int *cmd, int *result) {
     return 1;
 }
 
+static int new_path_of(const char *host_path, char *new_path) {
+    int n = snprintf(new_path, MC_PATH_MAX, "%s%s", host_path, MC_NEW_SUFFIX);
+
+    return n > 0 && n < MC_PATH_MAX;
+}
+
+static int is_new_file(const char *name) {
+    size_t length = strlen(name), suffix = strlen(MC_NEW_SUFFIX);
+
+    return length >= suffix && strcmp(name + length - suffix, MC_NEW_SUFFIX) == 0;
+}
+
+/* all of `from` written to `to`, which is left at its start */
+static int copy_all(FILE *from, FILE *to) {
+    char part[4096];
+    size_t got;
+
+    do {
+        got = fread(part, 1, sizeof(part), from);
+        if (ferror(from) || fwrite(part, 1, got, to) != got) {
+            return 0;
+        }
+    } while (got == sizeof(part));
+    return fseek(to, 0, SEEK_SET) == 0;
+}
+
+/* the file that will take host_path's place, open, holding what is there now; NULL when it cannot be made */
+static FILE *open_new(const char *host_path, int is_there) {
+    char new_path[MC_PATH_MAX];
+    FILE *old = NULL, *file;
+    int ok;
+
+    if (!new_path_of(host_path, new_path)) {
+        return NULL;
+    }
+    if (is_there) {
+        old = fopen(host_path, "rb");
+        if (old == NULL) {
+            return NULL;
+        }
+    }
+    file = fopen(new_path, "w+b");
+    ok = file != NULL && (old == NULL || copy_all(old, file));
+    if (old != NULL) {
+        fclose(old); /* (only read) */
+    }
+    if (file != NULL && !ok) {
+        fclose(file); /* (thrown away) */
+        remove(new_path);
+        return NULL;
+    }
+    return file;
+}
+
+/* Closes an open file; one that was written takes its place when `keep` and every write was whole, else it goes.
+   1 when what was asked is done */
+static int close_file(int fd, int keep) {
+    FILE *file = open_files[fd].file;
+    char new_path[MC_PATH_MAX];
+    int ok;
+
+    open_files[fd].file = NULL;
+    if (!open_files[fd].writes) {
+        return fclose(file) == 0;
+    }
+    ok = keep && !open_files[fd].failed && port_sync_file(file);
+    ok = fclose(file) == 0 && ok;
+    if (!new_path_of(open_files[fd].host_path, new_path)) {
+        return 0; /* (it fitted when it was opened) */
+    }
+    ok = ok && port_replace_file(new_path, open_files[fd].host_path);
+    if (!ok) {
+        remove(new_path);
+    }
+    return ok || !keep;
+}
+
 int sceMcOpen(int port, int slot, char *name, int mode) {
     char card_path[MC_PATH_MAX], host_path[MC_PATH_MAX];
-    const char *how;
     struct stat info;
-    int fd;
+    int fd, is_there, writes = (mode & (MC_OPEN_WRITE | MC_OPEN_CREATE)) != 0;
 
     if (!card_present(port, slot)) {
         return finish(2, MC_NO_CARD);
@@ -193,22 +279,21 @@ int sceMcOpen(int port, int slot, char *name, int mode) {
     if (fd == MC_MAX_OPEN) {
         return finish(2, MC_TOO_MANY_OPEN);
     }
-    if (stat(host_path, &info) == 0) {
-        if (S_ISDIR(info.st_mode)) {
-            return finish(2, MC_DENIED);
-        }
-        how = (mode & MC_OPEN_WRITE) ? "r+b" : "rb";
-    } else if (mode & MC_OPEN_CREATE) {
-        how = "w+b";
-    } else {
+    is_there = stat(host_path, &info) == 0;
+    if (is_there && S_ISDIR(info.st_mode)) {
+        return finish(2, MC_DENIED);
+    }
+    if (!is_there && !(mode & MC_OPEN_CREATE)) {
         return finish(2, MC_NOT_FOUND);
     }
-    open_files[fd].file = fopen(host_path, how);
+    open_files[fd].file = writes ? open_new(host_path, is_there) : fopen(host_path, "rb");
     if (open_files[fd].file == NULL) {
         port_log("memory card: %s did not open: %s", host_path, strerror(errno));
         return finish(2, MC_NOT_FOUND);
     }
-    open_files[fd].writes = (mode & (MC_OPEN_WRITE | MC_OPEN_CREATE)) != 0;
+    open_files[fd].writes = writes;
+    open_files[fd].failed = 0;
+    memcpy(open_files[fd].host_path, host_path, sizeof(host_path));
     return finish(2, fd);
 }
 
@@ -217,18 +302,14 @@ static FILE *file_of(int fd) {
 }
 
 int sceMcClose(int fd) {
-    FILE *file = file_of(fd);
-    int closed;
-
-    if (file == NULL) {
+    if (file_of(fd) == NULL) {
         return finish(3, MC_NOT_FOUND);
     }
-    open_files[fd].file = NULL;
-    closed = fclose(file);
-    if (closed != 0) {
-        port_log("memory card: a file did not close: %s", strerror(errno));
+    if (!close_file(fd, 1)) {
+        port_log("memory card: %s not written, the old one is kept", open_files[fd].host_path);
+        return finish(3, MC_NO_SPACE);
     }
-    return finish(3, closed == 0 ? MC_OK : MC_NO_SPACE);
+    return finish(3, MC_OK);
 }
 
 int sceMcFlush(int fd) {
@@ -237,7 +318,11 @@ int sceMcFlush(int fd) {
     if (file == NULL) {
         return finish(10, MC_NOT_FOUND);
     }
-    return finish(10, fflush(file) == 0 ? MC_OK : MC_NO_SPACE);
+    if (fflush(file) != 0) {
+        open_files[fd].failed = 1;
+        return finish(10, MC_NO_SPACE);
+    }
+    return finish(10, MC_OK);
 }
 
 int sceMcRead(int fd, void *buff, int size) {
@@ -259,6 +344,8 @@ int sceMcWrite(int fd, void *buff, int size) {
     written = fwrite(buff, 1, (size_t)size, file);
     if (written != (size_t)size) {
         port_log("memory card: a write fell short: %s", strerror(errno));
+        open_files[fd].failed = 1; /* (the file is not whole whatever is written next) */
+        return finish(6, MC_NO_SPACE);
     }
     return finish(6, (int)written);
 }
@@ -390,7 +477,7 @@ int sceMcGetDir(int port, int slot, char *name, int mode, int maxent, sceMcTblGe
         if (is_dot && strcmp(folder_card, "/") == 0) {
             continue;
         }
-        if (!mc_name_matches(pattern, item->d_name)) {
+        if (is_new_file(item->d_name) || !mc_name_matches(pattern, item->d_name)) {
             continue;
         }
         n = snprintf(entry_host, sizeof(entry_host), "%s/%s", folder_host, item->d_name);
@@ -408,13 +495,16 @@ int sceMcGetDir(int port, int slot, char *name, int mode, int maxent, sceMcTblGe
 }
 
 int sceMcDelete(int port, int slot, char *name) {
-    char card_path[MC_PATH_MAX], host_path[MC_PATH_MAX];
+    char card_path[MC_PATH_MAX], host_path[MC_PATH_MAX], new_path[MC_PATH_MAX];
 
     if (!card_present(port, slot)) {
         return finish(15, MC_NO_CARD);
     }
     if (!host_path_of(name, card_path, host_path) || strcmp(card_path, "/") == 0) {
         return finish(15, MC_NOT_FOUND);
+    }
+    if (new_path_of(host_path, new_path)) {
+        remove(new_path); /* (a crash's: most often there is none; its folder could not be deleted with it there) */
     }
     return finish(15, remove(host_path) == 0 ? MC_OK : MC_NOT_FOUND);
 }
@@ -480,10 +570,9 @@ int port_mc_write_under_way(void) {
 
 void port_mc_let_go(void) {
     for (int i = 0; i < MC_MAX_OPEN; i++) {
-        if (open_files[i].file != NULL && fclose(open_files[i].file) != 0) {
-            port_log("memory card: a file did not close: %s", strerror(errno));
+        if (open_files[i].file != NULL && !close_file(i, 0)) { /* (a write cut short is not kept) */
+            port_log("memory card: %s did not close", open_files[i].host_path);
         }
-        open_files[i].file = NULL;
     }
 }
 
