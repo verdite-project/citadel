@@ -385,6 +385,42 @@ ModelMotion capture_model_motion(const PortModelState &state, ModelMotionKey key
     return motion;
 }
 
+void move_world(std::span<ModelMotion> models, Skeletons &skeletons, const std::array<double, 3> &by) {
+    std::vector<uint8_t> reflected(skeletons.list.size());
+    for (ModelMotion &model : models) {
+        const bool other_way_up = reflected_camera(model.camera[0]);
+        const std::array<double, 3> its = {by[0], other_way_up ? -by[1] : by[1], by[2]};
+        for (uint32_t i = 0; i < std::min(model.record.bone_count, uint32_t{PORT_DRAW_BONES}); ++i) {
+            for (size_t r = 0; r < 3; ++r) {
+                model.record.bones[i][3][r] = static_cast<float>(model.record.bones[i][3][r] + its[r]);
+            }
+        }
+        for (uint32_t i = 0; i < std::min(model.record.point_light_count, uint32_t{PORT_DRAW_POINT_LIGHTS}); ++i) {
+            for (size_t r = 0; r < 3; ++r) {
+                model.point_lights[i].position[r] = static_cast<float>(model.point_lights[i].position[r] + its[r]);
+            }
+        }
+        for (size_t r = 0; r < 3; ++r) {
+            const double turned = model.view[0][r] * by[0] + model.view[1][r] * by[1] + model.view[2][r] * by[2];
+            model.view[3][r] = static_cast<float>(model.view[3][r] - turned);
+        }
+        if (other_way_up && model.skeleton != 0 && model.skeleton <= reflected.size()) {
+            reflected[model.skeleton - 1] = 1;
+        }
+    }
+    for (size_t s = 0; s < skeletons.list.size(); ++s) {
+        const Skeleton &skeleton = skeletons.list[s];
+        if (skeleton.in_view) {
+            continue;
+        }
+        for (PortDrawJoint &joint : std::span(skeletons.joints).subspan(skeleton.first, skeleton.count)) {
+            joint.world[3][0] = static_cast<float>(joint.world[3][0] + by[0]);
+            joint.world[3][1] = static_cast<float>(joint.world[3][1] + (reflected[s] ? -by[1] : by[1]));
+            joint.world[3][2] = static_cast<float>(joint.world[3][2] + by[2]);
+        }
+    }
+}
+
 std::vector<size_t> pair_models(std::span<const ModelMotion> before, std::span<const ModelMotion> frame) {
     const ByKey previous = index_motion(before, Layers::apart);
     const ByKey current = index_motion(frame, Layers::apart);

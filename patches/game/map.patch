@@ -30,10 +30,30 @@ index 55520420913873571bbac3749477ef1c0793c046..ed9dac0e8087f57c0166c48ea45551ea
      map_stream.id = -1;
      map_stream.request = -1;
 diff --git a/src/game/map/map_area.c b/src/game/map/map_area.c
-index ea67da0c341e8e247f9a2949674d4434eec74b5e..803b333d8f1d4b5fd99315e9d1cba6cbd55b733a 100644
+index ea67da0c341e8e247f9a2949674d4434eec74b5e..e34c61d407ee7d8c9bb3abc2483f017d34de486b 100644
 --- a/src/game/map/map_area.c
 +++ b/src/game/map/map_area.c
-@@ -712,6 +712,13 @@ void Map_ResetArea(MapObjArea *area) {
+@@ -7,6 +7,9 @@
+ #include "game/map_object.h"
+ #include "game/item.h"
+ #include "game/player.h"
++#if !PLATFORM_PS2
++#include "port/world_move.h"
++#endif
+ 
+ static inline void MapColl_RecordHit(CollHit *hit, MapObjArea *area, MdlRes *model, s32 part) {
+     hit->model = model;
+@@ -704,6 +707,9 @@ void Map_RecenterWorld(void) {
+         PointLight_OffsetAll(&shift);
+         Glow_OffsetAll(&shift);
+         SndEmit_OffsetPositions(&shift);
++#if !PLATFORM_PS2
++        port_world_moved(shift.x, shift.y, shift.z); /* PC: for the pictures between this frame and the last */
++#endif
+         recenter_state = -1;
+     }
+ }
+@@ -712,6 +718,13 @@ void Map_ResetArea(MapObjArea *area) {
      u8 *base;
      sptr ptr;
      s32 i;
@@ -47,7 +67,7 @@ index ea67da0c341e8e247f9a2949674d4434eec74b5e..803b333d8f1d4b5fd99315e9d1cba6cb
  
      base = (*area->res)->file->addr;
      if (area->part_count) {
-@@ -722,6 +729,11 @@ void Map_ResetArea(MapObjArea *area) {
+@@ -722,6 +735,11 @@ void Map_ResetArea(MapObjArea *area) {
          area->entries = (MapObjEntry *)(base + area->obj_offset);
      }
  
@@ -59,7 +79,7 @@ index ea67da0c341e8e247f9a2949674d4434eec74b5e..803b333d8f1d4b5fd99315e9d1cba6cb
      if (area->spawn_count) {
          area->spawns = (MapSpawn *)(base + area->chr_offset);
      }
-@@ -794,11 +806,17 @@ void Map_ResetArea(MapObjArea *area) {
+@@ -794,11 +812,17 @@ void Map_ResetArea(MapObjArea *area) {
      }
  
      ptr += area->ltp_count * 4;
