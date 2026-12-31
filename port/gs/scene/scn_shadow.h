@@ -14,7 +14,12 @@
 // Native draws bracket the volumes explicitly, bypassing the copy, mask and
 // stretch. For old packets ShadowWatch infers those boundaries from sprites.
 // Both feed Step::Kind::shadow at frame resolution, with ShadowPass::bias_z
-// avoiding self-shadowing and a softened edge on the darkened region.
+// against near-ties and a softened edge on the darkened region.
+//
+// The count is of the faces BEHIND the frame's depth (a closed volume's faces add up to 0 along a line, so those behind
+// say as much as those in front). The faces near the eye then never matter: where the light comes from behind a body
+// its shadow runs toward the eye and past it, and a volume cut open there turned whole bodies light and dark and threw
+// sheets of shadow over the walls (2026-12-30).
 //
 // Owned by the scene builder on the rendering thread.
 #pragma once
@@ -36,7 +41,9 @@ struct ShadowFound {
     uint64_t scissor = 0;   // ... and its SCISSOR
     uint32_t depth_base = 0, depth_width_64 = 0, depth_psm = 0; // the depth buffer the volumes were tested against
     std::vector<ShadowPrism> prisms;
-    std::vector<Vertex> volumes; // triangles in the frame's GS pixels, Z as the GS's; s: +1 adds, -1 subtracts
+    // Triangles: x, y the frame's GS pixels, z the GS's, each times q, the point's w. s: +1 adds, -1 subtracts; 0 (the
+    // native prisms): by the way the face is turned in the picture drawn, all being wound alike
+    std::vector<Vertex> volumes;
     float darken = 0;            // of the colour, what a pixel in shadow loses: 0 to 1
     float tint[3] = {};          // ... and the colour it is moved toward by as much (Cs): 0 to 1, black in most areas
     float offset[2] = {};        // the frame's XYOFFSET (the stretch's), pixels: a volume's x, y plus it are the GS's
@@ -45,13 +52,21 @@ struct ShadowFound {
 
 // Where a shadow's volumes darken the frame: their box, a GS pixel more each side for the softened edge and one for
 // rounding, inside the scissor (x0, y0, x1, y1 inclusive, GS pixels) and at 0 or more. Empty (x0 > x1 or y0 > y1)
-// when outside it. The builder's for what it claims, and the renderer's for each picture: in a picture between or one
+// when outside it. What is nearer than w = 1 (the game's near plane) is left out. The builder's for what it claims, and the renderer's for each picture: in a picture between or one
 // turned by instant mouse look, the volumes are not where the game drew them.
 struct ShadowBox {
     int32_t x0 = 0, y0 = 0, x1 = -1, y1 = -1;
     bool empty() const { return x0 > x1 || y0 > y1; }
 };
 ShadowBox shadow_box(std::span<const Vertex> volumes, const int32_t scissor[4]);
+
+// A prism's 24 vertices, its eight triangles wound alike
+void write_prism(const ShadowPrism::Points &points, std::span<Vertex> out);
+
+// The frame's Z as the count takes it (scn_shadow_depth.frag has the same sum): nearer by the bias, so that a volume's
+// face counts as behind it when it is less than the bias in front. No Z is so near that there is none nearer: infinity,
+// everything behind it.
+float shadow_nearer_z(float z, float bias_z, float bias_ref);
 
 class ShadowWatch {
 public:
@@ -90,10 +105,15 @@ private:
 // Find the old positions by the casting triangle, independent of pass order.
 // Earlier packets with no identity keep their existing fallback in the drawer.
 class ShadowHistory {
-    std::map<std::array<uint64_t, 4>, std::array<Vertex, ShadowPrism::vertices>> known_;
+    struct Known {
+        ShadowPrism::Points points;
+        uint32_t twice; // the same face placed twice in the frame: which is which is not known
+    };
+    std::map<std::array<uint64_t, 4>, Known> known_;
 public:
     void capture(const Scene &scene);
-    bool previous(const ShadowPass &pass, std::span<Vertex> vertices) const;
+    // Where the prism was, null when it was not there (or twice)
+    const ShadowPrism::Points *previous(const ShadowPrism &prism) const;
     bool state(PortStateIo *io);
     bool empty() const { return known_.empty(); }
     void clear() { known_.clear(); }

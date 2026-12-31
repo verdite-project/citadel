@@ -88,6 +88,7 @@ extern "C" {
 #include "scn_shadow_apply_frag_spv.h"
 #include "scn_shadow_count_frag_spv.h"
 #include "scn_shadow_count_vert_spv.h"
+#include "scn_shadow_depth_frag_spv.h"
 #include "scn_fill_vert_spv.h"
 #include "scn_filter_check_comp_spv.h"
 #include "scn_model_check_comp_spv.h"
@@ -321,11 +322,11 @@ struct VkState {
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkSampler samplers[8] = {}; // linear 4, clamp U 2, clamp V 1
     VkPipeline fill_colour = VK_NULL_HANDLE, fill_d16 = VK_NULL_HANDLE, fill_d32 = VK_NULL_HANDLE;
-    // The game's shadow the PC's way (Step::Kind::shadow): the volumes counted against a D16 or D32 depth, the frame
-    // darkened by the count; the count's image (R16 float, made at its first use and made again bigger), written and
-    // read within one step, between barriers
-    VkPipeline shadow_count_d16 = VK_NULL_HANDLE, shadow_count_d32 = VK_NULL_HANDLE, shadow_apply = VK_NULL_HANDLE;
-    Image shadow_count;
+    // The game's shadow the PC's way (Step::Kind::shadow): the frame's depth taken a little nearer, the volumes counted
+    // against that, the frame darkened by the count; the two's images (D32 and R16 float, made at their first use and
+    // made again bigger), written and read within one step, between barriers
+    VkPipeline shadow_depth = VK_NULL_HANDLE, shadow_count = VK_NULL_HANDLE, shadow_apply = VK_NULL_HANDLE;
+    Image shadow_depth_image, shadow_count_image;
     VkPipeline spill = VK_NULL_HANDLE, decode = VK_NULL_HANDLE, scan = VK_NULL_HANDLE, upload = VK_NULL_HANDLE,
                copy = VK_NULL_HANDLE, fxaa = VK_NULL_HANDLE;
     VkPipeline smaa_edges = VK_NULL_HANDLE, smaa_weights = VK_NULL_HANDLE, smaa_blend = VK_NULL_HANDLE;
@@ -1105,13 +1106,14 @@ VkPipeline draw_pipeline(const PipelineKey &key, VkFormat depth_format) {
     return p;
 }
 
-constexpr VkFormat shadow_count_format = VK_FORMAT_R16_SFLOAT;
+constexpr VkFormat shadow_count_format = VK_FORMAT_R16_SFLOAT, shadow_depth_format = VK_FORMAT_D32_SFLOAT;
+enum class ShadowPart { depth, count, apply };
 
-// A shadow step's pipeline (Step::Kind::shadow): counting the volumes (count_against: the depth's format) into the
-// count's image, one plus one; or, with no depth (VK_FORMAT_UNDEFINED), darkening the frame by the count (no vertices:
-// scn_fill.vert's rectangle; the colour moved toward the shadow's tint by alpha, its alpha kept)
-VkPipeline shadow_pipeline(VkShaderModule vert, VkShaderModule frag, VkFormat count_against) {
-    const bool counting = count_against != VK_FORMAT_UNDEFINED;
+// A shadow step's pipelines (Step::Kind::shadow): the frame's depth written a little nearer; the volumes counted against
+// it into the count's image, one plus one; the frame darkened by the count, the colour moved toward the shadow's tint by
+// alpha, its alpha kept (the first and the last without vertices: scn_fill.vert's rectangle)
+VkPipeline shadow_pipeline(VkShaderModule vert, VkShaderModule frag, ShadowPart part) {
+    const bool counting = part == ShadowPart::count, writes_depth = part == ShadowPart::depth;
     VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                                  {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
     VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
@@ -1152,8 +1154,10 @@ VkPipeline shadow_pipeline(VkShaderModule vert, VkShaderModule frag, VkFormat co
     rs.cullMode = VK_CULL_MODE_NONE;
     rs.lineWidth = 1.0f;
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-    ds.depthTestEnable = counting ? VK_TRUE : VK_FALSE;
-    ds.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
+    ds.depthTestEnable = part != ShadowPart::apply ? VK_TRUE : VK_FALSE;
+    ds.depthWriteEnable = writes_depth ? VK_TRUE : VK_FALSE;
+    ds.depthCompareOp = writes_depth ? VK_COMPARE_OP_ALWAYS
+                                     : VK_COMPARE_OP_LESS; // (the faces behind the frame's depth: scn_shadow.h)
     att.blendEnable = VK_TRUE;
     if (counting) {
         att.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -1168,13 +1172,13 @@ VkPipeline shadow_pipeline(VkShaderModule vert, VkShaderModule frag, VkFormat co
     att.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
     att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     att.alphaBlendOp = VK_BLEND_OP_ADD;
-    cb.attachmentCount = 1;
+    cb.attachmentCount = writes_depth ? 0 : 1;
     cb.pAttachments = &att;
     dy.dynamicStateCount = 2;
     dy.pDynamicStates = dyn;
-    rendering.colorAttachmentCount = 1;
+    rendering.colorAttachmentCount = cb.attachmentCount;
     rendering.pColorAttachmentFormats = &colour;
-    rendering.depthAttachmentFormat = count_against;
+    rendering.depthAttachmentFormat = part != ShadowPart::apply ? shadow_depth_format : VK_FORMAT_UNDEFINED;
     info.pNext = &rendering;
     info.stageCount = 2;
     info.pStages = stages;
@@ -1193,18 +1197,19 @@ VkPipeline shadow_pipeline(VkShaderModule vert, VkShaderModule frag, VkFormat co
 }
 
 bool create_shadow_pipelines() {
+    VkShaderModule depth_frag = module(scn_shadow_depth_frag_spv, sizeof(scn_shadow_depth_frag_spv));
     VkShaderModule count_vert = module(scn_shadow_count_vert_spv, sizeof(scn_shadow_count_vert_spv));
     VkShaderModule count_frag = module(scn_shadow_count_frag_spv, sizeof(scn_shadow_count_frag_spv));
     VkShaderModule fill_vert = module(scn_fill_vert_spv, sizeof(scn_fill_vert_spv));
     VkShaderModule apply_frag = module(scn_shadow_apply_frag_spv, sizeof(scn_shadow_apply_frag_spv));
 
-    g->shadow_count_d16 = shadow_pipeline(count_vert, count_frag, VK_FORMAT_D16_UNORM);
-    g->shadow_count_d32 = shadow_pipeline(count_vert, count_frag, VK_FORMAT_D32_SFLOAT);
-    g->shadow_apply = shadow_pipeline(fill_vert, apply_frag, VK_FORMAT_UNDEFINED);
-    for (VkShaderModule m : {count_vert, count_frag, fill_vert, apply_frag}) {
+    g->shadow_depth = shadow_pipeline(fill_vert, depth_frag, ShadowPart::depth);
+    g->shadow_count = shadow_pipeline(count_vert, count_frag, ShadowPart::count);
+    g->shadow_apply = shadow_pipeline(fill_vert, apply_frag, ShadowPart::apply);
+    for (VkShaderModule m : {depth_frag, count_vert, count_frag, fill_vert, apply_frag}) {
         vt().vkDestroyShaderModule(g->device, m, nullptr);
     }
-    return g->shadow_count_d16 && g->shadow_count_d32 && g->shadow_apply;
+    return g->shadow_depth && g->shadow_count && g->shadow_apply;
 }
 
 bool create_pipelines() {
@@ -2392,8 +2397,7 @@ struct Recorder {
     }
 
     // The count's image, at least width x height (made again bigger: the old one let go of with this slot's work)
-    const Image *shadow_count_image(uint32_t width, uint32_t height) {
-        Image &im = g->shadow_count;
+    const Image *shadow_image(Image &im, uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage) {
         if (im.image != VK_NULL_HANDLE && im.width >= width && im.height >= height) {
             return &im;
         }
@@ -2403,8 +2407,7 @@ struct Recorder {
             rec().garbage.push_back(im);
             im = Image();
         }
-        if (!create_image(im, width, height, shadow_count_format,
-                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
+        if (!create_image(im, width, height, format, usage)) {
             destroy_image(im);
             return nullptr;
         }
@@ -2421,9 +2424,11 @@ struct Recorder {
             return;
         }
         const Image &frame = colour->image, &z = depth->image;
-        const Image *count = shadow_count_image(frame.width, frame.height);
-        VkPipeline counting = z.format == VK_FORMAT_D16_UNORM ? g->shadow_count_d16 : g->shadow_count_d32;
-        if (count == nullptr || counting == VK_NULL_HANDLE || g->shadow_apply == VK_NULL_HANDLE) {
+        const Image *count = shadow_image(g->shadow_count_image, frame.width, frame.height, shadow_count_format,
+                                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        const Image *nearer = shadow_image(g->shadow_depth_image, frame.width, frame.height, shadow_depth_format,
+                                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+        if (count == nullptr || nearer == nullptr || !g->shadow_depth || !g->shadow_count || !g->shadow_apply) {
             return;
         }
         // the box in image pixels, inside every image: where the volumes are in this picture (moved or turned)
@@ -2444,7 +2449,8 @@ struct Recorder {
         kind(GPU_WORK_DRAW);
         barrier(); // (the count's image read by the last shadow before)
 
-        // 1. counted: cleared to 0, each volume's sign added where it is in front of the depth (moved back by the bias)
+        // 1. the frame's depth taken nearer by the bias; 2. the count: cleared to 0, each face's sign added where it is
+        // behind that
         VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
         VkRenderingAttachmentInfo c{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         VkRenderingAttachmentInfo d{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -2452,14 +2458,12 @@ struct Recorder {
         c.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         c.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         c.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        d.imageView = z.view;
+        d.imageView = nearer->view;
         d.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-        d.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-        d.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // (not written: kept as it is)
+        d.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; // (all of the area written)
+        d.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         info.renderArea = area;
         info.layerCount = 1;
-        info.colorAttachmentCount = 1;
-        info.pColorAttachments = &c;
         info.pDepthAttachment = &d;
         const float gs_w = static_cast<float>(colour->desc.width), gs_h = static_cast<float>(colour->desc.height);
         const float sx = static_cast<float>(frame.width) / gs_w, sy = static_cast<float>(frame.height) / gs_h;
@@ -2468,10 +2472,25 @@ struct Recorder {
             float scale_x, scale_y;
             float depth_scale, bias_z, bias_ref;
         } counted{{gs_w, gs_h}, sx, sy, sp.depth_scale, sp.bias_z, sp.bias_ref};
+        SetWrites from;
+        from.sampled(6, z.view, g->samplers[3]);
         vt().vkCmdBeginRendering(cmd(), &info);
         vt().vkCmdSetViewport(cmd(), 0, 1, &vp);
         vt().vkCmdSetScissor(cmd(), 0, 1, &area);
-        vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, counting);
+        vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, g->shadow_depth);
+        bind_set(VK_PIPELINE_BIND_POINT_GRAPHICS, make_set(from));
+        vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(counted), &counted);
+        vt().vkCmdDraw(cmd(), 3, 1, 0, 0);
+        vt().vkCmdEndRendering(cmd());
+        barrier();
+
+        d.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        info.colorAttachmentCount = 1;
+        info.pColorAttachments = &c;
+        vt().vkCmdBeginRendering(cmd(), &info);
+        vt().vkCmdSetViewport(cmd(), 0, 1, &vp);
+        vt().vkCmdSetScissor(cmd(), 0, 1, &area);
+        vt().vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, g->shadow_count);
         VkBuffer vb = rec().arena.buffer;
         vt().vkCmdBindVertexBuffers(cmd(), 0, 1, &vb, &vertices_at);
         vt().vkCmdPushConstants(cmd(), g->layout, VK_SHADER_STAGE_ALL, 0, sizeof(counted), &counted);
@@ -2479,7 +2498,7 @@ struct Recorder {
         vt().vkCmdEndRendering(cmd());
         barrier();
 
-        // 2. the frame darkened by the count, its edge softened over a GS pixel or so
+        // 3. the frame darkened by the count, its edge softened over a GS pixel or so
         VkRenderingAttachmentInfo f{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         f.imageView = frame.view;
         f.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
@@ -4138,7 +4157,8 @@ void scene_close() {
                          static_cast<unsigned long long>(g->texture_pool.reused));
         }
         destroy_image(g->dummy);
-        destroy_image(g->shadow_count);
+        destroy_image(g->shadow_depth_image);
+        destroy_image(g->shadow_count_image);
         for (Image *im : {&g->smaa_edge_image, &g->smaa_weight_image, &g->smaa_area, &g->smaa_search}) {
             destroy_image(*im);
         }
@@ -4173,7 +4193,7 @@ void scene_close() {
             vt().vkDestroyPipeline(g->device, p, nullptr);
         }
         for (VkPipeline p :
-             {g->fill_colour, g->fill_d16, g->fill_d32, g->shadow_count_d16, g->shadow_count_d32, g->shadow_apply, g->spill, g->decode, g->scan, g->upload, g->copy, g->fxaa,
+             {g->fill_colour, g->fill_d16, g->fill_d32, g->shadow_depth, g->shadow_count, g->shadow_apply, g->spill, g->decode, g->scan, g->upload, g->copy, g->fxaa,
               g->smaa_edges, g->smaa_weights, g->smaa_blend, g->levels, g->screen_lines_pipeline}) {
             if (p != VK_NULL_HANDLE) {
                 vt().vkDestroyPipeline(g->device, p, nullptr);
@@ -4347,13 +4367,33 @@ bool placed_between(const Scene &frame, float t, std::vector<Vertex> &out) {
     for (size_t i = 0; i < frame.shadows.size(); i++) {
         const ShadowPass &sp = frame.shadows[i];
         std::span<Vertex> volumes(out.data() + sp.first_vertex, sp.vertex_count);
-        std::vector<Vertex> a;
-        if (moving && !sp.prisms.empty()) {
-            a.assign(volumes.begin(), volumes.end());
-            if (!g->prisms_before.previous(sp, a)) {
-                a.clear();
+        if (!sp.prisms.empty()) {
+            for (const ShadowPrism &prism : sp.prisms) {
+                if (prism.first == ShadowPrism::faces_light) {
+                    continue;
+                }
+                ShadowPrism::Points now = prism.points;
+                const ShadowPrism::Points *was = moving ? g->prisms_before.previous(prism) : nullptr;
+                if (was != nullptr) {
+                    ShadowPrism::Points from = *was;
+                    if (turn_taken_out()) {
+                        turn_points(from, g->before_lead, view_turn(g->before_lead, g->frame_lead), sp.offset);
+                    }
+                    for (size_t p = 0; p < now.size(); p++) {
+                        for (size_t c = 0; c < 4; c++) {
+                            now[p][c] = from[p][c] + (now[p][c] - from[p][c]) * t;
+                        }
+                    }
+                }
+                if (g->between_turn) {
+                    turn_points(now, g->frame_lead, *g->between_turn, sp.offset);
+                }
+                write_prism(now, volumes.subspan(prism.first, ShadowPrism::vertices));
             }
-        } else if (moving && i < g->shadows_before.size() && g->shadows_before[i].size() == sp.vertex_count) {
+            continue;
+        }
+        std::vector<Vertex> a;
+        if (moving && i < g->shadows_before.size() && g->shadows_before[i].size() == sp.vertex_count) {
             a = g->shadows_before[i];
         }
         if (!a.empty()) {
@@ -5565,6 +5605,7 @@ bool motion_state(PortStateIo *io) {
         if (!motion_values(io, shadow.prisms) || shadow.first_vertex > frame.vertices.size() ||
             shadow.vertex_count > frame.vertices.size() - shadow.first_vertex) return false;
         for (const auto &prism : shadow.prisms) {
+            if (prism.first == ShadowPrism::faces_light) continue;
             if (prism.first > shadow.vertex_count || ShadowPrism::vertices > shadow.vertex_count - prism.first)
                 return false;
         }
