@@ -117,6 +117,14 @@ layout is in `port/platform/quicksave.c`; the PC block is packed by `port/platfo
 The live world of the two map slots (KF4's; STA's areas may need their own), teleports, and choosing the slot or
 a history save in a menu (with the player menu, backlog 13).
 
+## Loading in a dead end
+
+Nine areas (13, 42, 51, 82, 101, 122, 131, 132, 150) load no other: none of their floors names one. The game counts on
+the area the player came from still being in its other slot. A save image only names the area he is in, so a load from
+it (another build's save, or no exact state) left him with holes where the ways out are. After a load or a teleport into
+one, `Quick_LoadWayBack` loads the area that leads there with the game's own `Map_LoadArea`, placed by that area's link
+table. An exact state holds both areas and needs none of this, unless it was itself taken after such a load.
+
 ## Teleport (developers)
 
 As Holyland's (its port/include/port/teleport.h): the player put at any map's start, keeping the game's progress.
@@ -129,5 +137,5 @@ session can start in (10 to 92; `port_teleport_map`).
 
 Where it differs from Holyland's: only a map's start (Holyland also offers the map's items and its largest floors,
 read from the map files; STA's map files are not read by the port yet), and the maps are a list found by trying
-them (Holyland reads the disc's). Holyland's way into a dead-end map (one whose records never ask for a neighbour)
-is not needed: each of the 28 starts a session on its own (`--start-area`).
+them (Holyland reads the disc's). Each of the 28 starts a session on its own (`--start-area`); a dead end also gets the
+area before it (above).

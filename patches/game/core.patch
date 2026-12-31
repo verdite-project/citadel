@@ -746,7 +746,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..b72e06647fa2d5dd5f9c99c93fbc16a53eb8356d
 --- /dev/null
 +++ b/src/game/core/quicksave.c
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,328 @@
 +/* Quick saves, the game's side (port/include/port/quicksave.h; the host's side is port/platform/quicksave.c), as
 +   Holyland's game/quicksave.c: a save takes the image a save point's save writes (Save_StoreGame) and puts back
 +   everything that made, so the game goes on as if nothing had happened; a load checks the image's chunks against the
@@ -756,6 +756,8 @@ index 0000000000000000000000000000000000000000..b72e06647fa2d5dd5f9c99c93fbc16a5
 +   (the first menu frame of the run, port/include/port/savestate.h), wherever it was; only a renderer without save
 +   states has none, and its loads are taken here in play and on the title screen. */
 +#include "game/core.h"
++#include "game/map.h"
++#include "game/map_object.h"
 +#include "game/player.h"
 +#include "game/save.h"
 +#include "game/sound.h"
@@ -781,6 +783,8 @@ index 0000000000000000000000000000000000000000..b72e06647fa2d5dd5f9c99c93fbc16a5
 +   (Quick_TakeTeleportStart), then the first frames of play log where (the map, -1: none pending) */
 +static s32 quick_teleport_start;
 +static s32 quick_teleport_map = -1;
++/* A load or a teleport taken: the area may be one that needs the area before it (Quick_LoadWayBack) */
++static s32 quick_way_back;
 +
 +/* The player's info as the player data holds it now (Player_StorePosition's place) */
 +static void Quick_Info(const PlayerData *pd, PortQuickInfo *info) {
@@ -929,6 +933,7 @@ index 0000000000000000000000000000000000000000..b72e06647fa2d5dd5f9c99c93fbc16a5
 +    Save_ParseGameImage(&quick_image.player_chunk);
 +    Game_RequestLoadedGame();
 +    Strm_Stop();
++    quick_way_back = 1;
 +    quick_check_pending = 1;
 +    port_quick_loaded(1);
 +}
@@ -945,6 +950,7 @@ index 0000000000000000000000000000000000000000..b72e06647fa2d5dd5f9c99c93fbc16a5
 +    Save_ParseGameImage(&quick_image.player_chunk);
 +    Game_RequestLoadedGame();
 +    Strm_Stop();
++    quick_way_back = 1;
 +    quick_teleport_start = 1;
 +    quick_teleport_map = map;
 +}
@@ -954,6 +960,56 @@ index 0000000000000000000000000000000000000000..b72e06647fa2d5dd5f9c99c93fbc16a5
 +
 +    quick_teleport_start = 0;
 +    return start;
++}
++
++/* The areas whose floors load no other (none of their parts or objects has an area_link): the one way back is the area
++   the player came from, which the game keeps in its other slot for as long as he is here. A save image says only the
++   area he is in, so a load had that way end in a hole, with nothing to load it again. from is the area that leads
++   there, and x, y, z where the dead end lies in its frame (its own MapSys.links entry). */
++static const struct {
++    u16 area;
++    MapAreaLink from;
++} quick_dead_ends[] = {
++    { 13, { 12, 0, 0, 0 } },
++    { 42, { 41, -18000, 700, 0 } },
++    { 51, { 50, 0, 0, 0 } },
++    { 82, { 80, 0, 0, 0 } },
++    { 101, { 100, 0, 0, 0 } },
++    { 122, { 120, 0, 1850, 0 } },
++    { 131, { 130, 0, 0, 0 } },
++    { 132, { 130, 0, 0, 0 } },
++    { 150, { 140, 0, 0, 0 } },
++};
++
++/* After a load in a dead end: the area before it is loaded as the game loads one when a floor asks for it, a step a
++   frame (Map_LoadArea), until it is in the other slot */
++static void Quick_LoadWayBack(void) {
++    MapObjArea *area;
++    MapAreaLink link;
++    MapStreamResult stream;
++    u32 i;
++
++    if (player_map_area == NULL || (area = *player_map_area) == NULL) {
++        return; /* the game has not found the floor under him yet */
++    }
++    if (map_areas[0] != NULL && map_areas[1] != NULL) {
++        quick_way_back = 0;
++        return;
++    }
++    for (i = 0; i < sizeof(quick_dead_ends) / sizeof(quick_dead_ends[0]); i++) {
++        if (quick_dead_ends[i].area == area->id) {
++            link = quick_dead_ends[i].from;
++            link.x = -link.x; /* where that area lies in this one's frame */
++            link.y = -link.y;
++            link.z = -link.z;
++            Map_StreamGetResult(&stream);
++            if (stream.area_id == -1 || stream.area_id == link.id) {
++                Map_LoadArea(area, &link, 1);
++            }
++            return;
++        }
++    }
++    quick_way_back = 0;
 +}
 +
 +void Quick_Frame(s32 in_play) {
@@ -1000,6 +1056,9 @@ index 0000000000000000000000000000000000000000..b72e06647fa2d5dd5f9c99c93fbc16a5
 +            Quick_Teleport(map);
 +            return;
 +        }
++    }
++    if (in_play && quick_way_back && Player_Exists()) {
++        Quick_LoadWayBack();
 +    }
 +    switch (port_quick_wanted()) {
 +    case PORT_QUICK_SAVE:
