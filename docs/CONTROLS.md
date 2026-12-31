@@ -120,7 +120,9 @@ it is bound to.
   nothing to choose (a message, "PUSH START", a movie) it confirms anywhere. The right button goes back everywhere.
 - The help line's parts ("[Q] GUIDE") and a box's two prompts are buttons. "[A/D] CHANGE" goes to the next.
 - The wheel goes one entry a notch, however fast the spin: the notches wait their turn, and turned back they are
-  dropped. In the card screens it goes left and right, in the shops' quantity boxes up is more.
+  dropped. In the load and save screens it goes through the list, in the shops' quantity boxes up is more.
+- The load and save screens (docs/QUICK_SAVES.md): a click on a row chooses it, on an arrow beside the slot's name goes to
+  the next slot.
 - The equipment and the shops: a click on a body slot shows its list; passing over it does not. The options: a click
   on a switch changes it, its arrows step it, and a slider follows the pointer while the button is held. The soul
   pot's points go by their row's arrows, again and again while one is held.

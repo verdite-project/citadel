@@ -66,8 +66,8 @@ reads the game's state: on or off, the game plays the same.
   game's own book of places names them, by the area's number over ten. In Japanese the overlays' font cannot draw them,
   and the map says "Area 22".
 - **Kept with the saves**: what was explored of every area is in the data folder's `automap/live.bin` (written 5
-  seconds after it changes, and at the end), beside each quick save (`quicksaves/<name>.staquick.automap`, the
-  history's too) and with each memory card save (`automap/card<port>_<slot>.bin`). Loading one of those brings its map
+  seconds after it changes, and at the end), and beside each save of a save slot (`<save>.automap`,
+  docs/QUICK_SAVES.md; with `--card`, with each memory card save: `automap/card<port>_<slot>.bin`). Loading one of those brings its map
   back; a save made with the automap off has none, and the map stays as it is. A new game starts with nothing
   explored. A run's first use of the files decides: a new game or a load first, and live.bin is not read (it was the
   last run's).

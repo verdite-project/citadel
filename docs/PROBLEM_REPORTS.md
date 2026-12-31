@@ -39,7 +39,7 @@ a plain issue's body too, for when the form is not on the default branch.
 | `environment.txt` | the command line and the variables that change the game, SDL, the Vulkan loader or a GPU driver (`STA_`, `SDL_`, `VK_`, `RADV_`, `MESA_`, ...) |
 | `logs/game.log` | this run's log (below) |
 | `screenshot.png` | the last picture shown, the game's (with a window) |
-| `saves/`, `saves/quicksaves/` | the memory card's saves and the quick saves (8 MB a file, 32 MB in all at most); not the exact states (`*.stastate`) |
+| `saves/`, `saves/quicksaves/` | the save slots, the memory card's saves of before and the quick saves of before (8 MB a file, 32 MB in all at most); not the exact states (`*.stastate`) |
 
 **The log.** Citadel has no launcher to keep the game's output. With `STA_GAME_LOG=<file>` (the file the game's output
 goes to) the report takes its first 300 lines and its last 3 MB. Without it, the port's own lines kept in memory

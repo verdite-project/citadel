@@ -33,6 +33,8 @@ release's version in a release build) and the data folder.
 ([docs/SAVE_STATES.md](docs/SAVE_STATES.md)). A state loads only in the build that saved it.
 
 **F2** quick-saves the game's progress anywhere in play, in the game's own save format, and **F4** loads it from
-anywhere, movies and the game over screen included ([docs/QUICK_SAVES.md](docs/QUICK_SAVES.md)). Quick saves load in every build.
+anywhere, movies and the game over screen included. Quick saves load in every build. They are kept together with the save
+points' saves in save slots, one for each playthrough ([docs/QUICK_SAVES.md](docs/QUICK_SAVES.md)): the newest three quick
+saves, and as many saves at save points as you like. Saves from earlier versions are copied into slot 1.
 
 Cheats are in the F1 menu's Cheats tab ([docs/CHEATS.md](docs/CHEATS.md)).
