@@ -72,6 +72,119 @@ index cc0bf95ce695f1d3ec922954abf11979a6babb46..b830098eb602cc0a7800702b879178d1
  }
  
  static inline FxHitRule *Attack_HitRulesInline(FxEmitter *emitter) {
+diff --git a/src/game/player/cheats.c b/src/game/player/cheats.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d2b9829f27c736cf7d2d88d303afef85f8bf11bf
+--- /dev/null
++++ b/src/game/player/cheats.c
+@@ -0,0 +1,107 @@
++/* PC: the game's side of the cheats (port/include/port/cheats.h), once a frame from Quick_Frame: the gifts asked for,
++   made as the game itself makes such changes, and the switch the game already has a setting for.
++
++   - Equipment: ids from ITEM_ARMOUR_FIRST up, one each (Inventory_ChangeCount holds them to one). A gun comes loaded
++     (Inventory_Give).
++   - Items: the consumables, up to the item table's own most (max_count; 0: INVENTORY_MAX_COUNT). The keys
++     (use_type from ITEM_USE_KEY_FIRST, and the key ids) open doors and belong to the story: left alone.
++   - An id the game has no name for is not an item (the tables have gaps), nor is the bare hand's.
++   - Stats: the base stats; Player_RecalcStats makes the HP and MP maxima from them. */
++#include "game/item.h"
++#include "game/player.h"
++#include "game/save.h"
++#include "game/ui.h"
++#include "port/cheats.h"
++
++/* (its callers disagree about it, so no header has it: item/inventory_item.c) */
++void Inventory_ChangeCount(s32 item_id, s32 delta, s32 durability);
++
++static s32 Cheats_IsItem(s32 item_id) {
++    const char *name = DbItem_GetName(item_id);
++
++    return item_id != ITEM_BARE_HAND && name != NULL && name[0] != '\0';
++}
++
++static s32 Cheats_IsKey(s32 item_id, const ItemDefinition *item) {
++    return item->use.use_type >= ITEM_USE_KEY_FIRST || (item_id >= ITEM_KEY_FIRST && item_id <= ITEM_KEY_LAST);
++}
++
++/* One of each piece the player has none of; how many that was */
++static s32 Cheats_GiveEquipment(void) {
++    const ItemDefinition *items = Item_GetTable();
++    s32 item_id;
++    s32 added = 0;
++
++    for (item_id = ITEM_ARMOUR_FIRST; item_id < ITEM_MAX; item_id++) {
++        if (items[item_id].category != ITEM_CATEGORY_CONSUMABLE && Cheats_IsItem(item_id) &&
++                Inventory_GetCount((s16)item_id) == 0) {
++            Inventory_Give(item_id);
++            added++;
++        }
++    }
++    return added;
++}
++
++/* Each kind filled; how many had room */
++static s32 Cheats_GiveItems(void) {
++    const ItemDefinition *items = Item_GetTable();
++    s32 item_id;
++    s32 filled = 0;
++
++    for (item_id = 1; item_id < ITEM_ARMOUR_FIRST; item_id++) {
++        const ItemDefinition *item = &items[item_id];
++        s32 room;
++
++        if (item->category != ITEM_CATEGORY_CONSUMABLE || !Cheats_IsItem(item_id) || Cheats_IsKey(item_id, item)) {
++            continue;
++        }
++        room = (item->use.max_count != 0 && item->use.max_count < INVENTORY_MAX_COUNT ? item->use.max_count
++                                                                                     : INVENTORY_MAX_COUNT) -
++               Inventory_GetCount((s16)item_id);
++        if (room > 0) {
++            Inventory_ChangeCount(item_id, room, 0);
++            filled++;
++        }
++    }
++    return filled;
++}
++
++static void Cheats_GiveStats(void) {
++    PlayerData *pd = PlayerData_Get();
++    s32 i;
++
++    for (i = 0; i < 8; i++) {
++        pd->stats[i] = STAT_MAX;
++    }
++    Player_RecalcStats(STATS_HAND_RIGHT | STATS_HAND_LEFT);
++    pd->summary.hp = pd->summary.hp_max;
++    pd->summary.mp = pd->summary.mp_max;
++}
++
++/* why_not: why the player is not in play now, or NULL when they are */
++void Cheats_Frame(const char *why_not) {
++    const s32 gifts = port_cheat_asked();
++    PortCheatGiven given = { 0 };
++
++    game_settings.no_overweight = port_cheat_on(PORT_CHEAT_NO_WEIGHT_LIMIT);
++    if (gifts == 0) {
++        return;
++    }
++    if (why_not != NULL) {
++        port_cheat_wait(why_not);
++        return;
++    }
++
++    if (gifts & PORT_CHEAT_GIVE_STATS) {
++        Cheats_GiveStats();
++    }
++    if (gifts & PORT_CHEAT_GIVE_EQUIPMENT) {
++        given.equipment = Cheats_GiveEquipment();
++    }
++    if (gifts & PORT_CHEAT_GIVE_ITEMS) {
++        given.items = Cheats_GiveItems();
++    }
++    given.hp_max = PlayerData_Get()->summary.hp_max;
++    given.mp_max = PlayerData_Get()->summary.mp_max;
++    port_cheat_given(&given);
++}
 diff --git a/src/game/player/equip_draw.c b/src/game/player/equip_draw.c
 index e2d88babab1647070267b47f8571d552aeeece2e..50cfb9ba0587c3d5637808a4e300b8119ef71979 100644
 --- a/src/game/player/equip_draw.c
@@ -112,8 +225,113 @@ index e2d88babab1647070267b47f8571d552aeeece2e..50cfb9ba0587c3d5637808a4e300b811
          list.pos = -3.0f;
          list.place = EquipProc_Place;
          list.elem_of = 0;
+diff --git a/src/game/player/gun_laser.c b/src/game/player/gun_laser.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..649ff5ebb639a6a5da8beda659a7516848e6b62d
+--- /dev/null
++++ b/src/game/player/gun_laser.c
+@@ -0,0 +1,99 @@
++/* PC: the laser of the crosshair setting's Laser With Guns Raised (port/include/port/crosshair.h): a beam from just under the
++   barrel of the gun or crossbow held up, to what its shot would hit, with a spot there.
++
++   It is worked out in the aim's frame, the one a shot is launched in (Player_HandleGunInput): the origin at the
++   player's eye, z along the aim, y down. The angles are the picture's (Camera_Update's prev_rot, a frame behind the
++   shot's), so that the spot keeps still in the picture's middle as the view turns. The beam starts where the weapon's
++   firing motion puts its muzzle flash (ItemObj_GetMuzzle), so it moves with the hands and their recoil; it ends on
++   the shot's own line, not the barrel's. */
++#include "game/entity.h"
++#include "game/enemy.h"
++#include "game/gfx.h"
++#include "game/item.h"
++#include "game/map.h"
++#include "game/math.h"
++#include "game/player.h"
++#include "sdk/string.h"
++#include "port/draw_record.h"
++
++#define LASER_RANGE 20000.0f /* as far as the game draws (Frame_RenderGame's Gfx_SetCullFar) */
++#define LASER_BELOW_MUZZLE 3.0f
++#define LASER_HALF_WIDTH 0.5f
++#define LASER_SPOT_RADIUS 4.0f
++#define LASER_COLOUR 0x801010FFu /* red */
++#define LASER_MAP_MASK 6 /* the map's surfaces a shot meets (Attack_GetCollFlags) */
++
++static void Laser_GetAimFrame(const ActorCtl *ctl, Mtx *frame) {
++    sceVu0CopyMatrix(frame, &mtx_identity);
++    sceVu0RotMatrixX(frame, frame, WRAP(ctl->body->prev_rot.x));
++    sceVu0RotMatrixY(frame, frame, WRAP(PI + ctl->body->prev_rot.y));
++    sceVu0CopyVector(&frame->m[3], &ctl->body->pos);
++    frame->m[3].w = 1.0f;
++}
++
++/* How far along the aim a shot meets the map or a creature */
++static f32 Laser_FindHit(Mtx *frame) {
++    Vec *eye = &frame->m[3];
++    Vec end;
++    Vec hit;
++    Actor *actor;
++    s32 iterator = 0;
++    s32 part;
++    f32 nearest = LASER_RANGE;
++
++    sceVu0ScaleVector(&end, &frame->m[2], LASER_RANGE);
++    sceVu0AddVector(&end, eye, &end);
++    end.w = 1.0f;
++    if (Map_LineTest(eye, &end, 3, LASER_MAP_MASK, 0, &hit)) {
++        nearest = Vec_Distance(eye, &hit);
++    }
++    for (actor = ActorList_Next(&iterator); actor != NULL; actor = ActorList_Next(&iterator)) {
++        if (actor->id != 0 && Proj_FindTarget(eye, &end, actor, &part, &hit, 0.0f)) {
++            f32 distance = Vec_Distance(eye, &hit);
++
++            if (distance < nearest) {
++                nearest = distance;
++            }
++        }
++    }
++    return nearest;
++}
++
++/* weapon: the one held up, ctl's hand's */
++void Laser_Draw(const ActorCtl *ctl, Obj3D *weapon) {
++    PortDrawBeam beam = { 0 };
++    Mtx frame;
++    Mtx to_frame;
++    Vec muzzle;
++    f32 hit_z;
++    Qword *tag;
++
++    if (!ItemObj_GetMuzzle(weapon, &muzzle)) {
++        return;
++    }
++    Laser_GetAimFrame(ctl, &frame);
++    sceVu0InversMatrix(&to_frame, &frame);
++    sceVu0ApplyMatrix(&muzzle, &to_frame, &muzzle);
++    hit_z = Laser_FindHit(&frame);
++    /* the spot a little nearer than the surface, or half of it would lie behind a floor seen aslant; on the aim's
++       line that moves it nowhere in the picture */
++    hit_z -= hit_z < 4.0f * LASER_SPOT_RADIUS ? 0.5f * hit_z : 2.0f * LASER_SPOT_RADIUS;
++
++    beam.identity = 1;
++    memcpy(beam.frame, &frame, sizeof(beam.frame));
++    beam.from[0] = muzzle.x;
++    beam.from[1] = muzzle.y + LASER_BELOW_MUZZLE;
++    beam.from[2] = muzzle.z < hit_z ? muzzle.z : hit_z; /* (the muzzle through a wall: only the spot) */
++    beam.to[2] = hit_z;
++    beam.half_width = LASER_HALF_WIDTH;
++    beam.spot_radius = LASER_SPOT_RADIUS;
++    beam.rgba = LASER_COLOUR;
++
++    GsPkt_SetLayer(5, 0);
++    tag = GsPkt_Alloc(1);
++    tag->q = 0;
++    tag->w[0] = 0x10000000;
++    tag->w[2] = port_draw_beam(&beam);
++    GsPkt_CloseChain();
++    GsPkt_EndLayer();
++}
 diff --git a/src/game/player/player.c b/src/game/player/player.c
-index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d82a08b94d 100644
+index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392c994c152 100644
 --- a/src/game/player/player.c
 +++ b/src/game/player/player.c
 @@ -1,5 +1,6 @@
@@ -123,11 +341,13 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
  #include "game/input.h"
  #include "game/item.h"
  #include "game/player.h"
-@@ -15,6 +16,16 @@
+@@ -15,6 +16,18 @@
  #include "game/item_id.h"
  #include "game/file_hash.h"
  #include "game/math.h"
++#include "port/cheats.h"
 +#include "port/crosshair.h"
++#include "port/draw_record.h"
 +#include "port/mouse_look.h"
 +#include "port/play_input.h"
 +
@@ -140,7 +360,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
  
  PlayerData player_data_storage;
  Vec player_climb_normal;
-@@ -201,6 +212,7 @@ static void Hud_DrawStatusTint(u32 status, s32 level, s32 time) {
+@@ -201,6 +214,7 @@ static void Hud_DrawStatusTint(u32 status, s32 level, s32 time) {
                   u2f(alpha) * sinf(TWO_PI * (f32)(time % (u8)period) / u2f(period)));
      GsPkt_BeginAD();
      GsPkt_SetReg(0x42, 0x44);
@@ -148,26 +368,47 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
      GsPkt_Flush();
      Hud_DrawQuad(-320, -224.0f + hud_letterbox, 320, 224.0f - hud_letterbox,
              a << 24 | b << 16 | g << 8 | r, 1, 0);
-@@ -208,6 +220,18 @@ static void Hud_DrawStatusTint(u32 status, s32 level, s32 time) {
+@@ -208,6 +222,39 @@ static void Hud_DrawStatusTint(u32 status, s32 level, s32 time) {
              (u8)alpha << 24 | b << 16 | g << 8 | r, 1, ctl->status_tex);
  }
  
-+/* PC: whether the game's crosshair shows: by its own switch or the player's setting (port/include/port/crosshair.h) */
++/* PC: a gun, bow or crossbow (the sniper rifle has its scope) aimed or firing */
++static s32 Player_HoldsGunUp(const ActorCtl *ctl) {
++    return ctl->ranged_kind == 1 &&
++            (ctl->arm_state == PLAYER_ARM_READY || ctl->arm_state == PLAYER_ARM_ATTACK);
++}
++
++/* PC: whether the weapon held up aims by the laser. Not a bow: it has no barrel, and held up it covers the picture's
++   middle, where the spot would be. Nor where no beams are drawn (--draw ps2). */
++static s32 Player_HasLaser(const ActorCtl *ctl) {
++    return port_crosshair() == PORT_CROSSHAIR_GUNS && port_draw_beams_on() && ctl->weapon_type != WEAPON_BOW;
++}
++
++/* PC: the laser of the player's setting (port/include/port/crosshair.h), after the first-person arms and gun */
++void Player_DrawGunLaser(void) {
++    ActorCtl *ctl = Player_GetCtlInline();
++
++    if (ctl == NULL || Game_GetBusy() || !Player_HoldsGunUp(ctl) || !Player_HasLaser(ctl)) {
++        return;
++    }
++    Laser_Draw(ctl, ctl->status->flags.f.left_hand ? ctl->weapon_l_obj : ctl->weapon_r_obj);
++}
++
++/* PC: whether the game's crosshair shows: by its own switch or the player's setting, less where the laser is */
 +static s32 Hud_CrosshairShown(ActorCtl *ctl) {
 +    if (port_crosshair() == PORT_CROSSHAIR_ALWAYS) {
 +        /* the scope has its own cross, there from the zoom's start */
 +        return !Game_GetBusy() && !(ctl->ranged_kind == 2 && ctl->scope_zoom > 0.01f);
 +    }
 +
-+    return ctl->ranged_kind == 1 &&
-+            (ctl->arm_state == PLAYER_ARM_READY || ctl->arm_state == PLAYER_ARM_ATTACK) &&
-+            (game_settings.draw_crosshair || port_crosshair() == PORT_CROSSHAIR_GUNS);
++    return Player_HoldsGunUp(ctl) &&
++            (game_settings.draw_crosshair || (port_crosshair() == PORT_CROSSHAIR_GUNS && !Player_HasLaser(ctl)));
 +}
 +
  void Hud_DrawOverlay(void) {
      ActorCtl *ctl;
      ActorCtl *ctl2;
-@@ -227,23 +251,26 @@ void Hud_DrawOverlay(void) {
+@@ -227,23 +274,26 @@ void Hud_DrawOverlay(void) {
      GsPkt_SetReg(0x41, gs_dbuff.draw0.scissor1);
      GsPkt_Flush();
      hud_letterbox = (Option_GetScreenRatio() == 2) ? 0x2C : 0;
@@ -205,7 +446,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
              GsPkt_Flush();
              Hud_DrawQuad(-0x140, -0xE0, 0x140, 0xE0, color, 1, ctl2->scope_tex);
          }
-@@ -260,6 +287,7 @@ void Hud_DrawOverlay(void) {
+@@ -260,6 +310,7 @@ void Hud_DrawOverlay(void) {
  
          GsPkt_BeginAD();
          GsPkt_SetReg(0x42, 0x48);
@@ -213,7 +454,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
          GsPkt_Flush();
          Hud_DrawQuad(-0x140, -224.0f + (f32)hud_letterbox, 0x140, 224.0f - (f32)hud_letterbox,
                  (alpha << 24) | 0x80, 1, 0);
-@@ -271,12 +299,15 @@ void Hud_DrawOverlay(void) {
+@@ -271,12 +322,15 @@ void Hud_DrawOverlay(void) {
          color = alphas.c[i - 1] << 24;
          GsPkt_BeginAD();
          GsPkt_SetReg(0x42, 0x44);
@@ -229,7 +470,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
  }
  
  void Player_DrawArms(Actor *actor) {
-@@ -323,7 +354,11 @@ void Player_DrawArms(Actor *actor) {
+@@ -323,7 +377,11 @@ void Player_DrawArms(Actor *actor) {
      Fog_ApplyDefault();
      for (i = 0; i < actor->mesh_count; i++) {
          def_idx = actor->bone_draw_parts[i];
@@ -241,7 +482,16 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
          if ((u32)i <= 1 || i == 15 || i == 29) {
              continue;
          }
-@@ -998,6 +1033,17 @@ void PlayerProc_Update(Actor *actor, f32 dt) {
+@@ -857,7 +915,7 @@ void PlayerProc_UpdateMove(Actor *actor) {
+     }
+ 
+     if (!(ctl->pos.y < 18000.0f) || Player_CheckCeiling(actor)) {
+-        Player_AddHp(-9999);
++        Player_ChangeHp(-9999); /* PC: past the Invincible cheat, or the fall would never end */
+     }
+ }
+ 
+@@ -998,6 +1056,17 @@ void PlayerProc_Update(Actor *actor, f32 dt) {
          }
  
          Player_UpdatePitch(actor, &input);
@@ -259,7 +509,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
          Player_UpdateWeaponInput(actor, &input);
      } else {
          sceVu0CopyVector(&ctl->velocity, &vec_zero);
-@@ -2127,11 +2173,11 @@ static void Player_UpdatePitch(Actor *actor, PlayerInput *input) {
+@@ -2127,11 +2196,11 @@ static void Player_UpdatePitch(Actor *actor, PlayerInput *input) {
          }
      } else {
          if (input->axis[PLAYER_AXIS_LOOK_DOWN] > 0.1f) {
@@ -273,7 +523,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
          }
  
          ctl->body->rot.x += delta * ctl->turn_speed;
-@@ -2269,13 +2315,13 @@ static void Player_UpdateWalk(Actor *actor, PlayerInput *input) {
+@@ -2269,13 +2338,13 @@ static void Player_UpdateWalk(Actor *actor, PlayerInput *input) {
  
      if (!(input->axis[PLAYER_AXIS_TURN_RIGHT] <= 0.2f) &&
              input->axis[PLAYER_AXIS_TURN_LEFT] <= 0.2f) {
@@ -289,7 +539,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
                 (0.0488692187f * (ctl->status->status[STATUS_HOBBLED] ? 0.5f : 1.0f));
      }
  
-@@ -2369,13 +2415,15 @@ static void Player_UpdateAir(Actor *actor, PlayerInput *input) {
+@@ -2369,13 +2438,15 @@ static void Player_UpdateAir(Actor *actor, PlayerInput *input) {
      if (input->axis[PLAYER_AXIS_TURN_RIGHT] > 0.0f) {
          scale = ctl->status->status[STATUS_HOBBLED] ? 0.5f : 1.0f;
          ctl->body->rot.y = ctl->body->rot.y +
@@ -307,7 +557,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
      }
  
      vel_y = ctl->velocity.y;
-@@ -2438,12 +2486,12 @@ static void Player_UpdateFreeMove(Actor *actor, PlayerInput *input, f32 dt) {
+@@ -2438,12 +2509,12 @@ static void Player_UpdateFreeMove(Actor *actor, PlayerInput *input, f32 dt) {
      }
  
      if (input->axis[PLAYER_AXIS_TURN_RIGHT] > 0.0f) {
@@ -322,7 +572,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
                              (0.048869219f * (ctl->status->status[STATUS_HOBBLED] ? 0.5f : 1.0f));
      }
  
-@@ -2659,6 +2707,13 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
+@@ -2659,6 +2730,13 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
          (c) = 1.0f;              \
      else if (bt & PAD_R2)        \
      (d) = 1.0f
@@ -336,7 +586,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
      switch (control_type % CONTROL_TYPE_COUNT) {
      case CONTROL_TYPE_1:
          input->axis[PLAYER_AXIS_FORWARD] = 7.0f * input_ports[0].pressure[2];
-@@ -2760,6 +2815,7 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
+@@ -2760,6 +2838,7 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
  
      input->pressed = input_ports[0].pressed;
      input->held = input_ports[0].buttons;
@@ -344,7 +594,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
      if (PlayerData_GetStatusLevel(STATUS_PARALYZE)) {
          memset(input->axis, 0, sizeof(input->axis));
          mask = PAD_TRIANGLE | PAD_SQUARE;
-@@ -3724,7 +3780,11 @@ void Player_OnHitEnemy(Actor *target, u32 damage, s32 part, u8 flag) {
+@@ -3724,7 +3803,11 @@ void Player_OnHitEnemy(Actor *target, u32 damage, s32 part, u8 flag) {
              wear = 8;
          }
  
@@ -356,7 +606,25 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
          Equip_WearWeaponOnHit(wear, (*part_def)->material);
          Player_PlayHitEnemySe(ctl->attack_kind, (*part_def)->material);
      }
-@@ -4328,6 +4388,21 @@ void Camera_Update(Mtx *view) {
+@@ -4138,7 +4221,7 @@ s32 Player_RollStatusEffect(u32 *inflict) {
+         return 0;
+     }
+ 
+-    if (game_settings.no_status_effects) {
++    if (game_settings.no_status_effects || port_cheat_on(PORT_CHEAT_INVINCIBLE)) {
+         return 0;
+     }
+ 
+@@ -4178,7 +4261,7 @@ void Player_AddStatus(s32 status, u32 level, s32 unused) {
+     }
+ 
+     if (level == 1 || level == 2) {
+-        if (!game_settings.no_status_effects &&
++        if (!game_settings.no_status_effects && !port_cheat_on(PORT_CHEAT_INVINCIBLE) &&
+                 !Player_GetEquipEffect(EFFECT_STATUS_IMMUNE, 0, 0, 1) &&
+                 !Equip_IsStatusImmune(status)) {
+             value = pd->status[status] >> 24;
+@@ -4328,6 +4411,21 @@ void Camera_Update(Mtx *view) {
      }
  }
  
@@ -378,7 +646,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
  void Player_Push(Vec *impulse) {
      ActorBody *body;
      ActorCtl *ctl;
-@@ -4669,6 +4744,33 @@ void Player_Destroy(void) {
+@@ -4669,6 +4767,33 @@ void Player_Destroy(void) {
      Player_ReleaseHeldItem();
  }
  
@@ -412,7 +680,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d8
  void Player_InitActor(Actor *actor, f32 dt) {
      ActorCtl *ctl;
      s32 size;
-@@ -4677,10 +4779,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
+@@ -4677,10 +4802,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
      player_actor = actor;
      Enemy_UpdateModelMatrix(actor);
      actor->animate = PlayerProc_Animate;
@@ -460,3 +728,32 @@ index 8fdc4bddd2b20783d17dd0077934701684a61867..b7cdbd44d5b684c68261308e6b217d65
  void Player_CopyPosition(Vec *out) {
      Player_GetFootPos(out);
  }
+diff --git a/src/game/player/player_stats.c b/src/game/player/player_stats.c
+index 103876d4a9472b0a232c69b6c7bb848fc805094b..75548bb76386005d6a74021ed26f4d76552099f3 100644
+--- a/src/game/player/player_stats.c
++++ b/src/game/player/player_stats.c
+@@ -5,6 +5,7 @@
+ #include "game/ui.h"
+ #include "game/sound.h"
+ #include "game/item_id.h"
++#include "port/cheats.h"
+ 
+ s32 Player_GetEquipEffect(s32 effect, u8 *out, s32 hand_only, s32 want_max) {
+     PlayerData *pd = PlayerData_Get();
+@@ -638,6 +639,16 @@ void Player_SetupGauges(s32 reset) {
+ }
+ 
+ void Player_AddHp(s32 amount) {
++    /* PC: the Invincible cheat (port/include/port/cheats.h) */
++    if (amount < 0 && port_cheat_on(PORT_CHEAT_INVINCIBLE)) {
++        return;
++    }
++
++    Player_ChangeHp(amount);
++}
++
++/* PC: Player_AddHp whatever the cheats say: a fall out of the world still kills */
++void Player_ChangeHp(s32 amount) {
+     PlayerData *pd;
+     ActorCtl *ctl;
+ 

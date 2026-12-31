@@ -83,6 +83,27 @@ index 524318477ad80e5576ab24a616490f8eac570709..819492590f96e798f85864e620453d27
      }
  
      if (!Actor_IsPlayer(actor)) {
+diff --git a/src/game/entity/combat.c b/src/game/entity/combat.c
+index 182c1fe85ee4b0e0e2466c36a23d4e5f4d066c97..037d8e9f59d3ba0d35914e98435f698bcd18cb44 100644
+--- a/src/game/entity/combat.c
++++ b/src/game/entity/combat.c
+@@ -6,6 +6,7 @@
+ #include "game/entity.h"
+ #include "game/enemy_id.h"
+ #include "game/item.h"
++#include "port/cheats.h"
+ 
+ /* Enemy_ExecMoveCmd's kinds word: the low byte picks the goal position, the high byte the
+    goal rotation (EnemyScr_GetMoveCmd/GetMoveCmdAlt). */
+@@ -1232,7 +1233,7 @@ static u8 Enemy_CanSensePlayer(Actor *actor, f32 *out_dist, f32 *out_cos, f32 *o
+         *out_dy = dy;
+     }
+ 
+-    if (Enemy_IsIgnoringPlayer(actor)) {
++    if (Enemy_IsIgnoringPlayer(actor) || port_cheat_on(PORT_CHEAT_ENEMIES_IGNORE)) {
+         sensed = 0;
+     }
+ 
 diff --git a/src/game/entity/projectile_target.c b/src/game/entity/projectile_target.c
 index fcf1435444433462daafd0d08c8b21de6692f90e..a0cdf55f965808fdbf47f5c9b62c4a0910496e47 100644
 --- a/src/game/entity/projectile_target.c

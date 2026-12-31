@@ -32,8 +32,9 @@ tick before the next vblank's is a picture between. At rates that are whole mult
 vblank's own, halves, thirds or quarters; at other rates the rate's own (144 gives one or two between a vblank). With
 the screen's rate and a refresh clock (`port/include/port/refresh_clock.h`, Holyland's, from the times the window's
 presents return: with `--vsync` or `--adaptive-sync`) the ticks are the screen's refreshes, each picture due half a
-refresh before its refresh, so it is ready for it. Menus, cuts and scenes that are no game frame show the vblank's
-own drawing at its tick.
+refresh before its refresh, so it is ready for it. Menus move between the game's frames too
+(docs/NATIVE_RECORDS.md, UI material and motion coverage). Cuts and scenes that are no game frame show the vblank's own
+drawing at its tick.
 
 (Until 2026-12-11 the vblanks' own pictures stayed on the PS2's 59.94 a second and only the pictures between were on
 the clock: at a rate that is no multiple of 60, adaptive sync's 116 on a 120 Hz screen, the pictures came 5 and 12

@@ -228,6 +228,23 @@ struct PortGsBillboard;
 void port_draw_set_billboard_renderer(void (*draw)(const struct PortGsBillboard *));
 int port_draw_billboards_on(void);
 uint32_t port_draw_billboard(const void *sprite, uint64_t identity, float depth_bias, const struct PortModelTexture *texture);
+/* A beam of light and the spot where it ends (the gun's laser: the game's src/game/player/gun_laser.c). Not the PS2's:
+   there is no packet or VU1 program behind it, so it draws only where port_draw_beams_on() says. It lies in a frame
+   of its own, the aim's: the origin at the eye, z along the aim. Between two game frames the frame turns and the ends
+   move along it, so the beam swings with the view whatever distance it ends at. */
+typedef struct PortDrawBeam {
+    uint64_t identity;    /* the same from frame to frame */
+    PortDrawMatrix frame; /* the aim's to the world, a turn and a place */
+    float from[3], to[3]; /* the ends, in the frame; the spot lies at `to`, facing back along z */
+    float half_width;     /* the world's units, as the spot's radius; both are kept to a pixel or so far off */
+    float spot_radius;
+    uint32_t rgba;        /* R in the low byte, alpha 128 full: added to what is behind it */
+} PortDrawBeam;
+struct PortGsBeam;
+void port_draw_set_beam_renderer(void (*draw)(const struct PortGsBeam *));
+int port_draw_beams_on(void);
+/* A beam drawn where the tag holding the returned VIF code lies in the frame's chain (0, a NOP: beams are off) */
+uint32_t port_draw_beam(const PortDrawBeam *beam);
 /* One KAGG packet belonging to the most recent mesh setup. dir[3] scales the extrusion. */
 struct PortGsShadow;
 void port_draw_set_shadow_renderer(void (*draw)(const struct PortGsShadow *));

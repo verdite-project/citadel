@@ -9,6 +9,7 @@
 #include <cstring>
 #include <ctime>
 
+#include "automap_draw.hpp"
 #include "key_glyphs.hpp"
 
 extern "C" {
@@ -16,6 +17,7 @@ extern "C" {
 #include "port/antialias.h"
 #include "port/automap.h"
 #include "port/auto_scale.h"
+#include "port/cheats.h"
 #include "port/controls.h"
 #include "port/crosshair.h"
 #include "port/fov.h"
@@ -30,6 +32,7 @@ extern "C" {
 #include "port/quicksave.h"
 #include "port/screen_shader.h"
 #include "port/stats.h"
+#include "port/teleport.h"
 #include "port/volume.h"
 #include "port/widescreen.h"
 #include "port/window.h"
@@ -836,8 +839,6 @@ const SettingRow report_rows[] = {
 
 int get_hud_fade() { return port_options.hud_fade; }
 void set_hud_fade(int fade) { port_hud_fade_set(fade); }
-int get_crosshair() { return port_options.crosshair; }
-void set_crosshair(int crosshair) { port_options.crosshair = crosshair; }
 int get_extended_stats() { return port_options.extended_stats; }
 void set_extended_stats(int on) { port_stats_set_on(on); }
 int get_automap() { return port_automap.enabled; }
@@ -855,14 +856,6 @@ int get_minimap_opacity() { return port_automap.opacity; }
 void set_minimap_opacity(int percent) { port_automap.opacity = percent; }
 int get_minimap_name() { return port_automap.minimap_name; }
 void set_minimap_name(int on) { port_automap.minimap_name = on != 0; }
-int get_map_items() { return port_automap.cheat_items; }
-void set_map_items(int on) { port_automap.cheat_items = on != 0; }
-int get_map_mechanisms() { return port_automap.cheat_mechanisms; }
-void set_map_mechanisms(int on) { port_automap.cheat_mechanisms = on != 0; }
-int get_map_reveal() { return port_automap.cheat_reveal; }
-void set_map_reveal(int on) { port_automap.cheat_reveal = on != 0; }
-int get_map_enemies() { return port_automap.cheat_enemies; }
-void set_map_enemies(int on) { port_automap.cheat_enemies = on != 0; }
 void describe_reach(int hundreds, char *out, size_t size) { std::snprintf(out, size, "%d00", hundreds); }
 constexpr Choice corners[] = {{"Top right", 0}, {"Bottom right", 1}, {"Top left", 2}, {"Bottom left", 3}};
 
@@ -877,10 +870,6 @@ const SettingRow interface_rows[] = {
      "values, the ailments' time left and resistance, and the equipment's wear.\nThe hits dealt and taken show low "
      "on the left, and the health of the creature last hit at the top.",
      RowKind::toggle, off_on, {}, get_extended_stats, set_extended_stats},
-    {"Cheat: Crosshair",
-     "The game's own crosshair, which it leaves off, in the middle of the picture, where shots go.\n"
-     "With Guns Raised: while a gun, bow or crossbow is up. Always: with any weapon or none.",
-     RowKind::choice, crosshairs, {}, get_crosshair, set_crosshair},
     {"Automap",
      "A map drawn from the world's own floors and walls, that fills in with what you see as you explore. M shows "
      "all of it, the game held under it: drag or arrows to move, the wheel to zoom, Page Up and Down for the levels "
@@ -900,22 +889,6 @@ const SettingRow interface_rows[] = {
      get_minimap_opacity, set_minimap_opacity, nullptr, describe_percent, nullptr, automap_on},
     {"Minimap Name", "The name of the place you are in, along the minimap's foot.", RowKind::toggle, off_on, {},
      get_minimap_name, set_minimap_name, nullptr, nullptr, nullptr, automap_on},
-    {"Cheat: Items on Map",
-     "The map also shows, where you have been, what lies there to take: items, remains to search and things that "
-     "hold an item. It gives away what the game leaves you to find.",
-     RowKind::toggle, off_on, {}, get_map_items, set_map_items, nullptr, nullptr, nullptr, automap_on},
-    {"Cheat: Mechanisms on Map",
-     "The map also shows, where you have been, what can be worked: doors, levers, switches and the like. It gives "
-     "away what the game leaves you to find.",
-     RowKind::toggle, off_on, {}, get_map_mechanisms, set_map_mechanisms, nullptr, nullptr, nullptr, automap_on},
-    {"Cheat: Enemies on Map",
-     "The map also shows, where you have been, the enemies that live there, where they are as they move, and a faint "
-     "ring where more may still appear, until those are killed too. It gives away what lies in wait. (People who mean you no harm are on the map without this.)",
-     RowKind::toggle, off_on, {}, get_map_enemies, set_map_enemies, nullptr, nullptr, nullptr, automap_on},
-    {"Cheat: Whole Map",
-     "The areas you have been in are drawn whole, seen or not. What you have really seen is kept, and is shown "
-     "again once this is off.",
-     RowKind::toggle, off_on, {}, get_map_reveal, set_map_reveal, nullptr, nullptr, nullptr, automap_on},
 };
 
 // ---- Sound (port/include/port/volume.h), as Holyland's Audio rows with a volume for each line -----------------------
@@ -1225,6 +1198,110 @@ std::array<SettingRow, BINDING_ROWS> make_binding_rows() noexcept {
 
 const auto binding_rows = make_binding_rows();
 
+// ---- Cheats (port/include/port/cheats.h, teleport.h), as Holyland's -------------------------------------------------
+
+template <PortCheatSwitch Cheat> int get_cheat() { return port_cheat_on(Cheat); }
+template <PortCheatSwitch Cheat> void set_cheat(int on) { port_cheat_set(Cheat, on); } // (never saved: one run's)
+template <int Gifts> void give() { port_cheat_ask(Gifts); }
+int get_crosshair() { return port_options.crosshair; }
+void set_crosshair(int crosshair) { port_options.crosshair = crosshair; }
+int get_map_items() { return port_automap.cheat_items; }
+void set_map_items(int on) { port_automap.cheat_items = on != 0; }
+int get_map_mechanisms() { return port_automap.cheat_mechanisms; }
+void set_map_mechanisms(int on) { port_automap.cheat_mechanisms = on != 0; }
+int get_map_reveal() { return port_automap.cheat_reveal; }
+void set_map_reveal(int on) { port_automap.cheat_reveal = on != 0; }
+int get_map_enemies() { return port_automap.cheat_enemies; }
+void set_map_enemies(int on) { port_automap.cheat_enemies = on != 0; }
+
+int teleport_index = -1; // the map chosen, by its place in the disc's; -1: not yet (the player's own, when first asked)
+int teleport_top() { return port_teleport_map_count() - 1; }
+int get_teleport_map() {
+    if (teleport_index >= 0) {
+        return teleport_index;
+    }
+    const PortPlayerView player = port_dev_player_view();
+    teleport_index = 0;
+    for (int i = 0; player.present && i < port_teleport_map_count(); i++) {
+        if (port_teleport_map(i) == int(player.area_id)) {
+            teleport_index = i;
+        }
+    }
+    return teleport_index;
+}
+void set_teleport_map(int index) { teleport_index = index; }
+// the map's number on the row (its name is too long beside the bar), its name under the help
+void describe_teleport_map(int index, char *out, size_t size) {
+    std::snprintf(out, size, "%d", port_teleport_map(index));
+}
+const char *teleport_map_name() {
+    static std::string name;
+    name = automap_area_name(port_teleport_map(get_teleport_map()));
+    return name.c_str();
+}
+void teleport_go() { port_teleport_request(port_teleport_map(get_teleport_map())); }
+
+#define GIFT_HELP "\nGiven once you are in play (not in a menu, a message or an event). A save made after keeps it."
+
+const SettingRow cheats_rows[] = {
+    {"Invincible",
+     "Nothing takes your HP and no ailment catches you. Falling out of the world still kills.\nOff again at the next "
+     "start.",
+     RowKind::toggle, off_on, {}, get_cheat<PORT_CHEAT_INVINCIBLE>, set_cheat<PORT_CHEAT_INVINCIBLE>},
+    {"Enemies Ignore You",
+     "No creature notices you, near or far, even when hit. One in the middle of a blow finishes it.\nOff again at the "
+     "next start.",
+     RowKind::toggle, off_on, {}, get_cheat<PORT_CHEAT_ENEMIES_IGNORE>, set_cheat<PORT_CHEAT_ENEMIES_IGNORE>},
+    {"No Weight Limit",
+     "What you carry never slows or hurts you. Everything counts, worn or not, so turn this on before taking all the "
+     "weapons and armour below.\nOff again at the next start.",
+     RowKind::toggle, off_on, {}, get_cheat<PORT_CHEAT_NO_WEIGHT_LIMIT>, set_cheat<PORT_CHEAT_NO_WEIGHT_LIMIT>},
+    {"Crosshair",
+     "Laser With Guns Raised: a beam from under the barrel of the gun or crossbow you hold up, to where its shot "
+     "will hit. A bow has the crosshair.\nAlways: the game's own crosshair, which it leaves off, in the middle of the "
+     "picture, with any weapon or none.",
+     RowKind::choice, crosshairs, {}, get_crosshair, set_crosshair},
+    {"Map", "", RowKind::heading},
+    {"Items on Map",
+     "The map also shows, where you have been, what lies there to take: items, remains to search and things that "
+     "hold an item.\nNeeds Interface's Automap.",
+     RowKind::toggle, off_on, {}, get_map_items, set_map_items, nullptr, nullptr, nullptr, automap_on},
+    {"Mechanisms on Map",
+     "The map also shows, where you have been, what can be worked: doors, levers, switches and the like.\nNeeds "
+     "Interface's Automap.",
+     RowKind::toggle, off_on, {}, get_map_mechanisms, set_map_mechanisms, nullptr, nullptr, nullptr, automap_on},
+    {"Enemies on Map",
+     "The map also shows, where you have been, the enemies that live there, where they are as they move, and a faint "
+     "ring where more may still appear, until those are killed too. (People who mean you no harm are on the map "
+     "without this.)\nNeeds Interface's Automap.",
+     RowKind::toggle, off_on, {}, get_map_enemies, set_map_enemies, nullptr, nullptr, nullptr, automap_on},
+    {"Whole Map",
+     "The areas you have been in are drawn whole, seen or not. What you have really seen is kept, and is shown "
+     "again once this is off.\nNeeds Interface's Automap.",
+     RowKind::toggle, off_on, {}, get_map_reveal, set_map_reveal, nullptr, nullptr, nullptr, automap_on},
+    {"Teleport", "", RowKind::heading},
+    {"Map Number", "The map to go to. Several maps can share a place's name.", RowKind::number, {}, {0, 0, 1},
+     get_teleport_map, set_teleport_map, nullptr, describe_teleport_map, nullptr, nullptr, teleport_map_name, -1,
+     teleport_top},
+    {"Go There", "Puts you at the start of that map once you are in play, and keeps your progress.", RowKind::action,
+     {}, {}, nullptr, nullptr, teleport_go, nullptr, nullptr, nullptr, teleport_map_name},
+    {"Give", "", RowKind::heading},
+    {"All Weapons and Armour",
+     "One of every weapon, piece of armour, bracelet, amulet and ring you do not have, the rings with their spells. "
+     "Guns come loaded.\nTogether they weigh far more than anyone can carry: see No Weight Limit." GIFT_HELP,
+     RowKind::action, {}, {}, nullptr, nullptr, give<PORT_CHEAT_GIVE_EQUIPMENT>, nullptr, nullptr, nullptr,
+     port_cheat_message},
+    {"All Items",
+     "As many of each item and kind of ammunition as the game lets you carry, Cunes and Soul Pots too. No keys or "
+     "other things the story hands you." GIFT_HELP,
+     RowKind::action, {}, {}, nullptr, nullptr, give<PORT_CHEAT_GIVE_ITEMS>, nullptr, nullptr, nullptr,
+     port_cheat_message},
+    {"Max Stats", "Every stat at 999, the game's own most, and HP and MP full." GIFT_HELP, RowKind::action, {}, {},
+     nullptr, nullptr, give<PORT_CHEAT_GIVE_STATS>, nullptr, nullptr, nullptr, port_cheat_message},
+    {"Everything", "The three above at once." GIFT_HELP, RowKind::action, {}, {}, nullptr, nullptr,
+     give<PORT_CHEAT_GIVE_ALL>, nullptr, nullptr, nullptr, port_cheat_message},
+};
+
 // ---- Quit -----------------------------------------------------------------------------------------------------------
 // (a section of its own, the last: easy to find, and never a press away from a setting)
 
@@ -1238,6 +1315,7 @@ const SettingTab tabs[] = {
     {"interface", "Interface", interface_rows},  {"sound", "Sound", sound_rows},
     {"controls", "Controls", controls_rows},
     {"bindings", "Key Bindings", binding_rows},  {"gameplay", "Gameplay", gameplay_rows},
+    {"cheats", "Cheats", cheats_rows},
     {"report", "Report a Problem", report_rows}, {"quit", "Quit", quit_rows},
 };
 

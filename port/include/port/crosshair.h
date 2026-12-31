@@ -1,8 +1,9 @@
-/* A crosshair in the picture's middle, where the view points and shots go. The game has one of its own (the player's
-   "TEN" texture, Hud_DrawOverlay) that its settings leave off (game_settings.draw_crosshair); this turns it on. A cheat:
+/* What shows where shots go: a crosshair in the picture's middle, or a laser from the gun. The crosshair is the game's
+   own (the player's "TEN" texture, Hud_DrawOverlay), which its settings leave off (game_settings.draw_crosshair). The
+   laser is the port's (src/game/player/gun_laser.c): a beam from under the barrel to what the shot would hit. A cheat:
    the PS2's player has to judge where the middle is. Off by default.
 
-   The setting: port_options.crosshair (--crosshair, settings.json's "crosshair", the player menu's Interface tab). */
+   The setting: port_options.crosshair (--crosshair, settings.json's "crosshair", the player menu's Cheats tab). */
 #ifndef PORT_CROSSHAIR_H
 #define PORT_CROSSHAIR_H
 
@@ -15,7 +16,7 @@ extern "C" {
 
 typedef enum {
     PORT_CROSSHAIR_OFF,    /* none (the default, the PS2's) */
-    PORT_CROSSHAIR_GUNS,   /* with a ranged weapon raised, as the game's own switch has it */
+    PORT_CROSSHAIR_GUNS,   /* with a gun or crossbow raised, the laser; with a bow, or with --draw ps2, the crosshair */
     PORT_CROSSHAIR_ALWAYS, /* with any weapon or none, but not over the sniper rifle's scope or in events */
     PORT_CROSSHAIR_COUNT
 } PortCrosshair;
@@ -32,7 +33,7 @@ typedef struct {
 static inline const PortCrosshairChoice *port_crosshair_choice(int crosshair) {
     static const PortCrosshairChoice choices[PORT_CROSSHAIR_COUNT] = {
         {"off", "Off"},              /* PORT_CROSSHAIR_OFF (in the enum's order) */
-        {"guns", "With Guns Raised"}, /* PORT_CROSSHAIR_GUNS */
+        {"guns", "Laser With Guns Raised"}, /* PORT_CROSSHAIR_GUNS */
         {"always", "Always"},        /* PORT_CROSSHAIR_ALWAYS */
     };
     return crosshair >= 0 && crosshair < PORT_CROSSHAIR_COUNT ? &choices[crosshair] : NULL;

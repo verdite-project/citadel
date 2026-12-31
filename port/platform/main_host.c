@@ -22,6 +22,7 @@
 #include "port/frame_profiler.h"
 #include "port/game_speed.h"
 #include "port/host.h"
+#include "port/cheats.h"
 #include "port/crosshair.h"
 #include "port/hud_fade.h"
 #include "port/input.h"
@@ -144,7 +145,12 @@ static void usage(void) {
         "                     play half again as fast; pauses, menus and movies, the music and sounds keep 1\n"
         "  --hud-fade WHAT    the HUD's fade when idle: off (the default, the PS2's), dim or hide; an attack,\n"
         "                     a spell, a hit or healing brings it back (docs/HUD_FADE.md)\n"
-        "  --crosshair WHAT   a crosshair in the middle, a cheat: off (the default), guns (with one raised) or always\n"
+        "  --crosshair WHAT   a sight, a cheat: off (the default), guns (a laser from a raised gun or crossbow)\n"
+        "                     or always (the game's own crosshair in the middle)\n"
+        "  --cheats WHAT[,WHAT] given once in play: equipment, items, stats or all (docs/CHEATS.md)\n"
+        "  --invincible       no HP lost and no ailment caught, this run\n"
+        "  --enemies-ignore   no creature notices the player, this run\n"
+        "  --no-weight-limit  what is carried never slows or hurts, this run\n"
         "  --automap          a map of the area that fills in as you explore: M for the whole map, a minimap in\n"
         "                     a corner (docs/AUTOMAP.md)\n"
         "  --automap-cheats WHAT[,WHAT] the map also gives away: items, mechanisms, enemies,\n"
@@ -442,6 +448,17 @@ static void parse_options(int argc, char **argv) {
                 exit(2);
             }
             port_options.crosshair = crosshair;
+        } else if (strcmp(arg, "--cheats") == 0 && i + 1 < argc) {
+            if (!port_cheat_ask_names(argv[++i])) {
+                fprintf(stderr, "--cheats wants equipment, items, stats or all, not %s\n", argv[i]);
+                exit(2);
+            }
+        } else if (strcmp(arg, "--invincible") == 0) {
+            port_cheat_set(PORT_CHEAT_INVINCIBLE, 1);
+        } else if (strcmp(arg, "--enemies-ignore") == 0) {
+            port_cheat_set(PORT_CHEAT_ENEMIES_IGNORE, 1);
+        } else if (strcmp(arg, "--no-weight-limit") == 0) {
+            port_cheat_set(PORT_CHEAT_NO_WEIGHT_LIMIT, 1);
         } else if (strcmp(arg, "--automap") == 0) {
             port_automap.enabled = 1;
         } else if (strcmp(arg, "--automap-cheats") == 0 && i + 1 < argc) {
