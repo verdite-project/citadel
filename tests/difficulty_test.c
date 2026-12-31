@@ -1,5 +1,5 @@
-/* What a kill gives at each difficulty (port/platform/difficulty.c): all of it, or half with no point lost to
-   rounding; and the names. */
+/* What a kill gives at each difficulty (port/platform/difficulty.c): all of it, or each stat's share with
+   no point lost to rounding; and the names. */
 #include <stdio.h>
 #include <string.h>
 
@@ -22,7 +22,7 @@ static const unsigned short rewards[][PORT_STAT_COUNT] = {
 enum { REWARDS = sizeof(rewards) / sizeof(rewards[0]) };
 
 static void original_gives_all(void) {
-    PortRewardCarry carry = {{1, 0, 1, 0, 1, 0, 1, 0}};
+    PortRewardCarry carry = {{0, 1, 2, 3, 0, 1, 2, 3}};
     const PortRewardCarry before = carry;
 
     for (int r = 0; r < REWARDS; r++) {
@@ -33,8 +33,10 @@ static void original_gives_all(void) {
     CHECK(memcmp(&carry, &before, sizeof(carry)) == 0);
 }
 
-/* Over any run of kills each stat has had half of the points so far, with the half point it started with */
-static void citadel_gives_half(void) {
+/* Over any run of kills the body stats have had three quarters of the points so far, to the nearest, and the magic
+   stats all of them */
+static void citadel_gives_shares(void) {
+    static const unsigned long share[PORT_STAT_COUNT] = {3, 3, 3, 3, 4, 4, 4, 4};
     const PortRewardCarry start = PORT_REWARD_CARRY_START;
     PortRewardCarry carry = start;
     unsigned long whole[PORT_STAT_COUNT] = {0}, had[PORT_STAT_COUNT] = {0};
@@ -46,7 +48,29 @@ static void citadel_gives_half(void) {
         for (int i = 0; i < PORT_STAT_COUNT; i++) {
             whole[i] += reward[i];
             had[i] += given.stats[i];
-            CHECK(had[i] == (whole[i] + start.half[i]) / 2);
+            CHECK(had[i] == (whole[i] * share[i] + 2) / 4);
+        }
+    }
+}
+
+/* Many sessions of a few kills each, the carry fresh in each: the body stats grow alike, and nearly as in one session */
+static void sessions_favour_no_stat(void) {
+    static const unsigned short one_each[PORT_STAT_COUNT] = {1, 1, 1, 1, 1, 1, 1, 1};
+
+    for (int kills = 1; kills <= 12; kills++) {
+        PortRewardCarry carry = PORT_REWARD_CARRY_START;
+        int had[PORT_STAT_COUNT] = {0};
+
+        for (int kill = 0; kill < kills; kill++) {
+            const PortReward given = port_difficulty_reward(PORT_DIFFICULTY_CITADEL, one_each, &carry);
+
+            for (int i = 0; i < PORT_STAT_COUNT; i++) {
+                had[i] += given.stats[i];
+            }
+        }
+        for (int i = 0; i < 4; i++) {
+            CHECK(had[i] == had[0] && had[i] * 4 >= kills * 3 - 2 && had[i] * 4 <= kills * 3 + 2);
+            CHECK(had[4 + i] == kills);
         }
     }
 }
@@ -61,7 +85,8 @@ static void names(void) {
 
 int main(void) {
     original_gives_all();
-    citadel_gives_half();
+    citadel_gives_shares();
+    sessions_favour_no_stat();
     names();
     if (failures == 0) {
         puts("difficulty: ok");
