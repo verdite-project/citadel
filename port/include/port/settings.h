@@ -54,6 +54,7 @@ typedef struct {
                         2026-12-28 "draw", which every settings.json holds as "ps2", the default it was written with:
                         that key is left unread, so that the default now reaches them) */
     int english; /* "language": "ja" (original) or "en" */
+    int difficulty; /* PORT_DIFFICULTY_* (port/include/port/difficulty.h): "difficulty" "original", "citadel" */
 } PortSettings;
 
 /* settings.json's text as settings: each value that is there and of its kind and range taken, the rest from

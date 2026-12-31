@@ -270,6 +270,7 @@ add_library(sta_port STATIC
     port/platform/quicksave.c
     port/platform/teleport.c
     port/platform/cheats.c
+    port/platform/difficulty.c
     port/platform/quick_info.c
     port/platform/quick_load_rules.c
     port/platform/quick_history.c
@@ -631,6 +632,10 @@ add_executable(cheats_test tests/cheats_test.c port/platform/cheats.c)
 target_include_directories(cheats_test PRIVATE port/include)
 target_compile_options(cheats_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME cheats COMMAND cheats_test)
+add_executable(difficulty_test tests/difficulty_test.c port/platform/difficulty.c)
+target_include_directories(difficulty_test PRIVATE port/include)
+target_compile_options(difficulty_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME difficulty COMMAND difficulty_test)
 add_executable(draw_census_test tests/draw_census_test.c port/platform/draw_census.c)
 target_include_directories(draw_census_test PRIVATE port/include)
 target_compile_options(draw_census_test PRIVATE -Wall -Wextra -Wshadow)
