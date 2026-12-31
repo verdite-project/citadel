@@ -132,6 +132,11 @@ under the overall one. `port/include/port/volume.h` holds them (`port_volumes`);
   menu's own sounds. **Mute** silences it all and keeps the volumes. **Music and Movies** is the streamed music
   (`music_stream.c`) and the movies' sound, which share a line; **Area Music** the areas' music (`bgm_player.c`);
   **Sound Effects** the game's effects (`se_player.c`); **Menu Sounds** this menu's own sounds.
+- **Footsteps** (the player's own; landings and creatures' steps are not in it) and **Low Health Heartbeat** (at 30% HP
+  or less) are parts of Sound Effects. They have no line: the game's code says which voice it started (`port_sound_scale`)
+  and the effects mixer scales that sound (`se_player_set_percent`), so a change is heard from the next step or beat.
+  Scaling the volume the game asks for would not do: that reaches a sound a frame (33 ms) after it starts, and most of
+  a footstep is over by then.
 - 0 to 100% in steps of 5, 100% by default: a straight fraction of the sound as the game makes it (50%: half the
   amplitude), as the developer menu's mixer always was and Holyland's volume is.
 - The output never changes volume in one jump, so a change makes no click: a line's gain moves a little each device
@@ -141,7 +146,7 @@ under the overall one. `port/include/port/volume.h` holds them (`port_volumes`);
 - While the menu holds the game only its own sounds play (the other lines are taken off the device): Master Volume
   and Menu Sounds are heard as they change, the rest once the menu closes, or at once with Pause While Open off.
 - settings.json: `"audio": {"volume": 100, "mute": false, "music": 100, "effects": 100, "area_music": 100,
-  "menu_sounds": 100}` (`"volume"` and `"mute"` are Holyland's names). A file without it, or a key out of range or of
+  "menu_sounds": 100, "footsteps": 100, "heartbeat": 100}` (`"volume"` and `"mute"` are Holyland's names). A file without it, or a key out of range or of
   another kind, gives 100% (not muted) for that key. A run that keeps no settings (a test) plays at 100%.
 
 ## The first-start setup

@@ -1,5 +1,6 @@
 /* The player's volumes (port/audio/volume.c), as Holyland's (its settings.json "audio": {"volume", "mute"}) with a
-   volume for each of the sound output's lines (port/include/port/audio_out.h) under the overall one.
+   volume for each of the sound output's lines (port/include/port/audio_out.h) under the overall one, and for a few of
+   the game's sounds under the effects' one.
 
    Kept in settings.json's "audio" object (port/platform/settings.c), set by the player menu's Sound section and the
    developer menu's Audio tab alike, so either change is kept. A run that keeps no settings (a test) plays them all
@@ -25,6 +26,9 @@ typedef enum {
     PORT_VOLUME_EFFECTS,    /* "effects": AUDIO_LINE_EFFECTS */
     PORT_VOLUME_AREA_MUSIC, /* "area_music": AUDIO_LINE_AREA_MUSIC */
     PORT_VOLUME_MENU,       /* "menu_sounds": AUDIO_LINE_MENU, the player menu's own sounds */
+    /* sounds on AUDIO_LINE_EFFECTS, each scaled by itself (port_sound_scale) */
+    PORT_VOLUME_FOOTSTEPS, /* "footsteps": the player's (Player_PlayFootstepSe) */
+    PORT_VOLUME_HEARTBEAT, /* "heartbeat": at low HP (Player_UpdateStatusSounds) */
     PORT_VOLUME_COUNT
 } PortVolume;
 
@@ -42,12 +46,13 @@ extern PortVolumes port_volumes;
 
 /* All 100, not muted */
 static inline PortVolumes port_volumes_defaults(void) {
-    PortVolumes v = {{100, 100, 100, 100, 100}, 0};
+    PortVolumes v = {{100, 100, 100, 100, 100, 100, 100}, 0};
     return v;
 }
 /* settings.json's key in "audio" for a volume ("" for none) */
 static inline const char *port_volume_key(int volume) {
-    static const char *const keys[PORT_VOLUME_COUNT] = {"volume", "music", "effects", "area_music", "menu_sounds"};
+    static const char *const keys[PORT_VOLUME_COUNT] = {"volume",     "music",       "effects",  "area_music",
+                                                       "menu_sounds", "footsteps", "heartbeat"};
     return volume >= 0 && volume < PORT_VOLUME_COUNT ? keys[volume] : "";
 }
 
@@ -57,6 +62,10 @@ float port_volume_gain(int percent);
 float port_volume_master_gain(const PortVolumes *volumes);
 /* The line's own gain (the overall one is not in it) */
 float port_volume_line_gain(const PortVolumes *volumes, AudioLine line);
+/* The game's side: the sound just started on `voice` (what Snd_PlaySe returned; below 0, none) plays at its
+   PORT_VOLUME_FOOTSTEPS or _HEARTBEAT, over the volume the game gives it (port/audio/sound_driver.c). From its first
+   sample: the game's own volume only reaches a sound a frame after it starts, too late for a footstep. */
+void port_sound_scale(int voice, int volume);
 
 /* Sets them all (each clamped to 0 to 100), and the output moves to them */
 void port_volumes_set(const PortVolumes *volumes);

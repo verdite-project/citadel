@@ -390,7 +390,7 @@ int main(void) {
     CHECK(port_settings_parse("{\"draw_path\":false}", chosen).draw_native == 1);
     CHECK(port_settings_parse("{\"draw\":\"ps2\"}", chosen).draw_native == 1); /* (the old key: not a choice) */
     defaults.volumes = port_volumes_defaults();
-    chosen.volumes = (PortVolumes){{90, 50, 25, 70, 0}, 0};
+    chosen.volumes = (PortVolumes){{90, 50, 25, 70, 0, 60, 30}, 0};
     chosen.screen_look.value[PORT_LOOK_RETRO_TINT] = PORT_RETRO_TINT_AMBER;
     chosen.screen_look.value[PORT_LOOK_CRT_SCANLINES] = 40;
     char *text = port_settings_text(&chosen);
@@ -543,16 +543,17 @@ int main(void) {
     }
 
     /* "audio": the volumes and the mute, as Holyland's "volume" and "mute" with a volume for each line */
-    CHECK(memcmp(&defaults.volumes, &(PortVolumes){{100, 100, 100, 100, 100}, 0}, sizeof(PortVolumes)) == 0);
+    CHECK(memcmp(&defaults.volumes, &(PortVolumes){{100, 100, 100, 100, 100, 100, 100}, 0}, sizeof(PortVolumes)) == 0);
     {
         PortSettings quiet = defaults;
-        quiet.volumes = (PortVolumes){{80, 35, 0, 100, 5}, 1};
+        quiet.volumes = (PortVolumes){{80, 35, 0, 100, 5, 45, 15}, 1};
         char *written = port_settings_text(&quiet);
         CHECK(written != NULL && strstr(written, "\"audio\":\t{") != NULL);
         CHECK(written != NULL && strstr(written, "\"volume\":\t80") != NULL &&
               strstr(written, "\"mute\":\ttrue") != NULL && strstr(written, "\"music\":\t35") != NULL &&
               strstr(written, "\"effects\":\t0") != NULL && strstr(written, "\"area_music\":\t100") != NULL &&
-              strstr(written, "\"menu_sounds\":\t5") != NULL);
+              strstr(written, "\"menu_sounds\":\t5") != NULL && strstr(written, "\"footsteps\":\t45") != NULL &&
+              strstr(written, "\"heartbeat\":\t15") != NULL);
         s = port_settings_parse(written, defaults);
         CHECK(same(s, quiet));
         free(written);

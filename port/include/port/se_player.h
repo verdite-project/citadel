@@ -35,6 +35,8 @@ void se_player_stop_all(void);
 /* The slot's volume on each side (0 to 0x3FFF, full until the game sets it) and pitch (0x100: the sample's own
    rate). */
 void se_player_set_voice(int channel, int slot, int volume_l, int volume_r, int pitch);
+/* The slot's sound at a percentage of what it would be (0 to 100; 100 as it starts), whatever volume the game sets */
+void se_player_set_percent(int channel, int slot, int percent);
 /* The volume over all sound effects: 0 to 0x3FFF. */
 void se_player_set_master_volume(int volume);
 /* The volume of a channel's sounds: 0 to 0x7F. */

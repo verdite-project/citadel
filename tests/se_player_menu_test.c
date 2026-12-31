@@ -4,6 +4,7 @@
  */
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "port/audio_out.h"
@@ -29,6 +30,7 @@ uint8_t *port_iop_ram(void) { return iop_ram; }
 
 static size_t put_frames[AUDIO_LINES];
 static int32_t put_left, put_right; /* the largest sample each side, over every put on the menu's line */
+static int32_t put_effect;         /* the same on the effects' line, left */
 
 int port_audio_out_open(void) { return 1; }
 int port_audio_out_is_open(void) { return 1; }
@@ -38,6 +40,9 @@ size_t port_audio_out_queued_frames(AudioLine line) {
 }
 void port_audio_out_put(AudioLine line, const int16_t *frames, size_t count) {
     put_frames[line] += count;
+    for (size_t i = 0; line == AUDIO_LINE_EFFECTS && i < count; i++) {
+        put_effect = frames[2 * i] > put_effect ? frames[2 * i] : put_effect;
+    }
     for (size_t i = 0; line == AUDIO_LINE_MENU && i < count; i++) {
         put_left = frames[2 * i] > put_left ? frames[2 * i] : put_left;
         put_right = frames[2 * i + 1] > put_right ? frames[2 * i + 1] : put_right;
@@ -159,8 +164,35 @@ static void test_menu(void) {
     CHECK(put_frames[AUDIO_LINE_MENU] == frames + MENU_MARGIN && put_right > 0);
 }
 
+/* the loudest the game's sound gets in its first vblank, at `percent` (below 0: not set), the game's volume not yet set */
+static int effect_peak(int percent) {
+    int slot = se_player_start(0, 0, 0, 0);
+
+    CHECK(slot != SE_PLAYER_NO_SLOT);
+    if (percent >= 0) {
+        se_player_set_percent(0, slot, percent);
+    }
+    put_effect = 0;
+    se_player_vblank();
+    CHECK(se_player_playing(0) == 0); /* (56 samples: over) */
+    return put_effect;
+}
+
+/* a sound's own percentage holds from its first sample, and the next sound on the slot starts at 100 */
+static void test_percent(void) {
+    const int full = effect_peak(-1);
+
+    CHECK(full > 1000);
+    CHECK(effect_peak(100) == full);
+    CHECK(effect_peak(0) == 0);
+    CHECK(abs(effect_peak(50) - full / 2) <= 1);
+    CHECK(effect_peak(-1) == full);
+    se_player_set_percent(0, SE_PLAYER_NO_SLOT, 0); /* (none: nothing changes) */
+}
+
 int main(void) {
     test_menu();
+    test_percent();
     if (failures != 0) {
         fprintf(stderr, "se_player_menu: %d failed\n", failures);
         return 1;

@@ -42,6 +42,7 @@ typedef struct {
     size_t line_count;
     uint32_t frame; /* frames played since the sequence (re)started */
     int volume_l, volume_r, pitch;
+    int percent; /* the player's volume for this sound (se_player_set_percent) */
     int fading; /* frames of fade left, while stopping */
 } Slot;
 
@@ -162,6 +163,7 @@ static void slot_fill(Slot *slot, uint32_t set, uint32_t seq, int repeat, const 
     slot->seq = seq;
     slot->volume_l = slot->volume_r = FULL_VOLUME;
     slot->pitch = PITCH_ONE;
+    slot->percent = 100;
     slot->line_count = count;
     for (size_t n = 0; n < count; n++) {
         slot->lines[n].note = notes[n];
@@ -219,6 +221,12 @@ void se_player_set_voice(int channel, int slot, int volume_l, int volume_r, int 
     }
 }
 
+void se_player_set_percent(int channel, int slot, int percent) {
+    if (valid_slot(channel, slot)) {
+        channels[channel].slots[slot].percent = clamp(percent, 0, 100);
+    }
+}
+
 void se_player_set_master_volume(int volume) {
     master_volume = clamp(volume, 0, FULL_VOLUME);
 }
@@ -268,7 +276,8 @@ static void mix_line(Line *line, uint32_t from, size_t frames, uint32_t step, in
 static void mix_slot(const Channel *ch, Slot *slot, size_t frames, int32_t *mix) {
     int all_ended = 1;
     /* each gain: note volume x slot volume x channel volume x master volume, as a fraction in 2^-28ths */
-    int64_t common = (int64_t)ch->volume * master_volume * (1 << 14) / FULL_CHANNEL_VOLUME / FULL_VOLUME;
+    int64_t common = (int64_t)ch->volume * master_volume * (1 << 14) / FULL_CHANNEL_VOLUME / FULL_VOLUME *
+                     slot->percent / 100;
 
     for (size_t i = 0; i < slot->line_count; i++) {
         Line *line = &slot->lines[i];
