@@ -23,6 +23,7 @@ extern "C" {
 #include "port/cheats.h"
 #include "port/controls.h"
 #include "port/crosshair.h"
+#include "port/difficulty.h"
 #include "port/fov.h"
 #include "port/game_speed.h"
 #include "port/hud_fade.h"
@@ -64,6 +65,7 @@ const PortMenusChoice *menus_entry(int i) { return port_menus_choice(i); }
 const PortAntiAlias *antialias_entry(int i) { return port_antialias(i); }
 const PortScreenShader *screen_entry(int i) { return port_screen_shader(i); }
 const PortHudFadeChoice *hud_fade_entry(int i) { return port_hud_fade_choice(i); }
+const PortDifficultyChoice *difficulty_entry(int i) { return port_difficulty_choice(i); }
 const PortCrosshairChoice *crosshair_entry(int i) { return port_crosshair_choice(i); }
 
 const auto shapes = labelled<PORT_SHAPE_COUNT>(shape_entry);
@@ -72,6 +74,7 @@ const auto menu_layouts = labelled<PORT_MENUS_COUNT>(menus_entry);
 const auto antialias_methods = labelled<PORT_AA_COUNT>(antialias_entry);
 const auto screen_shaders = labelled<PORT_SCREEN_COUNT>(screen_entry);
 const auto hud_fades = labelled<PORT_HUD_FADE_COUNT>(hud_fade_entry);
+const auto difficulties = labelled<PORT_DIFFICULTY_COUNT>(difficulty_entry);
 const auto crosshairs = labelled<PORT_CROSSHAIR_COUNT>(crosshair_entry);
 
 constexpr Choice scales[] = {{"Automatic", PORT_SCALE_AUTO},
@@ -778,6 +781,9 @@ void open_saves_folder() {
     port_window_open_url(url.c_str());
 }
 
+int get_difficulty() { return port_options.difficulty; }
+void set_difficulty(int difficulty) { port_options.difficulty = difficulty; }
+
 const Choice languages[] = {{"Japanese", 0}, {"English", 1}};
 const SettingRow gameplay_rows[] = {
     {"Game Language",
@@ -800,6 +806,16 @@ const SettingRow gameplay_rows[] = {
      },
      nullptr,
      [] { return !port_options.english_disc; }},
+    {"Difficulty",
+     "Original: the PS2's balance, made for its slow turning and aiming.\nCitadel: harder, and fair with a mouse or a "
+     "modern controller. Each kill raises Stamina, Vitality, Strength and Dexterity three quarters as much; magic "
+     "stats, creatures, items and Soul Pots are unchanged. Change it at any time: your stats follow. Kills in saves "
+     "from before Citadel kept count of them stay as they are.",
+     RowKind::choice,
+     difficulties,
+     {},
+     get_difficulty,
+     set_difficulty},
     {"Game Speed",
      "The game's clock while you are in control: everything moves that much faster.\nPauses, menus and "
      "movies, the music and the sounds keep their own speed.",

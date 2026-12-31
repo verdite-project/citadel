@@ -128,7 +128,7 @@ index 972d20f7be135b09296aedab6ccf7d139f4183bf..8406ce760bcdab6ae5fcadda17676064
  
  void Dma_ClearBuffer(void) {
 diff --git a/src/game/core/game_main.c b/src/game/core/game_main.c
-index c6a37a2c65f560b0544fd88c95e51b9449ea672d..6ab85b47998c5a010ca2b10b3290fa66a258e516 100644
+index c6a37a2c65f560b0544fd88c95e51b9449ea672d..13688b2657e3364d223d4df2ad8271b3c9103c0d 100644
 --- a/src/game/core/game_main.c
 +++ b/src/game/core/game_main.c
 @@ -15,7 +15,14 @@
@@ -291,15 +291,18 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..6ab85b47998c5a010ca2b10b3290fa66
                      }
                  } else {
                      Player_LoadStartPos(*map_areas[map_slot]);
-@@ -809,6 +845,7 @@ static s32 Game_MainLoop(s32 area_id) {
+@@ -809,6 +845,10 @@ static s32 Game_MainLoop(s32 area_id) {
          Gfx_SendPacket();
          Frame_UpdateGame(0.033333335f);
          Player_StorePosition();
++        if (!game_loop_done) { /* PC: not once a load is taken: save_data is the new game's, the player the old one's */
++            Difficulty_Frame(); /* (src/game/player/difficulty.c) */
++        }
 +        Quick_Frame(1); /* PC: quick saves, taken in play (src/game/core/quicksave.c) */
          if (Game_IsAreaActiveInline(map_areas[0])) {
              Map_BuildLights(*map_areas[0]);
          }
-@@ -895,7 +932,7 @@ static void Frame_RenderLoading(void) {
+@@ -895,7 +935,7 @@ static void Frame_RenderLoading(void) {
      rect.x1 = 0x9400;
      rect.color = 0x80000000;
      rect.y1 = (s32)(2048.0f + half_h) << 4;
@@ -308,7 +311,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..6ab85b47998c5a010ca2b10b3290fa66
      GsPkt_EndLayer();
      GsPkt_SetLayer(5, -2);
      GsPkt_BeginAD();
-@@ -970,9 +1007,10 @@ static s32 Game_MenuLoop(s32 menu) {
+@@ -970,9 +1010,10 @@ static s32 Game_MenuLoop(s32 menu) {
          sceVu0MulMatrix(&camera_screen_matrix, &frame_mtx.view_screen, &camera);
          sceVu0MulMatrix(&camera_clip_matrix, &frame_view_clip, &camera);
          Menu_Update();
@@ -320,7 +323,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..6ab85b47998c5a010ca2b10b3290fa66
          Frame_RenderLoading();
          frame_counter++;
      }
-@@ -992,7 +1030,11 @@ static void Game_Boot(void) {
+@@ -992,7 +1033,11 @@ static void Game_Boot(void) {
      Dma_ClearBuffer();
      Mem_Init();
      Game_InitSaveIcon();
@@ -332,7 +335,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..6ab85b47998c5a010ca2b10b3290fa66
      game_settings.screen_ratio = 0;
      game_settings.fov = 75.0f;
      game_settings.camera_mode = CAMERA_MODE_UPDATE;
-@@ -1101,6 +1143,7 @@ void Game_RequestLoadedGame(void) {
+@@ -1101,6 +1146,7 @@ void Game_RequestLoadedGame(void) {
  }
  
  void Game_RequestNewGame(void) {

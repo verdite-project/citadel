@@ -274,7 +274,7 @@ index 427d08ef88261e0d71b6c348c4cd0a677db8c637..88ac32e812b582b21c711bea19b0113a
  void Mdl_ReleaseTexAnims(MdlRes **handle);
  void Mdl_RunMotionEvents(MdlInst *inst, s32 motion, f32 t0, f32 t1, MdlMotionEventFn cb);
 diff --git a/include/game/player.h b/include/game/player.h
-index 6dc85909e4e21a7b9af0f2a5ae11148d52aa3995..dd9db10469b52491439e5ff4057cd2f00a8391ad 100644
+index 6dc85909e4e21a7b9af0f2a5ae11148d52aa3995..84f03081fb3f0d890f2757e086cba61b095b8a35 100644
 --- a/include/game/player.h
 +++ b/include/game/player.h
 @@ -5,6 +5,7 @@
@@ -293,15 +293,19 @@ index 6dc85909e4e21a7b9af0f2a5ae11148d52aa3995..dd9db10469b52491439e5ff4057cd2f0
  s32 Equip_AddWear(s16 id, s32 wear);
  void Equip_Assign(s16 *slots, s32 slot, s16 id);
  void Equip_CalcStatBars(u16 *bonus, u16 *damage, u16 *bonus_diff, u16 *damage_diff, s32 item_id);
-@@ -153,6 +155,7 @@ void PlayerData_TickBuffs(void);
+@@ -153,6 +155,11 @@ void PlayerData_TickBuffs(void);
  void PlayerData_TickStatus(void);
  void Player_AddBaseStats(u16 *add);
  void Player_AddHp(s32 amount);
++/* PC: src/game/player/difficulty.c: a kill's points into the base stats as the difficulty has it, and once a frame in
++   play the stats put where a changed difficulty wants them */
++void Difficulty_AddReward(const u16 *reward);
++void Difficulty_Frame(void);
 +void Player_ChangeHp(s32 amount); /* PC: past the Invincible cheat */
  void Player_AddStatus(s32 status, u32 level, s32 unused);
  s32 Player_ApplyDamage(s32 damage, s32 flash, s32 vibrate, s32 hurt_se);
  void Player_CalcAttack(Attack *attack, u32 *inflict, s32 attack_kind);
-@@ -166,6 +169,8 @@ void Player_CopyRotation(Vec *v);
+@@ -166,6 +173,8 @@ void Player_CopyRotation(Vec *v);
  void Player_CopyVec(Vec *v);
  void Player_Destroy(void);
  void Player_DrawArms(Actor *actor);
@@ -311,10 +315,20 @@ index 6dc85909e4e21a7b9af0f2a5ae11148d52aa3995..dd9db10469b52491439e5ff4057cd2f0
  void Player_FillAttackGauge(ActorCtl *ctl);
  void Player_FillMagicGauge(ActorCtl *ctl);
 diff --git a/include/game/save.h b/include/game/save.h
-index bd34a34aebeac491324ec9236afe928e72aa4fdc..dc81a033e9b552423076306be5c3522842a3b42e 100644
+index bd34a34aebeac491324ec9236afe928e72aa4fdc..00536d43124e0bbdde4df40274461ac0e7f2a521 100644
 --- a/include/game/save.h
 +++ b/include/game/save.h
-@@ -285,6 +285,9 @@ extern SaveOptions option_image;
+@@ -162,7 +162,8 @@ typedef struct MapState {
+     u32 bits[2]; /* MapState_SetBit / MapState_TestBit */
+     u8 pad_48[0x8];
+     MapStateFlags visited;
+-    u8 pad_51[0xF];
++    u8 pad_51[0x7];
++    u16 pc_kill_points[4]; /* PC: unused by the PS2's game (0); src/game/player/difficulty.c */
+     struct {
+         s16 ids[16]; /* items lying in the map, -1 for none (MapState_CountItem counts them) */
+         Vec pos[16]; /* where they lie; w is the y rotation (MapState_SetObjectPos) */
+@@ -285,6 +286,9 @@ extern SaveOptions option_image;
  extern BestiaryEntry *save_bestiary;
  extern SaveCard save_cards[2];
  extern SaveData *save_data;

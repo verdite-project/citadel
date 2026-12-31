@@ -242,3 +242,16 @@ index 6d1bca61cf0fe7e92ab353532d4eec58de556244..6d49a05b58007dcc744949820b6e1ebc
      EnemyCmd_SetOneHitKill, EnemyCmd_ChooseAttack, EnemyCmd_SetUnk1Bit4, EnemyCmd_StoreHpToFlag,
      EnemyCmd_ClampHpFromFlag, EnemyCmd_SetUnk0Bit2, EnemyCmd_SetNoWallCollision,
      EnemyCmd_SetAlwaysActive, EnemyCmd_SetAirState, EnemyCmd_ReturnToTitle, EnemyCmd_DisableRewards,
+diff --git a/src/game/enemy/enemy_state.c b/src/game/enemy/enemy_state.c
+index 50d909f615f5af4a99420774eefa1fb193afe68e..4bc04fd75fe8dd184836047087ec3a9bbce651ed 100644
+--- a/src/game/enemy/enemy_state.c
++++ b/src/game/enemy/enemy_state.c
+@@ -96,7 +96,7 @@ void Enemy_Kill(Actor *actor, s32 cause) {
+             }
+ 
+             if (!actor->enemy.no_reward) {
+-                Player_AddBaseStats(actor->def->reward.stats);
++                Difficulty_AddReward(actor->def->reward.stats); /* PC: the difficulty's share of them */
+             }
+         }
+     }

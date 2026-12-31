@@ -24,6 +24,7 @@
 #include "port/host.h"
 #include "port/cheats.h"
 #include "port/crosshair.h"
+#include "port/difficulty.h"
 #include "port/hud_fade.h"
 #include "port/input.h"
 #include "port/key_hints.h"
@@ -61,6 +62,7 @@ const char *__asan_default_options(void) {
 PortOptions port_options;
 
 int port_crosshair(void) { return port_options.crosshair; }
+int port_difficulty(void) { return port_options.difficulty; }
 
 /* (the developer menu's Log tab keeps the line too: port/include/port/log_ring.h) */
 void port_log(const char *fmt, ...) {
@@ -149,6 +151,8 @@ static void usage(void) {
         "                     play half again as fast; pauses, menus and movies, the music and sounds keep 1\n"
         "  --hud-fade WHAT    the HUD's fade when idle: off (the default, the PS2's), dim or hide; an attack,\n"
         "                     a spell, a hit or healing brings it back (docs/HUD_FADE.md)\n"
+        "  --difficulty WHAT  original (the default), or citadel: kills raise the four body stats\n"
+        "                     three quarters as much (docs/DIFFICULTY.md)\n"
         "  --crosshair WHAT   a sight, a cheat: off (the default), guns (a laser from a raised gun or crossbow)\n"
         "                     or always (the game's own crosshair in the middle)\n"
         "  --cheats WHAT[,WHAT] given once in play: equipment, items, stats or all (docs/CHEATS.md)\n"
@@ -287,6 +291,7 @@ static void set_defaults(void) {
     port_options.hud_fade = PORT_HUD_FADE_OFF;
     port_options.pickup_card = 1;
     port_options.crosshair = PORT_CROSSHAIR_OFF;
+    port_options.difficulty = PORT_DIFFICULTY_ORIGINAL;
     port_options.pause_when_open = 1;
     port_options.save_slot = 1;
     port_automap = port_automap_defaults();
@@ -477,6 +482,14 @@ static void parse_options(int argc, char **argv) {
                 exit(2);
             }
             port_options.hud_fade = fade;
+        } else if (strcmp(arg, "--difficulty") == 0 && i + 1 < argc) {
+            int difficulty = port_difficulty_from_name(argv[++i]);
+
+            if (difficulty < 0) {
+                fprintf(stderr, "--difficulty wants original or citadel, not %s\n", argv[i]);
+                exit(2);
+            }
+            port_options.difficulty = difficulty;
         } else if (strcmp(arg, "--crosshair") == 0 && i + 1 < argc) {
             int crosshair = port_crosshair_from_name(argv[++i]);
 

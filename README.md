@@ -37,4 +37,9 @@ anywhere, movies and the game over screen included. Quick saves load in every bu
 points' saves in save slots, one for each playthrough ([docs/QUICK_SAVES.md](docs/QUICK_SAVES.md)): the newest three quick
 saves, and as many saves at save points as you like. Saves from earlier versions are copied into slot 1.
 
+## Difficulty
+
+**F1 > Gameplay > Difficulty**: Original, or Citadel, harder and fair with a mouse or a modern controller
+([docs/DIFFICULTY.md](docs/DIFFICULTY.md)).
+
 Cheats are in the F1 menu's Cheats tab ([docs/CHEATS.md](docs/CHEATS.md)).

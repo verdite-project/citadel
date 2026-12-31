@@ -43,6 +43,7 @@ typedef struct {
     int pickup_card;         /* --pickup-card: an item's card while it is held up (port/include/port/pickup_card.h): 1 */
     int pickup_card_asked;   /* the command line said: under --press too */
     int hud_fade;            /* --hud-fade: the HUD's fade when idle, PORT_HUD_FADE_* (port/include/port/hud_fade.h) */
+    int difficulty;          /* --difficulty: PORT_DIFFICULTY_* (port/include/port/difficulty.h); 0 the PS2's */
     int crosshair;           /* --crosshair: PORT_CROSSHAIR_* (port/include/port/crosshair.h); 0 off */
     int game_speed_q;        /* --game-speed: the game's clock in play, in quarters (4 the PS2's 1x, 8 2x;
                                 port/include/port/game_speed.h) */
