@@ -26,6 +26,7 @@
 #include "port/crosshair.h"
 #include "port/hud_fade.h"
 #include "port/input.h"
+#include "port/key_hints.h"
 #include "port/key_script.h"
 #include "port/log_ring.h"
 #include "port/pacing.h"
@@ -172,6 +173,12 @@ static void usage(void) {
         "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n"
         "  --key V:INPUT[:H]  (developers) hold a key, mouse button or controller input through the bindings, e.g.\n"
         "                     700:E, 800:mouse.left, 900:pad.b:30 (repeatable; docs/CONTROLS.md)\n"
+        "                     or the mouse in the menus: 700:move 320 200, 710:click, 720:wheel down 3\n"
+        "  --menu-mouse on|off (developers) Mouse in Menus (on)\n"
+        "  --bind ACTION:INPUT (developers) bind an action's first key or controller slot, by settings.json's name and\n"
+        "                     --key's, e.g. interact:Left Shift (repeatable)\n"
+        "  --key-hints symbols|keys|xbox|playstation|nintendo (developers) the names the game's help lines give its\n"
+        "                     buttons, whatever device is in use (docs/CONTROLS.md)\n"
         "  --dev-menu-shot TAB@V[,...] (developers) open the F1 menu on TAB at vblank V and write the window to\n"
         "                     dev_TAB_V.png\n"
         "  --captures DIR     where F8's folders, profile runs and shots go (the data folder's captures)\n"
@@ -273,6 +280,25 @@ static void set_defaults(void) {
     port_options.pause_when_open = 1;
     port_automap = port_automap_defaults();
     port_options.dump_every = 1;
+}
+
+/* --bind "ACTION:INPUT": the action's first slot for the keyboard or the controller, whichever the input is of */
+static int bind_action(const char *spec) {
+    const char *colon = strchr(spec, ':');
+    char id[32];
+    int action, binding;
+
+    if (colon == NULL || (size_t)(colon - spec) >= sizeof(id)) {
+        return 0;
+    }
+    memcpy(id, spec, (size_t)(colon - spec));
+    id[colon - spec] = '\0';
+    action = port_controls_action_from_id(id);
+    if (action < 0 || !port_key_script_input(colon + 1, &binding)) {
+        return 0;
+    }
+    port_controls_set_binding(action, BINDING_KIND(binding) >= BINDING_PAD ? BINDING_PAD_SLOT : 0, binding);
+    return 1;
 }
 
 static void parse_options(int argc, char **argv) {
@@ -516,6 +542,21 @@ static void parse_options(int argc, char **argv) {
         } else if (strcmp(arg, "--key") == 0 && i + 1 < argc) {
             if (!port_key_script_add(argv[++i])) {
                 fprintf(stderr, "--key %s: not VBLANK:INPUT[:HOLD]\n", argv[i]);
+                exit(2);
+            }
+        } else if (strcmp(arg, "--menu-mouse") == 0 && i + 1 < argc) {
+            PortControls controls = *port_controls();
+
+            controls.menu_mouse = strcmp(argv[++i], "off") != 0;
+            port_controls_set(&controls);
+        } else if (strcmp(arg, "--bind") == 0 && i + 1 < argc) {
+            if (!bind_action(argv[++i])) {
+                fprintf(stderr, "--bind %s: not ACTION:INPUT\n", argv[i]);
+                exit(2);
+            }
+        } else if (strcmp(arg, "--key-hints") == 0 && i + 1 < argc) {
+            if (!port_key_hints_force(argv[++i])) {
+                fprintf(stderr, "--key-hints %s: not symbols, keys, xbox, playstation or nintendo\n", argv[i]);
                 exit(2);
             }
         } else if (strcmp(arg, "--dev-menu-shot") == 0 && i + 1 < argc) {

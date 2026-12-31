@@ -257,6 +257,7 @@ int port_widescreen_menus_spread(void);
 void Ui_BeginSections(int on);
 int Ui_SectionsOn(void);
 void Ui_SetSection(int section);
+int Ui_GetSection(void);
 
 #ifdef __cplusplus
 }

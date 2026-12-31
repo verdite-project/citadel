@@ -1076,7 +1076,7 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +    port_automap_set_player(&player);
 +}
 diff --git a/src/game/ui/databook.c b/src/game/ui/databook.c
-index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..f2187c23cdc43c4c48aff1453974fe448761387a 100644
+index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..8e72258f7e27d1c165d5c7cdff58323b7165b408 100644
 --- a/src/game/ui/databook.c
 +++ b/src/game/ui/databook.c
 @@ -1,7 +1,9 @@
@@ -1186,6 +1186,15 @@ index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..f2187c23cdc43c4c48aff1453974fe44
              list.pos = -3.0f;
              list.place = DatabookProc_PlaceTab;
              list.elem_of = 0;
+@@ -166,7 +202,7 @@ static void Databook_Update(MenuEvent *ev) {
+ 
+     if (ev->event == MENU_EV_IDLE) {
+         cur = databook_tab;
+-        next = cur;
++        next = Ui_MouseRow(ev, UI_ANIM_DATABOOK, cur, 3, PAD_CIRCLE); /* PC */
+         if (ev->buttons & PAD_CIRCLE) {
+             UiAnim_SetVisible(UI_ANIM_DATABOOK, 0, 1);
+             ev->buttons &= ~PAD_CIRCLE;
 diff --git a/src/game/ui/databook_char_draw.c b/src/game/ui/databook_char_draw.c
 index d36bca1c0e2aa03930a4b80afc45e48cce4423e9..8e1cf450bc66a89cb6c916fabb5adb214a291d53 100644
 --- a/src/game/ui/databook_char_draw.c
@@ -1215,7 +1224,7 @@ index d36bca1c0e2aa03930a4b80afc45e48cce4423e9..8e1cf450bc66a89cb6c916fabb5adb21
                  center.x = -70.0f;
                  center.y = 276.0f;
 diff --git a/src/game/ui/databook_char_update.c b/src/game/ui/databook_char_update.c
-index 613363733a5f27d9024e25c180241108bfc40e3f..906837380b54f4b4206f555ed6d27fc5c618d434 100644
+index 613363733a5f27d9024e25c180241108bfc40e3f..016fa2ea8e435c56f97314f54f502f021eb99809 100644
 --- a/src/game/ui/databook_char_update.c
 +++ b/src/game/ui/databook_char_update.c
 @@ -24,7 +24,7 @@ s32 dbchar_count;
@@ -1292,8 +1301,17 @@ index 613363733a5f27d9024e25c180241108bfc40e3f..906837380b54f4b4206f555ed6d27fc5
          list.pos = -3.0f;
          list.place = DbCharProc_Place;
          list.elem_of = 0;
+@@ -215,7 +226,7 @@ static void DbChar_Update(MenuEvent *ev) {
+         break;
+     case MENU_EV_IDLE:
+         cur = dbchar_cursor[0];
+-        next = cur;
++        next = Ui_MouseRow(ev, UI_ANIM_LIST, cur, dbchar_count, 0); /* PC */
+         if (ev->buttons & PAD_CROSS) {
+             Snd_PlaySe(SE_MENU_SWITCH, ev->se_volume);
+             ev->menu = MENU_DATABOOK;
 diff --git a/src/game/ui/databook_item_draw.c b/src/game/ui/databook_item_draw.c
-index 95c8db47ea3016e62f75019da2e900028d9d15a5..20a6e3273ec33379b4bfb8231a6d718b935419bc 100644
+index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde89fc3628 100644
 --- a/src/game/ui/databook_item_draw.c
 +++ b/src/game/ui/databook_item_draw.c
 @@ -11,6 +11,7 @@
@@ -1391,8 +1409,17 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..20a6e3273ec33379b4bfb8231a6d718b
              list.pos = -3.0f;
              list.place = DbItemProc_Place;
              list.elem_of = 0;
+@@ -352,7 +366,7 @@ static void DbItem_UpdateList(MenuEvent *ev) {
+         DbItem_SetupList();
+         break;
+     case MENU_EV_IDLE:
+-        cursor = dbitem_page.cursor;
++        cursor = Ui_MouseRow(ev, dbitem_category, dbitem_page.cursor, dbitem_count, 0); /* PC */
+         if (ev->buttons & PAD_CROSS) {
+             Snd_PlaySe(SE_MENU_SWITCH, ev->se_volume);
+             ev->menu = MENU_DATABOOK;
 diff --git a/src/game/ui/databook_map.c b/src/game/ui/databook_map.c
-index be737b8e4cea6e815b43ffa820f55356c2b1f669..40b6fc6a899edc7fa022670f3dc623950d3f7e9f 100644
+index be737b8e4cea6e815b43ffa820f55356c2b1f669..175aabbbcc6ec2fe89ef04d5d874d3f2daa6cba9 100644
 --- a/src/game/ui/databook_map.c
 +++ b/src/game/ui/databook_map.c
 @@ -1,4 +1,5 @@
@@ -1506,6 +1533,15 @@ index be737b8e4cea6e815b43ffa820f55356c2b1f669..40b6fc6a899edc7fa022670f3dc62395
                  Text_Draw(spr->left, spr->top, buf, TEXT_ALIGN_LEFT, color, 0.9f);
              }
  
+@@ -341,7 +369,7 @@ static void DbMap_Update(MenuEvent *ev) {
+         break;
+     case MENU_EV_IDLE:
+         cur = dbmap_page.cursor;
+-        next = cur;
++        next = Ui_MouseRow(ev, UI_ANIM_LIST, cur, dbmap_count, 0); /* PC */
+         if (ev->buttons & PAD_CROSS) {
+             UiProc_SetMarkedKeys(-2, -2);
+             Snd_PlaySe(SE_MENU_SWITCH, ev->se_volume);
 @@ -379,6 +407,13 @@ static void DbMap_Update(MenuEvent *ev) {
      Ui_LoadAreaImage(dbmap_areas[dbmap_page.cursor] * 10);
  }
@@ -1649,10 +1685,18 @@ index e6c1b07c3629421a92e59bbf3d6f5a59e986c379..1c41862254ca9c488fa3ccb5e434bfa0
                  if (t->fixed_pitch) {
                      x += (f32)t->spacing;
 diff --git a/src/game/ui/game_over.c b/src/game/ui/game_over.c
-index e24369c00ad5d04512db55fcb49c9e10f3303ad4..1b01066d159db8cbe5ff518a2ed440fc8da8dc6f 100644
+index e24369c00ad5d04512db55fcb49c9e10f3303ad4..fa455c6b8f219c16097a9cbc2c2880bdade6c031 100644
 --- a/src/game/ui/game_over.c
 +++ b/src/game/ui/game_over.c
-@@ -16,6 +16,14 @@ void GameOver_Reset(MenuEvent *ev) {
+@@ -2,6 +2,7 @@
+ #include "game/ui.h"
+ #include "game/gfx.h"
+ #include "game/input_port.h"
++#include "port/menu_mouse.h"
+ 
+ static void GameOverProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, u32 color);
+ 
+@@ -16,6 +17,14 @@ void GameOver_Reset(MenuEvent *ev) {
      game_over_state = 0;
  }
  
@@ -1667,7 +1711,7 @@ index e24369c00ad5d04512db55fcb49c9e10f3303ad4..1b01066d159db8cbe5ff518a2ed440fc
  void GameOver_DrawFrame(MenuEvent *ev) {
      Rec4d col;
      u32 i;
-@@ -56,8 +64,13 @@ void GameOver_DrawFrame(MenuEvent *ev) {
+@@ -56,8 +65,13 @@ void GameOver_DrawFrame(MenuEvent *ev) {
      col.w = 0x80505050;
      col.b[3] = game_over_text_alpha;
      for (i = 0; i < list->count; i++) {
@@ -1681,6 +1725,46 @@ index e24369c00ad5d04512db55fcb49c9e10f3303ad4..1b01066d159db8cbe5ff518a2ed440fc
      }
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
+@@ -71,6 +85,16 @@ static void GameOverProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, u32 color)
+     m.x = s->x;
+     m.y = s->y;
+     s->color.w = color;
++    if ((id == 2 || id == 3) && mode == 0) { /* PC: the plate behind each answer */
++        f32 plate[4];
++
++        plate[0] = s->left;
++        plate[1] = s->top;
++        plate[2] = s->x + s->rect.f[2];
++        plate[3] = s->y + s->rect.f[3];
++        Ui_MouseEntry(MENU_MOUSE_ANSWERS, id - 2, plate, game_over_state == 2);
++    }
++
+     if (id == 1) {
+         if (mode < 100) {
+             col.w = 0x80303030;
+@@ -124,6 +148,7 @@ const char game_over_adx_path[19] = "\\TARGET\\STA_GO.ADX\000";
+ 
+ void GameOver_Update(MenuEvent *ev) {
+     s32 buttons;
++    s32 answer;
+ 
+     switch (ev->event) {
+     case MENU_EV_ENTER:
+@@ -136,6 +161,14 @@ void GameOver_Update(MenuEvent *ev) {
+ 
+     if (game_over_state == 2 && ev->event == MENU_EV_IDLE) {
+         if (!ev->flags.f.exit_to_title) {
++            answer = Ui_MouseIndex(ev, MENU_MOUSE_ANSWERS, game_over_cursor, PAD_CIRCLE); /* PC */
++            if (answer != game_over_cursor) {
++                game_over_cursor_alpha = 0.0f;
++                game_over_cursor = answer;
++                Snd_PlaySe(SE_MENU_CURSOR, ev->se_volume);
++            }
++
++            Ui_MouseWheel(ev, PAD_UP, PAD_DOWN); /* PC */
+             buttons = ev->buttons;
+             if (buttons & PAD_UP) {
+                 game_over_cursor_alpha = 0.0f;
 diff --git a/src/game/ui/hud_draw.c b/src/game/ui/hud_draw.c
 index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..abf870b43b955663b23bce28af6c65ad7479950f 100644
 --- a/src/game/ui/hud_draw.c
@@ -1835,18 +1919,19 @@ index 8bfe1d769a4eb0d7723dab7a9ad33ab1da28577f..6b8090635860e4d58ab9cf90a7cc1e2c
 +    Draw_FileSprite(&rect, tex);
  }
 diff --git a/src/game/ui/item_menu_draw.c b/src/game/ui/item_menu_draw.c
-index ae19c918ca14806f15b82d5b33756035bf8f9905..d61616abee88603a9db44d44a864a837db4333a5 100644
+index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca9d800c3d 100644
 --- a/src/game/ui/item_menu_draw.c
 +++ b/src/game/ui/item_menu_draw.c
-@@ -11,6 +11,7 @@
+@@ -11,6 +11,8 @@
  #include "game/mdl.h"
  #include "game/ui_types.h"
  #include "game/input_port.h"
++#include "port/menu_mouse.h"
 +#include "port/widescreen.h"
  
  /* Not in item.h: its callers disagree on the id's type (s16 in two units, s32 elsewhere). */
  void Inventory_ChangeCount(s16 id, s32 n, s32 durability);
-@@ -21,7 +22,7 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev);
+@@ -21,7 +23,7 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev);
  static void ItemMenu_UpdateList(MenuEvent *ev);
  static void ItemMenu_BuildList(void);
  static void ItemMenuProc_Place(s32 row, UiAnimDraw *draw, UiAnimList *list);
@@ -1855,7 +1940,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..d61616abee88603a9db44d44a864a837
  /* Not in player.h: player.c calls it through an s32 prototype. */
  s16 Player_UseItem(s16);
  
-@@ -73,6 +74,7 @@ void ItemMenu_Draw(MenuEvent *ev) {
+@@ -73,6 +75,7 @@ void ItemMenu_Draw(MenuEvent *ev) {
          item = item_menu_items[item_menu.cursor];
          if (item > 0) {
              color.w = 0x80808080;
@@ -1863,7 +1948,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..d61616abee88603a9db44d44a864a837
              Text_Draw(622.0f, 17.0f, DbItem_GetTextInline(item), TEXT_ALIGN_RIGHT, color, 1.1f);
          }
      } else {
-@@ -83,10 +85,7 @@ void ItemMenu_Draw(MenuEvent *ev) {
+@@ -83,10 +86,7 @@ void ItemMenu_Draw(MenuEvent *ev) {
          UiAnim_UpdateAll();
          item_menu_draw_flag = 0;
          angle = -item_menu_angle / 1.5f;
@@ -1875,7 +1960,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..d61616abee88603a9db44d44a864a837
  
          ItemMenu_DrawRing(angle, item_shown);
          Menu_DrawFrame(-angle, 1, item_menu_count - 1, item_menu.cursor);
-@@ -104,10 +103,28 @@ void ItemMenu_Draw(MenuEvent *ev) {
+@@ -104,10 +104,28 @@ void ItemMenu_Draw(MenuEvent *ev) {
  
      dim_color.w = 0;
      dim_color.b[3] = item_menu_dim_alpha;
@@ -1904,7 +1989,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..d61616abee88603a9db44d44a864a837
  static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
      UiElem gauge_elem;
      UiElem value_elem;
-@@ -118,14 +135,20 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
+@@ -118,14 +136,20 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
      PlayerData *player;
      UiSpriteGroup *gauge_groups;
  
@@ -1925,7 +2010,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..d61616abee88603a9db44d44a864a837
      }
  
      value_list = MenuLayout_Get(LAYOUT_RES)->lists[11];
-@@ -135,10 +158,17 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
+@@ -135,10 +159,17 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
      for (i = 0; i < value_list->count; i++) {
          value_elem = value_list->elems[i];
          value_elem.ofs_x = x;
@@ -1943,7 +2028,24 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..d61616abee88603a9db44d44a864a837
      }
  }
  
-@@ -175,6 +205,7 @@ static void ItemMenu_DrawRing(f32 angle, s32 item) {
+@@ -155,6 +186,16 @@ static void ItemMenuProc_DrawSoulPot(UiSpriteDraw *spr, s32 elem_id, u32 mode) {
+         return;
+     }
+ 
++    if (item_menu.flags.f.b0 && item_menu_mode == ITEM_MENU_MODE_SOUL_POT && mode >= 300 && mode < 308) { /* PC */
++        f32 row[4];
++
++        row[0] = spr->left - 12.0f;
++        row[1] = spr->top - 16.0f;
++        row[2] = spr->left + 190.0f;
++        row[3] = spr->top + 22.0f;
++        Ui_MouseEntry(MENU_MOUSE_POINTS, mode - 300, row, fabsf(soul_pot_x - 10.0f) < 0.5f);
++    }
++
+     if (item_menu.flags.f.b0 && soul_pot_cursor + 300 == mode) {
+         Ui_DrawSideArrows(
+                 spr->left - 6.0f, spr->top, 171.0f + spr->left, spr->top, 0.0f, 0.0f, 128.0f);
+@@ -175,6 +216,7 @@ static void ItemMenu_DrawRing(f32 angle, s32 item) {
      Vec2 pos;
      f32 dist, rot, dir, dx, dy;
  
@@ -1951,7 +2053,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..d61616abee88603a9db44d44a864a837
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[0];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -207,7 +238,7 @@ static inline s32 ItemMenu_IsAmmoInline(ItemDefinition *def) {
+@@ -207,7 +249,7 @@ static inline s32 ItemMenu_IsAmmoInline(ItemDefinition *def) {
      return 0;
  }
  
@@ -1960,7 +2062,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..d61616abee88603a9db44d44a864a837
      Mtx2 xform;
      UiColor count_color;
      UiColor weight_color;
-@@ -270,11 +301,18 @@ static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -270,11 +312,18 @@ static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[17];
          xform.x = spr->left;
          xform.y = spr->top;
@@ -1980,7 +2082,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..d61616abee88603a9db44d44a864a837
  void ItemMenu_Update(MenuEvent *ev) {
      UiAnimDraw draw;
      UiAnimList list;
-@@ -283,7 +321,11 @@ void ItemMenu_Update(MenuEvent *ev) {
+@@ -283,7 +332,11 @@ void ItemMenu_Update(MenuEvent *ev) {
          item_menu.cursor = 0;
          ItemMenu_BuildList();
          draw = item_menu_list_draw;
@@ -1992,11 +2094,42 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..d61616abee88603a9db44d44a864a837
          list.pos = -3.0f;
          list.place = ItemMenuProc_Place;
          list.elem_of = 0;
+@@ -374,6 +427,14 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev) {
+     s32 left;
+ 
+     PlayerData_Get();
++    /* PC: a click on a row gives nothing (its arrows do); the wheel goes through them */
++    left = Ui_MouseIndex(ev, MENU_MOUSE_POINTS, soul_pot_cursor, 0);
++    if (left != soul_pot_cursor) {
++        soul_pot_cursor = left;
++        Snd_PlaySe(SE_MENU_CURSOR, ev->se_volume);
++    }
++
++    Ui_MouseWheel(ev, PAD_UP, PAD_DOWN);
+     if (ev->buttons & PAD_UP) {
+         soul_pot_cursor--;
+         soul_pot_scroll = 0;
+@@ -523,6 +584,7 @@ static void ItemMenu_UpdateList(MenuEvent *ev) {
+         return;
+     }
+ 
++    cursor = Ui_MouseRow(ev, UI_ANIM_ITEM_MENU, cursor, item_menu_count, PAD_CIRCLE); /* PC */
+     if (ev->buttons & PAD_UP) {
+         cursor--;
+     } else if (ev->buttons & PAD_DOWN) {
 diff --git a/src/game/ui/load_menu.c b/src/game/ui/load_menu.c
-index 5a77f7cd090cb2306153997b011489b7179530b9..c174c4f08cc9411ba8f5f5b33dea1a2675715bc6 100644
+index 5a77f7cd090cb2306153997b011489b7179530b9..0997490f3e0ee0cfff11ef31084833102edc9fab 100644
 --- a/src/game/ui/load_menu.c
 +++ b/src/game/ui/load_menu.c
-@@ -37,6 +37,15 @@ void LoadMenu_FinishLoad(MenuEvent *ev) {
+@@ -4,6 +4,7 @@
+ #include "sdk/math.h"
+ #include "game/sound.h"
+ #include "game/input_port.h"
++#include "port/menu_mouse.h"
+ 
+ static void LoadMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind);
+ static void LoadMenu_HandlePortInput(MenuEvent *ev);
+@@ -37,6 +38,15 @@ void LoadMenu_FinishLoad(MenuEvent *ev) {
      }
  }
  
@@ -2012,7 +2145,7 @@ index 5a77f7cd090cb2306153997b011489b7179530b9..c174c4f08cc9411ba8f5f5b33dea1a26
  void LoadMenu_DrawCardSelect(MenuEvent *ev) {
      u32 i;
      UiList *list;
-@@ -57,8 +66,13 @@ void LoadMenu_DrawCardSelect(MenuEvent *ev) {
+@@ -57,8 +67,13 @@ void LoadMenu_DrawCardSelect(MenuEvent *ev) {
  
      Ui_SetAlphaClamped(load_card_menu.alpha);
      for (i = 0; i < list->count; i++) {
@@ -2026,30 +2159,59 @@ index 5a77f7cd090cb2306153997b011489b7179530b9..c174c4f08cc9411ba8f5f5b33dea1a26
      }
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -125,7 +139,7 @@ static void LoadMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
+@@ -124,8 +139,18 @@ static void LoadMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
+         xform.m[3] = 1.0f;
          xform.x = spr->left;
          xform.y = spr->top;
++        {
++            f32 card[4]; /* PC: the card and the plate under it */
++
++            card[0] = spr->left - 4.0f;
++            card[1] = spr->top - 145.0f;
++            card[2] = spr->left + 108.0f;
++            card[3] = spr->top + 26.0f;
++            Ui_MouseEntry(MENU_MOUSE_CARDS, port, card, load_card_menu.alpha >= 128.0f);
++        }
++
          color.w = (port == load_card_menu.port) ? 0x40808000 : 0x30808080;
 -        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, kind);
 +        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, kind);
          {
              char buf[16] = { 0 };
  
+@@ -145,7 +170,16 @@ static void LoadMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
+ 
+ static void LoadMenu_HandlePortInput(MenuEvent *ev) {
+     s32 buttons;
++    s32 port;
++
++    port = Ui_MouseIndex(ev, MENU_MOUSE_CARDS, load_card_menu.port, PAD_CIRCLE); /* PC */
++    if (port != load_card_menu.port) {
++        load_card_menu.port = port;
++        load_card_menu.phase = 0.0f;
++        Snd_PlaySe(SE_MENU_CURSOR, ev->se_volume);
++    }
+ 
++    Ui_MouseWheel(ev, PAD_LEFT, PAD_RIGHT); /* PC */
+     buttons = ev->buttons;
+     if (buttons & PAD_LEFT) {
+         load_card_menu.port--;
 diff --git a/src/game/ui/load_menu_slot.c b/src/game/ui/load_menu_slot.c
-index eeb85793538b2013302206e49563d0b34e474a97..c7fabc3c26b50a00c0600b1d5c64e0ce149015b7 100644
+index eeb85793538b2013302206e49563d0b34e474a97..e3060823ecdcffb32c75e7c65f7720d028c6df2b 100644
 --- a/src/game/ui/load_menu_slot.c
 +++ b/src/game/ui/load_menu_slot.c
-@@ -7,6 +7,9 @@
+@@ -7,6 +7,10 @@
  #include "sdk/stdio.h"
  #include "game/sound.h"
  #include "game/input_port.h"
 +#include "port/automap.h"
 +#include "port/widescreen.h"
++#include "port/menu_mouse.h"
 +#include "port/ui_record.h"
  
  /* The save slot each row of the slot list shows (-1: none). */
  typedef struct {
-@@ -16,7 +19,7 @@ typedef struct {
+@@ -16,7 +20,7 @@ typedef struct {
  /* Defined at the end of this unit, after its users; its type is this unit's own. */
  extern SlotRows load_slot_rows_init;
  
@@ -2058,7 +2220,7 @@ index eeb85793538b2013302206e49563d0b34e474a97..c7fabc3c26b50a00c0600b1d5c64e0ce
  static void LoadMenu_LerpSlotRow(f32 *out_x, f32 *out_y, u8 *out_rgba, f32 pos);
  static void LoadMenu_HandleSlotInput(MenuEvent *ev);
  static void LoadMenu_ConfirmLoad(MenuEvent *ev);
-@@ -47,6 +50,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
+@@ -47,6 +51,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
      list = MenuLayout_Get(LAYOUT_SAVELOAD)->lists[1];
      groups = MenuLayout_GetGroups(LAYOUT_SAVELOAD);
      Menu_ShowSwingLists(MENU_SWING_LEFT);
@@ -2066,10 +2228,20 @@ index eeb85793538b2013302206e49563d0b34e474a97..c7fabc3c26b50a00c0600b1d5c64e0ce
      Ui_FlushSprites();
      if (ev->event == MENU_EV_IDLE) {
          load_slot_menu.alpha += 8.0f;
-@@ -119,10 +123,12 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
+@@ -90,7 +95,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
+         break;
+     default:
+         load_slot_scroll =
+-                load_slot_scroll - (load_slot_scroll - (f32)(load_slot_menu.slot + 4)) / 4.0f;
++                load_slot_scroll - (load_slot_scroll - (f32)(Ui_MouseSaveCentre(load_slot_menu.slot) + 4)) / 4.0f; /* PC: the centre */
+         break;
+     }
+ 
+@@ -119,10 +124,13 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
              elem.color = color;
              slot = rows.slot[((s32)load_slot_scroll + row) % list->count];
              if (slot != -1) {
++                Ui_MouseSaveRow(&elem, &groups[elem.group], slot, load_slot_menu.slot, load_slot_scroll); /* PC */
 +                port_ui_row(PORT_UI_LIST_LOAD_SLOTS, (u32)slot);
                  Ui_DrawList(&elem, &groups[elem.group], LoadMenu_DrawSlotText, slot);
 +                port_ui_row_end();
@@ -2080,7 +2252,7 @@ index eeb85793538b2013302206e49563d0b34e474a97..c7fabc3c26b50a00c0600b1d5c64e0ce
              row++;
          } while (row < list->count);
      }
-@@ -135,7 +141,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
+@@ -135,7 +143,7 @@ void LoadMenu_DrawSlotList(MenuEvent *ev) {
  
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
  
@@ -2089,7 +2261,23 @@ index eeb85793538b2013302206e49563d0b34e474a97..c7fabc3c26b50a00c0600b1d5c64e0ce
      Mtx2 xform = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
      PlayerSummary *summary = &card_options[SaveSys_GetPort()].slots[slot];
      s32 interrupted = Save_GetSlotInfo(0)[slot];
-@@ -481,6 +487,7 @@ static void LoadMenu_ReadSlot(MenuEvent *ev) {
+@@ -258,6 +266,7 @@ void LoadMenu_UpdateSlotList(MenuEvent *ev) {
+     switch (ev->event) {
+     case MENU_EV_ENTER:
+         load_slot_scroll = 0.0f;
++        port_menu_mouse_let_go(MENU_MOUSE_SAVES); /* PC */
+         load_slot_menu.slot = menu_cursors[SaveSys_GetPort()];
+         load_slot_menu.flags.f.b0 = 1;
+         load_slot_menu.alpha = 0;
+@@ -289,6 +298,7 @@ static void LoadMenu_HandleSlotInput(MenuEvent *ev) {
+     }
+ 
+     load_slot_menu.flags.f.b1 = 1;
++    load_slot_menu.slot = Ui_MouseSave(ev, load_slot_menu.slot, load_slot_scroll); /* PC */
+     buttons = ev->buttons;
+     if (buttons & PAD_UP) {
+         load_slot_menu.slot--;
+@@ -481,6 +491,7 @@ static void LoadMenu_ReadSlot(MenuEvent *ev) {
                  ev->dialog = MENU_DIALOG_OPEN;
                  load_slot_menu.flags.f.b0 = 0;
              } else {
@@ -2132,7 +2320,7 @@ index f7c2fe29aaed39cba3ce1fa3d15ad74203cdfdb4..2cdc3d159dded8c865f0f49c0778ad7a
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
 diff --git a/src/game/ui/menu.c b/src/game/ui/menu.c
-index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..041dbef9890632695bc85d28355408441ac318ce 100644
+index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..9d9baf263f2259564761b8ff9606d254db74558f 100644
 --- a/src/game/ui/menu.c
 +++ b/src/game/ui/menu.c
 @@ -5,6 +5,10 @@
@@ -2203,7 +2391,7 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..041dbef9890632695bc85d2835540844
                  }
              }
          }
-@@ -485,8 +489,24 @@ void Menu_SetOverlayColor(UiColorF *color) {
+@@ -485,8 +489,25 @@ void Menu_SetOverlayColor(UiColorF *color) {
      menu_overlay_color.a = color->a;
  }
  
@@ -2225,10 +2413,11 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..041dbef9890632695bc85d2835540844
 +    PortUiBlend blend = port_ui_set_blend(PORT_UI_BLEND_ALPHA);
 +
 +    Ui_BeginSections(Menu_IsSpread()); /* PC */
++    Ui_MouseBeginDraw(); /* PC */
  
      GsPkt_SetLayer(5, 0);
      GsPkt_BeginAD();
-@@ -505,11 +525,16 @@ void Menu_Draw(void) {
+@@ -505,11 +526,16 @@ void Menu_Draw(void) {
      Menu_UpdateSwingLists();
      Menu_DrawHelpText(menu_current, menu_event.help);
      Ui_FlushSprites();
@@ -2245,19 +2434,40 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..041dbef9890632695bc85d2835540844
      }
  
      if (!menu_event.flags.f.skip_overlays) {
-@@ -536,6 +561,7 @@ void Menu_Draw(void) {
+@@ -536,6 +562,8 @@ void Menu_Draw(void) {
          menu_event.flags.f.skip_overlays = 0;
      }
  
++    Ui_MouseEndDraw(); /* PC */
 +    port_ui_set_blend(blend);
      GsPkt_EndLayer();
  }
  
+@@ -777,6 +805,7 @@ static void Menu_ReadInput(MenuEvent *ev) {
+ 
+     if (ev->event == MENU_EV_SWITCH) {
+         if (Ui_IsImageLoading() != 0) {
++            Ui_MouseRead(ev); /* PC */
+             return;
+         }
+ 
+@@ -823,6 +852,8 @@ f:
+     } else {
+         menu_stick_dirs = dirs;
+     }
++
++    Ui_MouseRead(ev); /* PC */
+ }
+ 
+ MenuHandler menu_bg_handlers[] = { 0, 0, 0, 0, 0, PressStart_DrawBg, PressStart_DrawBg, 0, 0,
 diff --git a/src/game/ui/menu_dialog_box.c b/src/game/ui/menu_dialog_box.c
-index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..64e86c8a137fffc3a88d6a047eda3991c25d30d6 100644
+index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..8704b10859c0a4a19883ab70eb82917597249471 100644
 --- a/src/game/ui/menu_dialog_box.c
 +++ b/src/game/ui/menu_dialog_box.c
-@@ -3,6 +3,12 @@
+@@ -1,8 +1,15 @@
+ #include "game/ui.h"
++#include "game/input_port.h"
+ #include "sdk/string.h"
  #include "sdk/stdio.h"
  
  static void MenuDialog_DrawSprite(UiSpriteDraw *sprite, s32 id, u32 mode, MenuDialog *dlg);
@@ -2270,7 +2480,7 @@ index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..64e86c8a137fffc3a88d6a047eda3991
  
  void MenuDialog_Init(MenuDialog *d, s32 msg, s32 prompt, void (*on_ready)(MenuEvent *),
          void (*on_draw)(MenuEvent *), f32 scale) {
-@@ -50,9 +56,13 @@ void MenuDialog_Draw(MenuEvent *ev) {
+@@ -50,9 +57,13 @@ void MenuDialog_Draw(MenuEvent *ev) {
          off = 0;
          do {
              elem = (UiElem *)((s8 *)list->elems + off);
@@ -2285,7 +2495,7 @@ index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..64e86c8a137fffc3a88d6a047eda3991
          } while (i < list->count);
      }
  
-@@ -76,7 +86,7 @@ void MenuDialog_Open(MenuDialog *d) {
+@@ -76,11 +87,48 @@ void MenuDialog_Open(MenuDialog *d) {
  Mtx2 menu_dialog_sprite_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
  
  static inline void Str_Append(char *dst, const char *src) {
@@ -2294,6 +2504,88 @@ index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..64e86c8a137fffc3a88d6a047eda3991
  
      memcpy(dst + strlen(dst), src, len + 1);
  }
+ 
++#define PROMPTS_APART 120.470581f /* PC: the middles of a box's two prompts, one from the other */
++
++/* PC: a box's first prompt (○) or its second (×) as retail writes them; 0 when the box has none there */
++static const char *MenuDialog_Prompt(char *buf, s32 prompt, s32 second) {
++    s32 answer;
++
++    switch (prompt) {
++    case MENU_PROMPT_YES_NO:
++        answer = second ? MSG_NO : MSG_YES;
++        break;
++    case MENU_PROMPT_OK_CANCEL:
++        answer = second ? MSG_CANCEL : MSG_OK;
++        break;
++    case MENU_PROMPT_OK_RETRY:
++        answer = second ? MSG_RETRY : MSG_OK;
++        break;
++    default:
++        return 0;
++    }
++
++    strcpy(buf, second ? "\201~\201F" : "\201\233\201F"); /* ×： or ○： */
++    Str_Append(buf, Msg_GetText(answer));
++
++    return buf;
++}
++
++/* PC: the prompts name the player's own keys, and make room for each other */
++static void MenuDialog_DrawPrompt(UiSpriteDraw *sprite, s32 prompt, s32 second, UiColor col) {
++    char mine[256];
++    char other[256];
++
++    if (MenuDialog_Prompt(mine, prompt, second) != 0) {
++        KeyHint_DrawPrompt(sprite->left, sprite->top, mine, MenuDialog_Prompt(other, prompt, !second),
++                second ? -PROMPTS_APART : PROMPTS_APART, col, 0.9166667f, second ? PAD_CROSS : PAD_CIRCLE);
++    }
++}
++
+ static void MenuDialog_DrawSprite(UiSpriteDraw *sprite, s32 id, u32 mode, MenuDialog *dlg) {
+     char buf[1024];
+     Mtx2 m;
+@@ -116,37 +164,16 @@ static void MenuDialog_DrawSprite(UiSpriteDraw *sprite, s32 id, u32 mode, MenuDi
+                 dlg->scale);
+         break;
+     case 501:
+-        sprintf(buf, "\201\233\201F"); /* ○： */
+-        if (dlg->prompt == MENU_PROMPT_YES_NO) {
+-            Str_Append(buf, Msg_GetText(MSG_YES));
+-            Text_Draw(sprite->left, sprite->top, buf, TEXT_ALIGN_CENTER, col, 0.9166667f);
+-        } else if (dlg->prompt == MENU_PROMPT_OK_CANCEL || dlg->prompt == MENU_PROMPT_OK_RETRY) {
+-            Str_Append(buf, Msg_GetText(MSG_OK));
+-            Text_Draw(sprite->left, sprite->top, buf, TEXT_ALIGN_CENTER, col, 0.9166667f);
+-        }
+-
++        MenuDialog_DrawPrompt(sprite, dlg->prompt, 0, col); /* PC */
+         break;
+     case 502:
+-        sprintf(buf, "\201~\201F"); /* ×： */
+-        if (dlg->prompt == MENU_PROMPT_YES_NO) {
+-            Str_Append(buf, Msg_GetText(MSG_NO));
+-            Text_Draw(sprite->left, sprite->top, buf, TEXT_ALIGN_CENTER, col, 0.9166667f);
+-        } else if (dlg->prompt == MENU_PROMPT_OK_CANCEL) {
+-            Str_Append(buf, Msg_GetText(MSG_CANCEL));
+-            Text_Draw(sprite->left, sprite->top, buf, TEXT_ALIGN_CENTER, col, 0.9166667f);
+-        }
+-
+-        if (dlg->prompt == MENU_PROMPT_OK_RETRY) {
+-            Str_Append(buf, Msg_GetText(MSG_RETRY));
+-            Text_Draw(sprite->left, sprite->top, buf, TEXT_ALIGN_CENTER, col, 0.9166667f);
+-        }
+-
++        MenuDialog_DrawPrompt(sprite, dlg->prompt, 1, col); /* PC */
+         break;
+     case 503:
+         if (dlg->prompt == MENU_PROMPT_OK) {
+             sprintf(buf, "\201\233\201F"); /* ○： */
+             Str_Append(buf, Msg_GetText(MSG_OK));
+-            Text_Draw(sprite->left, sprite->top, buf, TEXT_ALIGN_CENTER, col, 0.9166667f);
++            KeyHint_DrawPrompt(sprite->left, sprite->top, buf, 0, 0.0f, col, 0.9166667f, 0); /* PC */
+         }
+ 
+         break;
 diff --git a/src/game/ui/menu_sounds.c b/src/game/ui/menu_sounds.c
 new file mode 100644
 index 0000000000000000000000000000000000000000..221012fdf03aacff36182e9541402e69f59c3e99
@@ -2393,8 +2685,494 @@ index 336ef9e9a39efd185360dec0918ef6f89f7037b8..941cdbc388db5d872a63bcbfa5ec6b9f
      for (i = 0; i < list->count; i++) {
          list->elems[i].angle = angle;
          Ui_DrawElem(&list->elems[i], &groups[list->elems[i].group]);
+diff --git a/src/game/ui/key_hints.c b/src/game/ui/key_hints.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..ad2ba215a73cd967a605d9c8f4fd12d7797bf061
+--- /dev/null
++++ b/src/game/ui/key_hints.c
+@@ -0,0 +1,114 @@
++/* key_hints.c: PC-only. The help lines and prompts with the player's own keys in place of the PS2 pad's symbols
++   (port/include/port/key_hints.h), drawn no wider than their place: keys have longer names than the symbols. */
++#include "game/ee.h"
++#include "game/ui.h"
++#include "sdk/string.h"
++#include "port/key_hints.h"
++
++#define PROMPT_GAP 20.0f   /* between a message box's two prompts */
++#define PROMPT_ROOM 270.0f /* across the box, where they stand */
++#define PROMPT_RIGHT 8.0f  /* the box's middle, right of the point between them */
++
++/* The letters narrowed so that the text's one line takes no more than `room` */
++void KeyHint_Fit(TextParam *t, f32 room) {
++    static u16 wide[512];
++
++    Sjis_ToWide(wide, sizeof(wide), t->text, t->len);
++    t->width_scale = port_hint_narrowing(Text_MeasureWidth(wide, t->spacing, t->scale, 0.0f),
++            Text_MeasureWidth(wide, t->spacing, t->scale, 1.0f), room);
++}
++
++static f32 KeyHint_Width(const char *str, f32 scale, f32 width_scale) {
++    static u16 wide[256];
++
++    Sjis_ToWide(wide, sizeof(wide), (const u8 *)str, (s32)strlen(str));
++
++    return Text_MeasureWidth(wide, 0, scale, width_scale);
++}
++
++#define LETTER_HEIGHT 24.0f
++
++static void KeyHint_MousePrompt(f32 x, f32 y, f32 width, f32 scale, u32 button) {
++    f32 rect[4];
++
++    if (button != 0 && menu_dialog.alpha > 0x74) {
++        rect[0] = x - 0.5f * width - 6.0f;
++        rect[1] = y - 4.0f;
++        rect[2] = x + 0.5f * width + 6.0f;
++        rect[3] = y + LETTER_HEIGHT * scale + 4.0f;
++        Ui_MouseButton(button, rect);
++    }
++}
++
++/* The help line as it is drawn, right-aligned: a click on "[Q] GUIDE" does what the key does */
++void KeyHint_MouseLine(TextParam *t) {
++    const PortHintPart *parts;
++    s32 count = port_hint_parts(&parts);
++    f32 left = t->x - KeyHint_Width((const char *)t->text, t->scale, t->width_scale);
++    f32 rect[4];
++    char part[512];
++    s32 i;
++
++    rect[1] = t->y - 4.0f;
++    rect[3] = t->y + LETTER_HEIGHT * t->scale + 6.0f;
++    for (i = 0; i < count && parts[i].to < sizeof(part); i++) {
++        memcpy(part, t->text, parts[i].to);
++        part[parts[i].to] = 0;
++        rect[2] = left + KeyHint_Width(part, t->scale, t->width_scale) + 4.0f;
++        part[parts[i].from] = 0;
++        rect[0] = left + (parts[i].from != 0 ? KeyHint_Width(part, t->scale, t->width_scale) : 0.0f) - 4.0f;
++        Ui_MouseButton(parts[i].button, rect);
++    }
++}
++
++/* A message box's prompt `str`, centred on x as Text_Draw has it; `other` is the one beside it, `apart` to the right
++   (to the left: negative), or 0. With longer names than the symbols the two move apart, and then narrow, to stand
++   clear of each other within the box. A click on it is `button` (0: none, a click anywhere is). */
++void KeyHint_DrawPrompt(f32 x, f32 y, const char *str, const char *other, f32 apart, UiColor color, f32 scale,
++        u32 button) {
++    char keep[256];
++    const char *mine;
++    TextParam t;
++    f32 other_width = 0.0f;
++    f32 from = x;
++
++    mine = port_hint_text(str);
++    if (mine == str) {
++        KeyHint_MousePrompt(x, y, KeyHint_Width(str, scale, 1.0f), scale, button);
++        Text_Draw(x, y, str, TEXT_ALIGN_CENTER, color, scale);
++
++        return;
++    }
++
++    strncpy(keep, mine, sizeof(keep) - 1); /* (port_hint_text's answer lasts until the next) */
++    keep[sizeof(keep) - 1] = 0;
++    TextParam_Init(&t, keep, strlen(keep));
++    if (other != 0) {
++        other_width = KeyHint_Width(port_hint_text(other), scale, 1.0f);
++    }
++
++    t.width_scale = port_hint_pair(
++            KeyHint_Width(keep, scale, 1.0f), other_width, apart, PROMPT_GAP, PROMPT_ROOM, &x);
++    if (x != from) {
++        x += PROMPT_RIGHT;
++    }
++
++    t.align = TEXT_ALIGN_CENTER;
++    t.x = x;
++    t.y = y;
++    t.fade_time = 4096.0f;
++    t.scale = scale;
++    KeyHint_MousePrompt(x, y, KeyHint_Width(keep, scale, t.width_scale), scale, button);
++    Text_Render(&t, color);
++}
++
++/* The title's "PUSH START" from x, or the player's key in its middle's place */
++void KeyHint_DrawPushStart(f32 x, f32 y, const char *str, UiColor color) {
++    const char *mine = port_hint_push_start(str);
++
++    if (mine != str) {
++        x += 0.5f * (KeyHint_Width(str, 1.0f, 1.0f) - KeyHint_Width(mine, 1.0f, 1.0f));
++    }
++
++    Text_Draw(x, y, mine, TEXT_ALIGN_LEFT, color, 1.0f);
++}
+diff --git a/src/game/ui/menu_mouse.c b/src/game/ui/menu_mouse.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..4d5deb83e91bb1bcae3f583c7de7129a040f0a21
+--- /dev/null
++++ b/src/game/ui/menu_mouse.c
+@@ -0,0 +1,332 @@
++/* menu_mouse.c: PC-only. The mouse in the menus, the game's side (port/include/port/menu_mouse.h): the menus say here
++   what they draw that can be picked, and ask what the pointer did. A row it picks goes where a press up or down would
++   put the cursor, and a click is a ○, so the menus' own code moves, checks and sounds. */
++#include "game/save.h"
++#include "game/ui.h"
++#include "game/sound.h"
++#include "game/input_port.h"
++#include "sdk/math.h"
++#include "port/menu_mouse.h"
++#include "port/widescreen.h"
++
++#define PAD_DIRECTIONS (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT)
++
++#define WHEEL_BEHIND 1.5f /* a list no further behind takes the next notch */
++
++static s32 ui_mouse_asked; /* a bit per list whose menu read the mouse since the last picture */
++
++static s32 Ui_MouseWithin(s32 row, s32 count) {
++    return row < 0 ? 0 : row >= count ? count - 1 : row;
++}
++
++/* The menus that have nothing to pick, or are not the menus' at all: a click anywhere is a ○ there */
++static s32 Ui_MousePicks(MenuEvent *ev) {
++    if (ev->dialog != MENU_DIALOG_NONE) {
++        return menu_dialog.prompt != MENU_PROMPT_NONE && menu_dialog.prompt != MENU_PROMPT_OK;
++    }
++
++    switch (menu_current) {
++    case MENU_TITLE:
++    case MENU_LOAD_CARD:
++    case MENU_SAVE_CARD:
++    case MENU_LOAD_SLOTS:
++    case MENU_SAVE_SLOTS:
++    case MENU_OPTION:
++    case MENU_STATUS:
++    case MENU_ITEMS:
++    case MENU_EQUIP:
++    case MENU_DATABOOK:
++    case MENU_DB_MAP:
++    case MENU_DB_CHAR:
++    case MENU_DB_ITEM:
++    case MENU_MERCHANT:
++    case MENU_SHOP:
++    case MENU_GAME_OVER:
++        return 1;
++    default:
++        return 0;
++    }
++}
++
++/* Menu_ReadInput's: the buttons clicked join the pad's */
++void Ui_MouseRead(MenuEvent *ev) {
++    s32 settled = ev->event == MENU_EV_IDLE && ev->dialog != MENU_DIALOG_CLOSING;
++    s32 screen = menu_current | (ev->dialog != MENU_DIALOG_NONE) << 8;
++
++    ev->buttons |= port_menu_mouse_frame(screen, settled, Ui_MousePicks(ev), settled && ev->buttons != 0);
++}
++
++void Ui_MouseBeginDraw(void) {
++    PortShape shape = port_picture_shape();
++
++    port_menu_mouse_draw_begin(shape.across, shape.down);
++}
++
++void Ui_MouseEndDraw(void) {
++    port_menu_mouse_draw_end();
++    ui_mouse_asked = 0;
++}
++
++void Ui_MouseEntry(s32 group, s32 index, const f32 *rect, s32 live) {
++    port_menu_mouse_entry(group, index, Ui_GetSection(), rect, live);
++}
++
++void Ui_MouseButton(u32 button, const f32 *rect) {
++    port_menu_mouse_button(button, 0, Ui_GetSection(), rect);
++}
++
++/* An arrow sprite (`rect` about x, y), a little wider than it is drawn */
++void Ui_MouseArrow(u32 button, f32 x, f32 y, const f32 *rect) {
++    f32 area[4];
++
++    area[0] = x + rect[0] - 6.0f;
++    area[1] = y + rect[1] - 4.0f;
++    area[2] = x + rect[2] + 6.0f;
++    area[3] = y + rect[3] + 4.0f;
++    port_menu_mouse_button(button, 1, Ui_GetSection(), area);
++}
++
++void Ui_MouseSlider(s32 index, const f32 *rect) {
++    port_menu_mouse_slider(index, Ui_GetSection(), rect);
++}
++
++/* The place of a layout element: its sprites', without the places its texts are drawn at */
++void Ui_MouseBounds(f32 *rect, UiElem *elem, UiSpriteGroup *group) {
++    f32 across = elem->scale_x * elem->zoom_x;
++    f32 down = elem->scale_y * elem->zoom_y;
++    f32 at[4];
++    s32 any = 0;
++    u32 i;
++
++    rect[0] = rect[1] = rect[2] = rect[3] = 0.0f;
++    for (i = 0; i < group->count; i++) {
++        UiSprite *sprite = &group->sprites[i];
++
++        if (sprite->mode >= 200) {
++            continue;
++        }
++
++        at[0] = elem->x + elem->ofs_x + across * sprite->rect[0];
++        at[1] = elem->y + elem->ofs_y + down * sprite->rect[1];
++        at[2] = elem->x + elem->ofs_x + across * sprite->rect[2];
++        at[3] = elem->y + elem->ofs_y + down * sprite->rect[3];
++        rect[0] = !any || at[0] < rect[0] ? at[0] : rect[0];
++        rect[1] = !any || at[1] < rect[1] ? at[1] : rect[1];
++        rect[2] = !any || at[2] > rect[2] ? at[2] : rect[2];
++        rect[3] = !any || at[3] > rect[3] ? at[3] : rect[3];
++        any = 1;
++    }
++}
++
++/* The entry of a menu that is no rolling list to put the cursor on: `cursor`, unless the pointer picked another. A
++   click on the entry the cursor is on gives `button`. */
++s32 Ui_MouseIndex(MenuEvent *ev, s32 group, s32 cursor, u32 button) {
++    s32 confirm;
++    s32 index;
++
++    if (ev->event != MENU_EV_IDLE || (ev->buttons & PAD_DIRECTIONS)) {
++        return cursor;
++    }
++
++    index = port_menu_mouse_pick(group, cursor, &confirm);
++    if (confirm) {
++        ev->buttons |= button;
++    }
++
++    return index < 0 ? cursor : index;
++}
++
++/* The row of a list to put the cursor on, as Ui_MouseIndex; the wheel moves it a row, and rolls the list as far, once
++   it has nearly caught up with the last notch (`ready`). Under the pointer the list stands still: the row picked shows
++   as the chosen one where it is. */
++static s32 Ui_MouseListRow(MenuEvent *ev, s32 anim, s32 cursor, s32 count, u32 button, s32 ready) {
++    s32 row;
++    s32 centre;
++    s32 step;
++
++    ui_mouse_asked |= 1 << anim;
++    if (ev->event != MENU_EV_IDLE || (ev->buttons & PAD_DIRECTIONS) || count <= 0) {
++        return cursor;
++    }
++
++    centre = port_menu_mouse_centre(anim, cursor);
++    row = Ui_MouseIndex(ev, anim, cursor, button);
++    if (row == cursor) {
++        step = !ready || (ev->buttons & button) ? 0 : port_menu_mouse_wheel();
++        if (step == 0) {
++            return cursor;
++        }
++
++        row = Ui_MouseWithin(cursor + step, count);
++        centre = Ui_MouseWithin(centre + step, count);
++    }
++
++    if (row >= count) {
++        return cursor;
++    }
++
++    port_menu_mouse_hold(anim, cursor, row, centre);
++
++    return row;
++}
++
++/* A rolling list's (ui_anims) */
++s32 Ui_MouseRow(MenuEvent *ev, s32 anim, s32 cursor, s32 count, u32 button) {
++    UiAnim *a = &ui_anims[anim];
++
++    return Ui_MouseListRow(ev, anim, cursor, count, button,
++            !a->flags.visible ||
++                    (a->flags.state == UI_ANIM_STATE_READY && fabsf(a->target - a->list.pos) <= WHEEL_BEHIND));
++}
++
++/* Where UiAnim_SetTarget rolls a list to for its cursor there. Let go, it goes the short way to the cursor: the rows
++   between are all in the picture. */
++f32 Ui_MouseTarget(s32 anim, f32 target) {
++    s32 held = port_menu_mouse_held(anim);
++    s32 centre;
++
++    if (held < 0) {
++        return target;
++    }
++
++    centre = port_menu_mouse_centre(anim, (s32)target);
++    if (port_menu_mouse_held(anim) >= 0) {
++        return (f32)centre;
++    }
++
++    if (fabsf(target - ui_anims[anim].list.pos) < 4.5f) {
++        ui_anims[anim].flags.direct = 1;
++    }
++
++    return target;
++}
++
++/* The place (0: the chosen one's, 1: the next) whose look a row at `t` of a list held still takes, or -1: its own */
++s32 Ui_MouseUnderPointer(s32 anim, s32 row, f32 t) {
++    s32 held = port_menu_mouse_held(anim);
++
++    if (held < 0) {
++        return -1;
++    }
++
++    if (row == held) {
++        return t > -2.5f && t < 2.5f ? 0 : -1;
++    }
++
++    return t > -0.5f && t < 0.5f ? 1 : -1;
++}
++
++/* ---- The save files' list, which rolls by itself (load_menu_slot.c, save_menu.c) -------------------------------- */
++#define SAVE_FILES 7
++#define SAVE_CHOSEN 2 /* the chosen file's element of the layout's list */
++
++s32 Ui_MouseSaveCentre(s32 slot) {
++    return port_menu_mouse_centre(MENU_MOUSE_SAVES, slot);
++}
++
++s32 Ui_MouseSave(MenuEvent *ev, s32 slot, f32 scroll) {
++    f32 behind = fabsf(scroll - (f32)(Ui_MouseSaveCentre(slot) + 4));
++    s32 row = Ui_MouseListRow(ev, MENU_MOUSE_SAVES, slot, SAVE_FILES, PAD_CIRCLE, behind <= WHEEL_BEHIND);
++
++    if (row != slot) {
++        Snd_PlaySe(SE_MENU_CURSOR, ev->se_volume);
++    }
++
++    return row;
++}
++
++/* A file's row, about to be drawn: its look while the list is held, and its place */
++void Ui_MouseSaveRow(UiElem *elem, UiSpriteGroup *group, s32 slot, s32 cursor, f32 scroll) {
++    UiElem *elems = MenuLayout_Get(LAYOUT_SAVELOAD)->lists[1]->elems;
++    s32 centre = Ui_MouseSaveCentre(cursor);
++    s32 still = fabsf(scroll - (f32)(centre + 4)) < 0.05f;
++    f32 rect[4];
++
++    if (centre != cursor && slot == cursor) {
++        elem->color = elems[SAVE_CHOSEN].color;
++    } else if (centre != cursor && slot == centre) {
++        elem->color = elems[SAVE_CHOSEN + 1].color;
++    }
++
++    if (!Ui_MouseAsked(MENU_MOUSE_SAVES) || elem->color.b[3] < 0x10) {
++        return;
++    }
++
++    Ui_MouseBounds(rect, elem, group);
++    Ui_MouseEntry(MENU_MOUSE_SAVES, slot, rect, still);
++}
++
++/* ---- The rest ---------------------------------------------------------------------------------------------------- */
++/* A body slot of the equipment's or the shop's as its picture is drawn (its frames have the modes 500 on, or 1500) */
++void Ui_MouseSlotEntry(UiSpriteDraw *s, u32 mode) {
++    f32 rect[4];
++
++    if ((mode >= 500 && mode < 500 + EQUIP_SLOT_COUNT) || (mode >= 1500 && mode < 1500 + EQUIP_SLOT_COUNT)) {
++        rect[0] = s->left;
++        rect[1] = s->top;
++        rect[2] = s->x + s->rect.f[2];
++        rect[3] = s->y + s->rect.f[3];
++        Ui_MouseEntry(MENU_MOUSE_SLOTS, mode % 100, rect, 1);
++    }
++}
++
++/* A body slot clicked: a press right from the one before it in the menu's order (itemmenu.tbl's `list`). A pointer
++   that only passes over them on its way to the list leaves them alone. */
++void Ui_MouseSlot(MenuEvent *ev, s32 list, s32 *pos, s32 slot) {
++    s32 clicked = port_menu_mouse_click(MENU_MOUSE_SLOTS);
++    s32 at;
++    s32 i;
++
++    if (clicked < 0 || clicked == slot || ev->buttons != 0) {
++        return;
++    }
++
++    for (i = 0; i < EQUIP_SLOT_COUNT; i++) {
++        at = i;
++        if (ItemSort_GetEntry(list, &at) == clicked && at == i) {
++            *pos = i - 1;
++            ev->buttons |= PAD_RIGHT;
++
++            return;
++        }
++    }
++}
++
++/* An option's level (0 to 0x40) as its slider is dragged */
++s32 Ui_MouseSlide(MenuEvent *ev, s32 index, s32 value) {
++    static s32 quiet; /* frames until it sounds again */
++    f32 along;
++    s32 level;
++
++    quiet = quiet > 0 ? quiet - 1 : 0;
++    if (port_menu_mouse_drag(&along) != index) {
++        return value;
++    }
++
++    level = (s32)(along * 64.0f + 0.5f);
++    if (level != value && quiet == 0) {
++        Snd_PlaySe(SE_MENU_CHANGE, ev->se_volume);
++        quiet = 6;
++    }
++
++    return level;
++}
++
++/* A notch of the wheel as a press of `up` or `down`, where there is no list to roll */
++void Ui_MouseWheel(MenuEvent *ev, u32 up, u32 down) {
++    s32 step;
++
++    if (ev->event != MENU_EV_IDLE || ev->buttons != 0) {
++        return;
++    }
++
++    step = port_menu_mouse_wheel();
++    if (step != 0) {
++        ev->buttons |= step < 0 ? up : down;
++    }
++}
++
++/* Whether the list's menu takes the mouse now: only then are its rows entries */
++s32 Ui_MouseAsked(s32 anim) {
++    return (ui_mouse_asked >> anim) & 1;
++}
+diff --git a/src/game/ui/shop.c b/src/game/ui/shop.c
+index 2d5d6ba208482f19462dbf687c9800abc4b2ad1f..102f7d3e821c1bc84b52085a98c7d94d00cefb4d 100644
+--- a/src/game/ui/shop.c
++++ b/src/game/ui/shop.c
+@@ -122,6 +122,7 @@ void Shop_WithdrawQuantity(MenuEvent *ev) {
+         return;
+     }
+ 
++    Ui_MouseWheel(ev, PAD_RIGHT, PAD_LEFT); /* PC: up is more */
+     if (ev->buttons & PAD_LEFT) {
+         shop_deal.count--;
+         if (shop_deal.count <= 0) {
+@@ -201,6 +202,7 @@ void Shop_DepositQuantity(MenuEvent *ev) {
+         return;
+     }
+ 
++    Ui_MouseWheel(ev, PAD_RIGHT, PAD_LEFT); /* PC: up is more */
+     if (ev->buttons & PAD_LEFT) {
+         shop_deal.count--;
+         if (shop_deal.count <= 0) {
+@@ -338,6 +340,7 @@ void Shop_BuyQuantity(MenuEvent *ev) {
+         return;
+     }
+ 
++    Ui_MouseWheel(ev, PAD_RIGHT, PAD_LEFT); /* PC: up is more */
+     if (ev->buttons & PAD_LEFT) {
+         shop_deal.count--;
+         if (shop_deal.count <= 0) {
 diff --git a/src/game/ui/merchant.c b/src/game/ui/merchant.c
-index 76289fc8fdfe48c1d40b3efde6ae101c73e03caf..54e29723389e85112d848f7329ef07c34eff8681 100644
+index 76289fc8fdfe48c1d40b3efde6ae101c73e03caf..f53341240591a41842af396d91a5b8fa5c149b73 100644
 --- a/src/game/ui/merchant.c
 +++ b/src/game/ui/merchant.c
 @@ -1,6 +1,7 @@
@@ -2439,6 +3217,16 @@ index 76289fc8fdfe48c1d40b3efde6ae101c73e03caf..54e29723389e85112d848f7329ef07c3
          list.pos = -3.0f;
          list.place = MerchantProc_Place;
          list.elem_of = 0;
+@@ -81,8 +94,8 @@ static void Merchant_HandleInput(MenuEvent *ev) {
+     s32 buttons;
+     s32 cursor;
+ 
++    cursor = Ui_MouseRow(ev, UI_ANIM_LIST, merchant_cursor[0], 4, PAD_CIRCLE); /* PC */
+     buttons = ev->buttons;
+-    cursor = merchant_cursor[0];
+     if (buttons & PAD_UP) {
+         cursor -= 1;
+         if (cursor < 0) {
 diff --git a/src/game/ui/message.c b/src/game/ui/message.c
 index b26a68a5232745960d5da4d091be800beff6cf16..901adaad8897202d662ad0c93c6501cdcd1d9f79 100644
 --- a/src/game/ui/message.c
@@ -2499,14 +3287,15 @@ index b26a68a5232745960d5da4d091be800beff6cf16..901adaad8897202d662ad0c93c6501cd
  
  f32 MenuDialog_GetAlpha(void) {
 diff --git a/src/game/ui/option.c b/src/game/ui/option.c
-index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff1fbf2a4e 100644
+index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..379a7a508dfe490474a37efffde46b1d5a35b8df 100644
 --- a/src/game/ui/option.c
 +++ b/src/game/ui/option.c
-@@ -5,6 +5,16 @@
+@@ -5,6 +5,17 @@
  #include "sdk/stdio.h"
  #include "sdk/math.h"
  #include "game/input_port.h"
 +#include "port/ui_record.h"
++#include "port/menu_mouse.h"
 +#include "port/widescreen.h"
 +
 +#if PLATFORM_PS2
@@ -2519,7 +3308,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
  
  #ifdef __clang__
  /* Retail formats a %d with no argument. */
-@@ -37,8 +47,10 @@ static const char *Option_GetControllerLabel(s32 row);
+@@ -37,8 +48,10 @@ static const char *Option_GetControllerLabel(s32 row);
  static const char *Option_GetScreenLabel(s32 row);
  static const char *Option_GetSoundLabel(s32 row);
  static const char *Option_GetMainLabel(s32 row);
@@ -2527,11 +3316,11 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
  static void OptionProc_DrawKeyAssign(UiSpriteDraw *spr, s32 unused, u32 mode, s8 *data);
 -static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, s32 value);
 +#endif
-+static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, sptr value);
++static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, sptr value, s32 row);
  
  UiAnimKey option_main_keys[] = { { -2.0f, 4000 }, { -1.0f, 4001 }, { 0.0f, 4002 }, { 1.0f, 4003 },
      { 2.0f, 4004 }, { 0.0f, 0 } };
-@@ -57,7 +69,13 @@ s32 option_back_done;
+@@ -57,7 +70,13 @@ s32 option_back_done;
  OptionRows option_rows;
  OptionMenu option_menu;
  ArrowSwing option_arrow_swing;
@@ -2545,7 +3334,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
  MenuDialog option_dialog;
  GameOptions option_edit;
  CardMenuState load_card_menu;
-@@ -87,11 +105,12 @@ void Option_Draw(MenuEvent *ev) {
+@@ -87,11 +106,12 @@ void Option_Draw(MenuEvent *ev) {
      case OPTION_PAGE_MAIN:
          Ui_DrawScrollFrame(0, 1, 3, option_rows.sound_row);
          Ui_DrawScrollFrame(0, 1, 3, option_rows.screen_row);
@@ -2559,7 +3348,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
              Text_Draw(622.0f, 17.0f, Msg_GetText(option_menu.cursor + MSG_OPTION_HELP),
                      TEXT_ALIGN_RIGHT, color, 1.0f);
          }
-@@ -110,6 +129,7 @@ void Option_Draw(MenuEvent *ev) {
+@@ -110,6 +130,7 @@ void Option_Draw(MenuEvent *ev) {
                  UiElem *elem = &list->elems[i];
  
                  if (elem->id == 0x1005) {
@@ -2567,7 +3356,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
                      Ui_DrawElem(elem, &groups[elem->group]);
                  }
              }
-@@ -119,6 +139,7 @@ void Option_Draw(MenuEvent *ev) {
+@@ -119,6 +140,7 @@ void Option_Draw(MenuEvent *ev) {
              UiColor color;
  
              *(u32 *)&color = 0x80FFFFFF;
@@ -2575,7 +3364,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
              Text_Draw(622.0f, 17.0f, Msg_GetText(option_rows.sound_row + MSG_SOUND_HELP),
                      TEXT_ALIGN_RIGHT, color, 1.0f);
          }
-@@ -138,6 +159,7 @@ void Option_Draw(MenuEvent *ev) {
+@@ -138,6 +160,7 @@ void Option_Draw(MenuEvent *ev) {
                  UiElem *elem = &list->elems[i];
  
                  if (elem->id == 0x1068) {
@@ -2583,7 +3372,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
                      Ui_DrawElem(elem, &groups[elem->group]);
                  }
              }
-@@ -147,6 +169,7 @@ void Option_Draw(MenuEvent *ev) {
+@@ -147,6 +170,7 @@ void Option_Draw(MenuEvent *ev) {
              UiColor color;
  
              *(u32 *)&color = 0x80FFFFFF;
@@ -2591,7 +3380,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
              Text_Draw(622.0f, 17.0f, Msg_GetText(option_rows.screen_row + MSG_SCREEN_HELP),
                      TEXT_ALIGN_RIGHT, color, 1.0f);
          }
-@@ -158,7 +181,7 @@ void Option_Draw(MenuEvent *ev) {
+@@ -158,7 +182,7 @@ void Option_Draw(MenuEvent *ev) {
          UiList *list;
          UiSpriteGroup *groups;
  
@@ -2600,7 +3389,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
          list = MenuLayout_Get(LAYOUT_OPTION)->lists[2];
          groups = MenuLayout_GetGroups(LAYOUT_OPTION);
          for (i = 0; i < list->count; i++) {
-@@ -166,6 +189,7 @@ void Option_Draw(MenuEvent *ev) {
+@@ -166,6 +190,7 @@ void Option_Draw(MenuEvent *ev) {
                  UiElem *elem = &list->elems[i];
  
                  if (elem->id == 0x1068) {
@@ -2608,7 +3397,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
                      Ui_DrawElem(elem, &groups[elem->group]);
                  }
              }
-@@ -175,6 +199,7 @@ void Option_Draw(MenuEvent *ev) {
+@@ -175,6 +200,7 @@ void Option_Draw(MenuEvent *ev) {
              UiColor color;
  
              *(u32 *)&color = 0x80FFFFFF;
@@ -2616,7 +3405,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
              Text_Draw(622.0f, 17.0f, Msg_GetText(option_rows.controller_row + MSG_CONTROLLER_HELP),
                      TEXT_ALIGN_RIGHT, color, 1.0f);
          }
-@@ -184,7 +209,7 @@ void Option_Draw(MenuEvent *ev) {
+@@ -184,7 +210,7 @@ void Option_Draw(MenuEvent *ev) {
      case OPTION_PAGE_CLOSING:
          Ui_DrawScrollFrame(0, 1, 3, option_rows.sound_row);
          Ui_DrawScrollFrame(0, 1, 3, option_rows.screen_row);
@@ -2625,7 +3414,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
          break;
      }
  
-@@ -192,6 +217,15 @@ void Option_Draw(MenuEvent *ev) {
+@@ -192,6 +218,15 @@ void Option_Draw(MenuEvent *ev) {
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
  }
  
@@ -2641,7 +3430,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
  void Option_DrawSetupBackground(MenuEvent *ev) {
      Qword rect;
      Qword uv;
-@@ -205,8 +239,13 @@ void Option_DrawSetupBackground(MenuEvent *ev) {
+@@ -205,8 +240,13 @@ void Option_DrawSetupBackground(MenuEvent *ev) {
          list = MenuLayout_Get(LAYOUT_TITLE)->lists[1];
          groups = MenuLayout_GetGroups(LAYOUT_TITLE);
          for (i = 0; i < list->count; i++) {
@@ -2655,7 +3444,15 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
          }
  
          Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -434,11 +473,14 @@ static void Option_UpdateControllerPage(MenuEvent *ev) {
+@@ -362,6 +402,7 @@ static void Option_UpdateControllerPage(MenuEvent *ev) {
+         return;
+     }
+ 
++    cur = Ui_MouseRow(ev, UI_ANIM_OPTION_ROWS, cur, OPTION_CONTROLLER_ROWS, PAD_RIGHT); /* PC */
+     if (UiAnim_IsDone(UI_ANIM_OPTION_ROWS)) {
+         buttons = ev->buttons;
+         switch (option_rows.controller_row) {
+@@ -434,11 +475,14 @@ static void Option_UpdateControllerPage(MenuEvent *ev) {
          return;
      }
  
@@ -2671,7 +3468,47 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
      UiAnim_SetTarget(UI_ANIM_OPTION_VALUES, 0, option_rows.controller_row);
  }
  
-@@ -693,6 +735,13 @@ static inline void Option_SaveListPosInline(void) {
+@@ -457,6 +501,7 @@ static void Option_UpdateScreenPage(MenuEvent *ev) {
+         return;
+     }
+ 
++    cur = Ui_MouseRow(ev, UI_ANIM_OPTION_ROWS, cur, 3, option_rows.screen_row == 2 ? 0 : PAD_RIGHT); /* PC */
+     if (UiAnim_IsDone(UI_ANIM_OPTION_ROWS)) {
+         switch (option_rows.screen_row) {
+         case 0:
+@@ -494,6 +539,7 @@ static void Option_UpdateScreenPage(MenuEvent *ev) {
+ 
+             break;
+         case 2:
++            option_edit.brightness = Ui_MouseSlide(ev, 2, option_edit.brightness); /* PC */
+             if ((ev->buttons & PAD_RIGHT) && option_edit.brightness < 0x40) {
+                 Snd_PlaySe(SE_MENU_CHANGE, ev->se_volume);
+                 option_edit.brightness++;
+@@ -572,6 +618,7 @@ static void Option_UpdateSoundPage(MenuEvent *ev) {
+         option_menu.flags.f.b5 = 0;
+     }
+ 
++    cur = Ui_MouseRow(ev, UI_ANIM_OPTION_ROWS, cur, 3, option_rows.sound_row != 0 ? 0 : PAD_RIGHT); /* PC */
+     if (UiAnim_IsDone(UI_ANIM_OPTION_ROWS)) {
+         switch (option_rows.sound_row) {
+         case 0:
+@@ -605,6 +652,7 @@ static void Option_UpdateSoundPage(MenuEvent *ev) {
+ 
+             break;
+         case 1:
++            option_edit.bgm_level = Ui_MouseSlide(ev, 1, option_edit.bgm_level); /* PC */
+             if ((ev->buttons & PAD_RIGHT) && option_edit.bgm_level < 0x40) {
+                 Snd_PlaySe(SE_MENU_CHANGE, ev->se_volume);
+                 option_edit.bgm_level++;
+@@ -623,6 +671,7 @@ static void Option_UpdateSoundPage(MenuEvent *ev) {
+             Snd_SetBgmVolume(volume);
+             break;
+         case 2:
++            option_edit.se_level = Ui_MouseSlide(ev, 2, option_edit.se_level); /* PC */
+             if ((ev->buttons & PAD_RIGHT) && option_edit.se_level < 0x40) {
+                 Snd_PlaySe(SE_MENU_CHANGE, ev->se_volume);
+                 option_edit.se_level++;
+@@ -693,6 +742,13 @@ static inline void Option_SaveListPosInline(void) {
      }
  }
  
@@ -2685,7 +3522,21 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
  static void Option_UpdateMainMenu(MenuEvent *ev) {
      s32 cur;
      s32 next;
-@@ -719,7 +768,11 @@ static void Option_UpdateMainMenu(MenuEvent *ev) {
+@@ -709,8 +765,13 @@ static void Option_UpdateMainMenu(MenuEvent *ev) {
+     cur = option_menu.cursor;
+     next = cur;
+     if (!option_menu.flags.f.b3) {
++        if (option_list_mode == 0) {
++            next = Ui_MouseRow(ev, UI_ANIM_OPTION_MAIN, cur, 4 - option_first_setup, PAD_CIRCLE); /* PC */
++        }
++
+         buttons = ev->buttons;
+         if (buttons & PAD_CIRCLE) {
++            port_menu_mouse_let_go(UI_ANIM_OPTION_MAIN); /* PC: the page opens beside the chosen row's place */
+             Snd_PlaySe(SE_MENU_SELECT, ev->se_volume);
+             switch (option_menu.cursor) {
+             case 0:
+@@ -719,7 +780,11 @@ static void Option_UpdateMainMenu(MenuEvent *ev) {
                  draw = option_sound_draw;
                  list.keys = option_sound_ids;
                  list.count = 3;
@@ -2697,7 +3548,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
                  list.elem_of = Option_SoundRowElem;
                  list.step = 0;
                  list.place = 0;
-@@ -813,6 +866,13 @@ static void Option_UpdateMainMenu(MenuEvent *ev) {
+@@ -813,6 +878,13 @@ static void Option_UpdateMainMenu(MenuEvent *ev) {
      option_menu.cursor = (next + v) % v;
  }
  
@@ -2711,7 +3562,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
  static void Option_HandleEvent(MenuEvent *ev) {
      UiAnimDraw draw;
      UiAnimList list;
-@@ -834,7 +894,11 @@ static void Option_HandleEvent(MenuEvent *ev) {
+@@ -834,7 +906,11 @@ static void Option_HandleEvent(MenuEvent *ev) {
          draw.t = option_main_keys[0].t;
          list.keys = option_main_ids;
          list.count = 4 - option_first_setup;
@@ -2723,7 +3574,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
          list.pos = option_main_keys[0].t;
          list.elem_of = 0;
          list.step = 0;
-@@ -880,14 +944,35 @@ static void Option_HandleEvent(MenuEvent *ev) {
+@@ -880,14 +956,35 @@ static void Option_HandleEvent(MenuEvent *ev) {
      option_arrow_swing.dx_neg = -10.0f * sinf(PI * option_arrow_swing.angle / 180.0f);
  }
  
@@ -2760,7 +3611,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
      list.pos = option_page_keys[0].t;
      list.elem_of = 0;
      list.step = 0;
-@@ -896,7 +981,11 @@ static void Option_SetupControllerPage(void) {
+@@ -896,7 +993,11 @@ static void Option_SetupControllerPage(void) {
      UiAnim_SetTarget(UI_ANIM_OPTION_ROWS, 0, 0.0f);
      UiAnim_SetVisible(UI_ANIM_OPTION_ROWS, 0, 0);
      draw.t = 0;
@@ -2772,7 +3623,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
      draw.elem = 8;
      draw.keys = (UiAnimKey *)option_key_assign_keys;
      draw.key_count = 4;
-@@ -910,6 +999,13 @@ static void Option_SetupControllerPage(void) {
+@@ -910,6 +1011,13 @@ static void Option_SetupControllerPage(void) {
      UiAnim_SetVisible(UI_ANIM_OPTION_VALUES, 0, 0);
  }
  
@@ -2786,7 +3637,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
  static void Option_SetupScreenPage(void) {
      UiAnimDraw draw;
      UiAnimList list;
-@@ -917,7 +1013,11 @@ static void Option_SetupScreenPage(void) {
+@@ -917,7 +1025,11 @@ static void Option_SetupScreenPage(void) {
      draw = option_screen_draw;
      list.keys = option_screen_ids;
      list.count = 3;
@@ -2798,7 +3649,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
      list.pos = option_page_keys[0].t;
      list.elem_of = Option_ScreenRowElem;
      list.step = 0;
-@@ -1007,6 +1107,7 @@ static const char *Option_GetMainLabel(s32 row) {
+@@ -1007,6 +1119,7 @@ static const char *Option_GetMainLabel(s32 row) {
      return 0;
  }
  
@@ -2806,7 +3657,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
  static void OptionProc_DrawKeyAssign(UiSpriteDraw *spr, s32 unused, u32 mode, s8 *data) {
      Mtx2 xform;
      UiColor color;
-@@ -1067,6 +1168,7 @@ static void OptionProc_DrawKeyAssign(UiSpriteDraw *spr, s32 unused, u32 mode, s8
+@@ -1067,6 +1180,7 @@ static void OptionProc_DrawKeyAssign(UiSpriteDraw *spr, s32 unused, u32 mode, s8
          }
      }
  }
@@ -2814,7 +3665,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
  
  static void OptionProc_DrawControllerRow(
          UiSpriteDraw *spr, s32 unused, u32 mode, UiAnimEntry *entry) {
-@@ -1097,7 +1199,7 @@ static void OptionProc_DrawControllerRow(
+@@ -1097,7 +1211,7 @@ static void OptionProc_DrawControllerRow(
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[18].sprites;
                  xform.x = spr->left;
                  xform.y = spr->top;
@@ -2823,25 +3674,27 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
              }
  
              break;
-@@ -1123,7 +1225,7 @@ static void OptionProc_DrawControllerRow(
+@@ -1123,7 +1237,8 @@ static void OptionProc_DrawControllerRow(
                  sprite = &MenuLayout_GetGroups(LAYOUT_RES)[16].sprites[1];
                  xform.x = spr->left + option_arrow_swing.dx_neg;
                  xform.y = spr->top;
 -                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, 1);
++                Ui_MouseArrow(PAD_LEFT, spr->left, spr->top, sprite->rect); /* PC */
 +                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, 1);
              }
  
              break;
-@@ -1132,7 +1234,7 @@ static void OptionProc_DrawControllerRow(
+@@ -1132,7 +1247,8 @@ static void OptionProc_DrawControllerRow(
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[16].sprites;
                  xform.x = spr->left + option_arrow_swing.dx;
                  xform.y = spr->top;
 -                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, 1);
++                Ui_MouseArrow(PAD_RIGHT, spr->left, spr->top, sprite->rect); /* PC */
 +                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, 1);
              }
  
              break;
-@@ -1178,7 +1280,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
+@@ -1178,7 +1294,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[18].sprites;
                  xform.x = spr->left;
                  xform.y = spr->top;
@@ -2850,25 +3703,34 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
              }
  
              break;
-@@ -1204,7 +1306,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
+@@ -1204,7 +1320,8 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
                  sprite = &MenuLayout_GetGroups(LAYOUT_RES)[16].sprites[1];
                  xform.x = spr->left + option_arrow_swing.dx_neg;
                  xform.y = spr->top;
 -                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, 1);
++                Ui_MouseArrow(PAD_LEFT, spr->left, spr->top, sprite->rect); /* PC */
 +                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, 1);
              }
  
              break;
-@@ -1213,7 +1315,7 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
+@@ -1213,13 +1330,14 @@ static void OptionProc_DrawScreenRow(UiSpriteDraw *spr, s32 unused, u32 mode, Ui
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[16].sprites;
                  xform.x = spr->left + option_arrow_swing.dx;
                  xform.y = spr->top;
 -                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, 1);
++                Ui_MouseArrow(PAD_RIGHT, spr->left, spr->top, sprite->rect); /* PC */
 +                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, 1);
              }
  
              break;
-@@ -1260,7 +1362,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
+         }
+ 
+-        Option_DrawSliderValue(spr, mode, value);
++        Option_DrawSliderValue(spr, mode, value, entry->key);
+     }
+ }
+ 
+@@ -1260,7 +1378,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[18].sprites;
                  xform.x = spr->left;
                  xform.y = spr->top;
@@ -2877,25 +3739,34 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
              }
  
              break;
-@@ -1280,7 +1382,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
+@@ -1280,7 +1398,8 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
                  sprite = &MenuLayout_GetGroups(LAYOUT_RES)[16].sprites[1];
                  xform.x = spr->left + option_arrow_swing.dx_neg;
                  xform.y = spr->top;
 -                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, 1);
++                Ui_MouseArrow(PAD_LEFT, spr->left, spr->top, sprite->rect); /* PC */
 +                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, 1);
              }
  
              break;
-@@ -1289,7 +1391,7 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
+@@ -1289,13 +1408,14 @@ static void OptionProc_DrawSoundRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiA
                  sprite = MenuLayout_GetGroups(LAYOUT_RES)[16].sprites;
                  xform.x = spr->left + option_arrow_swing.dx;
                  xform.y = spr->top;
 -                Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, 1);
++                Ui_MouseArrow(PAD_RIGHT, spr->left, spr->top, sprite->rect); /* PC */
 +                Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, 1);
              }
  
              break;
-@@ -1337,7 +1439,39 @@ static void OptionProc_DrawMainRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiAn
+         }
+ 
+-        Option_DrawSliderValue(spr, mode, value);
++        Option_DrawSliderValue(spr, mode, value, entry->key);
+     }
+ }
+ 
+@@ -1337,7 +1457,39 @@ static void OptionProc_DrawMainRow(UiSpriteDraw *spr, s32 unused, u32 mode, UiAn
      }
  }
  
@@ -2932,11 +3803,11 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
 +}
 +#endif
 +
-+static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, sptr value) {
++static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, sptr value, s32 row) {
      UiColor color;
      Mtx2 xform;
      Float4 saved_uv;
-@@ -1357,6 +1491,7 @@ static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, s32 value) {
+@@ -1357,6 +1509,7 @@ static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, s32 value) {
          Ui_FlushSprites();
          GsPkt_BeginAD();
          GsPkt_SetReg(0x42, 0x48);
@@ -2944,7 +3815,7 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
          GsPkt_Flush();
          xform.x = spr->x;
          xform.y = spr->y;
-@@ -1371,6 +1506,7 @@ static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, s32 value) {
+@@ -1371,9 +1524,20 @@ static void Option_DrawSliderValue(UiSpriteDraw *spr, u32 mode, s32 value) {
          Ui_FlushSprites();
          GsPkt_BeginAD();
          GsPkt_SetReg(0x42, 0x44);
@@ -2952,7 +3823,20 @@ index 9dd971ae61f582ca37c721ec16cc29e90ee383b4..5bafc1f13935ca9c71d618567b4268ff
          GsPkt_Flush();
          break;
      case 0xCE:
-@@ -1403,21 +1539,41 @@ Mtx2 option_controller_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
++        if (UiAnim_IsDone(UI_ANIM_OPTION_ROWS) && Ui_MouseAsked(UI_ANIM_OPTION_ROWS)) { /* PC */
++            f32 bar[4];
++
++            bar[0] = spr->x + spr->rect.f[0];
++            bar[1] = spr->y + spr->rect.f[1];
++            bar[2] = spr->x + spr->rect.f[2];
++            bar[3] = spr->y + spr->rect.f[3];
++            Ui_MouseSlider(row, bar);
++        }
++
+         xform.x = spr->x;
+         xform.y = spr->y;
+         Ui_DrawSprite(spr->tex, spr->rect.f, spr->uv.v, &spr->color, &xform, 0);
+@@ -1403,21 +1567,41 @@ Mtx2 option_controller_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
  Mtx2 option_key_assign_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
  s32 option_main_ids[] = { 0, 1, 2, 3 };
  
@@ -3013,7 +3897,7 @@ index b6efbd794a81ab0d285226b88b72d7b6db95d875..2f2b2498f199a2c2db5bd7907633d928
  
  u8 Option_GetOutputMode(void) {
 diff --git a/src/game/ui/pause_menu.c b/src/game/ui/pause_menu.c
-index f2a0b2ba56144ce942466860514e52d416e2c913..21fcf463e039a18a8b370869193f5e90ea6f1a9e 100644
+index f2a0b2ba56144ce942466860514e52d416e2c913..d7c91651ab70b50c0ebb06bfd791a67e1336790f 100644
 --- a/src/game/ui/pause_menu.c
 +++ b/src/game/ui/pause_menu.c
 @@ -3,6 +3,11 @@
@@ -3062,7 +3946,7 @@ index f2a0b2ba56144ce942466860514e52d416e2c913..21fcf463e039a18a8b370869193f5e90
          list.pos = -3.0f;
          list.elem_of = 0;
          list.step = 0;
-@@ -102,6 +119,20 @@ void PauseMenu_Update(MenuEvent *ev) {
+@@ -102,11 +119,25 @@ void PauseMenu_Update(MenuEvent *ev) {
      }
  }
  
@@ -3083,6 +3967,12 @@ index f2a0b2ba56144ce942466860514e52d416e2c913..21fcf463e039a18a8b370869193f5e90
  void PauseMenu_HandleInput(MenuEvent *ev) {
      UiAnim *anim;
      s32 i;
+     s32 n;
+-    s32 next = pause_menu_state.cursor;
++    s32 next = Ui_MouseRow(ev, UI_ANIM_LIST, pause_menu_state.cursor, 5, PAD_CIRCLE); /* PC */
+ 
+     if (ev->buttons & PAD_CIRCLE) {
+         Snd_PlaySe(SE_MENU_SWITCH, ev->se_volume);
 @@ -137,7 +168,11 @@ void PauseMenu_HandleInput(MenuEvent *ev) {
              UiAnim_Get(UI_ANIM_LIST, &anim);
              n = anim->draw.key_count;
@@ -3096,18 +3986,19 @@ index f2a0b2ba56144ce942466860514e52d416e2c913..21fcf463e039a18a8b370869193f5e90
          }
  
 diff --git a/src/game/ui/press_start.c b/src/game/ui/press_start.c
-index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263ddbd01d6 100644
+index b80ba62d103596a0d875148f92bf028c4e472066..3c7c3248f8c38f86e44bd2e3edf66641da77992c 100644
 --- a/src/game/ui/press_start.c
 +++ b/src/game/ui/press_start.c
-@@ -2,6 +2,7 @@
+@@ -2,6 +2,8 @@
  #include "game/ui.h"
  #include "game/gfx.h"
  #include "game/input_port.h"
++#include "port/key_hints.h"
 +#include "port/ui_record.h"
  
  Mtx2 press_start_xform = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
  
-@@ -18,6 +19,15 @@ s16 press_start_glow;
+@@ -18,6 +20,15 @@ s16 press_start_glow;
  f32 press_start_exit_time;
  f32 press_start_time;
  
@@ -3123,7 +4014,7 @@ index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263
  void PressStart_Draw(MenuEvent *ev) {
      u32 i;
      UiList *list;
-@@ -77,8 +87,13 @@ void PressStart_Draw(MenuEvent *ev) {
+@@ -77,8 +88,13 @@ void PressStart_Draw(MenuEvent *ev) {
      }
  
      for (i = 0; i < list->count; i++) {
@@ -3137,7 +4028,7 @@ index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263
      }
  }
  
-@@ -146,6 +161,15 @@ void PressStart_Update(MenuEvent *ev) {
+@@ -146,6 +162,15 @@ void PressStart_Update(MenuEvent *ev) {
      press_start_time += 1.0f;
  }
  
@@ -3153,7 +4044,7 @@ index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263
  void PressStart_DrawBg(MenuEvent *ev) {
      u32 i;
      UiList *list;
-@@ -166,7 +190,11 @@ void PressStart_DrawBg(MenuEvent *ev) {
+@@ -166,7 +191,11 @@ void PressStart_DrawBg(MenuEvent *ev) {
  
      for (i = 0; i < list->count; i++) {
          elem = &list->elems[i];
@@ -3165,7 +4056,22 @@ index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263
      }
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -213,6 +241,7 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
+@@ -196,6 +225,14 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
+ 
+     switch (mode) {
+     case 0x65:
++#if !PLATFORM_PS2
++        /* PC: the help line with the player's keys is longer than the symbols' and would run into this */
++        if (port_key_hints_style() != KEY_HINTS_SYMBOLS && menu_current != MENU_PRESS_START &&
++                menu_current != MENU_TITLE) {
++            return;
++        }
++
++#endif
+         col.c.a = PressStart_ScaleAlphaInline(col.c.a, fade);
+         Text_DrawSpaced(
+                 draw->left, draw->top, -1, Msg_GetText(MSG_COPYRIGHT), TEXT_ALIGN_LEFT, col, 0.75f);
+@@ -213,6 +250,7 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
          Ui_FlushSprites();
          GsPkt_BeginAD();
          GsPkt_SetReg(0x42, 0x48);
@@ -3173,7 +4079,7 @@ index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263
          GsPkt_Flush();
          col.w = draw->color.w;
          col.c.a = col.c.a * press_start_glow / 127;
-@@ -237,6 +266,7 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
+@@ -237,6 +275,7 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
          Ui_FlushSprites();
          GsPkt_BeginAD();
          GsPkt_SetReg(0x42, 0x44);
@@ -3181,22 +4087,35 @@ index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263
          GsPkt_Flush();
  
          return;
+@@ -271,7 +310,11 @@ static void PressStartProc_DrawPrompt(UiSpriteDraw *draw, s32 id, s32 mode) {
+         break;
+     case 0xC9:
+         col.b[3] = press_start_prompt_alpha[1];
++#if PLATFORM_PS2
+         Text_Draw(draw->left, draw->top, str_push_start, TEXT_ALIGN_LEFT, col, 1.0f);
++#else
++        KeyHint_DrawPushStart(draw->left, draw->top, str_push_start, col); /* PC: the player's own key */
++#endif
+         break;
+     }
+ }
 diff --git a/src/game/ui/save_menu.c b/src/game/ui/save_menu.c
-index a2bd040248effb5f3cc6e4a3f553e825991590d4..ab131cff454ac97ef2662a0303a2e43c672a36e3 100644
+index a2bd040248effb5f3cc6e4a3f553e825991590d4..84d6498d564ad115e4ef01d671fe4e35693753f5 100644
 --- a/src/game/ui/save_menu.c
 +++ b/src/game/ui/save_menu.c
-@@ -10,6 +10,10 @@
+@@ -10,6 +10,11 @@
  #include "game/sound.h"
  #include "game/math.h"
  #include "game/input_port.h"
 +#include "port/automap.h"
 +#include "port/memory_card.h"
 +#include "port/widescreen.h"
++#include "port/menu_mouse.h"
 +#include "port/ui_record.h"
  
  Mtx2 save_slot_text_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
  CardMenuState save_card_menu;
-@@ -36,6 +40,7 @@ void SaveMenu_DrawSlotList(MenuEvent *ev) {
+@@ -36,6 +41,7 @@ void SaveMenu_DrawSlotList(MenuEvent *ev) {
      list = MenuLayout_Get(LAYOUT_SAVELOAD)->lists[1];
      groups = MenuLayout_GetGroups(LAYOUT_SAVELOAD);
      Menu_ShowSwingLists(MENU_SWING_LEFT);
@@ -3204,10 +4123,20 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..ab131cff454ac97ef2662a0303a2e43c
      Ui_FlushSprites();
      if (ev->event == MENU_EV_IDLE) {
          save_slot_menu.alpha += 8.0f;
-@@ -108,11 +113,13 @@ void SaveMenu_DrawSlotList(MenuEvent *ev) {
+@@ -79,7 +85,7 @@ void SaveMenu_DrawSlotList(MenuEvent *ev) {
+         break;
+     default:
+         save_slot_scroll =
+-                save_slot_scroll - (save_slot_scroll - (f32)(save_slot_menu.slot + 4)) / 4.0f;
++                save_slot_scroll - (save_slot_scroll - (f32)(Ui_MouseSaveCentre(save_slot_menu.slot) + 4)) / 4.0f; /* PC: the centre */
+         break;
+     }
+ 
+@@ -108,11 +114,14 @@ void SaveMenu_DrawSlotList(MenuEvent *ev) {
                  elem.y = y;
                  elem.color = color;
                  if (rows[idx = ((s32)save_slot_scroll + row) % list->count] != -1) {
++                    Ui_MouseSaveRow(&elem, &groups[elem.group], rows[idx], save_slot_menu.slot, save_slot_scroll); /* PC */
 +                    port_ui_row(PORT_UI_LIST_SAVE_SLOTS, (u32)rows[idx]);
                      Ui_DrawList(&elem, &groups[elem.group], SaveMenu_DrawSlotText, rows[idx]);
 +                    port_ui_row_end();
@@ -3219,7 +4148,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..ab131cff454ac97ef2662a0303a2e43c
          } while (row < list->count);
      }
  
-@@ -134,7 +141,7 @@ static void SaveMenu_ConfirmFormat(MenuEvent *ev);
+@@ -134,7 +143,7 @@ static void SaveMenu_ConfirmFormat(MenuEvent *ev);
  
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
  
@@ -3228,7 +4157,23 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..ab131cff454ac97ef2662a0303a2e43c
      Mtx2 xform;
      UiColor color;
      PlayerSummary *summary;
-@@ -447,6 +454,7 @@ static void SaveMenu_WriteSlot(MenuEvent *ev) {
+@@ -274,6 +283,7 @@ void SaveMenu_UpdateSlotList(MenuEvent *ev) {
+     switch (ev->event) {
+     case MENU_EV_ENTER:
+         save_slot_scroll = 0.0f;
++        port_menu_mouse_let_go(MENU_MOUSE_SAVES); /* PC */
+         save_slot_menu.slot = Menu_GetCursor(SaveSys_GetPort());
+         save_slot_menu.alpha = 0.0f;
+         save_slot_scroll = save_slot_menu.slot + 1;
+@@ -297,6 +307,7 @@ static void SaveMenu_HandleSlotInput(MenuEvent *ev) {
+ 
+     SaveMenu_CheckCardRemoved(ev, 0);
+     save_slot_menu.flags.f.b1 = 1;
++    save_slot_menu.slot = Ui_MouseSave(ev, save_slot_menu.slot, save_slot_scroll); /* PC */
+     buttons = ev->buttons;
+     if (buttons & PAD_UP) {
+         save_slot_menu.slot--;
+@@ -447,6 +458,7 @@ static void SaveMenu_WriteSlot(MenuEvent *ev) {
      s32 status;
      PlayerData *player;
  
@@ -3236,7 +4181,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..ab131cff454ac97ef2662a0303a2e43c
      port = SaveSys_GetPort();
      SaveMenu_CheckCardRemoved(ev, 1);
      save_slot_menu.flags.f.b1 = 0;
-@@ -490,6 +498,7 @@ static void SaveMenu_WriteSlot(MenuEvent *ev) {
+@@ -490,6 +502,7 @@ static void SaveMenu_WriteSlot(MenuEvent *ev) {
          Save_WriteOptions();
          Save_StoreGame();
          if (SaveSys_StartWriteFile(save_slot_menu.slot, Save_GetData(), sizeof(SaveData)) == 0) {
@@ -3244,7 +4189,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..ab131cff454ac97ef2662a0303a2e43c
              save_slot_menu.step++;
              break;
          }
-@@ -583,6 +592,15 @@ void SaveMenu_SetClearData(s32 clear) {
+@@ -583,6 +596,15 @@ void SaveMenu_SetClearData(s32 clear) {
      save_card_menu.flags.f.b1 = 1;
  }
  
@@ -3260,7 +4205,7 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..ab131cff454ac97ef2662a0303a2e43c
  void SaveMenu_DrawCardSelect(MenuEvent *ev) {
      u32 i;
      UiList *list;
-@@ -598,8 +616,13 @@ void SaveMenu_DrawCardSelect(MenuEvent *ev) {
+@@ -598,8 +620,13 @@ void SaveMenu_DrawCardSelect(MenuEvent *ev) {
  
      Ui_SetAlphaClamped(save_card_menu.alpha);
      for (i = 0; i < list->count; i++) {
@@ -3274,16 +4219,44 @@ index a2bd040248effb5f3cc6e4a3f553e825991590d4..ab131cff454ac97ef2662a0303a2e43c
      }
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -680,7 +703,7 @@ static void SaveMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
+@@ -679,8 +706,18 @@ static void SaveMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
+         xform.m[3] = 1.0f;
          *px = spr->left;
          *py = spr->top;
++        {
++            f32 card[4]; /* PC: the card and the plate under it */
++
++            card[0] = spr->left - 4.0f;
++            card[1] = spr->top - 145.0f;
++            card[2] = spr->left + 108.0f;
++            card[3] = spr->top + 26.0f;
++            Ui_MouseEntry(MENU_MOUSE_CARDS, port, card, save_card_menu.alpha >= 128.0f);
++        }
++
          color.w = (port == save_card_menu.port) ? 0x40808000 : 0x30808080;
 -        Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &color, &xform, kind);
 +        Ui_DrawSprite(EE_PTR(Texture *, sprite->tex), sprite->rect, sprite->uv.v, &color, &xform, kind);
          {
              char buf[16] = { 0 };
  
-@@ -808,6 +831,7 @@ static void SaveMenu_FinishFormat(MenuEvent *ev) {
+@@ -701,7 +738,16 @@ static void SaveMenu_DrawPort(UiSpriteDraw *spr, s32 port, u32 kind) {
+ 
+ static void SaveMenu_HandlePortInput(MenuEvent *ev) {
+     s32 buttons;
++    s32 port;
++
++    port = Ui_MouseIndex(ev, MENU_MOUSE_CARDS, save_card_menu.port, PAD_CIRCLE); /* PC */
++    if (port != save_card_menu.port) {
++        save_card_menu.port = port;
++        save_card_menu.phase = 0.0f;
++        Snd_PlaySe(SE_MENU_CURSOR, ev->se_volume);
++    }
+ 
++    Ui_MouseWheel(ev, PAD_LEFT, PAD_RIGHT); /* PC */
+     buttons = ev->buttons;
+     if (buttons & PAD_LEFT) {
+         save_card_menu.port--;
+@@ -808,6 +854,7 @@ static void SaveMenu_FinishFormat(MenuEvent *ev) {
  static void SaveMenu_Format(MenuEvent *ev) {
      s32 status = 0;
  
@@ -3353,7 +4326,7 @@ index d451293b11ac78b4ad36797490f2cf2a76b29659..3569b738b6a86ca73308534472e474bd
      ShopDialog_DrawText(320.0f, 240.0f, 1.0f, buf, 1, &col);
  }
 diff --git a/src/game/ui/shop_draw.c b/src/game/ui/shop_draw.c
-index 3bf6fb37a258b429b3b927418cd08bce52b2d6b5..52a9d62426e044795e8fd06b827a4f282aa606c6 100644
+index 3bf6fb37a258b429b3b927418cd08bce52b2d6b5..f25454fc52f7daa2f45a544786c30a2fc9ebe228 100644
 --- a/src/game/ui/shop_draw.c
 +++ b/src/game/ui/shop_draw.c
 @@ -121,10 +121,7 @@ static void Shop_DrawStatus(MenuEvent *ev, f32 angle) {
@@ -3430,14 +4403,24 @@ index 3bf6fb37a258b429b3b927418cd08bce52b2d6b5..52a9d62426e044795e8fd06b827a4f28
      }
  
      if (ev->event == MENU_EV_ENTER) {
+@@ -397,6 +406,8 @@ static void Shop_UpdateList(MenuEvent *ev) {
+         return;
+     }
+ 
++    cursor = Ui_MouseRow(ev, shop_category, cursor, shop_item_count, PAD_CIRCLE); /* PC */
++    Ui_MouseSlot(ev, page, &shop_tab, shop_category); /* PC */
+     buttons = ev->buttons;
+     if (buttons & PAD_UP) {
+         cursor--;
 diff --git a/src/game/ui/shop_menu.c b/src/game/ui/shop_menu.c
-index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f8485658c 100644
+index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd715336fd1c16 100644
 --- a/src/game/ui/shop_menu.c
 +++ b/src/game/ui/shop_menu.c
-@@ -7,13 +7,14 @@
+@@ -7,13 +7,15 @@
  #include "sdk/math.h"
  #include "game/math.h"
  #include "game/gfx.h"
++#include "port/key_hints.h"
 +#include "port/widescreen.h"
  
  /* s32 ids passed without the s16 conversion of player.h's prototypes; player.h is not included. */
@@ -3451,15 +4434,43 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
  static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32 category);
  
  /* What Menu_DrawSlotLabel hands its label proc, by value: the equipment slot. */
-@@ -62,6 +63,7 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
+@@ -38,6 +40,9 @@ f32 help_text_time;
+ f32 shop_cursor_phase;
+ s32 item_desc_alpha;
+ 
++/* PC: how long the help line may be: clear of the numbers at the left, which the spread menus move away */
++#define HELP_TEXT_ROOM (Ui_SectionsOn() ? 590.0f : 500.0f)
++
+ void Menu_DrawHelpText(s32 menu, s32 help) {
+     UiColor color;
+     TextParam text;
+@@ -55,6 +60,10 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
+         return;
+     }
+ 
++#if !PLATFORM_PS2
++    str = port_hint_text(str); /* PC: the player's own keys in it */
++#endif
++
+     TextParam_Init(&text, str, strlen(str));
+     text.x = 622.0f;
+     text.y = 415.0f;
+@@ -62,7 +71,14 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
      text.width_scale = 1.0f;
      text.scale = 0.7f;
      text.fade_time = 3.0f * (ui_clock - help_text_time);
++#if !PLATFORM_PS2
++    KeyHint_Fit(&text, HELP_TEXT_ROOM);
++#endif
 +    Ui_SetSection(PORT_WIDESCREEN_MENU_RIGHT); /* PC */
      Text_Render(&text, color);
++#if !PLATFORM_PS2
++    KeyHint_MouseLine(&text);
++#endif
      Text_DrawGlyphs(TEXT_GLYPHS_TRAIL);
  }
-@@ -74,6 +76,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
+ 
+@@ -74,6 +90,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
      Vec2 pos;
      f32 dist, rot, dir, dx, dy;
  
@@ -3467,7 +4478,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[10];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -106,7 +109,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
+@@ -106,7 +123,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
  
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
  
@@ -3476,7 +4487,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      char buf[256];
      Mtx2 xform;
      UiColor color;
-@@ -140,7 +143,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
+@@ -140,7 +157,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
          color.w = 0x30808080;
          xform2.x = spr->left;
          xform2.y = spr->top;
@@ -3485,7 +4496,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
          break;
      }
      case 301:
-@@ -150,7 +153,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
+@@ -150,7 +167,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
          xform.m[3] = 1.0f;
          xform.x = spr->left - 5.0f;
          xform.y = spr->top - 4.0f;
@@ -3494,7 +4505,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
          break;
      }
  
-@@ -294,6 +297,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
+@@ -294,6 +311,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
      Vec2 pos;
      f32 dist, rot, dir, dx, dy;
  
@@ -3502,7 +4513,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      list = MenuLayout_Get(LAYOUT_SHOP)->lists[1];
      groups = MenuLayout_GetGroups(LAYOUT_SHOP);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -318,7 +322,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
+@@ -318,7 +336,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
      }
  }
  
@@ -3511,7 +4522,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      Mtx2 xform;
      UiColor color;
      UiColor price_color;
-@@ -367,7 +371,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -367,7 +385,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[16];
@@ -3520,7 +4531,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
  
          return;
      }
-@@ -378,7 +382,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -378,7 +396,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[16];
@@ -3529,7 +4540,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
  
          return;
      }
-@@ -387,7 +391,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -387,7 +405,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
              f32 durability;
              s32 in_stock;
  
@@ -3538,7 +4549,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
              in_stock = 0;
              switch (shop_menu_page) {
              case SHOP_PAGE_BUY:
-@@ -406,16 +410,16 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -406,16 +424,16 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
                  break;
              }
  
@@ -3558,7 +4569,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
                  ItemDefinition *def = &Item_GetTable()[item];
  
                  switch (def->type) {
-@@ -472,7 +476,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -472,7 +490,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[17];
@@ -3567,7 +4578,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
  
          return;
      }
-@@ -483,7 +487,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -483,7 +501,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[17];
@@ -3576,7 +4587,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
  
          return;
      }
-@@ -543,6 +547,14 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -543,6 +561,14 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
      }
  }
  
@@ -3591,7 +4602,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
  void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
      u32 i;
      UiList *list;
-@@ -552,6 +564,7 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
+@@ -552,6 +578,7 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
      f32 dist, rot, dir, dx, dy;
      s32 alpha;
  
@@ -3599,7 +4610,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      list = MenuLayout_Get(LAYOUT_SHOP)->lists[0];
      groups = MenuLayout_GetGroups(LAYOUT_SHOP);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -584,8 +597,13 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
+@@ -584,8 +611,13 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
              elem.x = 108.0f + dist * sinf(rot);
              elem.y = 72.0f + dist * cosf(rot);
          }
@@ -3613,7 +4624,15 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      }
  }
  
-@@ -671,7 +689,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -662,6 +694,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+         Ui_DrawSprite(spr->tex, spr->rect.f, spr->uv.v, &spr->color, &xform, mode);
+     }
+ 
++    Ui_MouseSlotEntry(spr, mode); /* PC */
+     if (category == mode - 1500) {
+         shop_orbit_x = 32.0f + spr->left + 75.0f * sinf(0.1f * shop_cursor_phase);
+         shop_orbit_y = 32.0f + spr->top + 75.0f * cosf(0.1f * shop_cursor_phase);
+@@ -671,7 +704,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          xform.m[3] = 1.0f;
          xform.m[0] = 1.0f;
          Color_Pulse(ui_clock, spr->color.b);
@@ -3622,7 +4641,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      }
  
      if (category == mode - 500) {
-@@ -706,7 +724,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -706,7 +739,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          xform.m[3] = 1.0f;
          xform.m[0] = 1.0f;
          Color_Pulse(ui_clock, spr->color.b);
@@ -3631,7 +4650,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      }
  
      if (mode == 5000) {
-@@ -780,6 +798,7 @@ void Menu_DrawItemDesc(s32 shown, s32 item) {
+@@ -780,6 +813,7 @@ void Menu_DrawItemDesc(s32 shown, s32 item) {
      }
  
      color.c.a = item_desc_alpha;
@@ -3639,7 +4658,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      Text_Render(&text, color);
  }
  
-@@ -787,18 +806,33 @@ void Menu_ResetItemDescFade(void) {
+@@ -787,18 +821,33 @@ void Menu_ResetItemDescFade(void) {
      item_desc_alpha = 0;
  }
  
@@ -3877,10 +4896,21 @@ index 4630cb5094114978c11c43cb0a8ac947387b7897..c2b94a1e7180fb01cca65ea183711411
      text_glyph_count = 0;
  }
 diff --git a/src/game/ui/title.c b/src/game/ui/title.c
-index 6ed96782f52b82576b547ec1d3f8cd478854d9a9..b8d4fd0fa042ebcce093668e0a0ed21fd5b291c6 100644
+index 6ed96782f52b82576b547ec1d3f8cd478854d9a9..58ed079a0fdfd329d2dc685fc52b54949c1dbd0d 100644
 --- a/src/game/ui/title.c
 +++ b/src/game/ui/title.c
-@@ -443,6 +443,13 @@ static void TitleMenu_Select(MenuEvent *ev) {
+@@ -376,6 +376,10 @@ static void TitleMenu_Select(MenuEvent *ev) {
+ 
+     if (title_menu.state == TITLE_MENU_CHOOSING) {
+         old = cur = title_menu.cursor;
++        if (!(title_menu.time <= 30.0f)) {
++            cur = Ui_MouseRow(ev, UI_ANIM_LIST, cur, 2, PAD_CIRCLE); /* PC */
++        }
++
+         if (!(title_menu.time <= 30.0f) && (ev->buttons & (PAD_CIRCLE | PAD_START))) {
+             switch (cur) {
+             case TITLE_ITEM_NEW_GAME:
+@@ -443,6 +447,13 @@ static void TitleMenu_Select(MenuEvent *ev) {
      }
  }
  
@@ -3894,7 +4924,7 @@ index 6ed96782f52b82576b547ec1d3f8cd478854d9a9..b8d4fd0fa042ebcce093668e0a0ed21f
  static void TitleMenu_Open(MenuEvent *ev) {
      UiAnimDraw draw;
      UiAnimList list;
-@@ -461,7 +468,11 @@ static void TitleMenu_Open(MenuEvent *ev) {
+@@ -461,7 +472,11 @@ static void TitleMenu_Open(MenuEvent *ev) {
          draw = title_menu_draw;
          list.keys = title_menu_ids;
          list.count = 2;
@@ -3907,13 +4937,14 @@ index 6ed96782f52b82576b547ec1d3f8cd478854d9a9..b8d4fd0fa042ebcce093668e0a0ed21f
          list.elem_of = 0;
          list.step = 0;
 diff --git a/src/game/ui/ui_anim.c b/src/game/ui/ui_anim.c
-index 516fa5f20c82623c3153c23ac8342a23f7e349ab..84588f57e21e02bfc89bb937996aee27281fafa4 100644
+index 516fa5f20c82623c3153c23ac8342a23f7e349ab..bab02ecd7ae9f5e771b2ad703b09dfb9843c2068 100644
 --- a/src/game/ui/ui_anim.c
 +++ b/src/game/ui/ui_anim.c
-@@ -5,14 +5,18 @@
+@@ -5,15 +5,22 @@
  #include "game/input.h"
  #include "sdk/math.h"
  #include "sdk/eekernel.h"
++#include "port/menu_mouse.h"
 +#include "port/widescreen.h"
 +#include "port/ui_record.h"
  
@@ -3926,12 +4957,15 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..84588f57e21e02bfc89bb937996aee27
  static void UiAnim_Step(s32 i);
  static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entry);
  
-+#define LIST_ROW_CHOSEN_X 354.0f /* PC: the chosen row's x in res.mnu's list 5 (element 4003) and option.mnu's list 0 */
-+
  UiAnim ui_anims[24];
++#if !PLATFORM_PS2
++static s32 ui_anim_drawn; /* PC: which list UiAnim_Draw draws a row of, and which */
++static s32 ui_anim_row;
++#endif
  ArrowSwing ui_arrow_swing;
  f32 ui_scroll_frame_ex_slide;
-@@ -34,6 +38,7 @@ void Ui_DrawScrollFrameEx(s32 shown, s32 show_arrows, s32 first, s32 last, s32 r
+ f32 ui_scroll_frame_slide;
+@@ -34,6 +41,7 @@ void Ui_DrawScrollFrameEx(s32 shown, s32 show_arrows, s32 first, s32 last, s32 r
      f32 target;
      f32 step;
  
@@ -3939,7 +4973,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..84588f57e21e02bfc89bb937996aee27
      list = MenuLayout_Get(LAYOUT_OPTION)->lists[4];
      groups = MenuLayout_GetGroups(LAYOUT_OPTION);
      if (shown) {
-@@ -81,6 +86,7 @@ void Ui_DrawScrollFrame(s32 shown, s32 first, s32 last, s32 row) {
+@@ -81,6 +89,7 @@ void Ui_DrawScrollFrame(s32 shown, s32 first, s32 last, s32 row) {
      f32 target;
      f32 step;
  
@@ -3947,16 +4981,29 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..84588f57e21e02bfc89bb937996aee27
      list = MenuLayout_Get(LAYOUT_OPTION)->lists[4];
      groups = MenuLayout_GetGroups(LAYOUT_OPTION);
      if (shown) {
-@@ -167,7 +173,7 @@ void UiAnim_UpdateAll(void) {
+@@ -134,6 +143,9 @@ s32 UiAnim_SetTarget(s32 anim, s32 direct, f32 target) {
+     s32 i = anim % 24;
+     UiAnimFlags *flags = &ui_anims[i].flags;
+ 
++#if !PLATFORM_PS2
++    target = Ui_MouseTarget(i, target); /* PC: the list may stand still under the pointer */
++#endif
+     if (flags->state == UI_ANIM_STATE_READY) {
+         ui_anims[i].target = target;
+         ui_anims[i].delta = 0.25f * (target - ui_anims[i].list.pos);
+@@ -167,7 +179,10 @@ void UiAnim_UpdateAll(void) {
                  UiAnim_Step(i);
              }
  
 -            UiAnim_Bind(&anim->draw, &anim->list);
++#if !PLATFORM_PS2
++            ui_anim_drawn = i;
++#endif
 +            UiAnim_Bind(i, &anim->draw, &anim->list);
          }
  
          i += 1;
-@@ -175,7 +181,7 @@ void UiAnim_UpdateAll(void) {
+@@ -175,7 +190,7 @@ void UiAnim_UpdateAll(void) {
      } while (i < 24);
  }
  
@@ -3965,10 +5012,13 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..84588f57e21e02bfc89bb937996aee27
      UiAnimEntry *prev;
      s32 i;
      s32 key;
-@@ -227,10 +233,12 @@ static void UiAnim_Bind(UiAnimDraw *draw, UiAnimList *list) {
+@@ -227,10 +242,15 @@ static void UiAnim_Bind(UiAnimDraw *draw, UiAnimList *list) {
                  draw->t = list->pos - (f32)i;
              }
  
++#if !PLATFORM_PS2
++            ui_anim_row = i;
++#endif
 +            port_ui_row(PORT_UI_LIST_ANIM + (u32)anim, (u32)i);
              UiAnim_Draw(draw);
 +            port_ui_row_end();
@@ -3979,7 +5029,13 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..84588f57e21e02bfc89bb937996aee27
          } while (i < list->count);
      }
  }
-@@ -265,6 +273,14 @@ void UiAnim_Set(s32 i, UiAnimDraw *draw, UiAnimList *list) {
+@@ -262,9 +282,61 @@ void UiAnim_Set(s32 i, UiAnimDraw *draw, UiAnimList *list) {
+     if (list != NULL) {
+         ui_anims[i].list = *list;
+         ui_anims[i].target = list->pos;
++#if !PLATFORM_PS2
++        port_menu_mouse_let_go(i); /* PC */
++#endif
      }
  }
  
@@ -3991,20 +5047,63 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..84588f57e21e02bfc89bb937996aee27
 +}
 +#endif
 +
++/* PC: a list the pointer holds still: the row its cursor is on takes the chosen one's look where it stands, and the
++   one in the chosen one's place its neighbour's. Then what the mouse can pick of it: its rows, once it is still. */
++#if !PLATFORM_PS2
++static void UiAnim_MouseLook(UiAnimDraw *draw, UiList *list, UiElem *elem) {
++    s32 looks = Ui_MouseUnderPointer(ui_anim_drawn, ui_anim_row, draw->t);
++    s32 i;
++    s32 k;
++
++    if (looks < 0) {
++        return;
++    }
++
++    for (k = 0; k < draw->key_count; k++) {
++        if (draw->keys[k].t == (f32)looks) {
++            break;
++        }
++    }
++
++    for (i = 0; k < draw->key_count && i < (s32)list->count; i++) {
++        if (list->elems[i].id == draw->keys[k].id) {
++            elem->color = list->elems[i].color;
++            draw->entry->id = draw->keys[k].id;
++        }
++    }
++}
++
++static void UiAnim_MouseEntry(UiAnimDraw *draw, UiElem *elem, UiSpriteGroup *group) {
++    UiAnim *anim = &ui_anims[ui_anim_drawn];
++    f32 rect[4];
++
++    if (!Ui_MouseAsked(ui_anim_drawn) || elem->color.b[3] < 0x10) {
++        return;
++    }
++
++    Ui_MouseBounds(rect, elem, group);
++    Ui_MouseEntry(ui_anim_drawn, ui_anim_row, rect,
++            anim->flags.state == UI_ANIM_STATE_READY && fabsf(anim->target - anim->list.pos) < 0.02f &&
++                    fabsf(draw->t - (anim->list.pos - (f32)ui_anim_row)) < 0.02f);
++}
++#endif
++
  static void UiAnim_Draw(UiAnimDraw *draw) {
      UiElem elem;
      UiColor col;
-@@ -355,8 +371,19 @@ static void UiAnim_Draw(UiAnimDraw *draw) {
+@@ -355,8 +427,21 @@ static void UiAnim_Draw(UiAnimDraw *draw) {
      }
  
      elem.color = col;
-+    /* PC: the menus spread: the option pages' rows at the left, every other list at the right. A list's rows above the
-+       chosen one would run on under the scroll bar and off the picture: they stand straight above it. */
++#if !PLATFORM_PS2
++    UiAnim_MouseLook(draw, list, &elem);
++#endif
++    /* PC: the menus spread: the option pages' rows at the left, every other list at the right */
 +    Ui_SetSection(draw->layout == LAYOUT_OPTION && draw->list != 0 ? PORT_WIDESCREEN_MENU_LEFT
 +                                                                 : PORT_WIDESCREEN_MENU_RIGHT);
-+    if (Ui_SectionsOn() && draw->list == (draw->layout == LAYOUT_OPTION ? 0 : 5) && elem.x > LIST_ROW_CHOSEN_X) {
-+        elem.x = LIST_ROW_CHOSEN_X;
-+    }
++#if !PLATFORM_PS2
++    UiAnim_MouseEntry(draw, &elem, &groups[elem.group]);
++#endif
      if (draw->proc == 0) {
 +#if PLATFORM_PS2
          Ui_DrawList(&elem, &groups[elem.group], (UiDrawProc *)UiProc_DrawText, (sptr)draw->entry);
@@ -4014,7 +5113,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..84588f57e21e02bfc89bb937996aee27
      } else {
          Ui_DrawList(&elem, &groups[elem.group], draw->proc, (sptr)draw->entry);
      }
-@@ -519,7 +546,7 @@ void UiProc_SetMarkedKeys(s32 key_a, s32 key_b) {
+@@ -519,7 +604,7 @@ void UiProc_SetMarkedKeys(s32 key_a, s32 key_b) {
      ui_marked_key_b = key_b;
  }
  
@@ -4023,7 +5122,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..84588f57e21e02bfc89bb937996aee27
      Mtx2 m;
      UiColor col;
      UiSprite *sprite;
-@@ -555,13 +582,13 @@ static void UiProc_DrawIcon(UiSpriteDraw *s, s32 unused, u32 mode, s32 show_arro
+@@ -555,13 +640,13 @@ static void UiProc_DrawIcon(UiSpriteDraw *s, s32 unused, u32 mode, s32 show_arro
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[17].sprites[1];
          m.x = s->left;
          m.y = s->top + ui_arrow_swing.dx_neg;
@@ -4039,7 +5138,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..84588f57e21e02bfc89bb937996aee27
          break;
      }
  }
-@@ -613,7 +640,7 @@ static void Ui_DrawScrollBar(f32 *track, s32 first, s32 last, s32 row) {
+@@ -613,7 +698,7 @@ static void Ui_DrawScrollBar(f32 *track, s32 first, s32 last, s32 row) {
      bottom[2] = track[2];
      bottom[3] = (f32)(s32)thumb_h + (4.0f + ((f32)(s32)ui_scroll_bar_pos + track[1]));
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
@@ -4048,7 +5147,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..84588f57e21e02bfc89bb937996aee27
      Ui_DrawSpriteRotated(tex, top, groups[13].sprites[0].uv.v, &col, 0.0f, 0);
      Ui_DrawSpriteRotated(tex, body, groups[13].sprites[1].uv.v, &col, 0.0f, 0);
      Ui_DrawSpriteRotated(tex, bottom, groups[13].sprites[2].uv.v, &col, 0.0f, 0);
-@@ -741,7 +768,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
+@@ -741,7 +826,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
          s->color.b[1] = 0x80;
          s->color.b[2] = 0x40;
          Color_PulseB(ui_clock, s->color.b);
@@ -4057,7 +5156,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..84588f57e21e02bfc89bb937996aee27
  
          return;
      }
-@@ -752,7 +779,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
+@@ -752,7 +837,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
              sprite = MenuLayout_GetGroups(LAYOUT_RES)[19].sprites;
              m.x = s->left;
              m.y = s->top;
@@ -4067,7 +5166,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..84588f57e21e02bfc89bb937996aee27
  
          break;
 diff --git a/src/game/ui/ui_draw.c b/src/game/ui/ui_draw.c
-index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..c4d13e28d7fb8a3f28e5d45548c1a58db1cbc8dc 100644
+index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..8acf208851286d6417a94fd73b646bda8dd5980d 100644
 --- a/src/game/ui/ui_draw.c
 +++ b/src/game/ui/ui_draw.c
 @@ -1,9 +1,36 @@
@@ -4131,7 +5230,7 @@ index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..c4d13e28d7fb8a3f28e5d45548c1a58d
          return;
      }
  
-@@ -137,49 +172,79 @@ void Ui_DrawSprite(Texture *tex, const f32 *rect, const f32 *uv, const UiColor *
+@@ -137,49 +172,83 @@ void Ui_DrawSprite(Texture *tex, const f32 *rect, const f32 *uv, const UiColor *
      q.w[2] = 1;
      q.w[3] = 0;
      out[0] = q;
@@ -4213,6 +5312,10 @@ index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..c4d13e28d7fb8a3f28e5d45548c1a58d
 +    return ui_sections_on;
 +}
 +
++s32 Ui_GetSection(void) {
++    return ui_section;
++}
++
 +void Ui_SetSection(s32 section) {
 +    if (!ui_sections_on || section == ui_section) {
 +        return;
@@ -4227,7 +5330,7 @@ index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..c4d13e28d7fb8a3f28e5d45548c1a58d
  void Ui_SetAlphaClamped(s32 alpha) {
      if (alpha < 0) {
          alpha = 0;
-@@ -198,7 +263,7 @@ void Ui_DrawSpriteRotated(
+@@ -198,7 +267,7 @@ void Ui_DrawSpriteRotated(
      Qword *out;
      Qword q;
  
@@ -4236,7 +5339,7 @@ index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..c4d13e28d7fb8a3f28e5d45548c1a58d
          return;
      }
  
-@@ -220,46 +285,55 @@ void Ui_DrawSpriteRotated(
+@@ -220,46 +289,55 @@ void Ui_DrawSpriteRotated(
      q.w[2] = 1;
      q.w[3] = 0;
      out[0] = q;
@@ -4309,10 +5412,16 @@ index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..c4d13e28d7fb8a3f28e5d45548c1a58d
  }
  
 diff --git a/src/game/ui/ui_gauge.c b/src/game/ui/ui_gauge.c
-index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648e2fb5ac6 100644
+index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e3205e2f32f 100644
 --- a/src/game/ui/ui_gauge.c
 +++ b/src/game/ui/ui_gauge.c
-@@ -9,6 +9,8 @@
+@@ -1,4 +1,5 @@
+ #include "game/core.h"
++#include "game/input_port.h"
+ #include "game/mdl.h"
+ #include "game/ui_types.h"
+ #include "game/ui.h"
+@@ -9,6 +10,8 @@
  #include "sdk/math.h"
  #include "game/item.h"
  #include "game/player.h"
@@ -4321,7 +5430,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
  
  #ifdef __clang__
  /* Retail passes arguments its format strings do not use. */
-@@ -100,15 +102,20 @@ void Ui_DrawElem(UiElem *elem, UiSpriteGroup *group) {
+@@ -100,15 +103,20 @@ void Ui_DrawElem(UiElem *elem, UiSpriteGroup *group) {
          Mtx2_Mul(&transform, &identity, &rotation);
          transform.x = elem->x;
          transform.y = elem->y;
@@ -4344,8 +5453,12 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
  static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl *ctl);
  
  Mtx2 stat_value_mtx_a = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
-@@ -135,10 +142,16 @@ void Ui_DrawSideArrows(s32 x0, s32 y0, s32 x1, s32 y1, f32 u0, f32 u1, f32 alpha
+@@ -133,12 +141,20 @@ void Ui_DrawSideArrows(s32 x0, s32 y0, s32 x1, s32 y1, f32 u0, f32 u1, f32 alpha
+     col.c.b = 0x80;
+     ui_side_arrow_phase += 0.1f;
      col.c.a = alpha / 2.0f;
++    Ui_MouseArrow(PAD_LEFT, (f32)x0, (f32)y0, sprite->rect); /* PC */
++    Ui_MouseArrow(PAD_RIGHT, (f32)x1, (f32)y1, sprite->rect); /* PC */
      m.x = (f32)x0 + 6.0f * sinf(ui_side_arrow_phase);
      m.y = (f32)y0;
 -    Ui_DrawSprite(sprite->tex, sprite->rect, sprite->uv.v, &col, &m, 0);
@@ -4363,7 +5476,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
  }
  
  static void Ui_DrawScrollBarB(f32 *track, s32 first, s32 last, s32 row) {
-@@ -189,7 +202,7 @@ static void Ui_DrawScrollBarB(f32 *track, s32 first, s32 last, s32 row) {
+@@ -189,7 +205,7 @@ static void Ui_DrawScrollBarB(f32 *track, s32 first, s32 last, s32 row) {
          bottom[2] = track[2];
          bottom[3] = thumb_h + (4.0f + (ui_scroll_bar_pos_b + track[1]));
          Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
@@ -4372,7 +5485,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
          Ui_DrawSpriteRotated(tex, top, groups[13].sprites[0].uv.v, &col, 0.0f, 0);
          Ui_DrawSpriteRotated(tex, body, groups[13].sprites[1].uv.v, &col, 0.0f, 0);
          Ui_DrawSpriteRotated(tex, bottom, groups[13].sprites[2].uv.v, &col, 0.0f, 0);
-@@ -242,7 +255,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
+@@ -242,7 +258,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
          loader_p = Ui_ItemImageSmallSlot(slot);
          if (*loader_p != NULL && (*loader_p)->used) {
              if (sprite->tex != 0) {
@@ -4381,7 +5494,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
                  sprite->tex = 0;
                  item_image_small_ids[slot] = -1;
                  *loader_p = NULL;
-@@ -263,7 +276,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
+@@ -263,7 +279,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
          *cur_id = id;
          if (loader != NULL && loader->used) {
              if (sprite->tex != 0) {
@@ -4390,7 +5503,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
                  sprite->tex = 0;
              }
          }
-@@ -291,8 +304,8 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
+@@ -291,8 +307,8 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
  
          sprintf(name, ("imgs%04d"), *cur_id);
          if ((image = (*loader_p)->image) != 0) {
@@ -4401,7 +5514,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
          }
      }
  }
-@@ -332,7 +345,7 @@ void Ui_LoadMapSheet(s32 sheet) {
+@@ -332,7 +348,7 @@ void Ui_LoadMapSheet(s32 sheet) {
  
      if (sheet <= 0) {
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -4410,7 +5523,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
              ui_image_sprite.tex = 0;
              ui_map_sheet_id = -1;
          }
-@@ -346,7 +359,7 @@ void Ui_LoadMapSheet(s32 sheet) {
+@@ -346,7 +362,7 @@ void Ui_LoadMapSheet(s32 sheet) {
          }
  
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -4419,7 +5532,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
              ui_image_sprite.tex = 0;
          }
  
-@@ -379,7 +392,7 @@ void Ui_LoadMapSheet(s32 sheet) {
+@@ -379,7 +395,7 @@ void Ui_LoadMapSheet(s32 sheet) {
                  sprintf(name, "ms%04d", ui_map_sheet_id);
                  image = ui_image_slot->image;
                  if (image != 0) {
@@ -4428,7 +5541,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
                      ui_image_slot->used = 1;
                  }
              }
-@@ -392,7 +405,7 @@ void Ui_LoadAreaImage(s32 area) {
+@@ -392,7 +408,7 @@ void Ui_LoadAreaImage(s32 area) {
  
      if (area <= 0) {
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -4437,7 +5550,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
              ui_image_sprite.tex = 0;
              ui_area_image_id = -1;
          }
-@@ -406,7 +419,7 @@ void Ui_LoadAreaImage(s32 area) {
+@@ -406,7 +422,7 @@ void Ui_LoadAreaImage(s32 area) {
          }
  
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -4446,7 +5559,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
              ui_image_sprite.tex = 0;
          }
  
-@@ -439,7 +452,7 @@ void Ui_LoadAreaImage(s32 area) {
+@@ -439,7 +455,7 @@ void Ui_LoadAreaImage(s32 area) {
                  sprintf(name, "m%04d", ui_area_image_id);
                  image = ui_image_slot->image;
                  if (image != 0) {
@@ -4455,7 +5568,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
                      ui_image_slot->used = 1;
                  }
              }
-@@ -452,7 +465,7 @@ void Ui_LoadCharImage(s32 id) {
+@@ -452,7 +468,7 @@ void Ui_LoadCharImage(s32 id) {
  
      if (id == -1 || id == 0) {
          if (ui_image_slot && ui_image_slot->used && ui_image_sprite.tex) {
@@ -4464,7 +5577,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
              ui_image_sprite.tex = 0;
              ui_char_image_id = -1;
          }
-@@ -466,7 +479,7 @@ void Ui_LoadCharImage(s32 id) {
+@@ -466,7 +482,7 @@ void Ui_LoadCharImage(s32 id) {
          }
  
          if (ui_image_slot && ui_image_slot->used && ui_image_sprite.tex) {
@@ -4473,7 +5586,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
              ui_image_sprite.tex = 0;
          }
  
-@@ -497,7 +510,7 @@ void Ui_LoadCharImage(s32 id) {
+@@ -497,7 +513,7 @@ void Ui_LoadCharImage(s32 id) {
          sprintf(name, ("cimg%04d"), ui_char_image_id);
          image = ui_image_slot->image;
          if (image) {
@@ -4482,7 +5595,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
              ui_image_slot->used = 1;
          }
      }
-@@ -508,7 +521,7 @@ void Ui_LoadItemImage(s32 id) {
+@@ -508,7 +524,7 @@ void Ui_LoadItemImage(s32 id) {
  
      if (id == -1 || id == 0) {
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -4491,7 +5604,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
              ui_image_sprite.tex = 0;
              ui_item_image_id = -1;
          }
-@@ -522,7 +535,7 @@ void Ui_LoadItemImage(s32 id) {
+@@ -522,7 +538,7 @@ void Ui_LoadItemImage(s32 id) {
          }
  
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -4500,7 +5613,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
              ui_image_sprite.tex = 0;
          }
  
-@@ -555,7 +568,7 @@ void Ui_LoadItemImage(s32 id) {
+@@ -555,7 +571,7 @@ void Ui_LoadItemImage(s32 id) {
                  sprintf(name, "img%04d", ui_item_image_id);
                  image = ui_image_slot->image;
                  if (image != 0) {
@@ -4509,7 +5622,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
                      ui_image_slot->used = 1;
                  }
              }
-@@ -591,6 +604,7 @@ void Menu_DrawItemStatsRing(s32 item_id, f32 angle) {
+@@ -591,6 +607,7 @@ void Menu_DrawItemStatsRing(s32 item_id, f32 angle) {
      UiSpriteGroup *groups;
      UiElem elem;
  
@@ -4517,7 +5630,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[5];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -645,7 +659,7 @@ static inline void MenuProc_DrawStatText(
+@@ -645,7 +662,7 @@ static inline void MenuProc_DrawStatText(
      Text_Render(param, *col);
  }
  
@@ -4526,7 +5639,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      Mtx2 m;
      TextParam dur_param;
      TextParam max_param;
-@@ -681,19 +695,19 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+@@ -681,19 +698,19 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[16];
          m.x = s->left;
          m.y = s->top;
@@ -4550,7 +5663,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
                  dur_col.w = 0x80404080;
              } else {
                  dur_col.w = 0x80808080;
-@@ -717,7 +731,7 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+@@ -717,7 +734,7 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
          break;
      case 0x25E:
          if (id > 0) {
@@ -4559,7 +5672,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
              max_col.w = 0x80808080;
              if (k == 0) {
                  strcpy(menu_text_buf, ("/---"));
-@@ -733,13 +747,13 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+@@ -733,13 +750,13 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[17];
          m.x = s->left;
          m.y = s->top;
@@ -4575,7 +5688,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
          break;
      case 0x261:
          if (id > 0) {
-@@ -787,14 +801,24 @@ s32 Item_GetMaxDurability(s32 id) {
+@@ -787,14 +804,24 @@ s32 Item_GetMaxDurability(s32 id) {
      return max;
  }
  
@@ -4601,7 +5714,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[4];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -829,13 +853,19 @@ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
+@@ -829,13 +856,19 @@ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
              elem.x = 108.0f + dist * sinf(turned);
              elem.y = 72.0f + dist * cosf(turned);
          }
@@ -4621,7 +5734,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      GsPkt_Flush();
      MenuLayout_GetGroups(LAYOUT_RES);
      speed = menu_cursor_spin_speed;
-@@ -856,6 +886,7 @@ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
+@@ -856,6 +889,7 @@ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
      Ui_FlushSprites();
      GsPkt_BeginAD();
      GsPkt_SetReg(0x42, 0x44);
@@ -4629,7 +5742,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      GsPkt_Flush();
  }
  
-@@ -891,12 +922,21 @@ static void MenuProc_DrawItemImage(UiSpriteDraw *s, s32 id, u32 mode) {
+@@ -891,12 +925,21 @@ static void MenuProc_DrawItemImage(UiSpriteDraw *s, s32 id, u32 mode) {
      }
  }
  
@@ -4651,7 +5764,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[4];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -931,8 +971,13 @@ void Menu_DrawSlotCursorRing(s32 slot, f32 angle) {
+@@ -931,8 +974,13 @@ void Menu_DrawSlotCursorRing(s32 slot, f32 angle) {
              elem.x = 108.0f + dist * sinf(turned);
              elem.y = 72.0f + dist * cosf(turned);
          }
@@ -4665,7 +5778,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      }
  }
  
-@@ -947,7 +992,7 @@ static inline void MenuProc_DrawPulse(UiSpriteDraw *s, UiSprite *sprite, Mtx2 *m
+@@ -947,7 +995,7 @@ static inline void MenuProc_DrawPulse(UiSpriteDraw *s, UiSprite *sprite, Mtx2 *m
      s->color.b[0] = s->color.b[0] * level / 128;
      s->color.b[1] = s->color.b[1] * level / 128;
      s->color.b[2] = s->color.b[2] * level / 128;
@@ -4674,7 +5787,15 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
  }
  
  static void MenuProc_DrawSlotCursor(UiSpriteDraw *s, s32 elem_id, u32 mode, u32 slot) {
-@@ -1017,6 +1062,7 @@ void Menu_DrawFrame(f32 slide, s32 first, s32 last, s32 row) {
+@@ -969,6 +1017,7 @@ static void MenuProc_DrawSlotCursor(UiSpriteDraw *s, s32 elem_id, u32 mode, u32
+         Ui_DrawSprite(s->tex, s->rect.f, s->uv.v, &s->color, &m, mode);
+     }
+ 
++    Ui_MouseSlotEntry(s, mode); /* PC */
+     if (slot == mode - 1500) {
+         menu_cursor2_target_x = s->left;
+         menu_cursor2_target_y = s->top;
+@@ -1017,6 +1066,7 @@ void Menu_DrawFrame(f32 slide, s32 first, s32 last, s32 row) {
      UiList *list;
      UiSpriteGroup *groups;
  
@@ -4682,7 +5803,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      list = MenuLayout_Get(LAYOUT_RES)->lists[7];
      groups = MenuLayout_GetGroups(LAYOUT_RES);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -1039,6 +1085,14 @@ static inline f32 Menu_Distance(f32 x, f32 y, f32 cx, f32 cy) {
+@@ -1039,6 +1089,14 @@ static inline f32 Menu_Distance(f32 x, f32 y, f32 cx, f32 cy) {
      return sqrtf(dx * dx + dy * dy);
  }
  
@@ -4697,7 +5818,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
  void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
      UiElem elem;
      u32 i;
-@@ -1051,6 +1105,7 @@ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
+@@ -1051,6 +1109,7 @@ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
      f32 px;
      f32 py;
  
@@ -4705,7 +5826,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      list = MenuLayout_Get(LAYOUT_RES)->lists[6];
      groups = MenuLayout_GetGroups(LAYOUT_RES);
      for (i = 0; i < list->count; i++) {
-@@ -1079,8 +1134,13 @@ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
+@@ -1079,8 +1138,13 @@ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
              elem.x = -70.0f + dist * sinf(dy);
              elem.y = 276.0f + dist * cosf(dy);
          }
@@ -4719,7 +5840,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      }
  }
  
-@@ -1175,6 +1235,14 @@ void Menu_SetHpMpDiff(s32 hp_diff, s32 mp_diff) {
+@@ -1175,6 +1239,14 @@ void Menu_SetHpMpDiff(s32 hp_diff, s32 mp_diff) {
      menu_mp_diff = mp_diff;
  }
  
@@ -4734,7 +5855,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
  void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
      UiElem elem;
      u32 i;
-@@ -1187,6 +1255,7 @@ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
+@@ -1187,6 +1259,7 @@ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
      f32 px;
      f32 py;
  
@@ -4742,7 +5863,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      list = MenuLayout_Get(LAYOUT_RES)->lists[8];
      groups = MenuLayout_GetGroups(LAYOUT_RES);
      for (i = 0; i < list->count; i++) {
-@@ -1215,8 +1284,13 @@ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
+@@ -1215,8 +1288,13 @@ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
              elem.x = -70.0f + dist * sinf(dy);
              elem.y = 276.0f + dist * cosf(dy);
          }
@@ -4756,7 +5877,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      }
  }
  
-@@ -1303,7 +1377,7 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
+@@ -1303,7 +1381,7 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
          col.w = 0x30808080;
          m.x = s->left;
          m.y = s->top;
@@ -4765,7 +5886,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
          break;
      case 302:
          if ((s16)ctl->weight < 0) {
-@@ -1360,11 +1434,19 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
+@@ -1360,11 +1438,19 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
          m.m[3] = 1.0f;
          m.x = 30.0f + s->left;
          m.y = s->top;
@@ -4786,7 +5907,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
  void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16 *damage_diff) {
      UiElem elem;
      u32 i;
-@@ -1377,6 +1459,7 @@ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16
+@@ -1377,6 +1463,7 @@ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16
      f32 px;
      f32 py;
  
@@ -4794,7 +5915,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      list = MenuLayout_Get(LAYOUT_RES)->lists[4];
      groups = MenuLayout_GetGroups(LAYOUT_RES);
      for (i = 0; i < list->count; i++) {
-@@ -1405,8 +1488,13 @@ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16
+@@ -1405,8 +1492,13 @@ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16
              elem.x = -70.0f + dist * sinf(dy);
              elem.y = 276.0f + dist * cosf(dy);
          }
@@ -4808,7 +5929,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
      }
  }
  
-@@ -1507,7 +1595,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
+@@ -1507,7 +1599,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
          col.w = (0x30808080);
          m3.x = s->left;
          m3.y = s->top;
@@ -4817,7 +5938,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..2cb501f746c44bf4567318787ac79648
          break;
      }
      case 101: {
-@@ -1519,7 +1607,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
+@@ -1519,7 +1611,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
          m.m[3] = 1.0f;
          m.x = s->left - 5.0f;
          m.y = s->top - 4.0f;

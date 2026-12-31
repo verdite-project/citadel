@@ -986,6 +986,13 @@ void set_mouse_lead(int on) {
     port_controls_set(&c);
 }
 
+int get_menu_mouse() { return port_controls()->menu_mouse; }
+void set_menu_mouse(int on) {
+    PortControls c = controls_now();
+    c.menu_mouse = on;
+    port_controls_set(&c);
+}
+
 const SettingRow controls_rows[] = {
     {"Controller", "", RowKind::heading},
     {"Invert Right Stick X",
@@ -1061,6 +1068,14 @@ const SettingRow controls_rows[] = {
      nullptr,
      nullptr,
      mouse_look_on},
+    {"Mouse in Menus",
+     "In the game's menus the pointer chooses what it is over, a click confirms it and the wheel scrolls. A right click "
+     "goes back. Off: a left click anywhere confirms.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_menu_mouse,
+     set_menu_mouse},
 };
 
 // ---- Key Bindings ---------------------------------------------------------------------------------------------------

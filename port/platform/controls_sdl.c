@@ -7,7 +7,9 @@
 #include <string.h>
 
 #include "port/controls.h"
+#include "port/key_hints.h"
 #include "port/key_script.h"
+#include "port/menu_mouse.h"
 #include "port/mouse_look.h"
 #include "port/play_controls.h"
 
@@ -210,6 +212,7 @@ PortControls port_controls_defaults(void) {
     controls.mouse_sensitivity = 1.0;
     controls.invert_y = 0;
     controls.mouse_lead = 0;
+    controls.menu_mouse = 1;
     port_controls_apply_preset(&controls, PLAY_PRESET_DEFAULT);
     return controls;
 }
@@ -230,6 +233,7 @@ void port_controls_set(const PortControls *controls) {
     table.mouse_look = table.mouse_look != 0;
     table.invert_y = table.invert_y != 0;
     table.mouse_lead = table.mouse_lead != 0;
+    table.menu_mouse = table.menu_mouse != 0;
     if (table.play_preset < 0 || table.play_preset >= PLAY_PRESET_COUNT) {
         table.play_preset = PLAY_PRESET_DEFAULT;
     }
@@ -485,6 +489,22 @@ static void wheel_press(int binding) {
     at[1] = free_ms > now ? free_ms : now;
 }
 
+/* A turn of the wheel in the menus is the pointer's: every notch of it, for a fast spin is not to be lost. 1 when it
+   was, or is nobody's. */
+static int wheel_menus(const SDL_Event *event, int in_menus) {
+    static float turned;
+    float turn = -event->wheel.y; /* (down: positive) */
+    int notches;
+
+    if (turn * turned < 0.0f) {
+        turned = 0.0f;
+    }
+    turned += turn;
+    notches = (int)turned;
+    turned -= (float)notches;
+    return port_menu_mouse_turned(notches, wheel_ms(), in_menus);
+}
+
 static int wheel_down(int code) {
     const uint64_t *at = wheel_press_ms[code - MOUSE_WHEEL_UP];
     uint64_t now = wheel_ms();
@@ -572,11 +592,15 @@ typedef struct {
     const bool *keys;
     SDL_MouseButtonFlags mouse;
     SDL_Gamepad *gamepad;
+    int left_taken; /* the left button is the pointer's (port/include/port/menu_mouse.h) */
 } Devices;
 
 static float binding_amount(int binding, const void *devices) {
     const Devices *d = devices;
 
+    if (d->left_taken && binding == MOUSE(1)) {
+        return 0.0f;
+    }
     if (BINDING_KIND(binding) == BINDING_STICK) {
         return stick_half_amount(d->gamepad, BINDING_CODE(binding));
     }
@@ -622,17 +646,29 @@ static PlayPadLatch pad_latch; /* (the game's thread) */
 
 static Devices devices_now(int keyboard_focused, void *sdl_gamepad) {
     Devices devices = {keyboard_focused ? SDL_GetKeyboardState(NULL) : NULL,
-                       keyboard_focused ? SDL_GetMouseState(NULL, NULL) : 0, sdl_gamepad};
+                       keyboard_focused ? SDL_GetMouseState(NULL, NULL) : 0, sdl_gamepad, 0};
     return devices;
+}
+
+/* Whether the left button gives the menus nothing: on a screen with something to pick, and held from there until it is
+   let go */
+static int left_taken(const Devices *devices) {
+    static int taken;
+
+    taken = (taken || port_menu_mouse_takes_left()) &&
+            binding_down(MOUSE(1), devices->keys, devices->mouse, devices->gamepad);
+    return taken;
 }
 
 PortPadState port_controls_read(int keyboard_focused, void *sdl_gamepad, int in_menus) {
     PortPadState state = {0, 0x80, 0x80, 0x80, 0x80};
     uint8_t *sticks[4] = {&state.lx, &state.ly, &state.rx, &state.ry};
     Devices devices = devices_now(keyboard_focused, sdl_gamepad);
+    int taken = left_taken(&devices);
     uint16_t buttons[2];
 
     for (int menus = 0; menus < 2; menus++) {
+        devices.left_taken = menus && taken;
         buttons[menus] =
             play_pad_buttons(port_controls(), fixed_inputs, FIXED_INPUTS, menus, binding_amount, &devices);
     }
@@ -690,14 +726,16 @@ static int event_binding(const SDL_Event *event) {
     }
 }
 
-int port_controls_host_action(const void *sdl_event) {
+int port_controls_host_action(const void *sdl_event, int in_menus) {
     const PortControls *controls = port_controls();
     int binding = event_binding(sdl_event);
+    int menus_wheel = ((const SDL_Event *)sdl_event)->type == SDL_EVENT_MOUSE_WHEEL &&
+                      wheel_menus(sdl_event, in_menus);
 
     if (binding == BINDING_NONE) {
         return -1;
     }
-    if (BINDING_KIND(binding) == BINDING_MOUSE && BINDING_CODE(binding) >= MOUSE_WHEEL_UP) {
+    if (BINDING_KIND(binding) == BINDING_MOUSE && BINDING_CODE(binding) >= MOUSE_WHEEL_UP && !menus_wheel) {
         wheel_press(binding); /* (for port_controls_read) */
     }
     for (int action = PORT_ACTION_HOST_FIRST; action < PORT_ACTION_PLAY_FIRST; action++) {
@@ -708,6 +746,57 @@ int port_controls_host_action(const void *sdl_event) {
         }
     }
     return -1;
+}
+
+/* ---- The device last used --------------------------------------------------------------------- */
+#define USED_AXIS_PUSH 16000  /* a trigger or a stick half way: a worn stick's drift is less */
+#define USED_MOUSE_PIXELS 24.0f /* the mouse moved so far since the controller was used: a nudged desk is less */
+
+static int pad_hints(SDL_JoystickID id) {
+    switch (SDL_GetGamepadTypeForID(id)) {
+    case SDL_GAMEPAD_TYPE_PS3:
+    case SDL_GAMEPAD_TYPE_PS4:
+    case SDL_GAMEPAD_TYPE_PS5:
+        return KEY_HINTS_PLAYSTATION;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+        return KEY_HINTS_NINTENDO;
+    default:
+        return KEY_HINTS_XBOX;
+    }
+}
+
+void port_controls_note_device(const void *sdl_event) {
+    static float mouse_moved;
+    const SDL_Event *event = sdl_event;
+
+    switch (event->type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_WHEEL:
+        port_key_hints_used(KEY_HINTS_KEYS);
+        return;
+    case SDL_EVENT_MOUSE_MOTION:
+        mouse_moved += SDL_fabsf(event->motion.xrel) + SDL_fabsf(event->motion.yrel);
+        if (mouse_moved >= USED_MOUSE_PIXELS) {
+            port_key_hints_used(KEY_HINTS_KEYS);
+        }
+        return;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        mouse_moved = 0.0f;
+        port_key_hints_used(pad_hints(event->gbutton.which));
+        return;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        if (event->gaxis.value > USED_AXIS_PUSH || event->gaxis.value < -USED_AXIS_PUSH) {
+            mouse_moved = 0.0f;
+            port_key_hints_used(pad_hints(event->gaxis.which));
+        }
+        return;
+    default:
+        return;
+    }
 }
 
 /* ---- Rebinding -------------------------------------------------------------------------------- */

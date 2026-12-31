@@ -79,7 +79,7 @@ A key bound to a menu action and to walking is the menu action there. L1 and R1 
 right do, so they have no binding.
 
 Some keys work in the menus whatever they are bound to, as in Zeptar, so no binding locks the player out: the arrow
-keys move, Return and the left mouse button confirm, Escape and the right mouse button go back. A controller's d-pad,
+keys move, Return confirms, the left mouse button confirms what is under the pointer (below), Escape and the right mouse button go back. A controller's d-pad,
 A (back) and B (confirm) do as much unless one of the menus' actions has them. None of these does it in play: there
 Return is Use shortcut item and the mouse attacks.
 
@@ -89,7 +89,48 @@ title), or an item just picked up waits to be taken or put back. A key held as a
 something else there does nothing until it is let go: Escape held as it pauses does not end the pause, and the click
 that closes a message is no attack (`play_pad_latch`, `play_action_amounts_after_menus`).
 
-The game's own help lines still show its circle, cross, triangle and square.
+### The keys in the game's help lines
+
+The disc's help lines and prompts name the pad's buttons by their symbols ("○：OK　×：QUIT"). The port writes the
+player's own in their place, "[E] OK　[Tab] QUIT", in the game's font and in both languages (`port_hint_text`,
+`port/include/port/key_hints.h`, `port/platform/key_hints.c`): the help line at the bottom of every menu, the message
+boxes' prompts and the title's "PUSH START".
+
+- The names are read from the bindings each time the line is drawn, so a rebinding shows at once: the action's first
+  key that does it in the menus, else the key that always does (Enter, Esc, the arrows). The item guide and the item
+  data have no such key: with none bound their part of the line is left out.
+- They follow the device last used, the keyboard at first. A controller's buttons go by its own names (A B X Y, LB;
+  ○ × □ △, L1; a Switch's). A stick counts from half way and the mouse from a real move, so noise changes nothing.
+- Long names are short (L.Shift, Bksp, PgUp, LMB for the left mouse button). A line is measured and its letters
+  narrow when it would run into the numbers at the left; a box's two prompts move apart, then narrow. The title
+  picture's copyright line is not drawn under the card and save lists, where the longer line would cross it.
+- Under a pad script (`--press`), and in a run with no window and no `--key`, the symbols stay, so test pictures stay
+  as they were. `--key-hints symbols|keys|xbox|playstation|nintendo` shows any of them in any run.
+
+## The mouse in the menus
+
+In the game's menus the pointer is free, and chooses as it does in Zeptar (`port/include/port/menu_mouse.h`,
+`port/platform/menu_mouse.c`, the game's side `src/game/ui/menu_mouse.c` in `patches/game/ui.patch`). Settings >
+Controls > Mouse in Menus, `menu_mouse`, on by default; off, a left click anywhere confirms and the wheel does what
+it is bound to.
+
+- The cursor goes to the entry the pointer moves over, with the game's sound. A pointer at rest leaves it to the keys
+  and the controller. A rolling list stands still while the pointer chooses in it; a key or the wheel rolls it again.
+- A left click confirms the entry it goes down and comes up on. Clear of every entry it does nothing. On a screen with
+  nothing to choose (a message, "PUSH START", a movie) it confirms anywhere. The right button goes back everywhere.
+- The help line's parts ("[Q] GUIDE") and a box's two prompts are buttons. "[A/D] CHANGE" goes to the next.
+- The wheel goes one entry a notch, however fast the spin: the notches wait their turn, and turned back they are
+  dropped. In the card screens it goes left and right, in the shops' quantity boxes up is more.
+- The equipment and the shops: a click on a body slot shows its list; passing over it does not. The options: a click
+  on a switch changes it, its arrows step it, and a slider follows the pointer while the button is held. The soul
+  pot's points go by their row's arrows, again and again while one is held.
+- An entry is clicked only as it stands, not as its menu slides in. A press or a spin of the wheel begun in play does
+  nothing in the menu it opened into, and one begun in a menu is no attack.
+
+Each entry gives its place as it is drawn (`Ui_MouseEntry`), in the part of the widescreen layout it is drawn in
+(`port_menu_mouse_picture_x`), so there is no second table of places, and spread, centred and 4:3 menus agree with the
+picture. What the mouse does goes in as the menu's own input: its cursor, or a button. `STA_MENU_MOUSE_LOG=1`
+(developers) writes the places whenever they change.
 
 ## The port's own
 
@@ -125,6 +166,7 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
     "mouse_look": true,
     "mouse_sensitivity": 1.0,
     "mouse_invert_y": false,
+    "menu_mouse": true,
     "play_preset": "type_4",
     "bindings": {
         "fire": ["mouse:left", "none", "trigger:righttrigger", "none"],
@@ -165,13 +207,15 @@ Runs that are tests (`--headless`, `--press` and the like) keep no settings, so 
 For developers, `--key V:INPUT[:HOLD]` holds a key, a mouse button or a controller's input from vblank V through the
 bindings, window or no window (`port/include/port/key_script.h`): `--key 900:Tab --key 1000:mouse.left --key
 1100:pad.b:30`, a binding's name with a full stop for its colon. `--press` gives the pad's buttons as the game reads
-them, past the bindings.
+them, past the bindings, and leaves the mouse out of the menus. `--key` moves it there too: `--key "900:move 450 390"`
+(640 across the picture, 448 down), `--key 910:click`, `--key "920:wheel down 3"`; `--menu-mouse off` is Mouse in
+Menus off. `--bind ACTION:INPUT` changes a binding for the run (`--bind "interact:Left Shift"`).
 
 The player menu's Key Bindings section (docs/PLAYER_MENU.md) chooses the preset and rebinds every action:
 `port_controls_set_binding`, and `port_controls_listen` for the next key, button or stick pushed most of the way,
 which `port_controls_event` takes in the window's event loop before the menus see it. Its Controls section sets the
 table's other settings (the right stick's inversion, the triggers' press point, mouse look, its sensitivity, invert
-Y) by setting a changed copy of the table. `settings.json` keeps the table as the menu leaves it.
+Y, the mouse in the menus) by setting a changed copy of the table. `settings.json` keeps the table as the menu leaves it.
 
 ## Low-Latency Mouse Look
 
