@@ -348,7 +348,6 @@ void port_automap_card_saved(int port, int slot);       /* the save menu writes 
 void port_automap_card_loaded(int port, int slot);      /* the load menu read it well */
 void port_automap_beside_saved(const char *quick_path); /* port/platform/quicksave.c wrote a quick save */
 void port_automap_beside_loaded(const char *quick_path); /* ... is loading one */
-void port_automap_beside_removed(const char *quick_path); /* port/platform/quick_history.c removed one */
 
 #ifdef __cplusplus
 }

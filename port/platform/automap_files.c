@@ -269,7 +269,11 @@ void port_automap_card_loaded(int port, int slot) {
 void port_automap_beside_saved(const char *quick_path) {
     char path[PATH_SIZE];
 
-    if (!port_automap.enabled || !beside(path, sizeof(path), quick_path)) {
+    if (!beside(path, sizeof(path), quick_path)) {
+        return;
+    }
+    if (!port_automap.enabled) {
+        remove(path); /* (the map of the save written over is not this one's) */
         return;
     }
     write_fog(path);
@@ -286,13 +290,5 @@ void port_automap_beside_loaded(const char *quick_path) {
     files_start(0);
     if (read_fog(path)) {
         port_log("[automap] the explored maps of %s brought back", quick_path);
-    }
-}
-
-void port_automap_beside_removed(const char *quick_path) {
-    char path[PATH_SIZE];
-
-    if (beside(path, sizeof(path), quick_path)) {
-        remove(path); /* (none is fine: the automap was off when it was made) */
     }
 }

@@ -169,14 +169,14 @@ static void do_scale6(void) {
     scale_to(6);
 }
 
-/* F2, F4, F5 and F7 as the keys ask (port/platform/window_sdl.c): the quick saves to the menu's slot, the states to
+/* F2, F4, F5 and F7 as the keys ask (port/platform/window_sdl.c): the quick saves to the current save slot, the states to
    slot 0 */
 static void do_quick_save(void) {
-    port_quick_request_save(port_options.quick_slot);
+    port_quick_request_save(0);
 }
 
 static void do_quick_load(void) {
-    port_quick_request_load(port_options.quick_slot);
+    port_quick_request_load(0);
 }
 
 static void do_state_save(void) {

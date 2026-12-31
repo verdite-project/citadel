@@ -35,6 +35,8 @@
 #include "port/play_priority.h"
 #include "port/profile_run.h"
 #include "port/quicksave.h"
+#include "port/save_slots.h"
+#include "port/saves.h"
 #include "port/sanitize.h"
 #include "port/savestate.h"
 #include "port/screen_shader.h"
@@ -195,10 +197,12 @@ static void usage(void) {
         "                     state-load (F2, F4, F5, F7)\n"
         "  --state-save-at V[:SLOT],...  save a state at vblank V (to slot SLOT, 0 by default; docs/SAVE_STATES.md)\n"
         "  --state-load [V:]SLOT  load slot SLOT's state before the game starts (or at vblank V)\n"
-        "  --quick-save-at V[:SLOT],...  a quick save at vblank V, or as soon after as the game is in play (slot 0 by\n"
-        "                     default; docs/QUICK_SAVES.md)\n"
-        "  --quick-load [V:]SLOT|FILE,...  a quick load (a slot, or a file such as the history's) at vblank V,\n"
-        "                     wherever the game is\n"
+        "  --quick-save-at V[:SLOT],...  a quick save at vblank V, or as soon after as the game is in play (save slot\n"
+        "                     SLOT, 1 on; the current one by default; docs/QUICK_SAVES.md)\n"
+        "  --quick-load [V:]SLOT|FILE,...  a quick load (a save slot's newest quick save, 0 the current\n"
+        "                     slot's, or a save's file) at vblank V, wherever the game is\n"
+        "  --save-slot N      the current save slot, 1 on\n"
+        "  --card             the game's own memory card menus in place of the save slots' screens\n"
         "  --teleport [V:]MAP (developers) the player put at map file MAP's start at vblank V (0) or as soon after as\n"
         "                     the player is in control, keeping the game's progress (docs/QUICK_SAVES.md, Teleport)\n"
         "  --widescreen[=SHAPE]  a wider picture: 16:9 (bare), off, 16:10, 21:9, 32:9 or fill (the window's\n"
@@ -237,6 +241,7 @@ static const char *state_save_at; /* --state-save-at (NULL: not given) */
 static const char *audio_dump;    /* --audio-dump FILE[,PERIOD[,PPM]] (NULL: not given) */
 static const char *state_load;    /* --state-load (NULL: not given) */
 static const char *quick_save_at; /* --quick-save-at (NULL: not given) */
+static int save_slot_asked;       /* --save-slot was given */
 static const char *quick_load;    /* --quick-load (NULL: not given) */
 
 /* --clock YYYY-MM-DDTHH:MM:SS (Holyland's parse_clock): exactly that shape, digits where they go */
@@ -283,6 +288,7 @@ static void set_defaults(void) {
     port_options.pickup_card = 1;
     port_options.crosshair = PORT_CROSSHAIR_OFF;
     port_options.pause_when_open = 1;
+    port_options.save_slot = 1;
     port_automap = port_automap_defaults();
     port_options.dump_every = 1;
 }
@@ -616,6 +622,15 @@ static void parse_options(int argc, char **argv) {
             quick_save_at = argv[++i];
         } else if (strcmp(arg, "--quick-load") == 0 && i + 1 < argc) {
             quick_load = argv[++i];
+        } else if (strcmp(arg, "--save-slot") == 0 && i + 1 < argc) {
+            port_options.save_slot = atoi(argv[++i]);
+            if (port_options.save_slot < 1 || port_options.save_slot > PORT_SAVE_SLOT_MOST) {
+                fprintf(stderr, "--save-slot %s: not 1 to %d\n", argv[i], PORT_SAVE_SLOT_MOST);
+                exit(2);
+            }
+            save_slot_asked = 1;
+        } else if (strcmp(arg, "--card") == 0) {
+            port_options.card_menus = 1;
         } else if (strcmp(arg, "--teleport") == 0 && i + 1 < argc) {
             if (!port_teleport_init(argv[++i])) {
                 fprintf(stderr,
@@ -807,6 +822,7 @@ int main(int argc, char **argv) {
     }
     port_kernel_init();
     port_state_init(state_save_at, state_load);
+    port_saves_start(!save_slot_asked);
     port_quick_init(quick_save_at, quick_load);
     return port_kernel_run(sta_game_main);
 }

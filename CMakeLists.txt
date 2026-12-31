@@ -274,8 +274,12 @@ add_library(sta_port STATIC
     port/platform/cheats.c
     port/platform/quick_info.c
     port/platform/quick_load_rules.c
-    port/platform/quick_history.c
-    port/platform/quick_history_rules.c
+    port/platform/save_file.c
+    port/platform/save_import.c
+    port/platform/save_picture.c
+    port/platform/save_slots.c
+    port/platform/saves.c
+    port/platform/saves_text.c
     ${CMAKE_BINARY_DIR}/version.c
     third_party/cjson/cJSON.c
     port/platform/input.c
@@ -743,9 +747,11 @@ add_test(NAME refresh_clock COMMAND refresh_clock_test)
 add_executable(vertex_slots_test tests/vertex_slots_test.c port/platform/vertex_slots.c)
 target_include_directories(vertex_slots_test PRIVATE port/include)
 add_test(NAME vertex_slots COMMAND vertex_slots_test)
-add_executable(quick_history_test tests/quick_history_test.c port/platform/quick_history_rules.c)
-target_include_directories(quick_history_test PRIVATE port/include)
-add_test(NAME quick_history COMMAND quick_history_test)
+add_executable(save_slots_test tests/save_slots_test.c port/platform/save_file.c port/platform/save_slots.c
+    port/platform/save_import.c port/platform/save_picture.c port/platform/quick_info.c port/platform/data_dir.c
+    port/platform/file_replace.c)
+target_include_directories(save_slots_test PRIVATE port/include)
+add_test(NAME save_slots COMMAND save_slots_test)
 add_executable(quick_info_test tests/quick_info_test.c port/platform/quick_info.c)
 target_include_directories(quick_info_test PRIVATE port/include)
 add_test(NAME quick_info COMMAND quick_info_test)

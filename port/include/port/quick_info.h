@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define PORT_QUICK_INFO_SIZE 56u     /* the block written now */
+#define PORT_QUICK_INFO_SIZE 84u     /* the block written now */
 #define PORT_QUICK_INFO_SIZE_MIN 56u /* the shortest a reader takes (the first files') */
 
 /* Packs info into PORT_QUICK_INFO_SIZE bytes at p */
