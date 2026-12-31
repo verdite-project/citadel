@@ -391,6 +391,8 @@ struct VkState {
     uint64_t frame_serial = 0;   // a number of its own for each frame kept
     uint64_t frame_interval = 0; // vblanks from the frame before's to it; 0: no frame before
     FrameUi before_ui;
+    UiMotion ui_motion;          // (ui_motion_now) the kept frame's 2D pieces' way from before_ui
+    uint64_t ui_motion_serial = 0; // the frame_serial it is of; 0: none made
     uint64_t ui_moved = 0;
     std::vector<ModelMotion> models_before;
     Skeletons skeletons_before; // models_before's
@@ -4305,6 +4307,15 @@ std::vector<std::vector<Vertex>> shadow_volumes(const Scene &s) {
 MouseTurn view_turn(const MouseLeadFrame &from, const MouseLeadFrame &to);
 bool turn_taken_out();
 
+// The kept frame's 2D pieces' way from the frame before, found at its first picture between
+const UiMotion &ui_motion_now() {
+    if (g->ui_motion_serial != g->frame_serial) {
+        g->ui_motion = find_ui_motion(g->before_ui, g->frame.ui_instances, g->frame.vertices);
+        g->ui_motion_serial = g->frame_serial;
+    }
+    return g->ui_motion;
+}
+
 // The kept frame's vertices placed on the frame (not by matrices) where a picture between at t has them (false: where
 // the frame has them, none to move): each shadow prism identified by its source triangle (legacy packets
 // use the pass index and count), seen as the batches are (from the frame's view, turn_taken_out; then turned by the picture's turn,
@@ -4320,7 +4331,7 @@ bool placed_between(const Scene &frame, float t, std::vector<Vertex> &out) {
     }
     out = frame.vertices;
     if (ui) {
-        g->ui_moved += apply_ui_motion(g->before_ui, frame.ui_instances, out, t);
+        g->ui_moved += apply_ui_motion(g->before_ui, ui_motion_now(), frame.ui_instances, out, t);
     }
     if (world) {
         for (const ScreenPoints &w : frame.world_points) {
@@ -5975,6 +5986,10 @@ void scene_billboard(const PortGsBillboard *billboard) {
     post(th->models.capture(*billboard), false);
 }
 
+void scene_beam(const PortGsBeam *beam) {
+    post(th->models.capture(*beam), false);
+}
+
 void scene_model(const PortGsModel *model) {
     post(th->models.capture(*model), false);
 }
@@ -6195,6 +6210,7 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_world_gif,
                                                  scn::scene_model,
                                                  scn::scene_billboard,
+                                                 scn::scene_beam,
                                                  scn::scene_shadow_volume,
                                                  scn::scene_ui,
                                                  scn::scene_capture_between,

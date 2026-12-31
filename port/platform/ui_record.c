@@ -10,6 +10,7 @@
 #define PACKED_QUAD_BYTES (9u * 16u)
 #define SPRITES 16u
 #define MOST_QWORDS (1u + PORT_UI_MAX_QUADS * 5u)
+#define GLYPHS 1024u /* the game's text_glyphs */
 #define UI_X0 1728.0f
 #define UI_X1 2368.0f
 #define UI_Y0 1824.0f
@@ -28,6 +29,9 @@ static PortGsUiQuad queued[SPRITES];
 static uint32_t queued_mask;
 static uint64_t serial, last_sent, first_sent, last_reset;
 static uint64_t sprite_identity;
+static uint64_t row_name, element_name; /* 0: none */
+static uint32_t element_pieces;         /* drawn in it so far */
+static uint64_t glyph_names[GLYPHS];
 static PortUiBlend sprite_blend;
 static int sprite_depth_write = 1;
 static int sprite_clamp = 1;
@@ -42,6 +46,49 @@ int port_ui_on(void) {
 
 void port_ui_sprite_identity(uint64_t id) {
     sprite_identity = id;
+}
+
+static uint64_t name_of(uint64_t owner, uint64_t part) {
+    uint64_t name = (owner ^ part) * 0x9E3779B97F4A7C15ull;
+    name = (name ^ (name >> 32)) * 0xD6E8FEB86659FD93ull;
+    name ^= name >> 32;
+    return name ? name : 1;
+}
+
+static uint64_t piece_name(uint64_t owner, uint64_t part) {
+    return (name_of(owner, part) & ((1ull << PORT_UI_NAME_BITS) - 1)) | (owner >> PORT_UI_NAME_BITS << PORT_UI_NAME_BITS);
+}
+
+void port_ui_row(uint32_t list, uint32_t row) {
+    row_name = list < PORT_UI_LISTS - 1 ? piece_name((uint64_t)(PORT_UI_LIST_NAMES + list) << PORT_UI_NAME_BITS, row) : 0;
+}
+
+void port_ui_row_end(void) {
+    row_name = 0;
+}
+
+void port_ui_element(uint32_t group, int32_t id, uint32_t sprite) {
+    const uint64_t element = piece_name((uint64_t)PORT_UI_ELEMENT_NAMES << PORT_UI_NAME_BITS, (uint64_t)group << 32 | (uint32_t)id);
+    element_name = piece_name(row_name ? row_name : element, sprite);
+    element_pieces = 0;
+}
+
+void port_ui_element_end(void) {
+    element_name = 0;
+}
+
+static uint64_t next_piece(void) {
+    return element_name ? piece_name(element_name, ++element_pieces) : 0;
+}
+
+void port_ui_glyph_queued(uint32_t index) {
+    if (index < GLYPHS) {
+        glyph_names[index] = next_piece();
+    }
+}
+
+void port_ui_glyph_drawn(uint32_t index, uint32_t copy) {
+    sprite_identity = index < GLYPHS && glyph_names[index] ? piece_name(glyph_names[index], copy) : 0;
 }
 
 PortUiBlend port_ui_set_blend(PortUiBlend blend) {
@@ -107,7 +154,7 @@ void port_ui_quad(uint32_t index, const float xy[4][2], const float uv[4], uint3
         return;
     }
     queued_mask &= ~(1u << index);
-    queued[index].identity = sprite_identity;
+    queued[index].identity = sprite_identity ? sprite_identity : next_piece();
     for (i = 0; i < 4; ++i) {
         PortGsUiVertex *dst = &queued[index].v[i];
         dst->x = xy[i][0] + UI_X0;
@@ -340,7 +387,8 @@ void port_ui_set_renderer(int (*draw)(const PortGsUi *)) {
 void port_ui_forget(void) {
     queued_mask = 0;
     last_reset = first_sent = last_sent = serial;
-    sprite_identity = 0;
+    sprite_identity = row_name = element_name = 0;
+    memset(glyph_names, 0, sizeof(glyph_names));
     sprite_blend = PORT_UI_BLEND_COMPAT;
     sprite_depth_write = 1;
     sprite_clamp = 1;
@@ -442,6 +490,10 @@ int port_ui_pending(PendingDrawState *s) {
     PORT_STATE(io, queued);
     PORT_STATE(io, queued_mask);
     PORT_STATE(io, sprite_identity);
+    PORT_STATE(io, row_name);
+    PORT_STATE(io, element_name);
+    PORT_STATE(io, element_pieces);
+    PORT_STATE(io, glyph_names);
     PORT_STATE(io, sprite_blend);
     PORT_STATE(io, sprite_depth_write);
     PORT_STATE(io, sprite_clamp);

@@ -54,6 +54,67 @@ float nearer_levels(ModelDraw d) {
     return (d.flags & DRAWN_OVER_MAP) != 0u ? 0.5 : 0.0;
 }
 
+// A beam and its spot (port_draw_beam), placed in the aim's frame (its only bone): the eye at the origin, z along the aim.
+// Its colour is brightest along the middle and nothing at the edges. Triangles 0 to 3 are the beam, a strip each side of
+// its middle; then the spot's, three for each of its slices: a core of one brightness and a glow about it.
+const uint BEAM_TRIANGLES = 4u, SPOT_SLICES = 16u;
+const float SPOT_CORE = 0.35;            // of its radius
+const float BEAM_LEAST_HALF_WIDTH = 0.8; // in the GS's pixels, so it neither breaks up nor vanishes far off
+const float SPOT_LEAST_RADIUS = 3.0;
+
+// how much larger a length at a place must be to be `least` GS pixels there
+float beam_widen(mat4 screen, vec4 at, float size, float least) {
+    float pixels = length((screen * vec4(0.0, size, 0.0, 0.0)).xy) / max(at.w, 1e-4);
+    return max(1.0, least / max(pixels, 1e-6));
+}
+
+void beam_vertex(ModelDraw d, uint triangle, uint corner) {
+    mat4 screen = model_setups[d.setup].screen[0];
+    vec3 from = d.material[1].xyz, to = d.material[2].xyz;
+    vec3 at;
+    float bright, white;
+    if (triangle < BEAM_TRIANGLES) {
+        // a side's quad: middle and edge, at this end and that
+        const uvec2 quad[6] = uvec2[](uvec2(0u, 0u), uvec2(1u, 0u), uvec2(0u, 1u),
+                                      uvec2(0u, 1u), uvec2(1u, 0u), uvec2(1u, 1u));
+        uvec2 q = quad[(triangle & 1u) * 3u + corner];
+        // across it as the eye, on the z axis, sees it
+        vec2 lean = to.xy - from.xy;
+        float slope = length(lean);
+        vec2 across = slope > 1e-4 ? vec2(-lean.y, lean.x) / slope : vec2(1.0, 0.0);
+        at = q.y == 0u ? from : to;
+        float half_width = d.material[1].w;
+        half_width *= beam_widen(screen, screen * vec4(at, 1.0), half_width, BEAM_LEAST_HALF_WIDTH);
+        at.xy += across * (triangle < 2u ? half_width : -half_width) * float(q.x);
+        bright = q.x == 0u ? 0.6 : 0.0;
+        white = q.x == 0u ? 0.25 : 0.0;
+    } else {
+        uint n = triangle - BEAM_TRIANGLES;
+        // the core's triangle, then the glow's two: how far out, and which side of the slice
+        const uvec2 slice[9] = uvec2[](uvec2(0u, 0u), uvec2(1u, 0u), uvec2(1u, 1u),
+                                       uvec2(1u, 0u), uvec2(2u, 0u), uvec2(1u, 1u),
+                                       uvec2(1u, 1u), uvec2(2u, 0u), uvec2(2u, 1u));
+        uvec2 q = slice[(n % 3u) * 3u + corner];
+        float radius = d.material[2].w;
+        radius *= beam_widen(screen, screen * vec4(to, 1.0), radius, SPOT_LEAST_RADIUS);
+        float angle = 6.2831853 * float((n / 3u + q.y) % SPOT_SLICES) / float(SPOT_SLICES);
+        at = to + vec3(cos(angle), sin(angle), 0.0) * radius * (q.x == 0u ? 0.0 : q.x == 1u ? SPOT_CORE : 1.0);
+        bright = q.x == 2u ? 0.0 : 1.0;
+        white = q.x == 2u ? 0.0 : 0.6;
+    }
+    vec4 p = screen * vec4(at, 1.0);
+    vec2 window = p.xy - (d.offset - 0.5 / vec2(pc.scale_x, pc.scale_y)) * p.w;
+    gl_Position = vec4(window * (2.0 / pc.target_size) - p.w, p.z * pc.depth_scale, p.w);
+    gl_ClipDistance[0] = p.w;
+    for (int i = 1; i < 7; ++i) {
+        gl_ClipDistance[i] = 1.0;
+    }
+    v_whole = 1u;
+    v_whole_rgba = v_rgba = vec4(mix(d.material[0].rgb, vec3(255.0), white), d.material[0].a * bright);
+    v_whole_stq = v_stq = vec3(0.0, 0.0, 1.0);
+    v_whole_fog = v_fog = 255.0;
+}
+
 void main() {
     ModelDraw d = model_draws[gl_InstanceIndex];
     fog_range = model_setups[d.setup].fog;
@@ -61,6 +122,10 @@ void main() {
     uint local = uint(gl_VertexIndex);
     uint closing = local / 3u + 2u;          // the triangle's last vertex in the strip
     uint index = closing - 2u + local % 3u;  // this corner's
+    if (d.pass == 4u) {
+        beam_vertex(d, local / 3u, local % 3u);
+        return;
+    }
     if (d.pass == 3u) { // instanced billboard, camera-facing even during a mouse turn
         vec4 center = model_setups[d.setup].screen[0][3];
         vec4 clip = model_setups[d.setup].clip[0][3];

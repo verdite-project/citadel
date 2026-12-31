@@ -25,6 +25,20 @@ static int draw(const PortGsUi *ui) {
     return 1;
 }
 
+/* The name a sprite drawn now is given */
+static uint64_t quad_name(const float xy[4][2], const float uv[4], uint32_t rgba) {
+    static const uint8_t tag[16], data[144];
+    uint8_t vu[16384] = {0};
+
+    quad.identity = 0;
+    port_ui_quad(0, xy, uv, rgba, 0);
+    const uint32_t mark = port_ui_flush(1, 0x15c, image, tag, data);
+    port_ui_frame_sent();
+    port_ui_mark(mark & 0xffffu);
+    CHECK(port_ui_skip_run(0x786, vu, 0));
+    return quad.identity;
+}
+
 static int draw_clear(const PortGsUi *ui) {
     CHECK(ui->count == 1 && ui->prim == 0x43 && !ui->texture);
     return PORT_UI_RECORDED;
@@ -171,6 +185,35 @@ int main(void) {
     CHECK(surface.clamp_u && surface.clamp_v);
     CHECK(quad.v[0].u == 0.5f && quad.v[2].u == 1023.5f && quad.v[3].u == 1023.5f);
     CHECK(quad.v[0].v == 0.625f && quad.v[2].x == quad.v[0].x);
+    /* A list's row keeps its pieces' names wherever it is drawn; another row, element or list has others. */
+    uint64_t names[6];
+    port_ui_row(PORT_UI_LIST_SAVE_SLOTS, 3);
+    port_ui_element(7, 40, 1);
+    names[0] = quad_name(xy, uv, rgba);
+    names[1] = quad_name(xy, uv, rgba);
+    port_ui_glyph_queued(0);
+    port_ui_element(8, 41, 1); /* (the row at another of the layout's places) */
+    names[2] = quad_name(xy, uv, rgba);
+    port_ui_row(PORT_UI_LIST_SAVE_SLOTS, 4);
+    port_ui_element(7, 40, 1);
+    names[3] = quad_name(xy, uv, rgba);
+    port_ui_element_end();
+    port_ui_row_end();
+    port_ui_glyph_drawn(0, 0);
+    names[4] = quad_name(xy, uv, rgba);
+    port_ui_glyph_drawn(0, 1);
+    names[5] = quad_name(xy, uv, rgba);
+    port_ui_sprite_identity(0);
+    CHECK(names[0] == names[2]);
+    CHECK(port_ui_list_of(names[0]) == PORT_UI_LIST_SAVE_SLOTS && port_ui_list_of(names[5]) == PORT_UI_LIST_SAVE_SLOTS);
+    CHECK(port_ui_list_of(0) == PORT_UI_LIST_NONE && port_ui_list_of(0xff00000000000001ull) == PORT_UI_LIST_NONE);
+    for (int i = 0; i < 6; ++i) {
+        CHECK(names[i] != 0);
+        for (int k = 0; k < i; ++k) {
+            CHECK(names[i] != names[k] || (i == 2 && k == 0));
+        }
+    }
+    CHECK(quad_name(xy, uv, rgba) == 0);
     /* A movie transition may replay a complete, untextured clear after
        a later send. Neither changed packets nor a state load can reuse it. */
     port_ui_set_renderer(draw_clear);

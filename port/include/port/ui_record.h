@@ -15,6 +15,36 @@ extern "C" {
 int port_ui_on(void);
 void port_ui_quad(uint32_t index, const float xy[4][2], const float uv[4], uint32_t rgba, int rotated);
 void port_ui_sprite_identity(uint64_t id);
+
+/* Whose the sprites and letters drawn next are, so that the pictures between the game's frames find each again. A list
+   whose rows pass through the layout's places names the row itself (port_ui_row): the rows are drawn with the same
+   plates, in an order that shifts as the list turns, and cannot be told apart by what they show. Elsewhere the layout's
+   element is the name (port_ui_element). Within one, sprites and letters are counted as they are drawn. */
+typedef enum PortUiList {
+    PORT_UI_LIST_NONE,
+    PORT_UI_LIST_SAVE_SLOTS,
+    PORT_UI_LIST_LOAD_SLOTS,
+    PORT_UI_LIST_ANIM /* + the game's ui_anims index, under 24 */
+} PortUiList;
+#define PORT_UI_LISTS 32u
+/* A name's top byte: PORT_UI_LIST_NAMES + the list for a row's pieces, PORT_UI_ELEMENT_NAMES for an element's. The names
+   given by port_ui_sprite_identity have 0 there, or 0xff. */
+#define PORT_UI_NAME_BITS 56
+#define PORT_UI_ELEMENT_NAMES 0xDFu
+#define PORT_UI_LIST_NAMES 0xE0u
+/* The list a piece's name is of, or PORT_UI_LIST_NONE */
+static inline uint32_t port_ui_list_of(uint64_t name) {
+    const uint32_t kind = (uint32_t)(name >> PORT_UI_NAME_BITS);
+    return kind > PORT_UI_LIST_NAMES && kind < 0xFFu ? kind - PORT_UI_LIST_NAMES : (uint32_t)PORT_UI_LIST_NONE;
+}
+void port_ui_row(uint32_t list, uint32_t row);
+void port_ui_row_end(void);
+void port_ui_element(uint32_t group, int32_t id, uint32_t sprite);
+void port_ui_element_end(void);
+/* A letter waits in the game's text_glyphs, drawn later and more than once: its name kept as it is queued, and given to
+   the sprite drawn next. */
+void port_ui_glyph_queued(uint32_t index);
+void port_ui_glyph_drawn(uint32_t index, uint32_t copy);
 typedef enum PortUiBlend {
     PORT_UI_BLEND_COMPAT,
     PORT_UI_BLEND_ALPHA,

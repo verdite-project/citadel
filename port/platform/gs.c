@@ -105,6 +105,7 @@ static void close_renderers(void) {
     memset(screen_batches, 0, sizeof(screen_batches));
     port_draw_set_shadow_renderer(NULL);
     port_draw_set_billboard_renderer(NULL);
+    port_draw_set_beam_renderer(NULL);
     port_draw_set_renderer(NULL, 0);
     port_draw_forget();
     if (!port_draw_check_on()) {
@@ -165,6 +166,7 @@ static uint32_t scale_across(int down) {
 static void draw_model(const PortGsModel *model);
 static int draw_ui(const PortGsUi *ui);
 static void draw_billboard(const PortGsBillboard *billboard);
+static void draw_beam(const PortGsBeam *beam);
 
 const PortGsDevice *port_gs_init(void) {
     if (port_options.compare_renderers) {
@@ -206,6 +208,9 @@ const PortGsDevice *port_gs_init(void) {
         }
         if (renderer->billboard && !getenv("STA_BILLBOARD_RECORD_FALLBACK")) {
             port_draw_set_billboard_renderer(draw_billboard);
+        }
+        if (renderer->beam) {
+            port_draw_set_beam_renderer(draw_beam);
         }
         port_draw_set_renderer(draw_model, reference || port_options.record_gs || port_options.vu1 != PORT_VU1_C);
     }
@@ -541,6 +546,17 @@ static void draw_billboard(const PortGsBillboard *billboard) {
     placed.view_fixed = port_draw_layers_view_fixed();
     placed.layer = port_draw_layers_current();
     renderer->billboard(&placed);
+}
+
+static void draw_beam(const PortGsBeam *beam) {
+    PortGsBeam placed = *beam;
+
+    if (renderer->take_picture != NULL) {
+        show_due(port_wall_seconds());
+    }
+    placed.view_fixed = port_draw_layers_view_fixed();
+    placed.layer = port_draw_layers_current();
+    renderer->beam(&placed);
 }
 
 PortScreenBatch *port_screen_begin(uint32_t *tag, PortLayerKind kind, uint32_t target) {

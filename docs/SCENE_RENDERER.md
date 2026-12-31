@@ -166,8 +166,9 @@ programs were native C (b703400: VU1 7.0 to 0.9 ms a picture), that was the bigg
     the next frame finds them as without pictures between (Holyland: no exact restore). The stand-ins' images are
     pooled by size and format. The picture is read out of the frame's buffer's stand-in (the buffer shown before the
     one shown now) where the PCRTC reads the buffer shown.
-  - **Not moved**: the 2D (the HUD, the menus) and what VU1's other programs draw (as packets):
-    drawn as in frame B, a vblank early. Triangles VU1 culled for B (backs, outside) stay culled. A surface the frame
+  - **The 2D** (the HUD, the menus; native draws only) is moved piece by piece: docs/NATIVE_RECORDS.md, UI material and
+    motion coverage.
+  - **Not moved**: what VU1's other programs draw (as packets): drawn as in frame B, a vblank early. Triangles VU1 culled for B (backs, outside) stay culled. A surface the frame
     reads before drawing it (none found in the first area) reads B's, not A's.
   - **Triangles off the picture** (2026-12-09): a mesh triangle wholly beside B's picture (inside VU1's clip region,
     so not clipped) draws nothing in B, and the builder left it out; but a picture between shows the view part of the
@@ -423,7 +424,7 @@ decoding, block lists, the books, every blend against the GS's formula, the buil
 2. ~~Native draws~~ (slice 3). Left: the program's transform, fog and clipper still run on the CPU for VU1's state;
    a mode that skips them (when nothing reads what they leave) would save their time.
 3. ~~Pictures between game frames~~ (slice 4). ~~Rates above 60, pictures at their times, on a thread of its own~~
-   (slice 5). Left: the 2D moved by its pairs (Holyland's gif_moves.h); rates that are no multiple of 60 (a 144 or 165 Hz
+   (slice 5). Left: rates that are no multiple of 60 (a 144 or 165 Hz
    screen: moments by the screen's clock, Holyland's picture clock); mouse look from the scene. ~~A vblank with
    nothing new shown again without GPU work~~ (Holyland's `scanout_unchanged`, its slice 5: done 2026-12-08).
 4. The builder's CPU time: decode new textures on the GPU when they are big, and fewer fills and spills for the

@@ -514,6 +514,51 @@ static void test_particles(void) {
     port_draw_forget();
 }
 
+static PortGsBeam ray;
+static unsigned ray_count;
+
+static void take_beam(const PortGsBeam *draw) {
+    ray = *draw;
+    ray_count++;
+}
+
+static void test_beams(void) {
+    PortDrawBeam laser = {.identity = 7, .from = {9, 45, 180}, .to = {0, 0, 1000}, .half_width = 0.5f, .spot_radius = 4,
+                          .rgba = 0x801010FF};
+    PortDrawMatrix view = {{0}};
+    uint32_t cm, mark;
+
+    CHECK(!port_draw_beams_on() && port_draw_beam(&laser) == 0);
+    port_draw_set_renderer(take_draw, 0);
+    port_draw_set_beam_renderer(take_beam);
+    CHECK(port_draw_beams_on());
+    cm = port_draw_camera(camera, &view);
+    mark = port_draw_beam(&laser);
+    /* a MARK none of the others' readers takes for theirs */
+    CHECK((mark >> 24) == 0x07 && ((mark >> 16) & 0xFF) == 9);
+    laser.to[2] = 5; /* (its own copy) */
+    port_draw_mark(cm);
+    port_draw_mark(mark);
+    CHECK(ray_count == 0); /* not sent yet */
+    port_draw_frame_sent();
+    port_draw_mark(mark);
+    CHECK(ray_count == 0); /* no camera yet */
+    port_draw_mark(cm);
+    port_draw_mark(mark);
+    CHECK(ray_count == 1 && ray.beam.identity == 7 && ray.beam.to[2] == 1000 && ray.beam.from[1] == 45);
+    CHECK(ray.beam.rgba == 0x801010FF && ray.surface.blend && ray.surface.depth_test == 2 && !ray.surface.depth_write);
+    port_draw_mark(mark + 1);
+    CHECK(ray_count == 1); /* never made */
+    port_draw_frame_sent();
+    port_draw_mark(cm);
+    port_draw_mark(mark);
+    CHECK(ray_count == 1); /* stale */
+    port_draw_set_beam_renderer(NULL);
+    CHECK(!port_draw_beams_on());
+    port_draw_set_renderer(NULL, 0);
+    port_draw_forget();
+}
+
 typedef struct {
     PortStateIo io;
     size_t at;
@@ -635,6 +680,7 @@ int main(void) {
 
     test_draws();
     test_particles();
+    test_beams();
     test_shadow();
     test_materials();
     test_pending();

@@ -34,3 +34,5 @@ release's version in a release build) and the data folder.
 
 **F2** quick-saves the game's progress anywhere in play, in the game's own save format, and **F4** loads it from
 anywhere, movies and the game over screen included ([docs/QUICK_SAVES.md](docs/QUICK_SAVES.md)). Quick saves load in every build.
+
+Cheats are in the F1 menu's Cheats tab ([docs/CHEATS.md](docs/CHEATS.md)).
