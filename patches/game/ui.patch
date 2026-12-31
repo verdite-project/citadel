@@ -2904,20 +2904,21 @@ index e24369c00ad5d04512db55fcb49c9e10f3303ad4..fa455c6b8f219c16097a9cbc2c2880bd
              if (buttons & PAD_UP) {
                  game_over_cursor_alpha = 0.0f;
 diff --git a/src/game/ui/hud_draw.c b/src/game/ui/hud_draw.c
-index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..e5e98824f4329ba04dc299d2ffbfcb252bebfb90 100644
+index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..3fb77888563343aaf21455699770a9324bfa2328 100644
 --- a/src/game/ui/hud_draw.c
 +++ b/src/game/ui/hud_draw.c
-@@ -9,6 +9,9 @@
+@@ -9,6 +9,10 @@
  #include "sdk/stdio.h"
  #include "game/gfx.h"
  #include "game/item_id.h"
 +#include "port/widescreen.h"
 +#include "port/ui_record.h"
 +#include "port/stats.h"
++#include "port/saves.h"
  /* Layout element ids of the HUD's equipment slots (frontend.mnu, list 0; Hud_DrawEquipSlot
     matches them against the elements it draws). Each is one sprite of the HUD texture; the
     two-letter suffixes are the hand a sprite belongs to, the plain names the weapon slot's
-@@ -106,15 +109,43 @@ void Hud_ClearPipFades(void) {
+@@ -106,15 +110,43 @@ void Hud_ClearPipFades(void) {
      }
  }
  
@@ -2961,6 +2962,14 @@ index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..e5e98824f4329ba04dc299d2ffbfcb25
  }
  
  static void Hud_DrawStatus(UiList *list, UiSpriteGroup *groups) {
+@@ -343,6 +375,7 @@ static void Hud_HandleInput(MenuEvent *ev) {
+             ev->request = MENU_NONE;
+             hud_world_active = 0;
+             SaveMenu_SetClearData(0);
++            port_saves_take_picture(); /* PC: what the save's picture shows, before the menu covers it */
+             MenuStack_Push(MENU_HUD);
+             ev->buttons = 0;
+             ev->event = MENU_EV_SWITCH;
 diff --git a/src/game/ui/hud_fade.c b/src/game/ui/hud_fade.c
 new file mode 100644
 index 0000000000000000000000000000000000000000..9319a77a3b83ea3b71584945e17a3f48e27b912d
@@ -3471,7 +3480,7 @@ index f7c2fe29aaed39cba3ce1fa3d15ad74203cdfdb4..2cdc3d159dded8c865f0f49c0778ad7a
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
 diff --git a/src/game/ui/menu.c b/src/game/ui/menu.c
-index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..f5750ac6badca4b48bc586ddf667c232b3cb715d 100644
+index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..063a5416287755e8f8f1b3d9f818d687f88e9c77 100644
 --- a/src/game/ui/menu.c
 +++ b/src/game/ui/menu.c
 @@ -5,6 +5,10 @@
@@ -3485,6 +3494,24 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..f5750ac6badca4b48bc586ddf667c232
  
  void Menu_DrawWrap(void) {
      Menu_Draw();
+@@ -15,7 +19,7 @@ f32 menu_screen_uv[] = { 0.0f, 0.0f, 256.0f, 256.0f };
+ 
+ MenuHandler menu_update_handlers[] = { MenuDialog_Update, Title_UpdateCardCheck, 0,
+     Title_UpdateLogo, Title_UpdateOpening, PressStart_Update, TitleMenu_Update, Title_StartNewGame,
+-    0, LoadMenu_UpdateCardSelect, SaveMenu_UpdateCardSelect, LoadMenu_UpdateSlotList,
++    0, SaveScreen_UpdateLoad, SaveScreen_UpdateSave, LoadMenu_UpdateSlotList,
+     SaveMenu_UpdateSlotList, Option_Update, 0, 0, 0, MapSheet_Update, Hud_Update, Pause_HandleEvent,
+     PauseMenu_Update, ItemMenu_Update, Equip_Open, 0, Databook_UpdateWrap, DbMap_UpdateWrap,
+     DbChar_UpdateWrap, DbItem_Update, 0, 0, 0, Merchant_Update, 0, 0, Shop_Update, 0,
+@@ -23,7 +27,7 @@ MenuHandler menu_update_handlers[] = { MenuDialog_Update, Title_UpdateCardCheck,
+ 
+ MenuHandler menu_draw_handlers[] = { MenuDialog_Draw, Title_DrawCardCheck, 0, Title_DrawLogo,
+     Title_PlayOpening, PressStart_Draw, TitleMenu_Draw, Title_PlayPrologue, 0,
+-    LoadMenu_DrawCardSelect, SaveMenu_DrawCardSelect, LoadMenu_DrawSlotList, SaveMenu_DrawSlotList,
++    SaveScreen_DrawLoad, SaveScreen_DrawSave, LoadMenu_DrawSlotList, SaveMenu_DrawSlotList,
+     Option_Draw, 0, 0, 0, MapSheet_Draw, Hud_DrawMain, Pause_DrawText, Status_Draw, ItemMenu_Draw,
+     Equip_Draw, 0, Databook_Draw, DbMap_Draw, DbChar_Draw, DbItem_Draw, 0, 0, 0, Merchant_Draw, 0,
+     0, Shop_Draw, 0, DemoNotice_Draw, DemoEnd_Draw, 0, Loading_DrawFrame, GameOver_DrawFrame,
 @@ -109,7 +113,7 @@ void Menu_FreeSystemRes(void) {
                      group = &groups[list->elems[j].group];
                      for (k = 0; k < group->count; k++) {
@@ -3613,7 +3640,7 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..f5750ac6badca4b48bc586ddf667c232
  
  MenuHandler menu_bg_handlers[] = { 0, 0, 0, 0, 0, PressStart_DrawBg, PressStart_DrawBg, 0, 0,
 diff --git a/src/game/ui/menu_dialog_box.c b/src/game/ui/menu_dialog_box.c
-index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..8704b10859c0a4a19883ab70eb82917597249471 100644
+index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..94f153050bc61c989680d966a8c51b5fbe125252 100644
 --- a/src/game/ui/menu_dialog_box.c
 +++ b/src/game/ui/menu_dialog_box.c
 @@ -1,8 +1,15 @@
@@ -3697,7 +3724,15 @@ index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..8704b10859c0a4a19883ab70eb829175
  static void MenuDialog_DrawSprite(UiSpriteDraw *sprite, s32 id, u32 mode, MenuDialog *dlg) {
      char buf[1024];
      Mtx2 m;
-@@ -116,37 +164,16 @@ static void MenuDialog_DrawSprite(UiSpriteDraw *sprite, s32 id, u32 mode, MenuDi
+@@ -110,43 +158,24 @@ static void MenuDialog_DrawSprite(UiSpriteDraw *sprite, s32 id, u32 mode, MenuDi
+         text = Msg_GetText(dlg->msg);
+         if (text != 0) {
+             Str_Append(buf, text);
++        } else {
++            break; /* PC: the box's on_draw writes it (save_screen.c) */
+         }
+ 
+         Text_Draw(sprite->left + dlg->x, sprite->top + dlg->y, text, TEXT_ALIGN_CENTER, col,
                  dlg->scale);
          break;
      case 501:
@@ -4297,6 +4332,958 @@ index 0000000000000000000000000000000000000000..bea9bba8c20ef5adebfeafe096f6836e
 +/* Whether the list's menu takes the mouse now: only then are its rows entries */
 +s32 Ui_MouseAsked(s32 anim) {
 +    return (ui_mouse_asked >> anim) & 1;
++}
+diff --git a/src/game/ui/save_screen.c b/src/game/ui/save_screen.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..c38d043c80854545eb60b08c9f7177f9ddda0efd
+--- /dev/null
++++ b/src/game/ui/save_screen.c
+@@ -0,0 +1,946 @@
++/* save_screen.c: PC-only. The Load and Save screens and New Game's choice of a slot, over the save slots
++   (port/include/port/saves.h, docs/QUICK_SAVES.md) in place of the memory cards' menus (with --card: those). They are
++   MENU_LOAD_CARD and MENU_SAVE_CARD, so whatever opens those opens these: the title, the status menu, the game over
++   screen, a save point and the ending.
++
++   Load: the slots, then a slot's quick saves and save points' saves in one list. Save: the current slot's save points'
++   saves with NEW SAVE first; left and right go to the other slots. New Game: a new slot, or one to start over in.
++
++   What is chosen is kept as numbers of slots and rows, and asked of the port at each picture: the files may be others
++   after a save state's load. */
++#include "game/save.h"
++#include "game/ui.h"
++#include "game/ee.h"
++#include "game/player.h"
++#include "game/sound.h"
++#include "game/input_port.h"
++#include "sdk/string.h"
++#include "sdk/stdio.h"
++#include "port/key_hints.h"
++#include "port/menu_mouse.h"
++#include "port/quicksave.h"
++#include "port/saves.h"
++#include "port/stat_tips.h"
++#include "port/ui_record.h"
++#include "port/widescreen.h"
++
++#define ROWS 8
++#define ROW_LEFT 66.0f
++#define ROW_TOP 66.0f
++#define ROW_STEP 43.0f
++#define ROW_WIDTH 276.0f
++#define ROW_HEIGHT 39.0f
++
++#define PANEL_LEFT 370.0f /* the chosen save's picture and what it says */
++#define PANEL_WIDTH 246.0f
++#define PANEL_MIDDLE (PANEL_LEFT + 0.5f * PANEL_WIDTH)
++#define PICTURE_TOP 66.0f
++#define PICTURE_HEIGHT 129.0f /* a 16:9 one's as wide as the panel: the 640 by 448 are 4:3 */
++#define PIXEL_SHAPE 0.9333f   /* a pixel's width to its height */
++
++#define TEAL 0x80803A /* the chosen plate, as the save files' list has it, and the others */
++#define GREY 0x414141
++#define WHITE 0x808080
++#define SOFT 0x646464
++
++#define FADE_STEP 4.0f /* Menu_UpdateExitFade's */
++
++typedef enum {
++    SAVE_SCREEN_LOAD,
++    SAVE_SCREEN_SAVE,
++    SAVE_SCREEN_NEW_GAME
++} SaveScreenKind;
++
++typedef struct {
++    s32 kind;
++    s32 slot; /* whose saves are listed, or 0: the slots are */
++    s32 row;
++    s32 top;  /* the first row in the picture */
++    s32 loading; /* 1: fading out, 2: asked for, -1: it failed, and the picture comes back */
++    f32 fade;
++    f32 alpha;
++} SaveScreen;
++
++static SaveScreen save_screen;
++static s32 save_screen_new_game; /* the next MENU_LOAD_CARD is New Game's */
++static MenuDialog save_screen_box;
++static s32 save_screen_question; /* the box's text: a PortSavesText, or -1 with the game's own message */
++
++/* ---- What is listed ---------------------------------------------------------------------------------------------- */
++/* The rows before the slots or the saves: NEW SLOT, NEW SAVE */
++static s32 SaveScreen_First(void) {
++    return save_screen.kind != SAVE_SCREEN_LOAD;
++}
++
++static s32 SaveScreen_Saves(void) {
++    return save_screen.kind == SAVE_SCREEN_SAVE ? PORT_SAVE_POINT : PORT_SAVE_ANY;
++}
++
++static s32 SaveScreen_Count(void) {
++    return SaveScreen_First() +
++           (save_screen.slot != 0 ? port_saves_count(save_screen.slot, SaveScreen_Saves()) : port_saves_slots());
++}
++
++static s32 SaveScreen_Save(s32 row, PortSave *save) {
++    return save_screen.slot != 0 &&
++           port_saves_at(save_screen.slot, SaveScreen_Saves(), row - SaveScreen_First(), save);
++}
++
++static s32 SaveScreen_Slot(s32 row, PortSaveSlot *slot) {
++    return save_screen.slot == 0 && port_saves_slot(row - SaveScreen_First(), slot);
++}
++
++/* The cursor's row within the list, and in the picture */
++static void SaveScreen_Follow(void) {
++    s32 count = SaveScreen_Count();
++
++    if (save_screen.row >= count) {
++        save_screen.row = count - 1;
++    }
++    if (save_screen.row < 0) {
++        save_screen.row = 0;
++    }
++    if (save_screen.top > save_screen.row) {
++        save_screen.top = save_screen.row;
++    }
++    if (save_screen.top < save_screen.row - ROWS + 1) {
++        save_screen.top = save_screen.row - ROWS + 1;
++    }
++    if (save_screen.top > 0 && save_screen.top > count - ROWS) {
++        save_screen.top = count > ROWS ? count - ROWS : 0;
++    }
++}
++
++/* The slots, the cursor on `slot`'s */
++static void SaveScreen_ShowSlots(s32 slot) {
++    PortSaveSlot at;
++    s32 i;
++
++    save_screen.slot = 0;
++    save_screen.row = 0;
++    save_screen.top = 0;
++    for (i = 0; save_screen.kind == SAVE_SCREEN_LOAD && i < port_saves_slots(); i++) {
++        if (port_saves_slot(i, &at) && at.slot == slot) {
++            save_screen.row = i;
++        }
++    }
++    SaveScreen_Follow();
++}
++
++/* A slot's saves, the cursor on the newest (to load) or on NEW SAVE */
++static void SaveScreen_ShowSaves(s32 slot) {
++    PortSaveSlot of;
++    PortSave save;
++    s32 i;
++
++    save_screen.slot = slot;
++    save_screen.row = 0;
++    save_screen.top = 0;
++    port_saves_slot_of(slot, &of);
++    for (i = 0; save_screen.kind == SAVE_SCREEN_LOAD && of.whole && SaveScreen_Save(i, &save); i++) {
++        if (save.kind == of.newest.kind && save.number == of.newest.number) {
++            save_screen.row = i;
++        }
++    }
++    SaveScreen_Follow();
++}
++
++/* ---- Boxes ------------------------------------------------------------------------------------------------------- */
++static void SaveScreen_DrawQuestion(MenuEvent *ev) {
++    static u16 wide[256];
++    char text[256];
++    PortSaveSlot slot;
++    u16 *line = wide;
++    f32 y;
++    s32 lines = 1;
++    s32 i;
++
++    if (save_screen_question < 0 || menu_dialog.alpha < 64) {
++        return;
++    }
++
++    if (save_screen_question == SAVES_TEXT_ASK_DELETE_SLOT || save_screen_question == SAVES_TEXT_ASK_CLEAR) {
++        SaveScreen_Slot(save_screen.row, &slot);
++        snprintf(text, sizeof(text), port_saves_text(save_screen_question), slot.name, slot.count);
++    } else {
++        snprintf(text, sizeof(text), "%s", port_saves_text(save_screen_question));
++    }
++    port_stat_tips_wide(wide, 256, text);
++    for (i = 0; wide[i] != 0; i++) {
++        lines += wide[i] == '\n';
++    }
++    y = 198.0f - 11.0f * lines;
++    while (line != 0) {
++        u16 *end = line;
++
++        while (*end != 0 && *end != '\n') {
++            end++;
++        }
++        i = *end;
++        *end = 0;
++        TipPanel_Text(324.0f, y, line, TEXT_ALIGN_CENTER, WHITE, menu_dialog.alpha / 127.0f, 0.9f);
++        y += 25.0f;
++        line = i != 0 ? end + 1 : 0;
++    }
++}
++
++static void SaveScreen_Box(MenuEvent *ev, s32 message, s32 question, s32 prompt, void (*answered)(MenuEvent *ev)) {
++    save_screen_question = question;
++    MenuDialog_Init(&save_screen_box, message, prompt, answered, SaveScreen_DrawQuestion, 1.0f);
++    MenuDialog_Open(&save_screen_box);
++    ev->dialog = MENU_DIALOG_OPEN;
++    ev->modal = 1;
++    ev->buttons = 0;
++}
++
++static void SaveScreen_Ask(MenuEvent *ev, s32 question, void (*answered)(MenuEvent *ev)) {
++    SaveScreen_Box(ev, -1, question, MENU_PROMPT_YES_NO, answered);
++    Snd_PlaySe(SE_MENU_SELECT, ev->se_volume);
++}
++
++/* 1 when the box is answered yes; either answer closes it */
++static s32 SaveScreen_Answer(MenuEvent *ev) {
++    u32 buttons = ev->buttons;
++
++    if (ev->dialog == MENU_DIALOG_CLOSING || !(buttons & (PAD_CIRCLE | PAD_CROSS))) {
++        return 0;
++    }
++
++    ev->dialog = MENU_DIALOG_CLOSING;
++    ev->buttons = 0;
++    Snd_PlaySe(buttons & PAD_CIRCLE ? SE_MENU_SELECT : SE_MENU_DECIDE, ev->se_volume);
++
++    return (buttons & PAD_CIRCLE) != 0;
++}
++
++static void SaveScreen_CloseBox(MenuEvent *ev) {
++    SaveScreen_Answer(ev);
++}
++
++/* ---- Leaving ----------------------------------------------------------------------------------------------------- */
++static void SaveScreen_Leave(MenuEvent *ev) {
++    ev->menu = MenuStack_Pop();
++    ev->buttons = 0;
++    ev->event = MENU_EV_LEAVE;
++    Snd_PlaySe(SE_MENU_SWITCH, ev->se_volume);
++}
++
++/* After the ending: back to the title without the finished game's save, or with it */
++static void SaveScreen_AnswerQuit(MenuEvent *ev) {
++    if (SaveScreen_Answer(ev)) {
++        SaveScreen_Leave(ev);
++    }
++}
++
++/* ---- Loading ----------------------------------------------------------------------------------------------------- */
++static void SaveScreen_StartLoad(void) {
++    save_screen.loading = 1;
++    save_screen.fade = 0.0f;
++    Strm_SetFadeStep(-0x666);
++}
++
++static void SaveScreen_AnswerLoad(MenuEvent *ev) {
++    if (SaveScreen_Answer(ev)) {
++        SaveScreen_StartLoad();
++    }
++}
++
++/* The picture fades, as before a card's load, then the port loads the save as a quick load: this game is gone then */
++static void SaveScreen_Loading(MenuEvent *ev) {
++    PortSave save;
++
++    if (save_screen.loading == 1 && save_screen.fade > 128.0f) {
++        save_screen.loading = -1;
++        if (SaveScreen_Save(save_screen.row, &save)) {
++            port_saves_load(&save);
++            save_screen.loading = 2;
++        }
++    } else if (save_screen.loading == 2 && port_quick_load_failed()) {
++        save_screen.loading = -1;
++        port_saves_reread();
++        SaveScreen_Follow();
++    } else if (save_screen.loading == -1 && save_screen.fade <= 0.0f) {
++        save_screen.loading = 0;
++        Strm_SetFadeStep(0x666);
++        SaveScreen_Box(ev, MSG_LOAD_CORRUPT, -1, MENU_PROMPT_OK, SaveScreen_CloseBox);
++    }
++}
++
++s32 SaveScreen_IsLoading(void) {
++    return menu_current == MENU_LOAD_CARD && save_screen.loading == 2;
++}
++
++/* ---- Saving ------------------------------------------------------------------------------------------------------ */
++/* What the card's save does (SaveMenu_WriteSlot), into the slot's file */
++static void SaveScreen_Write(MenuEvent *ev, s32 number) {
++    PortQuickInfo info;
++
++    Save_WriteOptions();
++    Save_StoreGame();
++    Quick_Info(&save_data->player, &info);
++    info.has_options = 1;
++    Option_Store((GameOptions *)info.options);
++    if (port_saves_write(save_screen.slot, number, Save_GetData(), sizeof(SaveData), &info)) {
++        save_screen.row = 1; /* the save just made is the newest */
++        SaveScreen_Follow();
++        SaveScreen_Box(ev, MSG_SAVE_DONE, -1, MENU_PROMPT_OK, SaveScreen_CloseBox);
++    } else {
++        SaveScreen_Box(ev, MSG_SAVE_FAILED, -1, MENU_PROMPT_OK, SaveScreen_CloseBox);
++    }
++}
++
++static void SaveScreen_AnswerOverwrite(MenuEvent *ev) {
++    PortSave save;
++
++    if (SaveScreen_Answer(ev) && SaveScreen_Save(save_screen.row, &save)) {
++        SaveScreen_Write(ev, save.number);
++    }
++}
++
++/* ---- Deleting ---------------------------------------------------------------------------------------------------- */
++static void SaveScreen_AnswerDelete(MenuEvent *ev) {
++    PortSaveSlot slot;
++    PortSave save;
++    s32 kept = save_screen.slot;
++
++    if (!SaveScreen_Answer(ev)) {
++        return;
++    }
++    if (SaveScreen_Save(save_screen.row, &save)) {
++        port_saves_delete(&save);
++    } else if (SaveScreen_Slot(save_screen.row, &slot)) {
++        port_saves_delete_slot(slot.slot);
++    }
++    if (save_screen.kind == SAVE_SCREEN_LOAD && kept != 0 && SaveScreen_Count() == 0) {
++        SaveScreen_ShowSlots(kept);
++    }
++    SaveScreen_Follow();
++}
++
++/* ---- New Game ---------------------------------------------------------------------------------------------------- */
++s32 SaveScreen_AsksNewGame(void) {
++    return port_saves_on() && port_saves_any();
++}
++
++void SaveScreen_OpenNewGame(void) {
++    save_screen_new_game = 1;
++}
++
++/* On to the options, which come first in a new game (TitleMenu_Select) */
++static void SaveScreen_BeginNewGame(MenuEvent *ev) {
++    SaveScreen_Leave(ev);
++    Option_SetFirstSetup(1);
++    MenuStack_Push(MENU_NEW_GAME);
++    ev->menu = MENU_OPTION;
++}
++
++static void SaveScreen_AnswerClear(MenuEvent *ev) {
++    PortSaveSlot slot;
++
++    if (SaveScreen_Answer(ev) && SaveScreen_Slot(save_screen.row, &slot)) {
++        port_saves_choose_new(slot.slot, 1);
++        SaveScreen_BeginNewGame(ev);
++    }
++}
++
++/* ---- Input ------------------------------------------------------------------------------------------------------- */
++static void SaveScreen_Choose(MenuEvent *ev) {
++    PortSaveSlot slot;
++    PortSave save;
++
++    switch (save_screen.kind) {
++    case SAVE_SCREEN_LOAD:
++        if (SaveScreen_Slot(save_screen.row, &slot)) {
++            SaveScreen_ShowSaves(slot.slot);
++            Snd_PlaySe(SE_MENU_SELECT, ev->se_volume);
++        } else if (SaveScreen_Save(save_screen.row, &save) && !save.damaged) {
++            if (Player_Exists() && Player_GetHp() > 0) {
++                SaveScreen_Box(ev, MSG_CONFIRM_LOAD, -1, MENU_PROMPT_OK_CANCEL, SaveScreen_AnswerLoad);
++            } else {
++                SaveScreen_StartLoad();
++            }
++            Snd_PlaySe(SE_MENU_SELECT, ev->se_volume);
++        } else {
++            Snd_PlaySe(SE_MENU_ERROR, ev->se_volume);
++        }
++        break;
++    case SAVE_SCREEN_SAVE:
++        if (save_screen.row == 0) {
++            SaveScreen_Write(ev, 0);
++            Snd_PlaySe(SE_MENU_SELECT, ev->se_volume);
++        } else {
++            SaveScreen_Ask(ev, SAVES_TEXT_ASK_OVERWRITE, SaveScreen_AnswerOverwrite);
++        }
++        break;
++    case SAVE_SCREEN_NEW_GAME:
++        if (save_screen.row == 0) {
++            port_saves_choose_new(port_save_slot_fresh(), 0);
++            SaveScreen_BeginNewGame(ev);
++        } else {
++            SaveScreen_Ask(ev, SAVES_TEXT_ASK_CLEAR, SaveScreen_AnswerClear);
++        }
++        break;
++    }
++}
++
++static void SaveScreen_Back(MenuEvent *ev) {
++    if (save_screen.kind == SAVE_SCREEN_LOAD && save_screen.slot != 0) {
++        SaveScreen_ShowSlots(save_screen.slot);
++        Snd_PlaySe(SE_MENU_SWITCH, ev->se_volume);
++    } else if (save_screen.kind == SAVE_SCREEN_SAVE && save_clear_data != 0) {
++        SaveScreen_Box(ev, MSG_CONFIRM_TITLE, -1, MENU_PROMPT_OK_CANCEL, SaveScreen_AnswerQuit);
++        Snd_PlaySe(SE_MENU_SELECT, ev->se_volume);
++    } else {
++        SaveScreen_Leave(ev);
++    }
++}
++
++static void SaveScreen_Input(MenuEvent *ev) {
++    PortSave save;
++    s32 count = SaveScreen_Count();
++    s32 row = save_screen.row;
++
++    if (count > 0) {
++        row = Ui_MouseIndex(ev, MENU_MOUSE_SAVES, row, PAD_CIRCLE);
++        Ui_MouseWheel(ev, PAD_UP, PAD_DOWN);
++    }
++    if (ev->buttons & PAD_UP) {
++        row = row > 0 ? row - 1 : count - 1;
++    } else if (ev->buttons & PAD_DOWN) {
++        row = row < count - 1 ? row + 1 : 0;
++    }
++    if (row != save_screen.row && row >= 0 && row < count) {
++        save_screen.row = row;
++        SaveScreen_Follow();
++        Snd_PlaySe(SE_MENU_CURSOR, ev->se_volume);
++    }
++
++    if (ev->buttons & PAD_CIRCLE) {
++        SaveScreen_Choose(ev);
++    } else if (ev->buttons & PAD_CROSS) {
++        SaveScreen_Back(ev);
++    } else if ((ev->buttons & PAD_TRIANGLE) && save_screen.kind != SAVE_SCREEN_NEW_GAME) {
++        if (SaveScreen_Save(save_screen.row, &save)) {
++            SaveScreen_Ask(ev, SAVES_TEXT_ASK_DELETE, SaveScreen_AnswerDelete);
++        } else if (save_screen.kind == SAVE_SCREEN_LOAD && save_screen.slot == 0 && count > 0) {
++            SaveScreen_Ask(ev, SAVES_TEXT_ASK_DELETE_SLOT, SaveScreen_AnswerDelete);
++        }
++    } else if ((ev->buttons & (PAD_LEFT | PAD_RIGHT)) && save_screen.kind == SAVE_SCREEN_SAVE) {
++        SaveScreen_ShowSaves(port_saves_slot_next(save_screen.slot, ev->buttons & PAD_LEFT ? -1 : 1));
++        Snd_PlaySe(SE_MENU_CURSOR, ev->se_volume);
++    }
++    ev->buttons = 0;
++}
++
++static void SaveScreen_Update(MenuEvent *ev, s32 kind) {
++    switch (ev->event) {
++    case MENU_EV_ENTER:
++        memset(&save_screen, 0, sizeof(save_screen));
++        save_screen.kind = kind;
++        port_saves_reread();
++        if (kind == SAVE_SCREEN_SAVE) {
++            if (save_clear_data != 0) {
++                port_saves_no_picture();
++            }
++            SaveScreen_ShowSaves(port_save_slot());
++        } else {
++            port_saves_forget_new();
++            SaveScreen_ShowSlots(port_save_slot());
++        }
++        if (kind == SAVE_SCREEN_SAVE && save_clear_data != 0 && save_card_menu.flags.f.b1) {
++            SaveScreen_Box(ev, MSG_SAVE_CLEAR_DATA, -1, MENU_PROMPT_OK, SaveScreen_CloseBox);
++            save_card_menu.flags.f.b1 = 0;
++        }
++        break;
++    case MENU_EV_IDLE:
++        if (save_screen.loading != 0) {
++            SaveScreen_Loading(ev);
++            ev->buttons = 0;
++        } else {
++            SaveScreen_Input(ev);
++        }
++        break;
++    }
++}
++
++void SaveScreen_UpdateLoad(MenuEvent *ev) {
++    if (!port_saves_on()) {
++        LoadMenu_UpdateCardSelect(ev);
++        return;
++    }
++    if (ev->event == MENU_EV_ENTER) {
++        SaveScreen_Update(ev, save_screen_new_game ? SAVE_SCREEN_NEW_GAME : SAVE_SCREEN_LOAD);
++        save_screen_new_game = 0;
++    } else {
++        SaveScreen_Update(ev, save_screen.kind);
++    }
++}
++
++void SaveScreen_UpdateSave(MenuEvent *ev) {
++    if (port_saves_on()) {
++        SaveScreen_Update(ev, SAVE_SCREEN_SAVE);
++    } else {
++        SaveMenu_UpdateCardSelect(ev);
++    }
++}
++
++/* The help line of these screens (Menu_DrawHelpText), or 0 in any other menu */
++const char *SaveScreen_Help(void) {
++    if (!port_saves_on() || (menu_current != MENU_LOAD_CARD && menu_current != MENU_SAVE_CARD)) {
++        return 0;
++    }
++
++    return port_saves_text(save_screen.kind == SAVE_SCREEN_SAVE       ? SAVES_TEXT_HELP_SAVE
++                           : save_screen.kind == SAVE_SCREEN_NEW_GAME ? SAVES_TEXT_HELP_NEW
++                           : save_screen.slot != 0                    ? SAVES_TEXT_HELP_LOAD
++                                                                      : SAVES_TEXT_HELP_SLOTS);
++}
++
++/* ---- Drawing ----------------------------------------------------------------------------------------------------- */
++/* Part of a texture (u, v, its width and height) drawn into a rectangle */
++static void SaveScreen_Piece(Texture *tex, f32 u, f32 v, f32 w, f32 h, f32 x0, f32 y0, f32 x1, f32 y1, u32 rgb) {
++    static const Mtx2 as_is = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
++    f32 rect[4];
++    f32 uv[4];
++    UiColor color;
++
++    rect[0] = x0;
++    rect[1] = y0;
++    rect[2] = x1;
++    rect[3] = y1;
++    uv[0] = u;
++    uv[1] = v;
++    uv[2] = w;
++    uv[3] = h;
++    color.w = rgb;
++    color.b[3] = (s32)(128.0f * save_screen.alpha);
++    Ui_DrawSprite(tex, rect, uv, &color, &as_is, 0);
++}
++
++/* A plate of the save files' picture, made as wide as asked: its ends (`left`, `right`) as they are, its middle drawn
++   out */
++typedef struct {
++    f32 u, v, w, h;
++    f32 left, right;
++} SavePlate;
++
++static const SavePlate save_plate_row = { 1.0f, 0.0f, 209.0f, 32.0f, 38.0f, 36.0f };
++static const SavePlate save_plate_fact = { 42.0f, 30.0f, 221.0f, 19.0f, 12.0f, 12.0f };
++static const SavePlate save_plate_name = { 70.0f, 78.0f, 152.0f, 27.0f, 16.0f, 16.0f };
++
++static void SaveScreen_Plate(const SavePlate *p, f32 x, f32 y, f32 width, f32 height, u32 rgb) {
++    Texture *tex = EE_PTR(Texture *, MenuLayout_GetGroups(LAYOUT_SAVELOAD)[1].sprites[0].tex);
++    f32 y1 = y + height;
++
++    SaveScreen_Piece(tex, p->u, p->v, p->left, p->h, x, y, x + p->left, y1, rgb);
++    SaveScreen_Piece(tex, p->u + p->left, p->v, p->w - p->left - p->right, p->h, x + p->left, y,
++            x + width - p->right, y1, rgb);
++    SaveScreen_Piece(tex, p->u + p->w - p->right, p->v, p->right, p->h, x + width - p->right, y, x + width, y1, rgb);
++}
++
++/* The beads around the memory cards' pictures, around `rect` */
++static void SaveScreen_Frame(const f32 *rect, u32 rgb) {
++    static const f32 beads = 5.0f, length = 44.0f;
++    UiSprite *card = &MenuLayout_GetGroups(LAYOUT_SAVELOAD)[0].sprites[0];
++    Texture *tex = EE_PTR(Texture *, card->tex);
++    f32 left = rect[0] - beads, top = rect[1] - beads, right = rect[2] + beads, bottom = rect[3] + beads;
++    s32 columns = (s32)((rect[2] - rect[0]) / length + 0.5f);
++    s32 rows = (s32)((rect[3] - rect[1]) / length + 0.5f);
++    s32 i;
++
++    columns = columns < 1 ? 1 : columns;
++    rows = rows < 1 ? 1 : rows;
++    for (i = 0; i < columns; i++) {
++        f32 x0 = rect[0] + (rect[2] - rect[0]) * i / columns, x1 = rect[0] + (rect[2] - rect[0]) * (i + 1) / columns;
++
++        SaveScreen_Piece(tex, beads, 0.0f, length, beads, x0, top, x1, rect[1], rgb);
++        SaveScreen_Piece(tex, beads, 128.0f - beads, length, beads, x0, rect[3], x1, bottom, rgb);
++    }
++    for (i = 0; i < rows; i++) {
++        f32 y0 = rect[1] + (rect[3] - rect[1]) * i / rows, y1 = rect[1] + (rect[3] - rect[1]) * (i + 1) / rows;
++
++        SaveScreen_Piece(tex, 0.0f, beads, beads, length, left, y0, rect[0], y1, rgb);
++        SaveScreen_Piece(tex, 98.0f - beads, beads, beads, length, rect[2], y0, right, y1, rgb);
++    }
++    SaveScreen_Piece(tex, 0.0f, 0.0f, beads, beads, left, top, rect[0], rect[1], rgb);
++    SaveScreen_Piece(tex, 98.0f - beads, 0.0f, beads, beads, rect[2], top, right, rect[1], rgb);
++    SaveScreen_Piece(tex, 0.0f, 128.0f - beads, beads, beads, left, rect[3], rect[0], bottom, rgb);
++    SaveScreen_Piece(tex, 98.0f - beads, 128.0f - beads, beads, beads, rect[2], rect[3], right, bottom, rgb);
++}
++
++/* A line of text, its letters narrowed to `room` when they are wider */
++static void SaveScreen_Wide(f32 x, f32 y, const u16 *text, s32 align, u32 rgb, f32 scale, f32 room) {
++    TextParam t;
++    UiColor color;
++
++    TextParam_Init(&t, text, 1);
++    t.wide = 1;
++    t.x = x - 4.0f; /* (Text_Render begins 4 in) */
++    t.y = y;
++    t.align = align;
++    t.scale = scale;
++    t.fade_time = 4096.0f; /* (not typed out) */
++    t.width_scale = port_hint_narrowing(
++            Text_MeasureWidth(text, 0, scale, 0.0f), Text_MeasureWidth(text, 0, scale, 1.0f), room);
++    color.w = rgb;
++    color.b[3] = (s32)(128.0f * save_screen.alpha);
++    Text_Render(&t, color);
++}
++
++static void SaveScreen_Text(f32 x, f32 y, const char *text, s32 align, u32 rgb, f32 scale, f32 room) {
++    static u16 wide[256];
++
++    port_stat_tips_wide(wide, 256, text);
++    SaveScreen_Wide(x, y, wide, align, rgb, scale, room);
++}
++
++/* The place's name as the save files' list has it */
++static void SaveScreen_Place(f32 x, f32 y, s32 area, s32 align, u32 rgb, f32 scale, f32 room) {
++    static u16 wide[128];
++    const char *name = DbMap_GetLocationName(area / 10);
++
++    if (name != 0) {
++        Sjis_ToWide(wide, sizeof(wide), (const u8 *)name, (s32)strlen(name));
++        SaveScreen_Wide(x, y, wide, align, rgb, scale, room);
++    }
++}
++
++/* ---- The picture ------------------------------------------------------------------------------------------------- */
++#define PICTURE_SIDE 256 /* the texture's; the picture is in its top left corner */
++#define PICTURE_QWORDS (PICTURE_SIDE * PICTURE_SIDE / 4)
++
++/* A texture file with one texture, as the game's .tdc have them: the table, its entry, and the transfer the GS is given
++   (port/platform/model_texture.c reads the same) */
++static struct {
++    s32 magic;
++    s32 size;
++    u32 count;
++    s32 pad;
++    TtixEntry entry;
++    u32 transfer[32];
++    u32 pixels[PICTURE_SIDE * PICTURE_SIDE];
++} save_picture __attribute__((aligned(64)));
++static MemPoolBlock save_picture_file;
++static Texture *save_picture_texture;
++static PortSave save_picture_of;
++static s32 save_picture_width, save_picture_height;
++static u32 save_picture_serial;
++
++static void SaveScreen_ReadPicture(const PortSave *save) {
++    u32 *t = save_picture.transfer;
++    const u8 *rgb;
++    s32 width, height, x, y;
++
++    if (save_picture_of.slot == save->slot && save_picture_of.kind == save->kind &&
++            save_picture_of.number == save->number && save_picture_of.info.time == save->info.time) {
++        return;
++    }
++
++    if (save_picture_texture != 0) {
++        Tex_Release(save_picture_texture);
++        save_picture_texture = 0;
++    }
++    save_picture_of = *save;
++    save_picture_width = 0;
++    rgb = port_saves_picture(save, &width, &height);
++    if (rgb == 0) {
++        return;
++    }
++
++    memset(&save_picture, 0, sizeof(save_picture));
++    save_picture.magic = 'T' | 'T' << 8 | 'I' << 16 | 'X' << 24;
++    save_picture.size = sizeof(save_picture);
++    save_picture.count = 1;
++    save_picture.entry.hash = 0x4552555443495053ull + ++save_picture_serial; /* (each picture is a texture of its own) */
++    save_picture.entry.level_off[0] = (s32)((u8 *)t - (u8 *)&save_picture);
++    save_picture.entry.image_bitbltbuf.DBW = PICTURE_SIDE / 64;
++    save_picture.entry.tex0.TBW = PICTURE_SIDE / 64;
++    save_picture.entry.tex0.TW = 8;
++    save_picture.entry.tex0.TH = 8;
++    save_picture.entry.tex1.MMAG = 1;
++    save_picture.entry.tex1.MMIN = 1;
++    t[0] = 0x60000000 | (7 + PICTURE_QWORDS);
++    t[7] = 0x51000000 | (6 + PICTURE_QWORDS);
++    t[8] = 4;
++    t[9] = 0x10000000;
++    t[10] = 0xE;
++    t[14] = 0x3F;
++    t[18] = 0x51;
++    t[20] = PICTURE_SIDE;
++    t[21] = PICTURE_SIDE;
++    t[22] = 0x52;
++    t[26] = 0x53;
++    t[28] = 0x8000 | PICTURE_QWORDS;
++    t[29] = 0x08000000;
++    for (y = 0; y < PICTURE_SIDE; y++) {
++        for (x = 0; x < PICTURE_SIDE; x++) {
++            /* (past its edges the last pixel again, for the filter) */
++            const u8 *p = rgb + 3 * ((y < height ? y : height - 1) * width + (x < width ? x : width - 1));
++
++            save_picture.pixels[y * PICTURE_SIDE + x] = p[0] | p[1] << 8 | p[2] << 16 | 0x80000000u;
++        }
++    }
++    save_picture_file.addr = (u8 *)&save_picture;
++    save_picture_file.dest = save_picture_file.addr;
++    save_picture_file.size = sizeof(save_picture);
++    save_picture_texture = Tex_Find(save_picture.entry.hash, &save_picture_file);
++    save_picture_width = width;
++    save_picture_height = height;
++}
++
++static void SaveScreen_DrawPicture(const PortSave *save) {
++    f32 rect[4];
++    f32 width = PANEL_WIDTH;
++    f32 height = PICTURE_HEIGHT;
++
++    SaveScreen_ReadPicture(save);
++    if (save_picture_texture != 0) {
++        height = width * PIXEL_SHAPE * save_picture_height / save_picture_width;
++        if (height > PICTURE_HEIGHT) {
++            height = PICTURE_HEIGHT;
++            width = height * save_picture_width / (PIXEL_SHAPE * save_picture_height);
++        }
++    }
++    rect[0] = PANEL_MIDDLE - 0.5f * width;
++    rect[1] = PICTURE_TOP + 0.5f * (PICTURE_HEIGHT - height);
++    rect[2] = rect[0] + width;
++    rect[3] = rect[1] + height;
++    if (save_picture_texture != 0) {
++        SaveScreen_Piece(save_picture_texture, 0.5f, 0.5f, save_picture_width - 1.0f, save_picture_height - 1.0f,
++                rect[0], rect[1], rect[2], rect[3], WHITE);
++    } else {
++        SaveScreen_Piece(0, 0.0f, 0.0f, 1.0f, 1.0f, rect[0], rect[1], rect[2], rect[3], 0);
++        SaveScreen_Text(PANEL_MIDDLE, PICTURE_TOP + 0.5f * PICTURE_HEIGHT - 9.0f,
++                port_saves_text(SAVES_TEXT_NO_PICTURE), TEXT_ALIGN_CENTER, SOFT, 0.75f, PANEL_WIDTH - 20.0f);
++    }
++    SaveScreen_Frame(rect, 0x6C6C6C);
++}
++
++/* ---- What a save says -------------------------------------------------------------------------------------------- */
++static void SaveScreen_Fact(s32 column, s32 row, const char *text) {
++    f32 width = 0.5f * PANEL_WIDTH - 3.0f;
++    f32 x = PANEL_LEFT + column * (width + 6.0f);
++    f32 y = PICTURE_TOP + PICTURE_HEIGHT + 47.0f + 24.0f * row;
++
++    SaveScreen_Plate(&save_plate_fact, x, y, width, 20.0f, TEAL);
++    SaveScreen_Text(x + 0.5f * width + 4.0f, y + 0.5f, text, TEXT_ALIGN_CENTER, WHITE, 0.72f, width - 14.0f);
++}
++
++static void SaveScreen_DrawInfo(const PortSave *save) {
++    const PortQuickInfo *info = &save->info;
++    char text[128];
++    char date[32];
++    f32 y = PICTURE_TOP + PICTURE_HEIGHT + 13.0f;
++
++    SaveScreen_Plate(&save_plate_name, PANEL_LEFT, y, PANEL_WIDTH, 27.0f, TEAL);
++    if (save->damaged) {
++        SaveScreen_Text(PANEL_MIDDLE + 4.0f, y + 3.0f, port_saves_text(SAVES_TEXT_DAMAGED), TEXT_ALIGN_CENTER, WHITE,
++                0.85f, PANEL_WIDTH - 30.0f);
++        return;
++    }
++
++    SaveScreen_Place(PANEL_MIDDLE + 4.0f, y + 3.0f, info->area, TEXT_ALIGN_CENTER, WHITE, 0.85f, PANEL_WIDTH - 30.0f);
++    snprintf(text, sizeof(text), "HP %d/%d", (int)info->hp, (int)info->hp_max);
++    SaveScreen_Fact(0, 0, text);
++    snprintf(text, sizeof(text), "MP %d/%d", (int)info->mp, (int)info->mp_max);
++    SaveScreen_Fact(1, 0, text);
++    snprintf(text, sizeof(text), "%s %u:%02u:%02u", port_saves_text(SAVES_TEXT_TIME), info->play_seconds / 3600,
++            info->play_seconds / 60 % 60, info->play_seconds % 60);
++    SaveScreen_Fact(0, 1, text);
++    snprintf(text, sizeof(text), "%s %d", port_saves_text(SAVES_TEXT_CUNES), (int)info->cunes);
++    SaveScreen_Fact(1, 1, text);
++
++    y += 88.0f;
++    port_saves_date(info->time, date, sizeof(date));
++    snprintf(text, sizeof(text), "%s  %s",
++            port_saves_text(save->kind == PORT_SAVE_QUICK ? SAVES_TEXT_QUICK_SAVE : SAVES_TEXT_SAVE_POINT), date);
++    SaveScreen_Text(PANEL_MIDDLE + 4.0f, y, text, TEXT_ALIGN_CENTER, WHITE, 0.75f, PANEL_WIDTH);
++    if (info->new_game_plus != 0) {
++        SaveScreen_Text(PANEL_MIDDLE + 4.0f, y + 21.0f, port_saves_text(SAVES_TEXT_AGAIN), TEXT_ALIGN_CENTER, SOFT,
++                0.72f, PANEL_WIDTH);
++    } else if (port_saves_exact(save)) {
++        SaveScreen_Text(PANEL_MIDDLE + 4.0f, y + 21.0f, port_saves_text(SAVES_TEXT_EXACT), TEXT_ALIGN_CENTER, SOFT,
++                0.72f, PANEL_WIDTH);
++    }
++}
++
++/* What NEW SAVE and NEW SLOT do, where the others have their picture */
++static void SaveScreen_DrawNote(s32 text) {
++    static u16 wide[256];
++    static u16 lines[256];
++    f32 widest;
++    u16 *line = lines;
++    f32 y = PICTURE_TOP + 0.5f * PICTURE_HEIGHT - 20.0f;
++
++    port_stat_tips_wide(wide, 256, port_saves_text(text));
++    TipPanel_Wrap(lines, 256, wide, 0.8f, PANEL_WIDTH - 20.0f, &widest);
++    while (line != 0) {
++        u16 *end = line;
++        s32 more;
++
++        while (*end != 0 && *end != '\n') {
++            end++;
++        }
++        more = *end != 0;
++        *end = 0;
++        SaveScreen_Wide(PANEL_MIDDLE + 4.0f, y, line, TEXT_ALIGN_CENTER, SOFT, 0.8f, PANEL_WIDTH);
++        y += 22.0f;
++        line = more ? end + 1 : 0;
++    }
++}
++
++/* ---- The list ---------------------------------------------------------------------------------------------------- */
++static void SaveScreen_DrawRow(s32 row, f32 y) {
++    s32 chosen = row == save_screen.row;
++    u32 rgb = chosen ? WHITE : SOFT;
++    f32 x = ROW_LEFT + 38.0f;
++    f32 room = ROW_WIDTH - 38.0f - 33.0f;
++    PortSaveSlot slot;
++    PortSave save;
++    char text[128];
++    char date[32];
++    f32 rect[4];
++
++    SaveScreen_Plate(&save_plate_row, ROW_LEFT, y, ROW_WIDTH, ROW_HEIGHT, chosen ? TEAL : GREY);
++    rect[0] = ROW_LEFT;
++    rect[1] = y;
++    rect[2] = ROW_LEFT + ROW_WIDTH;
++    rect[3] = y + ROW_STEP - 1.0f;
++    Ui_MouseEntry(MENU_MOUSE_SAVES, row, rect, 1);
++
++    if (row < SaveScreen_First()) {
++        SaveScreen_Text(x, y + 8.0f,
++                port_saves_text(save_screen.kind == SAVE_SCREEN_SAVE ? SAVES_TEXT_NEW_SAVE : SAVES_TEXT_NEW_SLOT),
++                TEXT_ALIGN_LEFT, rgb, 0.9f, room);
++    } else if (SaveScreen_Slot(row, &slot)) {
++        SaveScreen_Text(x, y + 2.0f, slot.name, TEXT_ALIGN_LEFT, rgb, 0.8f, slot.current ? room - 70.0f : room);
++        if (slot.current) {
++            SaveScreen_Text(x + room, y + 4.0f, port_saves_text(SAVES_TEXT_CURRENT), TEXT_ALIGN_RIGHT, SOFT,
++                    0.6f, 64.0f);
++        }
++        if (slot.count == 1) {
++            snprintf(text, sizeof(text), "%s", port_saves_text(SAVES_TEXT_ONE_SAVE));
++        } else {
++            snprintf(text, sizeof(text), port_saves_text(SAVES_TEXT_COUNT_SAVES), slot.count);
++        }
++        if (slot.whole) {
++            port_saves_date(slot.newest.info.time, date, sizeof(date));
++            snprintf(text + strlen(text), sizeof(text) - strlen(text), "   %s", date);
++        }
++        SaveScreen_Text(x, y + 19.0f, text, TEXT_ALIGN_LEFT, SOFT, 0.62f, room);
++    } else if (SaveScreen_Save(row, &save)) {
++        if (save.damaged) {
++            SaveScreen_Text(x, y + 2.0f, port_saves_text(SAVES_TEXT_DAMAGED), TEXT_ALIGN_LEFT, rgb, 0.8f, room);
++        } else {
++            SaveScreen_Place(x, y + 2.0f, save.info.area, TEXT_ALIGN_LEFT, rgb, 0.8f, room);
++        }
++        snprintf(text, sizeof(text), "%s",
++                port_saves_text(save.kind == PORT_SAVE_QUICK ? SAVES_TEXT_QUICK_SAVE : SAVES_TEXT_SAVE_POINT));
++        if (!save.damaged) {
++            port_saves_date(save.info.time, date, sizeof(date));
++            snprintf(text + strlen(text), sizeof(text) - strlen(text), "   %s", date);
++        }
++        SaveScreen_Text(x, y + 19.0f, text, TEXT_ALIGN_LEFT, SOFT, 0.62f, room);
++    }
++}
++
++/* What the screen is, and whose saves */
++static void SaveScreen_DrawTitle(void) {
++    static const f32 arrow[4] = { -9.0f, 0.0f, 9.0f, 19.0f };
++    PortSaveSlot slot;
++    f32 x = ROW_LEFT + ROW_WIDTH - 70.0f;
++
++    SaveScreen_Text(ROW_LEFT + 2.0f, 34.0f,
++            port_saves_text(save_screen.kind == SAVE_SCREEN_SAVE       ? SAVES_TEXT_SAVE
++                            : save_screen.kind == SAVE_SCREEN_NEW_GAME ? SAVES_TEXT_NEW_GAME
++                                                                       : SAVES_TEXT_LOAD),
++            TEXT_ALIGN_LEFT, WHITE, 0.9f, 116.0f);
++    if (save_screen.slot == 0) {
++        return;
++    }
++
++    port_saves_slot_of(save_screen.slot, &slot);
++    SaveScreen_Plate(&save_plate_fact, x - 56.0f, 38.0f, 112.0f, 20.0f, TEAL);
++    SaveScreen_Text(x + 4.0f, 38.0f, slot.name, TEXT_ALIGN_CENTER, WHITE, 0.72f, 98.0f);
++    if (save_screen.kind == SAVE_SCREEN_SAVE) {
++        SaveScreen_Text(x - 62.0f, 37.0f, "←", TEXT_ALIGN_CENTER, WHITE, 0.8f, 20.0f);
++        SaveScreen_Text(x + 70.0f, 37.0f, "→", TEXT_ALIGN_CENTER, WHITE, 0.8f, 20.0f);
++        Ui_MouseArrow(PAD_LEFT, x - 66.0f, 38.0f, arrow);
++        Ui_MouseArrow(PAD_RIGHT, x + 66.0f, 38.0f, arrow);
++    }
++}
++
++static void SaveScreen_DrawFade(void) {
++    UiColor color;
++
++    if (save_screen.loading > 0) {
++        save_screen.fade += save_screen.fade <= 128.0f ? FADE_STEP : 0.0f;
++    } else if (save_screen.fade > 0.0f) {
++        save_screen.fade -= FADE_STEP;
++    }
++    if (save_screen.fade > 0.0f) {
++        color.w = 0;
++        color.b[3] = save_screen.fade < 128.0f ? (s32)save_screen.fade : 128;
++        Ui_DrawSpriteRotated(0, menu_screen_rect, menu_screen_uv, &color, 0.0f, 0);
++        Ui_FlushSprites();
++    }
++}
++
++static void SaveScreen_Draw(MenuEvent *ev) {
++    PortSaveSlot slot;
++    PortSave save;
++    s32 count = SaveScreen_Count();
++    s32 i;
++
++    if (ev->event == MENU_EV_ENTER || ev->event == MENU_EV_ENTERING || ev->event == MENU_EV_READY ||
++            ev->event == MENU_EV_IDLE) {
++        save_screen.alpha += 0.08f;
++    } else {
++        save_screen.alpha -= 0.12f;
++    }
++    save_screen.alpha = save_screen.alpha < 0.0f ? 0.0f : save_screen.alpha > 1.0f ? 1.0f : save_screen.alpha;
++
++    Ui_SetSection(PORT_WIDESCREEN_MENU_LEFT);
++    SaveScreen_DrawTitle();
++    for (i = 0; i < ROWS && save_screen.top + i < count; i++) {
++        SaveScreen_DrawRow(save_screen.top + i, ROW_TOP + ROW_STEP * i);
++    }
++    if (count == 0) {
++        SaveScreen_Text(ROW_LEFT + 38.0f, ROW_TOP + 6.0f, port_saves_text(SAVES_TEXT_NO_SAVES), TEXT_ALIGN_LEFT, SOFT,
++                0.9f, ROW_WIDTH);
++    }
++    Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
++    if (count > ROWS) {
++        Ui_DrawScrollFrameEx(1, 1, 0, count - 1, save_screen.row);
++    }
++
++    Ui_SetSection(PORT_WIDESCREEN_MENU_RIGHT);
++    if (save_screen.row < SaveScreen_First()) {
++        SaveScreen_DrawNote(
++                save_screen.kind == SAVE_SCREEN_SAVE ? SAVES_TEXT_NEW_SAVE_INFO : SAVES_TEXT_NEW_SLOT_INFO);
++    } else if (SaveScreen_Save(save_screen.row, &save) ||
++               (SaveScreen_Slot(save_screen.row, &slot) && slot.whole && (save = slot.newest, 1))) {
++        SaveScreen_DrawPicture(&save);
++        SaveScreen_DrawInfo(&save);
++    }
++    Ui_SetSection(PORT_WIDESCREEN_2D);
++    Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
++    Ui_FlushSprites();
++    SaveScreen_DrawFade();
++}
++
++void SaveScreen_DrawLoad(MenuEvent *ev) {
++    if (port_saves_on()) {
++        SaveScreen_Draw(ev);
++    } else {
++        LoadMenu_DrawCardSelect(ev);
++    }
++}
++
++void SaveScreen_DrawSave(MenuEvent *ev) {
++    if (port_saves_on()) {
++        SaveScreen_Draw(ev);
++    } else {
++        SaveMenu_DrawCardSelect(ev);
++    }
 +}
 diff --git a/src/game/ui/stat_tips.c b/src/game/ui/stat_tips.c
 new file mode 100644
@@ -5594,7 +6581,7 @@ index f2a0b2ba56144ce942466860514e52d416e2c913..d7c91651ab70b50c0ebb06bfd791a67e
          }
  
 diff --git a/src/game/ui/press_start.c b/src/game/ui/press_start.c
-index b80ba62d103596a0d875148f92bf028c4e472066..3c7c3248f8c38f86e44bd2e3edf66641da77992c 100644
+index b80ba62d103596a0d875148f92bf028c4e472066..06eb1f6bcf4780435bbb92766050539af2112a8d 100644
 --- a/src/game/ui/press_start.c
 +++ b/src/game/ui/press_start.c
 @@ -2,6 +2,8 @@
@@ -5664,13 +6651,14 @@ index b80ba62d103596a0d875148f92bf028c4e472066..3c7c3248f8c38f86e44bd2e3edf66641
      }
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -196,6 +225,14 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
+@@ -196,6 +225,15 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
  
      switch (mode) {
      case 0x65:
 +#if !PLATFORM_PS2
-+        /* PC: the help line with the player's keys is longer than the symbols' and would run into this */
-+        if (port_key_hints_style() != KEY_HINTS_SYMBOLS && menu_current != MENU_PRESS_START &&
++        /* PC: the help line with the player's keys, or a save slots' screen's, is longer than the game's with the
++           symbols and would run into this */
++        if ((port_key_hints_style() != KEY_HINTS_SYMBOLS || SaveScreen_Help() != 0) && menu_current != MENU_PRESS_START &&
 +                menu_current != MENU_TITLE) {
 +            return;
 +        }
@@ -5679,7 +6667,7 @@ index b80ba62d103596a0d875148f92bf028c4e472066..3c7c3248f8c38f86e44bd2e3edf66641
          col.c.a = PressStart_ScaleAlphaInline(col.c.a, fade);
          Text_DrawSpaced(
                  draw->left, draw->top, -1, Msg_GetText(MSG_COPYRIGHT), TEXT_ALIGN_LEFT, col, 0.75f);
-@@ -213,6 +250,7 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
+@@ -213,6 +251,7 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
          Ui_FlushSprites();
          GsPkt_BeginAD();
          GsPkt_SetReg(0x42, 0x48);
@@ -5687,7 +6675,7 @@ index b80ba62d103596a0d875148f92bf028c4e472066..3c7c3248f8c38f86e44bd2e3edf66641
          GsPkt_Flush();
          col.w = draw->color.w;
          col.c.a = col.c.a * press_start_glow / 127;
-@@ -237,6 +275,7 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
+@@ -237,6 +276,7 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
          Ui_FlushSprites();
          GsPkt_BeginAD();
          GsPkt_SetReg(0x42, 0x44);
@@ -5695,7 +6683,7 @@ index b80ba62d103596a0d875148f92bf028c4e472066..3c7c3248f8c38f86e44bd2e3edf66641
          GsPkt_Flush();
  
          return;
-@@ -271,7 +310,11 @@ static void PressStartProc_DrawPrompt(UiSpriteDraw *draw, s32 id, s32 mode) {
+@@ -271,7 +311,11 @@ static void PressStartProc_DrawPrompt(UiSpriteDraw *draw, s32 id, s32 mode) {
          break;
      case 0xC9:
          col.b[3] = press_start_prompt_alpha[1];
@@ -6021,7 +7009,7 @@ index 3bf6fb37a258b429b3b927418cd08bce52b2d6b5..f25454fc52f7daa2f45a544786c30a2f
      if (buttons & PAD_UP) {
          cursor--;
 diff --git a/src/game/ui/shop_menu.c b/src/game/ui/shop_menu.c
-index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc690daf962b 100644
+index 785516a452e39ad0cddae8ea96996191234001f4..df23a7383698683209aa97aee9dbb30e9780e840 100644
 --- a/src/game/ui/shop_menu.c
 +++ b/src/game/ui/shop_menu.c
 @@ -7,13 +7,16 @@
@@ -6053,7 +7041,16 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
  void Menu_DrawHelpText(s32 menu, s32 help) {
      UiColor color;
      TextParam text;
-@@ -55,6 +61,10 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
+@@ -50,11 +56,18 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
+         help_text_time = ui_clock;
+     }
+ 
+-    str = Msg_GetText(menu + MSG_MENU_HELP);
++    str = SaveScreen_Help(); /* PC: the save slots' screens have their own */
++    if (str == 0) {
++        str = Msg_GetText(menu + MSG_MENU_HELP);
++    }
+     if (str == 0) {
          return;
      }
  
@@ -6064,7 +7061,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
      TextParam_Init(&text, str, strlen(str));
      text.x = 622.0f;
      text.y = 415.0f;
-@@ -62,7 +72,14 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
+@@ -62,7 +75,14 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
      text.width_scale = 1.0f;
      text.scale = 0.7f;
      text.fade_time = 3.0f * (ui_clock - help_text_time);
@@ -6079,7 +7076,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
      Text_DrawGlyphs(TEXT_GLYPHS_TRAIL);
  }
  
-@@ -74,6 +91,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
+@@ -74,6 +94,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
      Vec2 pos;
      f32 dist, rot, dir, dx, dy;
  
@@ -6087,7 +7084,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[10];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -101,12 +119,16 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
+@@ -101,12 +122,16 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
              elem.y = 129.0f + dist * cosf(rot);
          }
          Ui_DrawList(&elem, &groups[list->elems[i].group], ShopProc_DrawItemInfo, item);
@@ -6105,7 +7102,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
      char buf[256];
      Mtx2 xform;
      UiColor color;
-@@ -140,7 +162,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
+@@ -140,7 +165,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
          color.w = 0x30808080;
          xform2.x = spr->left;
          xform2.y = spr->top;
@@ -6114,7 +7111,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
          break;
      }
      case 301:
-@@ -150,7 +172,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
+@@ -150,7 +175,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
          xform.m[3] = 1.0f;
          xform.x = spr->left - 5.0f;
          xform.y = spr->top - 4.0f;
@@ -6123,7 +7120,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
          break;
      }
  
-@@ -294,6 +316,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
+@@ -294,6 +319,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
      Vec2 pos;
      f32 dist, rot, dir, dx, dy;
  
@@ -6131,7 +7128,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
      list = MenuLayout_Get(LAYOUT_SHOP)->lists[1];
      groups = MenuLayout_GetGroups(LAYOUT_SHOP);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -315,10 +338,13 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
+@@ -315,10 +341,13 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
              elem.y = 129.0f + dist * cosf(rot);
          }
          Ui_DrawList(&elem, &groups[list->elems[i].group], ShopProc_DrawItemStats, item);
@@ -6146,7 +7143,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
      Mtx2 xform;
      UiColor color;
      UiColor price_color;
-@@ -367,7 +393,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -367,7 +396,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[16];
@@ -6155,7 +7152,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
  
          return;
      }
-@@ -378,7 +404,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -378,7 +407,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[16];
@@ -6164,7 +7161,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
  
          return;
      }
-@@ -387,7 +413,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -387,7 +416,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
              f32 durability;
              s32 in_stock;
  
@@ -6173,7 +7170,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
              in_stock = 0;
              switch (shop_menu_page) {
              case SHOP_PAGE_BUY:
-@@ -406,16 +432,16 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -406,16 +435,16 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
                  break;
              }
  
@@ -6193,7 +7190,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
                  ItemDefinition *def = &Item_GetTable()[item];
  
                  switch (def->type) {
-@@ -472,7 +498,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -472,7 +501,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[17];
@@ -6202,7 +7199,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
  
          return;
      }
-@@ -483,7 +509,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -483,7 +512,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[17];
@@ -6211,7 +7208,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
  
          return;
      }
-@@ -543,6 +569,14 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -543,6 +572,14 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
      }
  }
  
@@ -6226,7 +7223,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
  void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
      u32 i;
      UiList *list;
-@@ -552,6 +586,7 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
+@@ -552,6 +589,7 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
      f32 dist, rot, dir, dx, dy;
      s32 alpha;
  
@@ -6234,7 +7231,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
      list = MenuLayout_Get(LAYOUT_SHOP)->lists[0];
      groups = MenuLayout_GetGroups(LAYOUT_SHOP);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -584,8 +619,13 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
+@@ -584,8 +622,13 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
              elem.x = 108.0f + dist * sinf(rot);
              elem.y = 72.0f + dist * cosf(rot);
          }
@@ -6248,7 +7245,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
      }
  }
  
-@@ -662,6 +702,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -662,6 +705,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          Ui_DrawSprite(spr->tex, spr->rect.f, spr->uv.v, &spr->color, &xform, mode);
      }
  
@@ -6256,7 +7253,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
      if (category == mode - 1500) {
          shop_orbit_x = 32.0f + spr->left + 75.0f * sinf(0.1f * shop_cursor_phase);
          shop_orbit_y = 32.0f + spr->top + 75.0f * cosf(0.1f * shop_cursor_phase);
-@@ -671,7 +712,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -671,7 +715,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          xform.m[3] = 1.0f;
          xform.m[0] = 1.0f;
          Color_Pulse(ui_clock, spr->color.b);
@@ -6265,7 +7262,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
      }
  
      if (category == mode - 500) {
-@@ -706,7 +747,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -706,7 +750,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          xform.m[3] = 1.0f;
          xform.m[0] = 1.0f;
          Color_Pulse(ui_clock, spr->color.b);
@@ -6274,7 +7271,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
      }
  
      if (mode == 5000) {
-@@ -780,6 +821,7 @@ void Menu_DrawItemDesc(s32 shown, s32 item) {
+@@ -780,6 +824,7 @@ void Menu_DrawItemDesc(s32 shown, s32 item) {
      }
  
      color.c.a = item_desc_alpha;
@@ -6282,7 +7279,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc69
      Text_Render(&text, color);
  }
  
-@@ -787,18 +829,33 @@ void Menu_ResetItemDescFade(void) {
+@@ -787,18 +832,33 @@ void Menu_ResetItemDescFade(void) {
      item_desc_alpha = 0;
  }
  
@@ -6520,10 +7517,29 @@ index 4630cb5094114978c11c43cb0a8ac947387b7897..c2b94a1e7180fb01cca65ea183711411
      text_glyph_count = 0;
  }
 diff --git a/src/game/ui/title.c b/src/game/ui/title.c
-index 6ed96782f52b82576b547ec1d3f8cd478854d9a9..58ed079a0fdfd329d2dc685fc52b54949c1dbd0d 100644
+index 6ed96782f52b82576b547ec1d3f8cd478854d9a9..98c7e1317c4335cef380b590d52b690db17302aa 100644
 --- a/src/game/ui/title.c
 +++ b/src/game/ui/title.c
-@@ -376,6 +376,10 @@ static void TitleMenu_Select(MenuEvent *ev) {
+@@ -3,6 +3,7 @@
+ #include "game/sound.h"
+ #include "game/gfx.h"
+ #include "game/input_port.h"
++#include "port/saves.h"
+ 
+ void Title_DrawCardCheck(MenuEvent *ev) {}
+ 
+@@ -354,6 +355,10 @@ static void TitleMenu_Select(MenuEvent *ev) {
+                 return;
+             }
+ 
++            if (port_saves_on()) { /* PC: the save slots' saves, not the cards' */
++                save_check = port_saves_any() ? 2 : 0;
++            }
++
+             if (save_check >= 0 && (save_check & 2)) {
+                 title_menu.cursor = TITLE_ITEM_LOAD_GAME;
+                 title_exit.flags.f.b0 = 1;
+@@ -376,6 +381,10 @@ static void TitleMenu_Select(MenuEvent *ev) {
  
      if (title_menu.state == TITLE_MENU_CHOOSING) {
          old = cur = title_menu.cursor;
@@ -6534,7 +7550,21 @@ index 6ed96782f52b82576b547ec1d3f8cd478854d9a9..58ed079a0fdfd329d2dc685fc52b5494
          if (!(title_menu.time <= 30.0f) && (ev->buttons & (PAD_CIRCLE | PAD_START))) {
              switch (cur) {
              case TITLE_ITEM_NEW_GAME:
-@@ -443,6 +447,13 @@ static void TitleMenu_Select(MenuEvent *ev) {
+@@ -430,7 +439,12 @@ static void TitleMenu_Select(MenuEvent *ev) {
+         }
+ 
+         ev->menu = next_menu;
+-        if (title_exit.next_menu == MENU_NEW_GAME) {
++        if (title_exit.next_menu == MENU_NEW_GAME && SaveScreen_AsksNewGame()) { /* PC: its save slot first */
++            SaveScreen_OpenNewGame();
++            Option_SetFirstSetup(1);
++            MenuStack_Push(MENU_TITLE);
++            ev->menu = MENU_LOAD_CARD;
++        } else if (title_exit.next_menu == MENU_NEW_GAME) {
+             Option_SetFirstSetup(1);
+             MenuStack_Push(MENU_NEW_GAME);
+             ev->menu = MENU_OPTION;
+@@ -443,6 +457,13 @@ static void TitleMenu_Select(MenuEvent *ev) {
      }
  }
  
@@ -6548,7 +7578,7 @@ index 6ed96782f52b82576b547ec1d3f8cd478854d9a9..58ed079a0fdfd329d2dc685fc52b5494
  static void TitleMenu_Open(MenuEvent *ev) {
      UiAnimDraw draw;
      UiAnimList list;
-@@ -461,7 +472,11 @@ static void TitleMenu_Open(MenuEvent *ev) {
+@@ -461,7 +482,11 @@ static void TitleMenu_Open(MenuEvent *ev) {
          draw = title_menu_draw;
          list.keys = title_menu_ids;
          list.count = 2;
