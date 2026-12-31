@@ -15,6 +15,7 @@
 #include "port/se_player.h"
 #include "port/sound_driver.h"
 #include "port/savestate.h"
+#include "port/volume.h"
 
 /* the targets and commands the answers depend on (include/game/sound.h) */
 #define TARGET_DRV 0
@@ -85,6 +86,15 @@ static int32_t arg(const void *send, int ssize, int i) {
     return value;
 }
 
+/* The player's volume for the sound a voice's next key-on starts, in percent less 100 (0: as the game makes it) */
+static int voice_cut[VOICES_ROW];
+
+void port_sound_scale(int voice, int volume) {
+    if (voice >= 0 && voice < VOICES_ROW && volume >= 0 && volume < PORT_VOLUME_COUNT) {
+        voice_cut[voice] = port_volumes.percent[volume] - PORT_VOLUME_MOST;
+    }
+}
+
 /* SE_QUEUE: plays and stops the sounds, and replies the voice map Se_ParseVoiceMap reads: a count and then voice,
    port and slot for each key-on (slot 0xFF: nothing plays, and the game sees the sound end at once). */
 static void run_queue(const uint8_t *queue, int ssize, uint8_t *reply, int rsize) {
@@ -107,7 +117,13 @@ static void run_queue(const uint8_t *queue, int ssize, uint8_t *reply, int rsize
 
             reply[written++] = on[0]; /* voice */
             reply[written++] = on[1]; /* port */
-            reply[written++] = (uint8_t)se_player_start(on[4] & 0x0F, on[2], on[3], on[4] >> 4);
+            const int slot = se_player_start(on[4] & 0x0F, on[2], on[3], on[4] >> 4);
+
+            if (on[0] < VOICES_ROW) {
+                se_player_set_percent(on[4] & 0x0F, slot, PORT_VOLUME_MOST + voice_cut[on[0]]);
+                voice_cut[on[0]] = 0;
+            }
+            reply[written++] = (uint8_t)slot;
             count++;
         } else if (command == QUEUE_KEY_OFF) {
             se_player_stop(queue[at + 1], queue[at]);

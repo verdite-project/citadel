@@ -1011,6 +1011,12 @@ const SettingRow sound_rows[] = {
     {"Sound Effects", "The game's sound effects: blows, spells, creatures, doors." SOUND_HELD_NOTE,
      RowKind::number, {}, volume_range, get_volume<PORT_VOLUME_EFFECTS>, set_volume<PORT_VOLUME_EFFECTS>, nullptr,
      describe_percent},
+    {"Footsteps", "Your own footsteps. A part of Sound Effects." SOUND_HELD_NOTE, RowKind::number, {}, volume_range,
+     get_volume<PORT_VOLUME_FOOTSTEPS>, set_volume<PORT_VOLUME_FOOTSTEPS>, nullptr, describe_percent},
+    {"Low Health Heartbeat",
+     "The heartbeat at 30% HP or less. A part of Sound Effects. The controller's vibration stays." SOUND_HELD_NOTE,
+     RowKind::number, {}, volume_range, get_volume<PORT_VOLUME_HEARTBEAT>, set_volume<PORT_VOLUME_HEARTBEAT>, nullptr,
+     describe_percent},
     {"Menu Sounds", "This menu's own sounds: moving, choosing, backing out.", RowKind::number, {}, volume_range,
      get_volume<PORT_VOLUME_MENU>, set_volume<PORT_VOLUME_MENU>, nullptr, describe_percent},
 };

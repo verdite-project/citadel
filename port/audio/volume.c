@@ -4,10 +4,10 @@
 _Static_assert(PORT_VOLUME_LINE(AUDIO_LINE_MUSIC) == PORT_VOLUME_MUSIC &&
                    PORT_VOLUME_LINE(AUDIO_LINE_EFFECTS) == PORT_VOLUME_EFFECTS &&
                    PORT_VOLUME_LINE(AUDIO_LINE_AREA_MUSIC) == PORT_VOLUME_AREA_MUSIC &&
-                   PORT_VOLUME_LINE(AUDIO_LINE_MENU) == PORT_VOLUME_MENU && PORT_VOLUME_COUNT == 1 + AUDIO_LINES,
-               "a volume for each line, in the lines' order");
+                   PORT_VOLUME_LINE(AUDIO_LINE_MENU) == PORT_VOLUME_MENU && PORT_VOLUME_FOOTSTEPS == 1 + AUDIO_LINES,
+               "a volume for each line, in the lines' order, then the sounds'");
 
-PortVolumes port_volumes = {{100, 100, 100, 100, 100}, 0};
+PortVolumes port_volumes = {{100, 100, 100, 100, 100, 100, 100}, 0};
 
 static int clamp_percent(int percent) {
     return percent < 0 ? 0 : percent > PORT_VOLUME_MOST ? PORT_VOLUME_MOST : percent;

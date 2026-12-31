@@ -49,7 +49,8 @@ typedef struct {
     int save_slot;         /* "save_slot": the save slot in use, 1 on (port/include/port/save_slots.h) */
     int setup_version;     /* "setup_version": the first-start setup's version the player last went through
                               (port/ui/setup_model.hpp's SETUP_VERSION; 0: never, and it shows) */
-    PortVolumes volumes;   /* "audio": {"volume", "mute", "music", "effects", "area_music", "menu_sounds"}
+    PortVolumes volumes;   /* "audio": {"volume", "mute", "music", "effects", "area_music", "menu_sounds",
+                              "footsteps", "heartbeat"}
                               (port/include/port/volume.h; Holyland's "volume" and "mute"): live */
     int draw_native; /* "draw_path": "native" from the game's own draws, "ps2" from VU1's and the GS's packets. (Until
                         2026-12-28 "draw", which every settings.json holds as "ps2", the default it was written with:
