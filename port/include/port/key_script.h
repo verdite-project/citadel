@@ -14,5 +14,9 @@ int port_key_script_any(void);
 void port_key_script_at(long long vblank);
 /* Whether the script holds the binding (BINDING_*) now */
 int port_key_script_down(int binding);
+/* The device whose input the script began to hold at this vblank: 0 none, 1 the keyboard or the mouse, 2 a controller */
+int port_key_script_device(void);
+/* An input by a key's name or settings.json's (as --key has it): 1 when understood (--bind) */
+int port_key_script_input(const char *name, int *binding);
 
 #endif

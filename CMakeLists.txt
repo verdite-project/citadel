@@ -277,6 +277,7 @@ add_library(sta_port STATIC
     third_party/cjson/cJSON.c
     port/platform/input.c
     port/platform/key_script.c
+    port/platform/key_hints.c
     port/platform/dev_events.c
     port/platform/log_ring.c
     port/platform/captures.c
@@ -839,7 +840,8 @@ add_executable(settings_test tests/settings_test.c port/platform/settings_json.c
 target_include_directories(settings_test PRIVATE port/include third_party/cjson)
 target_link_libraries(settings_test PRIVATE m) # (pacing.c)
 if(SDL3_FOUND) # the controls' names are SDL's
-    target_sources(settings_test PRIVATE port/platform/controls_sdl.c port/platform/key_script.c)
+    target_sources(settings_test PRIVATE port/platform/controls_sdl.c port/platform/key_script.c
+                   port/platform/key_hints.c)
     target_link_libraries(settings_test PRIVATE SDL3::SDL3)
     target_compile_definitions(settings_test PRIVATE CITADEL_TEST_CONTROLS=1)
 else()
@@ -852,11 +854,18 @@ target_link_libraries(language_test PRIVATE sta_subtitles)
 add_test(NAME language COMMAND language_test)
 if(SDL3_FOUND) # the play actions' presets (port/include/port/play_controls.h): each plays as the game's Control Type
     add_executable(play_controls_test tests/play_controls_test.c port/platform/play_controls.c
-                   port/platform/controls_sdl.c port/platform/key_script.c)
+                   port/platform/controls_sdl.c port/platform/key_script.c port/platform/key_hints.c)
     target_include_directories(play_controls_test PRIVATE port/include)
     target_link_libraries(play_controls_test PRIVATE SDL3::SDL3)
     target_compile_options(play_controls_test PRIVATE -Wall -Wextra -Wshadow)
     add_test(NAME play_controls COMMAND play_controls_test)
+    # the player's keys in the game's help lines (port/include/port/key_hints.h)
+    add_executable(key_hints_test tests/key_hints_test.c port/platform/key_hints.c port/platform/play_controls.c
+                   port/platform/controls_sdl.c port/platform/key_script.c)
+    target_include_directories(key_hints_test PRIVATE port/include)
+    target_link_libraries(key_hints_test PRIVATE SDL3::SDL3)
+    target_compile_options(key_hints_test PRIVATE -Wall -Wextra -Wshadow)
+    add_test(NAME key_hints COMMAND key_hints_test)
 endif()
 add_executable(vu1_programs_test tests/vu1_programs_test.c ${vu1_sources} port/platform/vif1.c port/platform/draw_census.c
     port/platform/draw_record.c port/platform/world_move.c port/platform/draw_record_check.c port/platform/ui_record.c)

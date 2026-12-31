@@ -2084,7 +2084,7 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..041dbef9890632695bc85d2835540844
  }
  
 diff --git a/src/game/ui/menu_dialog_box.c b/src/game/ui/menu_dialog_box.c
-index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..64e86c8a137fffc3a88d6a047eda3991c25d30d6 100644
+index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..a0e7d2ade1c03125403ed3ff199cd81fea50e968 100644
 --- a/src/game/ui/menu_dialog_box.c
 +++ b/src/game/ui/menu_dialog_box.c
 @@ -3,6 +3,12 @@
@@ -2115,7 +2115,7 @@ index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..64e86c8a137fffc3a88d6a047eda3991
          } while (i < list->count);
      }
  
-@@ -76,7 +86,7 @@ void MenuDialog_Open(MenuDialog *d) {
+@@ -76,11 +86,48 @@ void MenuDialog_Open(MenuDialog *d) {
  Mtx2 menu_dialog_sprite_identity = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
  
  static inline void Str_Append(char *dst, const char *src) {
@@ -2124,6 +2124,88 @@ index c3e5d33d49d7f8aaaf64bb2c05d6d8a72b3d3021..64e86c8a137fffc3a88d6a047eda3991
  
      memcpy(dst + strlen(dst), src, len + 1);
  }
+ 
++#define PROMPTS_APART 120.470581f /* PC: the middles of a box's two prompts, one from the other */
++
++/* PC: a box's first prompt (○) or its second (×) as retail writes them; 0 when the box has none there */
++static const char *MenuDialog_Prompt(char *buf, s32 prompt, s32 second) {
++    s32 answer;
++
++    switch (prompt) {
++    case MENU_PROMPT_YES_NO:
++        answer = second ? MSG_NO : MSG_YES;
++        break;
++    case MENU_PROMPT_OK_CANCEL:
++        answer = second ? MSG_CANCEL : MSG_OK;
++        break;
++    case MENU_PROMPT_OK_RETRY:
++        answer = second ? MSG_RETRY : MSG_OK;
++        break;
++    default:
++        return 0;
++    }
++
++    strcpy(buf, second ? "\201~\201F" : "\201\233\201F"); /* ×： or ○： */
++    Str_Append(buf, Msg_GetText(answer));
++
++    return buf;
++}
++
++/* PC: the prompts name the player's own keys, and make room for each other */
++static void MenuDialog_DrawPrompt(UiSpriteDraw *sprite, s32 prompt, s32 second, UiColor col) {
++    char mine[256];
++    char other[256];
++
++    if (MenuDialog_Prompt(mine, prompt, second) != 0) {
++        KeyHint_DrawPrompt(sprite->left, sprite->top, mine, MenuDialog_Prompt(other, prompt, !second),
++                second ? -PROMPTS_APART : PROMPTS_APART, col, 0.9166667f);
++    }
++}
++
+ static void MenuDialog_DrawSprite(UiSpriteDraw *sprite, s32 id, u32 mode, MenuDialog *dlg) {
+     char buf[1024];
+     Mtx2 m;
+@@ -116,37 +163,16 @@ static void MenuDialog_DrawSprite(UiSpriteDraw *sprite, s32 id, u32 mode, MenuDi
+                 dlg->scale);
+         break;
+     case 501:
+-        sprintf(buf, "\201\233\201F"); /* ○： */
+-        if (dlg->prompt == MENU_PROMPT_YES_NO) {
+-            Str_Append(buf, Msg_GetText(MSG_YES));
+-            Text_Draw(sprite->left, sprite->top, buf, TEXT_ALIGN_CENTER, col, 0.9166667f);
+-        } else if (dlg->prompt == MENU_PROMPT_OK_CANCEL || dlg->prompt == MENU_PROMPT_OK_RETRY) {
+-            Str_Append(buf, Msg_GetText(MSG_OK));
+-            Text_Draw(sprite->left, sprite->top, buf, TEXT_ALIGN_CENTER, col, 0.9166667f);
+-        }
+-
++        MenuDialog_DrawPrompt(sprite, dlg->prompt, 0, col); /* PC */
+         break;
+     case 502:
+-        sprintf(buf, "\201~\201F"); /* ×： */
+-        if (dlg->prompt == MENU_PROMPT_YES_NO) {
+-            Str_Append(buf, Msg_GetText(MSG_NO));
+-            Text_Draw(sprite->left, sprite->top, buf, TEXT_ALIGN_CENTER, col, 0.9166667f);
+-        } else if (dlg->prompt == MENU_PROMPT_OK_CANCEL) {
+-            Str_Append(buf, Msg_GetText(MSG_CANCEL));
+-            Text_Draw(sprite->left, sprite->top, buf, TEXT_ALIGN_CENTER, col, 0.9166667f);
+-        }
+-
+-        if (dlg->prompt == MENU_PROMPT_OK_RETRY) {
+-            Str_Append(buf, Msg_GetText(MSG_RETRY));
+-            Text_Draw(sprite->left, sprite->top, buf, TEXT_ALIGN_CENTER, col, 0.9166667f);
+-        }
+-
++        MenuDialog_DrawPrompt(sprite, dlg->prompt, 1, col); /* PC */
+         break;
+     case 503:
+         if (dlg->prompt == MENU_PROMPT_OK) {
+             sprintf(buf, "\201\233\201F"); /* ○： */
+             Str_Append(buf, Msg_GetText(MSG_OK));
+-            Text_Draw(sprite->left, sprite->top, buf, TEXT_ALIGN_CENTER, col, 0.9166667f);
++            KeyHint_DrawPrompt(sprite->left, sprite->top, buf, 0, 0.0f, col, 0.9166667f); /* PC */
+         }
+ 
+         break;
 diff --git a/src/game/ui/menu_sounds.c b/src/game/ui/menu_sounds.c
 new file mode 100644
 index 0000000000000000000000000000000000000000..221012fdf03aacff36182e9541402e69f59c3e99
@@ -2825,18 +2907,19 @@ index f2a0b2ba56144ce942466860514e52d416e2c913..21fcf463e039a18a8b370869193f5e90
          }
  
 diff --git a/src/game/ui/press_start.c b/src/game/ui/press_start.c
-index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263ddbd01d6 100644
+index b80ba62d103596a0d875148f92bf028c4e472066..3c7c3248f8c38f86e44bd2e3edf66641da77992c 100644
 --- a/src/game/ui/press_start.c
 +++ b/src/game/ui/press_start.c
-@@ -2,6 +2,7 @@
+@@ -2,6 +2,8 @@
  #include "game/ui.h"
  #include "game/gfx.h"
  #include "game/input_port.h"
++#include "port/key_hints.h"
 +#include "port/ui_record.h"
  
  Mtx2 press_start_xform = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
  
-@@ -18,6 +19,15 @@ s16 press_start_glow;
+@@ -18,6 +20,15 @@ s16 press_start_glow;
  f32 press_start_exit_time;
  f32 press_start_time;
  
@@ -2852,7 +2935,7 @@ index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263
  void PressStart_Draw(MenuEvent *ev) {
      u32 i;
      UiList *list;
-@@ -77,8 +87,13 @@ void PressStart_Draw(MenuEvent *ev) {
+@@ -77,8 +88,13 @@ void PressStart_Draw(MenuEvent *ev) {
      }
  
      for (i = 0; i < list->count; i++) {
@@ -2866,7 +2949,7 @@ index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263
      }
  }
  
-@@ -146,6 +161,15 @@ void PressStart_Update(MenuEvent *ev) {
+@@ -146,6 +162,15 @@ void PressStart_Update(MenuEvent *ev) {
      press_start_time += 1.0f;
  }
  
@@ -2882,7 +2965,7 @@ index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263
  void PressStart_DrawBg(MenuEvent *ev) {
      u32 i;
      UiList *list;
-@@ -166,7 +190,11 @@ void PressStart_DrawBg(MenuEvent *ev) {
+@@ -166,7 +191,11 @@ void PressStart_DrawBg(MenuEvent *ev) {
  
      for (i = 0; i < list->count; i++) {
          elem = &list->elems[i];
@@ -2894,7 +2977,22 @@ index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263
      }
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -213,6 +241,7 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
+@@ -196,6 +225,14 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
+ 
+     switch (mode) {
+     case 0x65:
++#if !PLATFORM_PS2
++        /* PC: the help line with the player's keys is longer than the symbols' and would run into this */
++        if (port_key_hints_style() != KEY_HINTS_SYMBOLS && menu_current != MENU_PRESS_START &&
++                menu_current != MENU_TITLE) {
++            return;
++        }
++
++#endif
+         col.c.a = PressStart_ScaleAlphaInline(col.c.a, fade);
+         Text_DrawSpaced(
+                 draw->left, draw->top, -1, Msg_GetText(MSG_COPYRIGHT), TEXT_ALIGN_LEFT, col, 0.75f);
+@@ -213,6 +250,7 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
          Ui_FlushSprites();
          GsPkt_BeginAD();
          GsPkt_SetReg(0x42, 0x48);
@@ -2902,7 +3000,7 @@ index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263
          GsPkt_Flush();
          col.w = draw->color.w;
          col.c.a = col.c.a * press_start_glow / 127;
-@@ -237,6 +266,7 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
+@@ -237,6 +275,7 @@ void PressStartProc_DrawBg(UiSpriteDraw *draw, s32 id, u32 mode) {
          Ui_FlushSprites();
          GsPkt_BeginAD();
          GsPkt_SetReg(0x42, 0x44);
@@ -2910,6 +3008,18 @@ index b80ba62d103596a0d875148f92bf028c4e472066..f06fe9fd495996813aa03c7bd8513263
          GsPkt_Flush();
  
          return;
+@@ -271,7 +310,11 @@ static void PressStartProc_DrawPrompt(UiSpriteDraw *draw, s32 id, s32 mode) {
+         break;
+     case 0xC9:
+         col.b[3] = press_start_prompt_alpha[1];
++#if PLATFORM_PS2
+         Text_Draw(draw->left, draw->top, str_push_start, TEXT_ALIGN_LEFT, col, 1.0f);
++#else
++        KeyHint_DrawPushStart(draw->left, draw->top, str_push_start, col); /* PC: the player's own key */
++#endif
+         break;
+     }
+ }
 diff --git a/src/game/ui/save_menu.c b/src/game/ui/save_menu.c
 index a2bd040248effb5f3cc6e4a3f553e825991590d4..c30b4a7251e6195b5e186614f3cba4510a48d6a3 100644
 --- a/src/game/ui/save_menu.c
@@ -3092,13 +3202,14 @@ index 3bf6fb37a258b429b3b927418cd08bce52b2d6b5..52a9d62426e044795e8fd06b827a4f28
  
      if (ev->event == MENU_EV_ENTER) {
 diff --git a/src/game/ui/shop_menu.c b/src/game/ui/shop_menu.c
-index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f8485658c 100644
+index 785516a452e39ad0cddae8ea96996191234001f4..0cf79e7d13ce563d0c629480824b39c27771d3a5 100644
 --- a/src/game/ui/shop_menu.c
 +++ b/src/game/ui/shop_menu.c
-@@ -7,13 +7,14 @@
+@@ -7,13 +7,15 @@
  #include "sdk/math.h"
  #include "game/math.h"
  #include "game/gfx.h"
++#include "port/key_hints.h"
 +#include "port/widescreen.h"
  
  /* s32 ids passed without the s16 conversion of player.h's prototypes; player.h is not included. */
@@ -3112,15 +3223,39 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
  static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32 category);
  
  /* What Menu_DrawSlotLabel hands its label proc, by value: the equipment slot. */
-@@ -62,6 +63,7 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
+@@ -38,6 +40,9 @@ f32 help_text_time;
+ f32 shop_cursor_phase;
+ s32 item_desc_alpha;
+ 
++/* PC: how long the help line may be: clear of the numbers at the left, which the spread menus move away */
++#define HELP_TEXT_ROOM (Ui_SectionsOn() ? 590.0f : 500.0f)
++
+ void Menu_DrawHelpText(s32 menu, s32 help) {
+     UiColor color;
+     TextParam text;
+@@ -55,6 +60,10 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
+         return;
+     }
+ 
++#if !PLATFORM_PS2
++    str = port_hint_text(str); /* PC: the player's own keys in it */
++#endif
++
+     TextParam_Init(&text, str, strlen(str));
+     text.x = 622.0f;
+     text.y = 415.0f;
+@@ -62,6 +71,10 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
      text.width_scale = 1.0f;
      text.scale = 0.7f;
      text.fade_time = 3.0f * (ui_clock - help_text_time);
++#if !PLATFORM_PS2
++    KeyHint_Fit(&text, HELP_TEXT_ROOM);
++#endif
 +    Ui_SetSection(PORT_WIDESCREEN_MENU_RIGHT); /* PC */
      Text_Render(&text, color);
      Text_DrawGlyphs(TEXT_GLYPHS_TRAIL);
  }
-@@ -74,6 +76,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
+@@ -74,6 +87,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
      Vec2 pos;
      f32 dist, rot, dir, dx, dy;
  
@@ -3128,7 +3263,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[10];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -106,7 +109,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
+@@ -106,7 +120,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
  
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
  
@@ -3137,7 +3272,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      char buf[256];
      Mtx2 xform;
      UiColor color;
-@@ -140,7 +143,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
+@@ -140,7 +154,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
          color.w = 0x30808080;
          xform2.x = spr->left;
          xform2.y = spr->top;
@@ -3146,7 +3281,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
          break;
      }
      case 301:
-@@ -150,7 +153,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
+@@ -150,7 +164,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
          xform.m[3] = 1.0f;
          xform.x = spr->left - 5.0f;
          xform.y = spr->top - 4.0f;
@@ -3155,7 +3290,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
          break;
      }
  
-@@ -294,6 +297,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
+@@ -294,6 +308,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
      Vec2 pos;
      f32 dist, rot, dir, dx, dy;
  
@@ -3163,7 +3298,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      list = MenuLayout_Get(LAYOUT_SHOP)->lists[1];
      groups = MenuLayout_GetGroups(LAYOUT_SHOP);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -318,7 +322,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
+@@ -318,7 +333,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
      }
  }
  
@@ -3172,7 +3307,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      Mtx2 xform;
      UiColor color;
      UiColor price_color;
-@@ -367,7 +371,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -367,7 +382,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[16];
@@ -3181,7 +3316,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
  
          return;
      }
-@@ -378,7 +382,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -378,7 +393,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[16];
@@ -3190,7 +3325,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
  
          return;
      }
-@@ -387,7 +391,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -387,7 +402,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
              f32 durability;
              s32 in_stock;
  
@@ -3199,7 +3334,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
              in_stock = 0;
              switch (shop_menu_page) {
              case SHOP_PAGE_BUY:
-@@ -406,16 +410,16 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -406,16 +421,16 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
                  break;
              }
  
@@ -3219,7 +3354,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
                  ItemDefinition *def = &Item_GetTable()[item];
  
                  switch (def->type) {
-@@ -472,7 +476,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -472,7 +487,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[17];
@@ -3228,7 +3363,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
  
          return;
      }
-@@ -483,7 +487,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -483,7 +498,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[17];
@@ -3237,7 +3372,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
  
          return;
      }
-@@ -543,6 +547,14 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -543,6 +558,14 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
      }
  }
  
@@ -3252,7 +3387,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
  void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
      u32 i;
      UiList *list;
-@@ -552,6 +564,7 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
+@@ -552,6 +575,7 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
      f32 dist, rot, dir, dx, dy;
      s32 alpha;
  
@@ -3260,7 +3395,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      list = MenuLayout_Get(LAYOUT_SHOP)->lists[0];
      groups = MenuLayout_GetGroups(LAYOUT_SHOP);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -584,8 +597,13 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
+@@ -584,8 +608,13 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
              elem.x = 108.0f + dist * sinf(rot);
              elem.y = 72.0f + dist * cosf(rot);
          }
@@ -3274,7 +3409,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      }
  }
  
-@@ -671,7 +689,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -671,7 +700,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          xform.m[3] = 1.0f;
          xform.m[0] = 1.0f;
          Color_Pulse(ui_clock, spr->color.b);
@@ -3283,7 +3418,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      }
  
      if (category == mode - 500) {
-@@ -706,7 +724,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -706,7 +735,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          xform.m[3] = 1.0f;
          xform.m[0] = 1.0f;
          Color_Pulse(ui_clock, spr->color.b);
@@ -3292,7 +3427,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      }
  
      if (mode == 5000) {
-@@ -780,6 +798,7 @@ void Menu_DrawItemDesc(s32 shown, s32 item) {
+@@ -780,6 +809,7 @@ void Menu_DrawItemDesc(s32 shown, s32 item) {
      }
  
      color.c.a = item_desc_alpha;
@@ -3300,7 +3435,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..2383f6871af4a6c6e5cdeb9d6eb3369f
      Text_Render(&text, color);
  }
  
-@@ -787,18 +806,33 @@ void Menu_ResetItemDescFade(void) {
+@@ -787,18 +817,33 @@ void Menu_ResetItemDescFade(void) {
      item_desc_alpha = 0;
  }
  
@@ -4756,3 +4891,85 @@ index 336ef9e9a39efd185360dec0918ef6f89f7037b8..941cdbc388db5d872a63bcbfa5ec6b9f
      for (i = 0; i < list->count; i++) {
          list->elems[i].angle = angle;
          Ui_DrawElem(&list->elems[i], &groups[list->elems[i].group]);
+diff --git a/src/game/ui/key_hints.c b/src/game/ui/key_hints.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..384105a8973feab67436ae54e3fd7f4874ae0492
+--- /dev/null
++++ b/src/game/ui/key_hints.c
+@@ -0,0 +1,76 @@
++/* key_hints.c: PC-only. The help lines and prompts with the player's own keys in place of the PS2 pad's symbols
++   (port/include/port/key_hints.h), drawn no wider than their place: keys have longer names than the symbols. */
++#include "game/ee.h"
++#include "game/ui.h"
++#include "sdk/string.h"
++#include "port/key_hints.h"
++
++#define PROMPT_GAP 20.0f   /* between a message box's two prompts */
++#define PROMPT_ROOM 270.0f /* across the box, where they stand */
++#define PROMPT_RIGHT 8.0f  /* the box's middle, right of the point between them */
++
++/* The letters narrowed so that the text's one line takes no more than `room` */
++void KeyHint_Fit(TextParam *t, f32 room) {
++    static u16 wide[512];
++
++    Sjis_ToWide(wide, sizeof(wide), t->text, t->len);
++    t->width_scale = port_hint_narrowing(Text_MeasureWidth(wide, t->spacing, t->scale, 0.0f),
++            Text_MeasureWidth(wide, t->spacing, t->scale, 1.0f), room);
++}
++
++static f32 KeyHint_Width(const char *str, f32 scale, f32 width_scale) {
++    static u16 wide[256];
++
++    Sjis_ToWide(wide, sizeof(wide), (const u8 *)str, (s32)strlen(str));
++
++    return Text_MeasureWidth(wide, 0, scale, width_scale);
++}
++
++/* A message box's prompt `str`, centred on x as Text_Draw has it; `other` is the one beside it, `apart` to the right
++   (to the left: negative), or 0. With longer names than the symbols the two move apart, and then narrow, to stand
++   clear of each other within the box. */
++void KeyHint_DrawPrompt(f32 x, f32 y, const char *str, const char *other, f32 apart, UiColor color, f32 scale) {
++    char keep[256];
++    const char *mine;
++    TextParam t;
++    f32 other_width = 0.0f;
++    f32 from = x;
++
++    mine = port_hint_text(str);
++    if (mine == str) {
++        Text_Draw(x, y, str, TEXT_ALIGN_CENTER, color, scale);
++
++        return;
++    }
++
++    strncpy(keep, mine, sizeof(keep) - 1); /* (port_hint_text's answer lasts until the next) */
++    keep[sizeof(keep) - 1] = 0;
++    TextParam_Init(&t, keep, strlen(keep));
++    if (other != 0) {
++        other_width = KeyHint_Width(port_hint_text(other), scale, 1.0f);
++    }
++
++    t.width_scale = port_hint_pair(
++            KeyHint_Width(keep, scale, 1.0f), other_width, apart, PROMPT_GAP, PROMPT_ROOM, &x);
++    if (x != from) {
++        x += PROMPT_RIGHT;
++    }
++
++    t.align = TEXT_ALIGN_CENTER;
++    t.x = x;
++    t.y = y;
++    t.fade_time = 4096.0f;
++    t.scale = scale;
++    Text_Render(&t, color);
++}
++
++/* The title's "PUSH START" from x, or the player's key in its middle's place */
++void KeyHint_DrawPushStart(f32 x, f32 y, const char *str, UiColor color) {
++    const char *mine = port_hint_push_start(str);
++
++    if (mine != str) {
++        x += 0.5f * (KeyHint_Width(str, 1.0f, 1.0f) - KeyHint_Width(mine, 1.0f, 1.0f));
++    }
++
++    Text_Draw(x, y, mine, TEXT_ALIGN_LEFT, color, 1.0f);
++}

@@ -89,7 +89,23 @@ title), or an item just picked up waits to be taken or put back. A key held as a
 something else there does nothing until it is let go: Escape held as it pauses does not end the pause, and the click
 that closes a message is no attack (`play_pad_latch`, `play_action_amounts_after_menus`).
 
-The game's own help lines still show its circle, cross, triangle and square.
+### The keys in the game's help lines
+
+The disc's help lines and prompts name the pad's buttons by their symbols ("○：OK　×：QUIT"). The port writes the
+player's own in their place, "[E] OK　[Tab] QUIT", in the game's font and in both languages (`port_hint_text`,
+`port/include/port/key_hints.h`, `port/platform/key_hints.c`): the help line at the bottom of every menu, the message
+boxes' prompts and the title's "PUSH START".
+
+- The names are read from the bindings each time the line is drawn, so a rebinding shows at once: the action's first
+  key that does it in the menus, else the key that always does (Enter, Esc, the arrows). The item guide and the item
+  data have no such key: with none bound their part of the line is left out.
+- They follow the device last used, the keyboard at first. A controller's buttons go by its own names (A B X Y, LB;
+  ○ × □ △, L1; a Switch's). A stick counts from half way and the mouse from a real move, so noise changes nothing.
+- Long names are short (L.Shift, Bksp, PgUp, LMB for the left mouse button). A line is measured and its letters
+  narrow when it would run into the numbers at the left; a box's two prompts move apart, then narrow. The title
+  picture's copyright line is not drawn under the card and save lists, where the longer line would cross it.
+- Under a pad script (`--press`), and in a run with no window and no `--key`, the symbols stay, so test pictures stay
+  as they were. `--key-hints symbols|keys|xbox|playstation|nintendo` shows any of them in any run.
 
 ## The port's own
 
@@ -165,7 +181,7 @@ Runs that are tests (`--headless`, `--press` and the like) keep no settings, so 
 For developers, `--key V:INPUT[:HOLD]` holds a key, a mouse button or a controller's input from vblank V through the
 bindings, window or no window (`port/include/port/key_script.h`): `--key 900:Tab --key 1000:mouse.left --key
 1100:pad.b:30`, a binding's name with a full stop for its colon. `--press` gives the pad's buttons as the game reads
-them, past the bindings.
+them, past the bindings. `--bind ACTION:INPUT` changes a binding for the run (`--bind "interact:Left Shift"`).
 
 The player menu's Key Bindings section (docs/PLAYER_MENU.md) chooses the preset and rebinds every action:
 `port_controls_set_binding`, and `port_controls_listen` for the next key, button or stick pushed most of the way,

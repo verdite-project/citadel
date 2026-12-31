@@ -68,6 +68,11 @@ void port_controls_binding_label(int binding, char *out, size_t size) {
     snprintf(out, size, "-");
 }
 
+const PlayFixedInput *play_fixed_inputs(size_t *count) {
+    *count = 0;
+    return NULL;
+}
+
 PortPadState port_controls_read(int keyboard_focused, void *sdl_gamepad, int in_menus) {
     PortPadState state = {0, 0x80, 0x80, 0x80, 0x80};
 
@@ -83,6 +88,10 @@ uint32_t port_controls_read_play(int keyboard_focused, void *sdl_gamepad, int in
     (void)in_menus;
     memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
     return 0;
+}
+
+void port_controls_note_device(const void *sdl_event) {
+    (void)sdl_event;
 }
 
 int port_controls_host_action(const void *sdl_event) {

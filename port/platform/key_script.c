@@ -18,7 +18,7 @@ static int key_count;
 static long long now_vblank = -1;
 
 /* a key's name, or an input's as settings.json has it with '.' for ':' */
-static int input_named(const char *name, int *binding) {
+int port_key_script_input(const char *name, int *binding) {
     static const char *const kinds[] = {"mouse.", "pad.", "trigger.", "joy.", "stick."};
     char text[64];
 
@@ -56,7 +56,7 @@ int port_key_script_add(const char *spec) {
             return 0;
         }
     }
-    if (!input_named(name, &binding)) {
+    if (!port_key_script_input(name, &binding)) {
         return 0;
     }
     keys[key_count].from_vblank = from;
@@ -82,4 +82,17 @@ int port_key_script_down(int binding) {
         }
     }
     return 0;
+}
+
+int port_key_script_device(void) {
+    int device = 0;
+
+    for (int i = 0; i < key_count; i++) {
+        if (keys[i].from_vblank == now_vblank) {
+            int kind = BINDING_KIND(keys[i].binding);
+
+            device = kind == BINDING_KEY || kind == BINDING_MOUSE ? 1 : 2;
+        }
+    }
+    return device;
 }

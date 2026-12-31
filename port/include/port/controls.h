@@ -179,6 +179,10 @@ uint32_t port_controls_read_play(int keyboard_focused, void *sdl_gamepad, int in
 /* (port/platform/window_sdl.c) The port's own action an SDL event presses (a key not repeated, a mouse button, a
    controller's button or trigger or extra button going down), or -1 */
 int port_controls_host_action(const void *sdl_event);
+/* (port/platform/window_sdl.c, every event) The device an event uses, for the game's help lines
+   (port/include/port/key_hints.h): a key, a mouse button, the wheel or a real move of the mouse; a controller's
+   button, or a trigger or a stick well past its noise. */
+void port_controls_note_device(const void *sdl_event);
 
 /* ---- Rebinding (the player menu's Key Bindings, as Holyland's) -----------------------------------------------------
    One slot of the table in use set to a binding (port/ui's Key Bindings: a slot emptied with BINDING_NONE, the

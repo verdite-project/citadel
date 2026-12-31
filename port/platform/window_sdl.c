@@ -23,6 +23,7 @@
 #include "port/flash_recorder.h"
 #include "port/host.h"
 #include "port/input.h"
+#include "port/key_hints.h"
 #include "port/key_script.h"
 #include "port/mouse_lead.h"
 #include "port/mouse_look.h"
@@ -358,6 +359,9 @@ int port_window_open(const PortGsDevice *gpu) {
     vertices_shared = strcmp(SDL_GetRendererName(renderer), "vulkan") == 0;
     vertex_slots = (PortVertexSlots){port_vertex_slots_flush_kind(SDL_GetVersion()), 0};
     learn_screen();
+    if (!port_input_scripted()) {
+        port_key_hints_live();
+    }
     if (dev_menu_init(window, renderer) != 0) {
         port_log("window: no developer menu");
     }
@@ -477,6 +481,7 @@ static void handle_events(void) {
     while (SDL_PollEvent(&event)) {
         int action;
 
+        port_controls_note_device(&event);
         if (port_controls_event(&event) || dev_menu_event(&event) || port_overlay_event(&event)) {
             continue;
         }

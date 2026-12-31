@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "port/controls.h"
+#include "port/key_hints.h"
 #include "port/key_script.h"
 #include "port/mouse_look.h"
 #include "port/play_controls.h"
@@ -708,6 +709,57 @@ int port_controls_host_action(const void *sdl_event) {
         }
     }
     return -1;
+}
+
+/* ---- The device last used --------------------------------------------------------------------- */
+#define USED_AXIS_PUSH 16000  /* a trigger or a stick half way: a worn stick's drift is less */
+#define USED_MOUSE_PIXELS 24.0f /* the mouse moved so far since the controller was used: a nudged desk is less */
+
+static int pad_hints(SDL_JoystickID id) {
+    switch (SDL_GetGamepadTypeForID(id)) {
+    case SDL_GAMEPAD_TYPE_PS3:
+    case SDL_GAMEPAD_TYPE_PS4:
+    case SDL_GAMEPAD_TYPE_PS5:
+        return KEY_HINTS_PLAYSTATION;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+        return KEY_HINTS_NINTENDO;
+    default:
+        return KEY_HINTS_XBOX;
+    }
+}
+
+void port_controls_note_device(const void *sdl_event) {
+    static float mouse_moved;
+    const SDL_Event *event = sdl_event;
+
+    switch (event->type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_WHEEL:
+        port_key_hints_used(KEY_HINTS_KEYS);
+        return;
+    case SDL_EVENT_MOUSE_MOTION:
+        mouse_moved += SDL_fabsf(event->motion.xrel) + SDL_fabsf(event->motion.yrel);
+        if (mouse_moved >= USED_MOUSE_PIXELS) {
+            port_key_hints_used(KEY_HINTS_KEYS);
+        }
+        return;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        mouse_moved = 0.0f;
+        port_key_hints_used(pad_hints(event->gbutton.which));
+        return;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        if (event->gaxis.value > USED_AXIS_PUSH || event->gaxis.value < -USED_AXIS_PUSH) {
+            mouse_moved = 0.0f;
+            port_key_hints_used(pad_hints(event->gaxis.which));
+        }
+        return;
+    default:
+        return;
+    }
 }
 
 /* ---- Rebinding -------------------------------------------------------------------------------- */
