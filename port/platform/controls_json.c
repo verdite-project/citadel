@@ -122,6 +122,7 @@ void port_controls_from_json(const cJSON *object, PortControls *controls) {
     /* ("invert_y" until 2026-12-30, left out: up looked down then, so it was turned on to put that right) */
     controls->invert_y = read_flag(object, "mouse_invert_y", controls->invert_y);
     controls->mouse_lead = read_flag(object, "mouse_lead", controls->mouse_lead);
+    controls->menu_mouse = read_flag(object, "menu_mouse", controls->menu_mouse);
     {
         const cJSON *sensitivity = cJSON_GetObjectItemCaseSensitive(object, "mouse_sensitivity");
 
@@ -175,6 +176,7 @@ cJSON *port_controls_to_json(const PortControls *controls) {
          cJSON_AddNumberToObject(object, "mouse_sensitivity", controls->mouse_sensitivity) != NULL &&
          cJSON_AddBoolToObject(object, "mouse_invert_y", controls->invert_y) != NULL &&
          cJSON_AddBoolToObject(object, "mouse_lead", controls->mouse_lead) != NULL &&
+         cJSON_AddBoolToObject(object, "menu_mouse", controls->menu_mouse) != NULL &&
          cJSON_AddStringToObject(object, "play_preset", play_preset_id(controls->play_preset)) != NULL;
     bindings = ok ? cJSON_AddObjectToObject(object, "bindings") : NULL;
     ok = bindings != NULL;
@@ -194,5 +196,6 @@ int port_controls_same(const PortControls *a, const PortControls *b) {
     return memcmp(a->bindings, b->bindings, sizeof(a->bindings)) == 0 && a->trigger_press == b->trigger_press &&
            a->stick_turn_speed == b->stick_turn_speed && a->invert_stick_x == b->invert_stick_x && a->invert_stick_y == b->invert_stick_y &&
            a->mouse_look == b->mouse_look && a->mouse_sensitivity == b->mouse_sensitivity &&
-           a->invert_y == b->invert_y && a->mouse_lead == b->mouse_lead && a->play_preset == b->play_preset;
+           a->invert_y == b->invert_y && a->mouse_lead == b->mouse_lead && a->menu_mouse == b->menu_mouse &&
+           a->play_preset == b->play_preset;
 }

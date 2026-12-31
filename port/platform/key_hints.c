@@ -285,12 +285,34 @@ static const char *next_hint(const char *text) {
     return text;
 }
 
+/* the buttons named in port_hint_text's last answer */
+static PortHintPart parts[8];
+static int part_count;
+
+int port_hint_parts(const PortHintPart **out) {
+    *out = parts;
+    return part_count;
+}
+
+/* the button a run of symbols is: the first that is no arrow; the right arrow for arrows alone */
+static uint16_t run_button(const char *run, size_t length) {
+    for (size_t at = 0; at < length; at += 2) {
+        uint16_t bit = symbol_at(run + at)->bit;
+
+        if (bit != PAD_LEFT && bit != PAD_RIGHT) {
+            return bit;
+        }
+    }
+    return PAD_RIGHT;
+}
+
 const char *port_hint_text(const char *original) {
     static char line[512];
     const char *text = original;
     int style = port_key_hints_style();
     int found = 0;
 
+    part_count = 0;
     if (text == NULL || style == KEY_HINTS_SYMBOLS) {
         return text;
     }
@@ -309,6 +331,11 @@ const char *port_hint_text(const char *original) {
             if (line[0] != '\0') {
                 append(line, sizeof(line), SJIS_SPACE); /* (one more: the names have spaces of their own) */
             }
+            if (part_count < (int)COUNT(parts)) {
+                parts[part_count].from = strlen(line);
+                parts[part_count].button = run_button(text, length);
+                part_count++;
+            }
             append(line, sizeof(line), "[");
             append(line, sizeof(line), names);
             append(line, sizeof(line), "] ");
@@ -319,6 +346,9 @@ const char *port_hint_text(const char *original) {
         memcpy(one, text, length);
         append(line, sizeof(line), one);
         text += length;
+        if (part_count > 0 && strcmp(one, SJIS_SPACE) != 0 && strcmp(one, " ") != 0) {
+            parts[part_count - 1].to = strlen(line);
+        }
     }
     return found ? line : original;
 }

@@ -13,6 +13,7 @@ PortControls port_controls_defaults(void) {
     controls.trigger_press = PORT_TRIGGER_PRESS_DEFAULT;
     controls.stick_turn_speed = PORT_STICK_TURN_SPEED_DEFAULT;
     controls.mouse_sensitivity = 1.0;
+    controls.menu_mouse = 1;
     controls.play_preset = PLAY_PRESET_DEFAULT;
     return controls;
 }
@@ -94,7 +95,8 @@ void port_controls_note_device(const void *sdl_event) {
     (void)sdl_event;
 }
 
-int port_controls_host_action(const void *sdl_event) {
+int port_controls_host_action(const void *sdl_event, int in_menus) {
+    (void)in_menus;
     (void)sdl_event;
     return -1;
 }

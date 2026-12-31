@@ -73,7 +73,7 @@ index cc0bf95ce695f1d3ec922954abf11979a6babb46..b830098eb602cc0a7800702b879178d1
  
  static inline FxHitRule *Attack_HitRulesInline(FxEmitter *emitter) {
 diff --git a/src/game/player/equip_draw.c b/src/game/player/equip_draw.c
-index e2d88babab1647070267b47f8571d552aeeece2e..50cfb9ba0587c3d5637808a4e300b8119ef71979 100644
+index e2d88babab1647070267b47f8571d552aeeece2e..4d01022f855aaba897503801343538e0b3a4d0bd 100644
 --- a/src/game/player/equip_draw.c
 +++ b/src/game/player/equip_draw.c
 @@ -144,12 +144,23 @@ static void Equip_DrawStatus(MenuEvent *ev, f32 fade) {
@@ -112,6 +112,15 @@ index e2d88babab1647070267b47f8571d552aeeece2e..50cfb9ba0587c3d5637808a4e300b811
          list.pos = -3.0f;
          list.place = EquipProc_Place;
          list.elem_of = 0;
+@@ -249,6 +264,8 @@ static void Equip_Update(MenuEvent *ev) {
+ 
+     cursor = equip_menu.cursor;
+     item_id = (s32)equip_menu_items[cursor];
++    cursor = Ui_MouseRow(ev, equip_menu_slot, cursor, equip_menu_item_count, PAD_CIRCLE); /* PC */
++    Ui_MouseSlot(ev, 0, &equip_menu_slot_pos, equip_menu_slot); /* PC */
+     UiProc_SetMarkedKeys((s16)Equip_GetSlotItem(equip_menu_slot), -2);
+     buttons = ev->buttons;
+     if (buttons & PAD_UP) {
 diff --git a/src/game/player/player.c b/src/game/player/player.c
 index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fe931d0036b51ea3b2bb7b267c3e0d82a08b94d 100644
 --- a/src/game/player/player.c

@@ -20,7 +20,7 @@
 
    settings.json: "controls": {"trigger_press": 50, "stick_turn_speed": 100, "invert_stick_x": false, "invert_stick_y": false,
                                "mouse_look": true, "mouse_sensitivity": 1.0, "mouse_invert_y": false,
-                               "mouse_lead": false,
+                               "mouse_lead": false, "menu_mouse": true,
                                "play_preset": "type_4",
                                "bindings": {"interact": ["key:G", "none", "pad:b", "none"], ...}}
    "bindings" holds only the actions that differ from their defaults (a play action's: its preset's), each as its four
@@ -134,6 +134,7 @@ typedef struct {
     double mouse_sensitivity; /* PORT_MOUSE_SENSITIVITY_MIN to _MAX: 1.0 is 0.15 degrees a pixel */
     int invert_y;       /* the mouse's tilt turned around: up looks down (0 or 1) */
     int mouse_lead;     /* instant mouse look (port/include/port/mouse_lead.h): 0 (the default) or 1 */
+    int menu_mouse;     /* the mouse in the game's menus (port/include/port/menu_mouse.h): 0 or 1 (the default) */
     int play_preset;    /* the PlayPreset the play actions' slots started from (port/include/port/play_controls.h) */
 } PortControls;
 
@@ -177,8 +178,9 @@ PortPadState port_controls_read(int keyboard_focused, void *sdl_gamepad, int in_
    (out[action - PORT_ACTION_PLAY_FIRST]); returns the actions a stick gave the amount of, a bit each */
 uint32_t port_controls_read_play(int keyboard_focused, void *sdl_gamepad, int in_menus, float out[PLAY_ACTION_COUNT]);
 /* (port/platform/window_sdl.c) The port's own action an SDL event presses (a key not repeated, a mouse button, a
-   controller's button or trigger or extra button going down), or -1 */
-int port_controls_host_action(const void *sdl_event);
+   controller's button or trigger or extra button going down), or -1. A turn of the wheel becomes a press for
+   port_controls_read, or in the menus the pointer's (port/include/port/menu_mouse.h). */
+int port_controls_host_action(const void *sdl_event, int in_menus);
 /* (port/platform/window_sdl.c, every event) The device an event uses, for the game's help lines
    (port/include/port/key_hints.h): a key, a mouse button, the wheel or a real move of the mouse; a controller's
    button, or a trigger or a stick well past its noise. */

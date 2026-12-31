@@ -25,6 +25,7 @@
 #include "port/input.h"
 #include "port/key_hints.h"
 #include "port/key_script.h"
+#include "port/menu_mouse.h"
 #include "port/mouse_lead.h"
 #include "port/mouse_look.h"
 #include "port/overlay.h"
@@ -475,6 +476,28 @@ static void look_motion(const SDL_MouseMotionEvent *motion) {
     }
 }
 
+static SDL_FRect picture_rect(void);
+
+/* The pointer in the game's menus (port/include/port/menu_mouse.h), from the window's coordinates to the picture's */
+static void menu_mouse_event(const SDL_Event *event) {
+    int motion = event->type == SDL_EVENT_MOUSE_MOTION;
+    float density = SDL_GetWindowPixelDensity(window);
+    float x = (motion ? event->motion.x : event->button.x) * density;
+    float y = (motion ? event->motion.y : event->button.y) * density;
+    SDL_FRect picture = picture_rect();
+
+    if (mouse_held || picture.w <= 0.0f || picture.h <= 0.0f) {
+        return; /* (mouse look's) */
+    }
+    x = (x - picture.x) * MENU_MOUSE_WIDTH / picture.w;
+    y = (y - picture.y) * MENU_MOUSE_HEIGHT / picture.h;
+    if (motion) {
+        port_menu_mouse_moved(x, y);
+    } else if (event->button.button == SDL_BUTTON_LEFT) {
+        port_menu_mouse_left(event->type == SDL_EVENT_MOUSE_BUTTON_DOWN, x, y);
+    }
+}
+
 static void handle_events(void) {
     SDL_Event event;
 
@@ -485,13 +508,22 @@ static void handle_events(void) {
         if (port_controls_event(&event) || dev_menu_event(&event) || port_overlay_event(&event)) {
             continue;
         }
-        action = port_controls_host_action(&event);
+        action = port_controls_host_action(&event, port_play_in_menus());
         if (action >= PORT_ACTION_HOST_FIRST && host_actions[action - PORT_ACTION_HOST_FIRST] != NULL) {
             host_actions[action - PORT_ACTION_HOST_FIRST]();
         }
         switch (event.type) {
         case SDL_EVENT_MOUSE_MOTION:
             look_motion(&event.motion);
+            menu_mouse_event(&event);
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            menu_mouse_event(&event);
+            break;
+        case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            port_menu_mouse_away();
             break;
         case SDL_EVENT_QUIT:
             port_log("window closed");
@@ -519,6 +551,9 @@ static void handle_events(void) {
         default:
             break;
         }
+    }
+    if (port_overlay_holds_input() || dev_menu_holds_input()) {
+        port_menu_mouse_away(); /* (theirs) */
     }
     port_mouse_look_sweep(port_wall_seconds());
     hold_mouse_for_look();

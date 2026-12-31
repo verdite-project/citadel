@@ -86,6 +86,7 @@ static void controls(void) {
     chosen.controls.stick_turn_speed = 75;
     chosen.controls.invert_stick_y = 1;
     chosen.controls.mouse_look = 0;
+    chosen.controls.menu_mouse = 0;
     chosen.controls.mouse_sensitivity = 2.5;
     chosen.controls.invert_y = 1;
     char *text = port_settings_text(&chosen);
@@ -115,6 +116,9 @@ static void controls(void) {
     CHECK(s.controls.stick_turn_speed == PORT_STICK_TURN_SPEED_MAX);
     s = port_settings_parse("{\"controls\": {\"mouse_sensitivity\": 0.5, \"mouse_look\": false}}", defaults);
     CHECK(s.controls.mouse_sensitivity == 0.5 && s.controls.mouse_look == 0);
+    CHECK(s.controls.menu_mouse == 1); /* (on, unless it says not) */
+    s = port_settings_parse("{\"controls\": {\"menu_mouse\": false}}", defaults);
+    CHECK(s.controls.menu_mouse == 0);
     s = port_settings_parse("{\"controls\": {\"invert_y\": true}}", defaults); /* (the old name: left out) */
     CHECK(s.controls.invert_y == 0);
     s = port_settings_parse("{\"controls\": {\"invert_y\": false, \"mouse_invert_y\": true}}", defaults);
@@ -243,7 +247,7 @@ static void rebinding(void) {
     CHECK(port_controls()->bindings[ACTION_ITEM_DATA][0] == (BINDING_MOUSE | MOUSE_WHEEL_DOWN));
     CHECK((port_controls_read(1, NULL, 1).buttons & PAD_SQUARE) == 0); /* (binding it is not a press) */
     event.wheel.y = -1.0f;
-    port_controls_host_action(&event);
+    port_controls_host_action(&event, 0);
     CHECK((port_controls_read(1, NULL, 1).buttons & PAD_SQUARE) != 0);
     CHECK((port_controls_read(0, NULL, 1).buttons & PAD_SQUARE) == 0); /* (not the window's) */
     SDL_Delay(100);

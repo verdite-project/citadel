@@ -22,6 +22,14 @@ enum {
    symbols show. The answer lasts until the next call. */
 const char *port_hint_text(const char *text);
 
+/* The buttons that answer names, each the bytes [from, to) of it: "[Q] GUIDE", and the pad's bit it stands for (the
+   right one for the arrows); none when it is the text itself */
+typedef struct {
+    size_t from, to;
+    unsigned button;
+} PortHintPart;
+int port_hint_parts(const PortHintPart **parts);
+
 /* The title's "PUSH START" with the player's own START: "PUSH [Enter]", "PUSH [Options]"; the text itself with the
    symbols. Lasts as port_hint_text's. */
 const char *port_hint_push_start(const char *text);

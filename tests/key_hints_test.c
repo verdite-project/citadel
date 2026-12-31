@@ -43,6 +43,27 @@ static void shows(int line, const char *text, const char *want) {
 }
 #define SHOWS(text, want) shows(__LINE__, text, want)
 
+/* the last answer's part `i` is this text and this button */
+static void test_part(int i, const char *answer, const char *text, unsigned button) {
+    const PortHintPart *parts;
+    int count = port_hint_parts(&parts);
+
+    CHECK(i < count && parts[i].button == button && parts[i].to - parts[i].from == strlen(text) &&
+          strncmp(answer + parts[i].from, text, strlen(text)) == 0);
+}
+
+static void test_parts(void) {
+    const PortHintPart *parts;
+    const char *answer = port_hint_text(SHOP_LINE);
+
+    CHECK(port_hint_parts(&parts) == 5);
+    test_part(0, answer, "[A/D] CHANGE", 0x20);
+    test_part(1, answer, "[E] OK", 0x2000);
+    test_part(4, answer, "[Tab] QUIT", 0x4000);
+    port_hint_text("LOCATION");
+    CHECK(port_hint_parts(&parts) == 0);
+}
+
 static void named(int line, const char *input, int style, const char *want) {
     char name[24];
     int binding;
@@ -144,6 +165,7 @@ static void test_lines(void) {
 
     SHOWS(O C "OK" SP X C "QUIT", "[E] OK" GAP "[Tab] QUIT");
     SHOWS(SHOP_LINE, "[A/D] CHANGE" GAP "[E] OK" GAP "[Q] GUIDE" GAP "[F] DATA" GAP "[Tab] QUIT");
+    test_parts();
     SHOWS(GUIDE_LINE, "[A/D] CHANGE" GAP "[E] OK" GAP "[F] DATA" GAP "[Q/Tab] QUIT");
     /* not a button: the multiplication sign, an arrow in a sentence, a two byte letter whose second is a symbol's */
     SHOWS(X " 12", X " 12");
