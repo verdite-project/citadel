@@ -1,9 +1,9 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..5895ef4016a3c0093d6ed39d9afe714bda54ad32
+index 0000000000000000000000000000000000000000..ff8b89abcad18c2ea90cb76f08a4e09abd63bc31
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,1263 @@
+@@ -0,0 +1,1328 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
@@ -886,35 +886,100 @@ index 0000000000000000000000000000000000000000..5895ef4016a3c0093d6ed39d9afe714b
 +}
 +
 +/* A door an item opens is locked while none of the saved flags its script asks after is set (when one says something
-+   else than that it was unlocked, "locked" is only left unsaid) */
++   else than that it was unlocked, "locked" is only left unsaid). Several doors may have their locks in one byte, a bit
++   each: which is this one's is what the item's script sets, and what the door's asks for is what it takes the byte
++   with. Of a gate's leaf only its own lock counts: the rest say whether the whole of it opens */
++#define ARITH_AND 0x704
++#define ARITH_OR 0x804
++#define ARITH_NUMBER 0x40000 /* an operand that is a number in the script itself */
 +typedef struct {
++    s32 map, byte, bits; /* its lock: 0 bits when not known */
++    u32 var, with;       /* the last variable a number was put to, and the number */
++    s32 only;            /* only that is asked after */
 +    s32 asked, set;
++    s32 pending;         /* a flag byte was read into var, its bits not yet judged */
++    s32 value;
 +} Automap_Flags;
 +
-+static s32 Automap_CommandFlags(const u32 *command, void *with) {
++/* that variable <op> a number: the number, else 0 */
++static s32 Automap_ArithNumber(const u32 *command, u32 what, u32 var) {
++    return *command >> 16 == SCR_OP_ARITH && (*command & 0xFFFF) >= 7 && command[5] == what && command[4] == var &&
++                           command[6] == ARITH_NUMBER
++                   ? (s32)(command[7] & 0xFF)
++                   : 0;
++}
++
++/* the item's script: the byte and bits it sets */
++static s32 Automap_CommandLock(const u32 *command, void *with) {
 +    Automap_Flags *flags = with;
++    const u32 op = *command >> 16;
 +
-+    if (*command >> 16 == SCR_CMD_BASE_MAP + 95) { /* MapCmd_GetFlagByte: map, byte */
-+        const s32 map = Automap_ScriptNumber(command, 0), byte = Automap_ScriptNumber(command, 1);
++    if (op == SCR_OP_ARITH && (*command & 0xFFFF) >= 7) {
++        const s32 bits = Automap_ArithNumber(command, ARITH_OR, command[2]);
 +
-+        flags->asked = 1;
-+        Automap_FlagAsked(map, byte);
-+        if (map < 0 || map > 200 || byte < 0 || byte > 32 ||
-+                ((u32)MapState_GetWord(map, (s16)(byte / 4)) >> (byte % 4 * 8) & 0xFF) != 0) {
-+            flags->set = 1;
++        if (bits != 0) {
++            flags->var = command[2];
++            flags->with = (u32)bits;
++        }
++    } else if (op == SCR_CMD_BASE_MAP + 94) { /* MapCmd_SetFlagByte: map, byte, value */
++        const s32 value = Automap_ScriptNumber(command, 2);
++        const s32 bits = value > 0 ? value & 0xFF : value < 0 && flags->with != 0 && command[6] == flags->var
++                                                                       ? (s32)flags->with
++                                                                       : 0;
++
++        if (bits != 0) {
++            flags->map = Automap_ScriptNumber(command, 0);
++            flags->byte = Automap_ScriptNumber(command, 1);
++            flags->bits = bits;
++            return 1;
 +        }
 +    }
 +    return 0;
 +}
 +
-+static s32 Automap_DoorIsLocked(MapObjArea *area, s32 i) {
-+    MapObjEntry *entry = &area->entries[i];
-+    Automap_Flags flags = { 0, 0 };
++static void Automap_JudgeFlag(Automap_Flags *flags, s32 bits) {
++    flags->set |= flags->pending && (flags->value & bits) != 0;
++    flags->pending = 0;
++}
 +
-+    if ((entry->id / 100 & EVENT_ITEM) == 0) {
++static s32 Automap_CommandFlags(const u32 *command, void *with) {
++    Automap_Flags *flags = with;
++    const s32 bits = flags->pending ? Automap_ArithNumber(command, ARITH_AND, flags->var) : 0;
++
++    Automap_JudgeFlag(flags, bits != 0 ? bits : 0xFF);
++    if (*command >> 16 == SCR_CMD_BASE_MAP + 95) { /* MapCmd_GetFlagByte: map, byte */
++        const s32 map = Automap_ScriptNumber(command, 0), byte = Automap_ScriptNumber(command, 1);
++        const s32 own = flags->bits != 0 && map == flags->map && byte == flags->byte;
++
++        flags->asked = 1;
++        Automap_FlagAsked(map, byte);
++        if (map < 0 || map > 200 || byte < 0 || byte > 32) {
++            flags->set |= !flags->only;
++            return 0;
++        }
++        flags->value = (s32)(((u32)MapState_GetWord(map, (s16)(byte / 4)) >> (byte % 4 * 8)) & 0xFF);
++        flags->var = command[6];
++        flags->pending = !flags->only;
++        if (own) {
++            flags->set |= (flags->value & flags->bits) != 0;
++            flags->pending = 0;
++        }
++    }
++    return 0;
++}
++
++static s32 Automap_DoorIsLocked(MapObjArea *area, const Automap_Door *door) {
++    const s32 id = area->entries[door->object].id;
++    Automap_Flags flags;
++
++    if ((id / 100 & EVENT_ITEM) == 0) {
 +        return 0;
 +    }
-+    Automap_ScriptEach(*area->script, entry->id % 100 + EVENT_USE * 100, Automap_CommandFlags, &flags);
++    memset(&flags, 0, sizeof(flags));
++    Automap_ScriptEach(*area->script, id % 100 + EVENT_ITEM * 100, Automap_CommandLock, &flags);
++    flags.only = door->leaf_count != 0 && flags.bits != 0;
++    Automap_ScriptEach(*area->script, id % 100 + EVENT_USE * 100, Automap_CommandFlags, &flags);
++    Automap_JudgeFlag(&flags, 0xFF);
 +    return flags.asked && !flags.set;
 +}
 +
@@ -1013,7 +1078,7 @@ index 0000000000000000000000000000000000000000..5895ef4016a3c0093d6ed39d9afe714b
 +        if (door != NULL && door->measured) {
 +            m->kind = PORT_AUTOMAP_MARK_DOOR;
 +            m->flags = Automap_DoorIsOpen(area, door)  ? PORT_AUTOMAP_MARK_OPEN
-+                       : Automap_DoorIsLocked(area, i) ? PORT_AUTOMAP_MARK_LOCKED
++                       : Automap_DoorIsLocked(area, door) ? PORT_AUTOMAP_MARK_LOCKED
 +                                                       : 0;
 +        } else {
 +            m->kind = PORT_AUTOMAP_MARK_MECHANISM;

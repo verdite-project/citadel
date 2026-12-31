@@ -135,7 +135,9 @@ signs are that place's only.
     behind the cheat.
     It is open when nothing of it is met through its middle at half its height (checked every 10 frames; it shuts
     itself again behind the player), and locked when an item opens it and none of the saved flags its script asks after
-    is set. Which item is not said. A door that is shut for another reason is only "Door".
+    is set: of a byte that keeps several doors' locks only its own bits, which are what the item's script sets, and of a
+    gate's leaf only its own lock (`Automap_DoorIsLocked`). Which item is not said. A door that is shut for another
+    reason is only "Door".
   - Something to read (`Automap_IsMessage`) is a `MAP_OBJ_STATIC` with a script for the use button and for nothing else,
     which shows a line of its area's own (`MapCmd_ShowMapMessage`, 1000 and up) or a picture over the screen
     (`MapCmd_RunAction` 9, `MapSheet_Open`) and has no command but those that takes (closing the box, waiting, the busy
@@ -306,6 +308,21 @@ The unseen flushes take 0.04 ms of a 240 Hz picture's 4.2; the pictures come as 
   the same from the disc and loaded. With no cheat one beside a floor seen shows, its area loaded or not, and one of the
   same area whose floor was not seen does not. 1300 vblanks with the automap off, on, and on with every cheat, a
   message read among them: `--record-gs` byte for byte the same, and with no cheat the fog's and shapes' files as before.
+
+## Checked (2026-12-30: a map a place, doors, pictures to read)
+
+- All 15 places looked at with every cheat on. Of the 16 links between places each has one crossing: 32 signs, each with
+  its way back; one can be walked one way only and says so on its far side. None is a drop, a lift or a warp.
+- A played save with no cheat and with every cheat: the name under the mouse, a click, back, home, Tab; "???" at a
+  crossing seen into a place not explored. The mouse, a drag begun on a sign, the keys and a pad's buttons with events
+  made inside a hidden window (a temporary build), not with a real mouse or controller.
+- The minimap over a crossing, the player moved over it in short steps (not walked): no jump and no flicker.
+- Doors: a door opened in a run says so; a quick save made with it open and loaded again: a door still. Read off the disc
+  against loaded again, a new game begun in each area: as before, and the doors and what is locked the same in all 39
+  that come into play.
+- What shows a picture: 12 of the 13 stood before in the game (the last is in area 52), each a drawing on a wall; all 37
+  messages have a floor near enough to be seen from.
+- `--record-gs` with the automap off, on, and on with every cheat: the same.
 
 ## Checked (2026-12-23: doors, people, enemies)
 
