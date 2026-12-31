@@ -2,6 +2,7 @@
    from its triangles as the game's side hands them over, kept while the game runs), the fog of war (what the player
    has come near), and the full map's state. The game's thread. */
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -29,6 +30,12 @@ typedef struct {
     int breakables; /* those of them that are walls that break */
     int from_game;  /* built from the game, not from its shape file (which may be older than those) */
     int old;        /* what was seen of it is from a version before 4 (forget_behind) */
+    int unvisited;  /* read off the disc, with nothing known of it before: no fog to keep */
+    uint32_t parts; /* port_automap_build_parts */
+    PortAutomapMarker *markers; /* what it holds */
+    int marker_count;
+    PortAutomapPlace found[PORT_AUTOMAP_PLACES]; /* the places there are to save, trade..., used or not */
+    int found_count;
     int triangle_room;
     PortAutomapLink links[PORT_AUTOMAP_LINKS];
     PortAutomapPlace places[PORT_AUTOMAP_PLACES]; /* where the player used a save point, a merchant... */
@@ -53,6 +60,8 @@ static struct {
     unsigned fog_version; /* port_automap_fog_version */
     PortAutomapPlayer saw; /* where the player stood as it last looked about (plan_see) */
     int look;              /* 1: it looks again wherever it stands (another plan, a door opened) */
+    void (*fill)(void);    /* port_automap_set_filler */
+    unsigned loads;        /* port_automap_loads */
 } automap = {.shown = -1, .building = -1};
 
 /* ---- Settings ---------------------------------------------------------------------------------------------------- */
@@ -103,6 +112,7 @@ static void plan_free(Plan *plan) {
     free(plan->triangles);
     free(plan->wall_from);
     free(plan->wall_of);
+    free(plan->markers);
     memset(plan, 0, sizeof(*plan));
     plan->view.map = -1;
 }
@@ -230,6 +240,8 @@ void port_automap_build_begin(int map, float x_min, float z_min, float x_max, fl
         return; /* (more areas than the game has) */
     }
     plan = &automap.plans[index];
+    plan->parts = 0;
+    plan->unvisited |= plan->seen == NULL;
     now.width = cells_across(&now.x0, x_max);
     now.height = cells_across(&now.z0, z_max);
     free(plan->layers);
@@ -717,8 +729,11 @@ static void build_end(int show) {
     plan->shape.version = plan->view.version;
     walls_index(plan);
     plan->from_game = show;
+    plan->unvisited &= !show;
     forget_behind(plan);
-    automap.look = 1;
+    if (show || automap.building == automap.shown) {
+        automap.look = 1;
+    }
     if (show) {
         automap.shown = automap.building;
     }
@@ -728,6 +743,20 @@ static void build_end(int show) {
 void port_automap_build_end(void) { build_end(1); }
 
 void port_automap_build_end_aside(void) { build_end(0); }
+
+void port_automap_build_parts(uint32_t parts) {
+    if (automap.building >= 0) {
+        automap.plans[automap.building].parts = parts;
+    }
+}
+
+uint32_t port_automap_parts_of(int map, int live) {
+    const int index = plan_find(map);
+
+    return index >= 0 && automap.plans[index].view.layers != NULL && (!live || automap.plans[index].from_game)
+               ? automap.plans[index].parts
+               : 0;
+}
 
 const PortAutomapPlan *port_automap_plan_of(int map) {
     const int index = plan_find(map);
@@ -743,6 +772,46 @@ int port_automap_area_seen(int map) {
     const int index = plan_find(map);
 
     return index >= 0 && automap.plans[index].seen_cells > 0;
+}
+
+/* The least of the game's doors measures 350 by 280, as wide as a player who goes through needs; what else plays its own
+   motions as it is worked is a pedestal's 124 by 228. A wall that looks like the rest until it opens is as deep as it is
+   wide in some places: those are left as they are, no doors */
+#define DOOR_WIDE 320.0f
+#define DOOR_HIGH 260.0f
+#define DOOR_FLAT 0.65f
+
+int port_automap_fills_passage(float wide, float deep, float high) {
+    return wide >= DOOR_WIDE && high >= DOOR_HIGH && deep <= wide * DOOR_FLAT;
+}
+
+int port_automap_to_read(int command, int argument) {
+    switch (command) {
+    case 0: /* MapCmd_ShowMapMessage: area * 1000 + line; under 1000 it is one said all over the game */
+        return argument >= 1000;
+    case 1:  /* MapCmd_ShowMessage: the same line, when the area has none of that number */
+    case 65: /* MapCmd_AdjustBusy: keeps count of those waiting */
+        return 0;
+    case 10: /* MapCmd_RunAction: 5 closes the box, 9 shows a picture over the screen (MapSheet_Open) */
+        return argument == 9 ? 1 : argument == 5 ? 0 : -1;
+    }
+    return -1;
+}
+
+int port_automap_area_beside(int map) {
+    for (int i = 0; i < automap.count; i++) {
+        const PortAutomapShape *shape = &automap.plans[i].shape;
+
+        if (automap.plans[i].seen_cells <= 0 || automap.plans[i].view.map / 10 == map / 10) {
+            continue;
+        }
+        for (int k = 0; k < shape->link_count; k++) {
+            if (shape->links[k].to == map) {
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 const PortAutomapShape *port_automap_shape(int map) {
@@ -776,7 +845,26 @@ void port_automap_forget(void) {
     automap.building = -1;
     automap.full_open = 0;
     automap.fog_version++;
+    automap.loads++;
     actors_forget();
+}
+
+unsigned port_automap_loads(void) { return automap.loads; }
+
+void port_automap_loaded(void) { automap.loads++; }
+
+void port_automap_set_filler(void (*fill)(void)) { automap.fill = fill; }
+
+void port_automap_held_poll(void) {
+    PortAutomapPlayer player;
+
+    port_automap_player(&player);
+    if (automap.fill != NULL && port_automap.enabled && player.in_play) {
+        const uint32_t mode = port_ee_float_begin();
+
+        automap.fill();
+        port_host_float_end(mode);
+    }
 }
 
 /* ---- The player -------------------------------------------------------------------------------------------------- */
@@ -1222,6 +1310,19 @@ int port_automap_places_of(int map, const PortAutomapPlace **list) {
     return index >= 0 ? automap.plans[index].place_count : 0;
 }
 
+/* one of the plan's places used is this one */
+static int place_known(const Plan *plan, const PortAutomapPlace *place) {
+    for (int i = 0; i < plan->place_count; i++) {
+        const PortAutomapPlace *p = &plan->places[i];
+
+        if (p->kind == place->kind && fabsf(p->y - place->y) < PORT_AUTOMAP_PLACE_NEAR &&
+            hypotf(p->x - place->x, p->z - place->z) < PORT_AUTOMAP_PLACE_NEAR) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 void port_automap_place_used(int kind) {
     const PortAutomapPlayer *at = &automap.player;
     const int index = port_automap.enabled && at->in_play ? plan_find(at->map) : -1;
@@ -1231,19 +1332,44 @@ void port_automap_place_used(int kind) {
         return;
     }
     plan = &automap.plans[index];
-    for (int i = 0; i < plan->place_count; i++) {
-        const PortAutomapPlace *p = &plan->places[i];
-
-        if (p->kind == kind && fabsf(p->y - at->y) < PORT_AUTOMAP_PLACE_NEAR &&
-            hypotf(p->x - at->x, p->z - at->z) < PORT_AUTOMAP_PLACE_NEAR) {
-            return;
-        }
+    if (place_known(plan, &(PortAutomapPlace){kind, at->x, at->y, at->z})) {
+        return;
     }
     if (plan->place_count < PORT_AUTOMAP_PLACES) {
         plan->places[plan->place_count++] = (PortAutomapPlace){kind, at->x, at->y, at->z};
         fog_changed(plan);
         port_log("[automap] a place used in area %d: kind %d", at->map, kind);
     }
+}
+
+void port_automap_set_found(int map, const PortAutomapPlace *list, int count) {
+    const int index = plan_find(map);
+    Plan *plan;
+
+    if (index < 0) {
+        return;
+    }
+    plan = &automap.plans[index];
+    plan->found_count = 0;
+    for (int i = 0; list != NULL && i < count && plan->found_count < PORT_AUTOMAP_PLACES; i++) {
+        if (list[i].kind >= 0 && list[i].kind < PORT_AUTOMAP_PLACE_KINDS && isfinite(list[i].x) && isfinite(list[i].y) &&
+            isfinite(list[i].z)) {
+            plan->found[plan->found_count++] = list[i];
+        }
+    }
+    plan_changed(plan);
+}
+
+int port_automap_found_of(int map, PortAutomapPlace *list) {
+    const int index = plan_find(map);
+    int count = 0;
+
+    for (int i = 0; index >= 0 && i < automap.plans[index].found_count; i++) {
+        if (!place_known(&automap.plans[index], &automap.plans[index].found[i])) {
+            list[count++] = automap.plans[index].found[i];
+        }
+    }
+    return count;
 }
 
 /* ---- The fog kept ------------------------------------------------------------------------------------------------
@@ -1331,14 +1457,14 @@ size_t port_automap_serialize(uint8_t **out) {
 
     *out = NULL;
     for (int i = 0; i < automap.count; i++) {
-        areas += automap.plans[i].seen != NULL;
+        areas += automap.plans[i].seen != NULL && !automap.plans[i].unvisited;
     }
     ok = bytes_put(&b, fog_magic, 8) && bytes_put32(&b, FOG_VERSION) && bytes_put32(&b, areas);
     for (int i = 0; ok && i < automap.count; i++) {
         const Plan *plan = &automap.plans[i];
         size_t cells = (size_t)plan->view.width * (size_t)plan->view.height;
 
-        if (plan->seen == NULL) {
+        if (plan->seen == NULL || plan->unvisited) {
             continue;
         }
         ok = bytes_put32(&b, (uint32_t)plan->view.map) && bytes_put32(&b, (uint32_t)plan->view.width) &&
@@ -1566,6 +1692,7 @@ static void fog_take(FogRecord *r) {
     memcpy(plan->ways, r->ways, sizeof(plan->ways));
     plan->way_count = r->way_count;
     plan->old = r->old;
+    plan->unvisited = 0;
     plan->view.seen = plan->seen;
     plan->seen_cells = 0;
     for (size_t c = 0; c < cells; c++) {
@@ -1805,38 +1932,42 @@ void port_automap_spawn_now(int map, int i, int left, int out) {
 }
 
 /* ---- Markers ----------------------------------------------------------------------------------------------------- */
-static struct {
-    PortAutomapMarker list[PORT_AUTOMAP_MARKERS];
-    int count;
-    int map;
-} markers = {.map = -1};
-
 void port_automap_set_markers(int map, const PortAutomapMarker *list, int count) {
+    const int index = plan_find(map);
+    PortAutomapMarker *kept = NULL;
+    Plan *plan;
+
+    if (index < 0) {
+        return;
+    }
+    plan = &automap.plans[index];
     if (count < 0 || list == NULL) {
         count = 0;
     }
     if (count > PORT_AUTOMAP_MARKERS) {
         count = PORT_AUTOMAP_MARKERS;
     }
-    if (markers.map == map && markers.count == count &&
-        (count == 0 || memcmp(markers.list, list, (size_t)count * sizeof(*list)) == 0)) {
+    if (plan->marker_count == count && (count == 0 || memcmp(plan->markers, list, (size_t)count * sizeof(*list)) == 0)) {
         return; /* (the same: the drawing is not made again) */
     }
     if (count > 0) {
-        memcpy(markers.list, list, (size_t)count * sizeof(*list));
+        kept = malloc((size_t)count * sizeof(*list));
+        if (kept == NULL) {
+            return;
+        }
+        memcpy(kept, list, (size_t)count * sizeof(*list));
     }
-    markers.count = count;
-    markers.map = map;
-    if (automap.shown >= 0 && automap.plans[automap.shown].view.map == map) {
-        plan_changed(&automap.plans[automap.shown]);
-    }
+    free(plan->markers);
+    plan->markers = kept;
+    plan->marker_count = count;
+    plan_changed(plan);
 }
 
-int port_automap_markers(const PortAutomapMarker **list) {
-    const PortAutomapPlan *plan = port_automap_plan();
+int port_automap_markers_of(int map, const PortAutomapMarker **list) {
+    const int index = plan_find(map);
 
-    *list = markers.list;
-    return plan != NULL && plan->map == markers.map ? markers.count : 0;
+    *list = index >= 0 ? automap.plans[index].markers : NULL;
+    return index >= 0 ? automap.plans[index].marker_count : 0;
 }
 
 /* ---- Ways between areas ------------------------------------------------------------------------------------------ */
@@ -1951,4 +2082,46 @@ int port_automap_ways(const PortAutomapWay **list) {
         return 0;
     }
     return port_automap_ways_of(automap.plans[automap.shown].view.map, list);
+}
+
+/* ---- What is known, for a comparison ---------------------------------------------------------------------------- */
+void port_automap_dump(void) {
+    for (int n = 0; n < automap.count; n++) {
+        const Plan *plan = &automap.plans[n];
+        const int map = plan->view.map;
+        uint32_t hash = 2166136261u;
+        PortAutomapPlace found[PORT_AUTOMAP_PLACES];
+        const PortAutomapSpawn *spawns = NULL;
+        const int spawn_count = port_automap_spawns_of(map, &spawns);
+
+        for (int i = 0; plan->triangles != NULL && i < plan->shape.triangle_count; i++) {
+            const uint8_t *bytes = (const uint8_t *)plan->triangles[i].p;
+
+            for (size_t k = 0; k < sizeof(plan->triangles[i].p); k++) {
+                hash = (hash ^ bytes[k]) * 16777619u;
+            }
+        }
+        fprintf(stderr, "map-dump %d shape %s %d %08x parts %08x\n", map, plan->from_game ? "game" : "aside",
+                plan->shape.triangle_count, (unsigned)hash, (unsigned)plan->parts);
+        for (int i = 0; i < plan->shape.link_count; i++) {
+            const PortAutomapLink *l = &plan->shape.links[i];
+
+            fprintf(stderr, "map-dump %d link %d %.0f %.0f %.0f\n", map, l->to, (double)l->x, (double)l->y, (double)l->z);
+        }
+        for (int i = 0; i < plan->marker_count; i++) {
+            const PortAutomapMarker *m = &plan->markers[i];
+
+            fprintf(stderr, "map-dump %d marker %d %d %d %.0f %.0f %.0f\n", map, m->kind, m->flags, m->item, (double)m->x,
+                    (double)m->y, (double)m->z);
+        }
+        for (int i = 0; i < spawn_count; i++) {
+            fprintf(stderr, "map-dump %d spawn %d %d %d %.0f %.0f %.0f left %d\n", map, spawns[i].id, spawns[i].most,
+                    spawns[i].creature, (double)spawns[i].x, (double)spawns[i].y, (double)spawns[i].z, spawns[i].left);
+        }
+        for (int i = 0; i < plan->found_count; i++) {
+            found[i] = plan->found[i];
+            fprintf(stderr, "map-dump %d place %d %.0f %.0f %.0f\n", map, found[i].kind, (double)found[i].x,
+                    (double)found[i].y, (double)found[i].z);
+        }
+    }
 }

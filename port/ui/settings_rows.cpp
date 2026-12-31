@@ -878,9 +878,10 @@ const SettingRow interface_rows[] = {
      RowKind::toggle, off_on, {}, get_pickup_card, set_pickup_card},
     {"Automap",
      "A map drawn from the world's own floors and walls, that fills in with what you see as you explore. M shows "
-     "all of it, the game held under it: drag or arrows to move, the wheel to zoom, Page Up and Down for the levels "
-     "above and below. A minimap shows the part about you.\nPlaces you have saved, traded, healed or repaired at "
-     "are marked.",
+     "the whole of the place you are in, the game held under it: drag or arrows to move, the wheel to zoom, Page Up and "
+     "Down for the levels above and below. Click a way into another place to see its map: Backspace goes back, Home to "
+     "yours, Tab through them all. A minimap shows the part about you.\nPlaces you have saved, traded, healed or repaired at "
+     "are marked, and messages to read where you have been.",
      RowKind::toggle, off_on, {}, get_automap, set_automap},
     {"Minimap", "The part of the map about you, in a corner, while you play.", RowKind::toggle, off_on, {},
      get_minimap, set_minimap, nullptr, nullptr, nullptr, automap_on},
@@ -1319,21 +1320,22 @@ const SettingRow cheats_rows[] = {
      RowKind::choice, crosshairs, {}, get_crosshair, set_crosshair},
     {"Map", "", RowKind::heading},
     {"Items on Map",
-     "The map also shows, where you have been, what lies there to take: items, remains to search and things that "
-     "hold an item.\nNeeds Interface's Automap.",
+     "The map also shows, where you have been (with Whole Map, everywhere), what lies there to take: items, remains "
+     "to search and things that hold an item.\nNeeds Interface's Automap.",
      RowKind::toggle, off_on, {}, get_map_items, set_map_items, nullptr, nullptr, nullptr, automap_on},
     {"Mechanisms on Map",
-     "The map also shows, where you have been, what can be worked: doors, levers, switches and the like.\nNeeds "
+     "The map also shows, where you have been (with Whole Map, everywhere), what can be worked: doors, levers, "
+     "switches and the like, and the places to save, trade, heal and repair that you have not used yet.\nNeeds "
      "Interface's Automap.",
      RowKind::toggle, off_on, {}, get_map_mechanisms, set_map_mechanisms, nullptr, nullptr, nullptr, automap_on},
     {"Enemies on Map",
-     "The map also shows, where you have been, the enemies that live there, where they are as they move, and a faint "
-     "ring where more may still appear, until those are killed too. (People who mean you no harm are on the map "
+     "The map also shows, where you have been (with Whole Map, everywhere), the enemies that live there, where they "
+     "are as they move, and a faint ring where more may still appear, until those are killed too. (People who mean you no harm are on the map "
      "without this.)\nNeeds Interface's Automap.",
      RowKind::toggle, off_on, {}, get_map_enemies, set_map_enemies, nullptr, nullptr, nullptr, automap_on},
     {"Whole Map",
-     "The areas you have been in are drawn whole, seen or not. What you have really seen is kept, and is shown "
-     "again once this is off.\nNeeds Interface's Automap.",
+     "Every place of the game has its map from the start, whole, been there or not, with the spots to save, trade, "
+     "heal and repair. What you have really seen is kept, and is all that shows again once this is off.\nNeeds Interface's Automap.",
      RowKind::toggle, off_on, {}, get_map_reveal, set_map_reveal, nullptr, nullptr, nullptr, automap_on},
     {"Teleport", "", RowKind::heading},
     {"Map Number", "The map to go to. Several maps can share a place's name.", RowKind::number, {}, {0, 0, 1},

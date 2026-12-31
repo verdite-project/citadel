@@ -258,6 +258,8 @@ add_library(sta_port STATIC
     port/platform/stats.c
     port/platform/automap.c
     port/platform/automap_files.c
+    port/platform/automap_disc.c
+    port/platform/arc_file.c
     port/platform/adaptive_sync.c
     port/platform/refresh_clock.c
     port/platform/vertex_slots.c
@@ -528,7 +530,7 @@ if(SDL3_FOUND)
         port/ui/player_menu.cpp port/ui/menu_model.cpp port/ui/settings_rows.cpp port/ui/setting_row.cpp
         port/ui/setup_model.cpp port/ui/setup_pages.cpp port/ui/setup_view.cpp
         port/ui/rows_rml.cpp port/ui/stats_overlay.cpp port/ui/stats_text.cpp
-        port/ui/automap_view.cpp port/ui/automap_draw.cpp port/ui/automap_chart.cpp port/ui/pad_glyphs.cpp port/ui/menu_hint.cpp port/ui/overlay_check.cpp)
+        port/ui/automap_view.cpp port/ui/automap_draw.cpp port/ui/automap_chart.cpp port/ui/automap_places.cpp port/ui/pad_glyphs.cpp port/ui/menu_hint.cpp port/ui/overlay_check.cpp)
     target_include_directories(sta_overlay PRIVATE port/include port/ui)
     # (it calls back into the port: the host's load, the profile run, the log; CMake repeats the two static libraries)
     target_link_libraries(sta_overlay PRIVATE sta_subtitles sta_rmlui SDL3::SDL3 sta_zone_record sta_sampler sta_port sta_key_pictures)
@@ -626,6 +628,10 @@ add_executable(automap_test tests/automap_test.c port/platform/automap.c)
 target_include_directories(automap_test PRIVATE port/include)
 target_link_libraries(automap_test PRIVATE m)
 add_test(NAME automap COMMAND automap_test)
+add_executable(arc_file_test tests/arc_file_test.c port/platform/arc_file.c)
+target_include_directories(arc_file_test PRIVATE port/include)
+target_compile_options(arc_file_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME arc_file COMMAND arc_file_test)
 add_executable(teleport_test tests/teleport_test.c port/platform/teleport.c)
 target_include_directories(teleport_test PRIVATE port/include)
 target_compile_options(teleport_test PRIVATE -Wall -Wextra -Wshadow)
@@ -721,7 +727,8 @@ target_include_directories(ui_stats_test PRIVATE port/ui port/include)
 set_target_properties(ui_stats_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(ui_stats_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME ui_stats COMMAND ui_stats_test)
-add_executable(ui_automap_test tests/ui_automap_test.cpp port/ui/automap_draw.cpp port/ui/automap_chart.cpp)
+add_executable(ui_automap_test tests/ui_automap_test.cpp port/ui/automap_draw.cpp port/ui/automap_chart.cpp
+    port/ui/automap_places.cpp)
 target_include_directories(ui_automap_test PRIVATE port/ui port/include)
 set_target_properties(ui_automap_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(ui_automap_test PRIVATE -Wall -Wextra -Wshadow)

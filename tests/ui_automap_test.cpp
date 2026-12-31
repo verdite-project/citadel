@@ -4,6 +4,7 @@
 // the arrow the way the player faces (-z up), its left the player's left; the names.
 #include "automap_chart.hpp"
 #include "automap_draw.hpp"
+#include "automap_places.hpp"
 
 #include <algorithm>
 #include <array>
@@ -202,6 +203,21 @@ void drawing() {
     chart_mesh(areas, all, mesh);
     CHECK(look_at_world(mesh, 200, 100).a > 0.99f && look_at_world(mesh, 350, 50).a > 0.99f);
 
+    // another area far below: left out where levels are kept apart, and never the first
+    TestArea under(2);
+    under.floor(0, 0, 4000, 2000, 3000);
+    under.make();
+    ChartArea levels[] = {t.at(), under.at()};
+    const size_t alone = mesh.indices.size();
+    chart_mesh(levels, all, mesh);
+    CHECK(mesh.indices.size() > alone);
+    all.levels_apart = 1650;
+    chart_mesh(levels, all, mesh);
+    CHECK(mesh.indices.size() == alone);
+    all.floor_y = 9000;
+    chart_mesh(levels, all, mesh);
+    CHECK(!mesh.indices.empty());
+
     // the west half seen: there whole, softly gone a cell past it
     t.see(0, 0, 2000, 2000);
     chart_mesh(areas, look(), mesh);
@@ -277,6 +293,30 @@ void borders() {
     CHECK(!line_there() && look_at_world(mesh, 300, 50).a > 0.99f);
 }
 
+// Something to read, in a wall or on it: by the floor it is read from
+void read_from() {
+    // a hall, a wall two cells thick, another hall; and a hall far under the first
+    TestArea t(1);
+    t.floor(0, 0, 1000, 1000, 0);
+    t.floor(1200, 0, 2200, 1000, 0);
+    t.floor(0, 0, 1000, 1000, 1200);
+    t.make();
+    const auto shows = [&](float x, float y, float z) { return automap_seen_before(t.plan, x, y, z, 3); };
+    const auto see = [&](int i, int j, uint8_t layers) { // a cell's
+        t.seen[size_t(j) * size_t(t.plan.width) + size_t(i)] = layers;
+    };
+    CHECK(!shows(950, -200, 500) && !shows(1050, -200, 500)); // nothing seen
+    see(9, 5, 2);
+    CHECK(!shows(950, -200, 500)); // the hall under it only
+    see(9, 5, 1);
+    CHECK(shows(950, -200, 500) && !shows(950, 1000, 500) && !shows(950, -900, 500));
+    CHECK(shows(1050, -200, 500) && !shows(1150, -200, 500)); // the side of the wall it is on
+    CHECK(!shows(1050, -200, 900)); // the floor before it, not one farther along
+    see(12, 5, 1);
+    CHECK(shows(1150, -200, 500));
+    CHECK(!shows(-9000, 0, 0) && !shows(NAN, 0, 0) && !shows(1700, -200, 1900));
+}
+
 void views() {
     TestArea t(1);
     t.floor(0, 0, 4000, 4000, 0);
@@ -305,9 +345,11 @@ void views() {
     // over a floor not seen, over no floor near what was seen, and far from it
     CHECK(automap_seen_about(t.plan, 1050, 1050, 3) && !automap_seen_about(t.plan, 50, 50, 3));
     CHECK(!automap_seen_about(t.plan, -9000, 1050, 3) && !automap_seen_about(t.plan, NAN, 0, 3));
+    read_from();
 }
 
 void signs() {
+    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_MESSAGE, 0) == MapIcon::message);
     for (int i = 0; i < MAP_ICONS; i++) {
         ChartMesh mesh;
         automap_icon(mesh, static_cast<MapIcon>(i), 50, 50, 10, 1);
@@ -382,6 +424,7 @@ void labels() {
     CHECK(automap_spawn_label(spot(1, 0)) == "Cave Rat, not here now (1 more)");
     CHECK(automap_spawn_label({1, 3, 1, 0, 0, 0, 0, -1}) == "Enemy, not here now (1 more)");
     CHECK(automap_place_label(PORT_AUTOMAP_PLACE_MERCHANT) == "Merchant");
+    CHECK(said(PORT_AUTOMAP_MARK_MESSAGE, 0, 0) == "Message");
     english = false;
     CHECK(said(PORT_AUTOMAP_MARK_ITEM, 0, 4) == "Item" && said(PORT_AUTOMAP_MARK_CONTAINER, 0, 4) == "Holds something");
     english = true;
@@ -398,6 +441,120 @@ void names() {
     CHECK(automap_area_name(22) == "Area 22");
 }
 
+// one map a named place
+void places() {
+    const PortAutomapLink from10[] = {{11, 100, 5, 0}}, from11[] = {{10, -100, -5, 0}, {12, 0, 0, 200}, {22, 9, 9, 9}},
+                          from12[] = {{13, 10, 0, 0}}, from22[] = {{11, -9, -9, -9}}, from60[] = {{61, 1, 0, 0}};
+    std::vector<KnownArea> known = {{22, true, from22}, {60, true, from60}, {12, true, from12}, {10, true, from10},
+                                    {13, true, {}},     {11, true, from11}, {62, true, {}}};
+    // by the places' numbers whatever order they became known in; links within a place only, one-way ones too
+    auto pages = automap_pages(known);
+    CHECK(pages.size() == 4 && pages[0].place == 1 && pages[1].place == 2 && pages[2].place == 6 && pages[3].place == 6);
+    CHECK(pages[0].areas.size() == 4 && pages[0].areas[0].map == 10 && pages[0].areas[0].x == 0);
+    const auto at = [&](int map) {
+        return *std::find_if(pages[0].areas.begin(), pages[0].areas.end(), [map](const PagedArea &a) { return a.map == map; });
+    };
+    CHECK(at(12).x == 100 && at(12).y == 5 && at(12).z == 200 && at(13).x == 110);
+    CHECK(!pages[0].has(22) && pages[1].areas.size() == 1);
+    // one not explored is neither on the map nor counted, but joins what is
+    known[5].shows = false;
+    known[0].shows = false;
+    pages = automap_pages(known);
+    CHECK(pages.size() == 3 && pages[0].areas.size() == 3 && !pages[0].has(11) && at(12).x == 100);
+    // with nothing known that joins them, a map for each piece
+    known.erase(known.begin() + 5);
+    known[3].links = {};
+    pages = automap_pages(known);
+    CHECK(pages.size() == 4 && pages[0].has(10) && !pages[0].has(12) && pages[1].has(12) && pages[1].has(13));
+    CHECK(automap_pages({}).empty() && automap_place_of(140) == 14 && automap_place_of(-1) == -1);
+}
+
+// a floor x0 to x1, z0 to z1 with walls along x
+struct Hall {
+    std::vector<PortAutomapTriangle> triangles;
+    AreaChart chart;
+    Hall(int map, float x0, float x1, float z0, float z1, float y) {
+        const auto add = [&](std::initializer_list<ChartPoint> points, int floor) {
+            PortAutomapTriangle t{};
+            int i = 0;
+            for (const ChartPoint &p : points) {
+                t.p[i][0] = p.x, t.p[i][1] = p.y, t.p[i][2] = p.z;
+                i++;
+            }
+            t.floor = floor;
+            triangles.push_back(t);
+        };
+        add({{x0, y, z0}, {x1, y, z0}, {x1, y, z1}}, 1);
+        add({{x0, y, z0}, {x1, y, z1}, {x0, y, z1}}, 1);
+        for (float x : {x0, x1}) {
+            add({{x, y, z0}, {x, y, z1}, {x, y - 800, z1}}, 0);
+            add({{x, y, z0}, {x, y - 800, z1}, {x, y - 800, z0}}, 0);
+        }
+        PortAutomapShape shape{};
+        shape.map = map;
+        shape.triangles = triangles.data();
+        shape.triangle_count = static_cast<int>(triangles.size());
+        chart.build(shape);
+    }
+};
+
+void crossings() {
+    const Hall from(11, -300, 300, 0, 4000, 0), to(22, -300, 300, 0, 3000, 100);
+    // to's frame puts its floor at from's end, at its height
+    auto at = automap_crossings(from.chart, to.chart, 0, -100, 4000);
+    CHECK(at.size() == 1 && std::fabs(at[0].x) < 40 && std::fabs(at[0].z - 4000) < 1 && std::fabs(at[0].y) < 1);
+    at = automap_crossings(to.chart, from.chart, 0, 100, -4000); // and back
+    CHECK(at.size() == 1 && std::fabs(at[0].z) < 1 && std::fabs(at[0].y - 100) < 1);
+    CHECK(automap_crossings(from.chart, to.chart, 0, 600, 4000).empty()); // over another floor
+    CHECK(automap_crossings(from.chart, to.chart, 0, -100, 5000).empty()); // farther on
+    CHECK(automap_crossings(from.chart, to.chart, 550, -100, 4000).empty()); // a crack
+}
+
+// a place only looked into
+void stretches() {
+    ChartArea area{};
+    area.whole = 0;
+    area.openings = {{0, 0, 0}};
+    CHECK(chart_shows(area, 0, 100, 0) > 0.55f && chart_shows(area, 0, 100, 0) < 0.65f);
+    CHECK(chart_shows(area, 0, STRETCH_REACH + 1, 0) == 0 && chart_shows(area, 0, 100, STRETCH_HEIGHT + 1) == 0);
+    area.whole = 0.5f; // (being come into: more of all of it)
+    CHECK(chart_shows(area, 0, STRETCH_REACH + 1, 0) == 0.5f && chart_shows(area, 0, 0, 0) > 0.75f);
+    area.whole = 1;
+    CHECK(chart_shows(area, 0, 0, 0) == 1 && chart_shows(area, 9e4f, 0, 0) == 1);
+}
+
+void ways_clicked() {
+    english = true;
+    const WaySpot ways[] = {{100, 100, false}, {110, 100, false}, {104, 100, true}, {300, 300, true}};
+    CHECK(automap_way_at(ways, 101, 100, 18) == 0 && automap_way_at(ways, 109, 100, 18) == 1);
+    CHECK(automap_way_at(ways, 104, 100, 18) == 0); // (the dimmed one is nearest: of another level)
+    CHECK(automap_way_at(ways, 305, 300, 18) == 3 && automap_way_at(ways, 330, 300, 18) == -1);
+    CHECK(automap_way_at({}, 0, 0, 18) == -1);
+    CHECK(automap_way_in_label(22) == "From Quiet Shore, one way");
+}
+
+void history() {
+    MapHistory history;
+    MapStop stop;
+    CHECK(history.empty() && !history.back(&stop));
+    history.leave({33, 1, 2, 0.5f, -10, 0});
+    history.leave({22, 3, 4, 0.25f, 20, 2});
+    CHECK(history.count() == 2 && history.back(&stop) && stop.map == 22 && stop.z == 4 && stop.floor == 2);
+    CHECK(history.back(&stop) && stop.map == 33 && stop.pixels_per_unit == 0.5f && history.empty());
+    history.leave({33});
+    for (int i = 0; i < 100; i++) { // (the player's own is never dropped)
+        history.leave({100 + i});
+    }
+    CHECK(history.count() == MapHistory::MOST && history.back(&stop) && stop.map == 199);
+    while (!history.empty()) {
+        history.back(&stop);
+    }
+    CHECK(stop.map == 33);
+    history.leave({33});
+    history.clear();
+    CHECK(history.empty());
+}
+
 } // namespace
 
 int main() {
@@ -411,6 +568,11 @@ int main() {
     handed();
     labels();
     names();
+    places();
+    crossings();
+    stretches();
+    ways_clicked();
+    history();
     if (failures != 0) {
         std::printf("ui_automap: %d failed\n", failures);
         return 1;

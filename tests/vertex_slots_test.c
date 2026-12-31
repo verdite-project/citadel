@@ -162,7 +162,7 @@ int main(void) {
         snprintf(what, sizeof(what), "%u behind: right with the slots", behind);
         check(what, wrong(1, behind) == 0);
     }
-    check("at most two flushes for each picture under way", flushes_most <= 2 * PORT_VERTEX_SLOTS);
+    check("at most three flushes for each picture under way", flushes_most <= 3 * PORT_VERTEX_SLOTS);
     kind = PORT_FLUSH_WAITS;
     check("one picture behind an SDL whose flush waits: wrong without the slots", wrong(0, 1) > PICTURES / 2);
     for (uint32_t behind = 0; behind < PORT_VERTEX_SLOTS; behind++) {

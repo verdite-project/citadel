@@ -124,6 +124,9 @@ private:
     void draw_frame(const ui::Frame &frame);
     void draw_picture(const ui::Frame &frame, bool again);
     void draw_triangles(const ui::Frame &frame);
+    void draw_texture(const ui::TextureDrawing &drawing);
+    void put(const ui::Vertex *vertices, size_t count, const uint32_t *indices, size_t index_count, float x, float y,
+             SDL_Texture *texture);
     void log_picture(double began_s, bool again);
 
     SDL_Window *window_ = nullptr;
@@ -280,6 +283,9 @@ void Overlays::draw_frame(const ui::Frame &frame) {
         }
         textures_[upload.id] = texture;
     }
+    for (const ui::TextureDrawing &drawing : frame.drawings) {
+        draw_texture(drawing);
+    }
     draw_picture(frame, false);
     if (check_.on()) {
         return; // (it draws the frame again later)
@@ -298,6 +304,55 @@ void Overlays::draw_picture(const ui::Frame &frame, bool again) {
         check_.picture(renderer_, frame, again, port_wall_seconds(), [this](const ui::Frame &f) { draw_triangles(f); });
     } else {
         draw_triangles(frame);
+    }
+}
+
+// A texture made by drawing, or drawn on (the window drawn on again after it)
+void Overlays::draw_texture(const ui::TextureDrawing &drawing) {
+    const auto found = textures_.find(drawing.id);
+    const bool made = found == textures_.end();
+    SDL_Texture *texture = made ? SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET,
+                                                    drawing.width, drawing.height)
+                                : found->second;
+    if (texture == nullptr || !SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND_PREMULTIPLIED) ||
+        !SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR) || !SDL_SetRenderTarget(renderer_, texture)) {
+        port_log("overlay: a drawn texture, %dx%d: %s", drawing.width, drawing.height, SDL_GetError());
+        if (made) {
+            SDL_DestroyTexture(texture);
+        }
+        return;
+    }
+    if ((made && (!SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 0) || !SDL_RenderClear(renderer_))) ||
+        !SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND_PREMULTIPLIED)) {
+        port_log("overlay: %s", SDL_GetError());
+    }
+    put(drawing.vertices.data(), drawing.vertices.size(), drawing.indices.data(), drawing.indices.size(), 0, 0, nullptr);
+    if (!SDL_SetRenderTarget(renderer_, nullptr)) {
+        port_log("overlay: %s", SDL_GetError());
+    }
+    textures_[drawing.id] = texture;
+}
+
+// Triangles moved by (x, y)
+void Overlays::put(const ui::Vertex *vertices, size_t count, const uint32_t *indices, size_t index_count, float x,
+                   float y, SDL_Texture *texture) {
+    xy_.resize(count * 2);
+    colours_.resize(count);
+    uv_.resize(count * 2);
+    for (size_t i = 0; i < count; i++) {
+        const ui::Vertex &v = vertices[i];
+        xy_[i * 2] = v.x + x;
+        xy_[i * 2 + 1] = v.y + y;
+        colours_[i] = SDL_FColor{float(v.r) * (1.0f / 255.0f), float(v.g) * (1.0f / 255.0f), float(v.b) * (1.0f / 255.0f),
+                                 float(v.a) * (1.0f / 255.0f)};
+        uv_[i * 2] = v.u;
+        uv_[i * 2 + 1] = v.v;
+    }
+    if (index_count != 0 &&
+        !SDL_RenderGeometryRaw(renderer_, texture, xy_.data(), sizeof(float) * 2, colours_.data(), sizeof(SDL_FColor),
+                               texture != nullptr ? uv_.data() : nullptr, sizeof(float) * 2, int(count), indices,
+                               int(index_count), sizeof(uint32_t))) {
+        port_log("overlay: drawing: %s", SDL_GetError());
     }
 }
 
@@ -327,25 +382,12 @@ void Overlays::draw_triangles(const ui::Frame &frame) {
         if (draw.vertex_offset + count > frame.vertices.size()) {
             continue;
         }
-        xy_.resize(count * 2);
-        colours_.resize(count);
-        uv_.resize(count * 2);
-        for (size_t i = 0; i < count; i++) {
-            const ui::Vertex &v = frame.vertices[draw.vertex_offset + i];
-            xy_[i * 2] = v.x + draw.translate_x;
-            xy_[i * 2 + 1] = v.y + draw.translate_y;
-            colours_[i] = SDL_FColor{float(v.r) * (1.0f / 255.0f), float(v.g) * (1.0f / 255.0f),
-                                     float(v.b) * (1.0f / 255.0f), float(v.a) * (1.0f / 255.0f)};
-            uv_[i * 2] = v.u;
-            uv_[i * 2 + 1] = v.v;
-        }
         SDL_Rect clip{draw.clip.x, draw.clip.y, draw.clip.width, draw.clip.height};
-        if (!SDL_SetRenderClipRect(renderer_, draw.clipped ? &clip : nullptr) ||
-            !SDL_RenderGeometryRaw(renderer_, texture, xy_.data(), sizeof(float) * 2, colours_.data(),
-                                   sizeof(SDL_FColor), texture != nullptr ? uv_.data() : nullptr, sizeof(float) * 2, int(count),
-                                   &frame.indices[draw.first_index], int(draw.index_count), sizeof(uint32_t))) {
-            port_log("overlay: drawing: %s", SDL_GetError());
+        if (!SDL_SetRenderClipRect(renderer_, draw.clipped ? &clip : nullptr)) {
+            port_log("overlay: %s", SDL_GetError());
         }
+        put(&frame.vertices[draw.vertex_offset], count, &frame.indices[draw.first_index], draw.index_count,
+            draw.translate_x, draw.translate_y, texture);
     }
     if (!SDL_SetRenderClipRect(renderer_, nullptr) || !SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE)) {
         port_log("overlay: %s", SDL_GetError());
