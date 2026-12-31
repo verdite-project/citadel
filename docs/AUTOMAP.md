@@ -129,7 +129,8 @@ signs are that place's only.
     is worked by hand itself, and a lever's other is not. It is measured as it stands closed, on a copy of its model at
     the beginning of the motion that opens it, so one that stands open as its area is come into, or a gate opened for
     good, is a door all the same. In all 42 areas that is 228 of the 298 mechanisms; the other 70 are levers,
-    pedestals, basins, lamps, what calls a lift, and the like: each model was looked at. Two with a door's script stay
+    pedestals, basins, lamps, what calls a lift, and the like: a picture of each kind was looked at,
+    but for two that have no model to see. Two with a door's script stay
     mechanisms: they are as deep as they are wide and look like the wall about them. Some of the doors
     look like the wall about them until they open, and nothing in the data tells those from the rest: so doors stay
     behind the cheat.
