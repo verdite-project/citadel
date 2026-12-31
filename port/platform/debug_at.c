@@ -74,6 +74,9 @@ static void do_map_next(void) {
 static void do_map_point(void) {
     port_overlay_automap_press("point");
 }
+static void do_map_reveal(void) {
+    port_automap.cheat_reveal = !port_automap.cheat_reveal;
+}
 
 static void do_stats(void) {
     port_stats_toggle_panel();
@@ -192,6 +195,8 @@ static const struct {
     {"map-fit", do_map_fit},
     {"map-next", do_map_next},
     {"map-point", do_map_point},
+    {"map-dump", port_automap_dump},
+    {"map-reveal", do_map_reveal},
     {"menu", do_menu},
     {"menu-down", do_menu_down},
     {"menu-right", do_menu_right},

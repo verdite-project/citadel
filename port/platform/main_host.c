@@ -155,7 +155,7 @@ static void usage(void) {
         "  --automap          a map of the area that fills in as you explore: M for the whole map, a minimap in\n"
         "                     a corner (docs/AUTOMAP.md)\n"
         "  --automap-cheats WHAT[,WHAT] the map also gives away: items, mechanisms, enemies,\n"
-        "                     reveal (each area whole)\n"
+        "                     reveal (every area, whole)\n"
         "  --extended-stats   what the game keeps and never shows: F6's panel, the hit log, the health bar of the\n"
         "                     creature last hit (docs/EXTENDED_STATS.md)\n"
         "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"

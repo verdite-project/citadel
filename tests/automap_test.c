@@ -258,24 +258,84 @@ static void markers(void) {
     memset(list, 0, sizeof(list));
     port_automap_forget();
     build_area(40);
-    CHECK(port_automap_markers(&got) == 0);
+    CHECK(port_automap_markers_of(40, &got) == 0);
     list[0].kind = PORT_AUTOMAP_MARK_ITEM;
     list[0].x = 100;
     version = port_automap_plan()->version;
     port_automap_set_markers(40, list, 2);
-    CHECK(port_automap_markers(&got) == 2 && got[0].x == 100);
+    CHECK(port_automap_markers_of(40, &got) == 2 && got[0].x == 100);
     CHECK(port_automap_plan()->version != version); /* (drawn again) */
     version = port_automap_plan()->version;
     port_automap_set_markers(40, list, 2);
     CHECK(port_automap_plan()->version == version); /* (the same: not) */
-    port_automap_set_markers(41, list, 3); /* (another area's: not the shown plan's) */
-    CHECK(port_automap_markers(&got) == 0);
+    port_automap_set_markers(41, list, 3); /* (an area not built: none) */
+    CHECK(port_automap_markers_of(41, &got) == 0 && port_automap_markers_of(40, &got) == 2);
+    build_area(41);
+    port_automap_set_markers(41, list, 3); /* (each area keeps its own) */
+    CHECK(port_automap_markers_of(41, &got) == 3 && port_automap_markers_of(40, &got) == 2);
     port_automap_set_markers(40, list, PORT_AUTOMAP_MARKERS + 4);
-    CHECK(port_automap_markers(&got) == PORT_AUTOMAP_MARKERS);
+    CHECK(port_automap_markers_of(40, &got) == PORT_AUTOMAP_MARKERS);
     port_automap_set_markers(40, NULL, 5);
-    CHECK(port_automap_markers(&got) == 0);
+    CHECK(port_automap_markers_of(40, &got) == 0);
     port_automap_set_markers(40, list, -1);
-    CHECK(port_automap_markers(&got) == 0);
+    CHECK(port_automap_markers_of(40, &got) == 0);
+}
+
+/* an area read off the disc, as src/game/ui/automap_disc.c has it built */
+static void build_aside(int map, uint32_t parts) {
+    const float floor[3][3] = {{0, 0, 0}, {5000, 0, 0}, {0, 0, 5000}};
+
+    port_automap_build_begin(map, 0, 0, 5000, 5000);
+    port_automap_build_parts(parts);
+    port_automap_build_floor(floor, 0);
+    port_automap_build_end_aside();
+}
+
+static void areas_not_been_to(void) {
+    const PortAutomapPlace there[3] = {
+        {PORT_AUTOMAP_PLACE_SAVE, 1000, 0, 1000}, {PORT_AUTOMAP_PLACE_HEAL, 1000, 0, 1000}, {9, 0, 0, 0}};
+    PortAutomapPlace found[PORT_AUTOMAP_PLACES];
+    const PortAutomapPlace *used = NULL;
+    uint8_t *with = NULL, *without = NULL;
+    size_t with_size, without_size;
+    unsigned loads;
+
+    port_automap = port_automap_defaults();
+    port_automap.enabled = 1;
+    port_automap_forget();
+    build_area(40);
+    player_at(40, 1000, 0, 1000);
+    without_size = port_automap_serialize(&without);
+
+    /* it is there, and yet neither shown nor seen, and no file knows of it */
+    build_aside(41, 7);
+    CHECK(port_automap_plan()->map == 40);
+    CHECK(port_automap_shape(41) != NULL && port_automap_area_seen(41) == 0);
+    CHECK(port_automap_parts_of(41, 0) == 7 && port_automap_parts_of(41, 1) == 0 && port_automap_parts_of(42, 0) == 0);
+    with_size = port_automap_serialize(&with);
+    CHECK(with_size == without_size && memcmp(with, without, with_size) == 0);
+    free(with);
+
+    /* the places there are, less those used */
+    port_automap_set_found(40, there, 3);
+    CHECK(port_automap_found_of(40, found) == 2 && port_automap_places_of(40, &used) == 0);
+    port_automap_place_used(PORT_AUTOMAP_PLACE_SAVE);
+    CHECK(port_automap_places_of(40, &used) == 1);
+    CHECK(port_automap_found_of(40, found) == 1 && found[0].kind == PORT_AUTOMAP_PLACE_HEAL);
+    port_automap_set_found(42, there, 2); /* (not built) */
+    CHECK(port_automap_found_of(42, found) == 0);
+
+    /* come into: built from the game, it is an area like any other */
+    build_area(41);
+    player_at(41, 1000, 0, 1000);
+    with_size = port_automap_serialize(&with);
+    CHECK(with_size > without_size && port_automap_area_seen(41) == 1);
+    free(with);
+    free(without);
+
+    loads = port_automap_loads();
+    port_automap_forget();
+    CHECK(port_automap_loads() != loads && port_automap_shape(41) == NULL);
 }
 
 /* the player walks from area 50 (at its east edge) into 51 (at its west edge) */
@@ -756,6 +816,7 @@ int main(void) {
     plans();
     fog_kept();
     markers();
+    areas_not_been_to();
     ways();
     sight();
     breakable();

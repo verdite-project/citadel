@@ -25,6 +25,7 @@ constexpr float STEP = 25.0f;        // an edge is looked at this often
 constexpr float PIECE = 200.0f;      // a line's pieces, at most: the fog is read at their ends
 constexpr float RIM = 120.0f;        // the light rim's width
 constexpr float RIM_SQUARES[] = {50.0f, 100.0f}; // its pieces, fine and coarse (SQUARE is made of whole ones)
+constexpr size_t FINE_MOST = 20000;              // ... unless the areas in view have more of them (every area shown)
 constexpr float FINE_FROM = 0.07f;               // pixels a world unit from which the fine ones are drawn
 constexpr float WALL_HIGH = 120.0f;  // a wall lower than this is a step
 
@@ -628,6 +629,9 @@ class Painter {
     }
     // ... at a corner of something whose middle is (mx, mz): a corner on a wall that breaks goes by its own side of it
     float seen_from(float mx, float mz, float x, float z, float y) const {
+        if (look_.reveal) {
+            return 1;
+        }
         const float d = std::hypot(mx - x, mz - z);
         const float k = area_.chart->breakables.empty() || d < 1e-3f ? 0.0f : std::min(4.0f / d, 0.5f);
         return seen(x + (mx - x) * k, z + (mz - z) * k, y);
@@ -672,6 +676,11 @@ class Painter {
                 fill(piece_);
             }
         }
+    }
+
+    // a rim lights up only near the level looked at
+    bool lit(const ChartRim &rim) const {
+        return away(rim.p[0].y) < 1 || away(rim.p[1].y) < 1 || away(rim.p[2].y) < 1;
     }
 
     void rim(const ChartRim &rim) {
@@ -784,10 +793,18 @@ void chart_mesh(std::span<const ChartArea> areas, const ChartLook &look, ChartMe
     std::array<std::vector<Item>, BUCKETS> items[3];
     std::vector<Painter> painters;
     painters.reserve(areas.size());
-    const bool fine = look.pixels_per_unit >= FINE_FROM;
+    bool fine = look.pixels_per_unit >= FINE_FROM;
     mesh.clear();
     for (const ChartArea &area : areas) {
         painters.emplace_back(area, areas, look, mesh);
+    }
+    if (look.reveal) { // (the whole game in one view)
+        size_t rims = 0;
+        for (size_t n = 0; n < areas.size(); n++) {
+            const AreaChart &chart = *areas[n].chart;
+            rims += painters[n].near(chart.x_min, chart.x_max, chart.z_min, chart.z_max) ? chart.rims.size() : 0;
+        }
+        fine = fine && rims <= FINE_MOST;
     }
     for (size_t n = std::min<size_t>(areas.size(), 255); n-- > 0;) { // (the first area last: on top)
         const ChartArea &area = areas[n];
@@ -800,6 +817,11 @@ void chart_mesh(std::span<const ChartArea> areas, const ChartLook &look, ChartMe
         // A floor goes by its farthest corner, a rim or a line by its nearest and one step nearer still, so that no
         // floor it stands on is drawn after it
         const auto add = [&](size_t index, int kind, std::initializer_list<float> heights) {
+            if (look.levels_apart > 0 && n != 0 && std::all_of(heights.begin(), heights.end(), [&](float y) {
+                    return std::fabs(y + area.y - look.floor_y) > look.levels_apart;
+                })) {
+                return;
+            }
             int step = kind == 0 ? 0 : BUCKETS;
             for (float y : heights) {
                 const int at = Painter::bucket(y + area.y, look.floor_y);
@@ -821,7 +843,8 @@ void chart_mesh(std::span<const ChartArea> areas, const ChartLook &look, ChartMe
         const std::vector<ChartRim> &rims = fine ? chart.rims : chart.coarse_rims;
         for (size_t i = 0; i < rims.size(); i++) {
             const ChartRim &r = rims[i];
-            if (painter.near(std::min({r.p[0].x, r.p[1].x, r.p[2].x}), std::max({r.p[0].x, r.p[1].x, r.p[2].x}),
+            if (painter.lit(r) &&
+                painter.near(std::min({r.p[0].x, r.p[1].x, r.p[2].x}), std::max({r.p[0].x, r.p[1].x, r.p[2].x}),
                              std::min({r.p[0].z, r.p[1].z, r.p[2].z}), std::max({r.p[0].z, r.p[1].z, r.p[2].z}))) {
                 add(i, 1, {r.p[0].y, r.p[1].y, r.p[2].y});
             }

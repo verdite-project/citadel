@@ -255,6 +255,7 @@ void port_automap_card_saved(int port, int slot) {
 void port_automap_card_loaded(int port, int slot) {
     char name[64], path[PATH_SIZE];
 
+    port_automap_loaded();
     if (!port_automap.enabled) {
         return;
     }
@@ -278,6 +279,7 @@ void port_automap_beside_saved(const char *quick_path) {
 void port_automap_beside_loaded(const char *quick_path) {
     char path[PATH_SIZE];
 
+    port_automap_loaded();
     if (!port_automap.enabled || !beside(path, sizeof(path), quick_path)) {
         return;
     }

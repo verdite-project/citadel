@@ -87,6 +87,7 @@ struct ChartLook {
     float line = 1.5f;        // a wall's line, pixels
     float opacity = 1.0f;
     bool reveal = false;      // everything as if seen
+    float levels_apart = 0;   // the other areas' parts farther than this above or below are left out (0: none)
 };
 
 struct ChartVertex {

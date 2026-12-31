@@ -29,6 +29,12 @@ namespace ui {
 namespace {
 
 constexpr uint32_t BACKGROUND = 0x0b0d10c8; // the minimap's glass
+constexpr float STRETCH = 1.3f;            // the full map with every area shown (MapPicture::Still): stretched this far as
+                                           // it zooms,
+constexpr double AGAIN_S = 0.25;           // made again for what became known no sooner than this,
+constexpr size_t SENT_AT_ONCE = 90000;     // and drawn this many corners of triangles a picture
+constexpr float LEVELS_APART = 1650.0f;    // the minimap leaves out other areas this far above or below, with every area
+                                           // shown
 constexpr float MINI_MARGIN = 600.0f;       // drawn past the minimap's edge, world units: moved that far before it is
                                             // made again
 constexpr float FLOOR_GRAIN = 25.0f;        // the heights' shades follow the player's in steps of this
@@ -42,6 +48,8 @@ constexpr int STICK_DEAD = 6000;
 constexpr float POINT_REACH = 12.0f; // a sign's label shows with the mouse this near its middle, dp
 constexpr int OVER_NOTHING = 10; // an enemy over no floor shows with a floor seen this many cells from it
 constexpr int OVER_WATER = 3;    // ... a person
+constexpr float DONE = 0.4f;     // how strongly a sign shows of what is done with
+constexpr float UNUSED = 0.6f;   // ... of a place to save, heal... not used yet
 constexpr size_t HINT_LINES = 5;     // signs one over another named at most
 
 Recorder *recorder = nullptr;
@@ -71,7 +79,9 @@ Rml::Mesh rml_mesh(const ChartMesh &from) {
 // or none, is drawn.
 class Charts {
   public:
-    const AreaChart *of(int map) {
+    // the one there is, as `of` last gave it
+    std::shared_ptr<const AreaChart> held(int map) { return charts_[map].chart; }
+    std::shared_ptr<const AreaChart> of(int map) {
         const PortAutomapShape *shape = port_automap_shape(map);
         Kept &kept = charts_[map];
         if (shape == nullptr) {
@@ -79,9 +89,12 @@ class Charts {
         }
         if (kept.making.valid() && kept.making.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             kept.chart = kept.making.get();
+            making_--;
             serial_++;
         }
-        if (!kept.making.valid() && (kept.chart == nullptr || kept.chart->version != shape->version)) {
+        // (the whole game's come at once with its map shown: a few at a time)
+        if (making_ < MOST_MAKING && !kept.making.valid() && (kept.chart == nullptr || kept.chart->version != shape->version)) {
+            making_++;
             kept.making = std::async(std::launch::async,
                                      [triangles = std::vector(shape->triangles, shape->triangles + shape->triangle_count),
                                       from = *shape]() mutable {
@@ -91,16 +104,18 @@ class Charts {
                                          return chart;
                                      });
         }
-        return kept.chart.get();
+        return kept.chart;
     }
     unsigned serial() const { return serial_; } // another when a chart was made
 
   private:
     struct Kept {
-        std::unique_ptr<AreaChart> chart;
+        std::shared_ptr<const AreaChart> chart;
         std::future<std::unique_ptr<AreaChart>> making;
     };
+    static constexpr int MOST_MAKING = 3;
     std::map<int, Kept> charts_;
+    int making_ = 0;
     unsigned serial_ = 0;
 };
 
@@ -108,6 +123,9 @@ Charts &charts() {
     static Charts all;
     return all;
 }
+
+// the area is on the map: explored, or shown as if it were
+bool area_shows(int map) { return port_automap.cheat_reveal != 0 || port_automap_area_seen(map) != 0; }
 
 // `root` and every explored area it leads to, straight or through others, each where its frame lies in root's (the
 // game's own table: MapSys.links); root first
@@ -123,14 +141,14 @@ std::vector<ChartArea> areas_from(int root) {
         for (int i = 0; shape != nullptr && i < shape->link_count; i++) {
             const PortAutomapLink &link = shape->links[i];
             const bool known = std::any_of(places.begin(), places.end(), [&](const Place &p) { return p.map == link.to; });
-            if (!known && port_automap_area_seen(link.to) != 0 && port_automap_shape(link.to) != nullptr) {
+            if (!known && area_shows(link.to) && port_automap_shape(link.to) != nullptr) {
                 places.push_back({link.to, from.x + link.x, from.y + link.y, from.z + link.z});
             }
         }
     }
     std::vector<ChartArea> areas;
     for (const Place &p : places) {
-        const AreaChart *chart = charts().of(p.map);
+        const AreaChart *chart = charts().of(p.map).get(); // (kept till another is made of it)
         const PortAutomapPlan *plan = port_automap_plan_of(p.map);
         if (chart != nullptr && plan != nullptr && plan->layers != nullptr) {
             areas.push_back({chart, plan, p.x, p.y, p.z});
@@ -147,6 +165,11 @@ struct PlacedSign {
 // the full map's, as last drawn
 std::vector<PlacedSign> &placed_signs() {
     static std::vector<PlacedSign> all;
+    return all;
+}
+// ... and which signs there are among them
+std::array<bool, MAP_ICONS> &placed_icons() {
+    static std::array<bool, MAP_ICONS> all{};
     return all;
 }
 // ... and those that move, as last shown
@@ -177,6 +200,7 @@ struct Box {
     int root = -1;                      // the area whose frame it is in
     float dp = 1;
     bool mini = true;
+    bool zooming = false;               // its scale is on its way to another
 };
 
 class MapPicture {
@@ -193,27 +217,36 @@ class MapPicture {
                  (port_automap.cheat_items != 0) | (port_automap.cheat_mechanisms != 0) << 1 |
                      (port_automap.cheat_reveal != 0) << 2 | (port_automap.cheat_enemies != 0) << 3,
                  box.size};
-        for (const ChartArea &area : areas) {
-            now.fogs = now.fogs * 31 + area.plan->version;
-        }
         const float half_x = box.size.x * 0.5f / box.view.pixels_per_unit;
         const float half_z = box.size.y * 0.5f / box.view.pixels_per_unit;
-        const float margin = box.mini ? MINI_MARGIN : std::max(half_x, half_z);
-        if (!(now == made_) || std::fabs(box.view.x - x_) > margin * 0.9f || std::fabs(box.view.z - z_) > margin * 0.9f) {
+        const float margin =
+            box.mini ? MINI_MARGIN : std::max(half_x, half_z) * (port_automap.cheat_reveal != 0 ? 0.5f : 1.0f);
+        for (const ChartArea &area : areas) { // (one out of the minimap's reach has no say)
+            const AreaChart &c = *area.chart;
+            const float x = std::clamp(box.view.x, c.x_min + area.x, c.x_max + area.x) - box.view.x;
+            const float z = std::clamp(box.view.z, c.z_min + area.z, c.z_max + area.z) - box.view.z;
+            const bool far = box.mini && (std::fabs(x) > half_x + 2 * margin || std::fabs(z) > half_z + 2 * margin);
+            now.fogs = now.fogs * 31 + (far ? 0 : area.plan->version);
+        }
+        ChartLook look;
+        look.x = box.view.x, look.z = box.view.z;
+        look.reach_x = half_x + margin, look.reach_z = half_z + margin;
+        look.pixels_per_unit = now.pixels_per_unit;
+        look.floor_y = now.floor_y;
+        look.line = (box.mini ? 1.4f : 1.8f) * std::max(1.0f, box.dp);
+        look.opacity = now.opacity;
+        look.reveal = port_automap.cheat_reveal != 0;
+        look.levels_apart = box.mini && look.reveal ? LEVELS_APART : 0;
+        const float icon_size = std::clamp(std::sqrt(look.pixels_per_unit * 100.0f) * 2.6f, 6.0f, 11.0f) * std::max(1.0f, box.dp);
+        if (!box.mini && look.reveal) { // (far more triangles than can be sent for each picture)
+            render_still(manager, areas, now, look, icon_size, half_x, half_z);
+        } else if (forget_still(); !(now == made_) || std::fabs(box.view.x - x_) > margin * 0.9f ||
+                                   std::fabs(box.view.z - z_) > margin * 0.9f) {
             x_ = box.view.x;
             z_ = box.view.z;
             made_ = now;
-            ChartLook look;
-            look.x = x_, look.z = z_;
-            look.reach_x = half_x + margin, look.reach_z = half_z + margin;
-            look.pixels_per_unit = now.pixels_per_unit;
-            look.floor_y = now.floor_y;
-            look.line = (box.mini ? 1.4f : 1.8f) * std::max(1.0f, box.dp);
-            look.opacity = now.opacity;
-            look.reveal = port_automap.cheat_reveal != 0;
             chart_mesh(areas, look, mesh_);
-            add_icons(areas, look, std::clamp(std::sqrt(look.pixels_per_unit * 100.0f) * 2.6f, 6.0f, 11.0f) *
-                                       std::max(1.0f, box.dp));
+            add_icons(areas, look, icon_size);
             geometry_ = manager.MakeGeometry(rml_mesh(mesh_));
             arrow_geometry_ = {};
         }
@@ -223,6 +256,10 @@ class MapPicture {
             arrow_geometry_ = manager.MakeGeometry(rml_mesh(mesh_));
         }
         map_draw_ = draw(geometry_);
+        if (Draw *map = recorded(recorder->frame_to_move(), map_draw_)) {
+            map->texture = still_.texture;
+        }
+        stretch_ = still_.texture != 0 ? box.view.pixels_per_unit / still_.made.pixels_per_unit : 1;
         actor_draws_.clear();
         const PortAutomapActor *actors = nullptr;
         const int actor_count = port_automap_actors_shown(port_wall_seconds(), &actors);
@@ -255,8 +292,17 @@ class MapPicture {
         const float mx = box_.at.x + box_.size.x * 0.5f, my = box_.at.y + box_.size.y * 0.5f;
         const float scale = box_.view.pixels_per_unit;
         if (Draw *draw = recorded(frame, map_draw_)) {
+            for (size_t i = 0; i < 4 && stretch_ != 1; i++) {
+                Vertex &v = frame.vertices[draw->vertex_offset + i];
+                v.x *= stretch_, v.y *= stretch_;
+            }
+            stretch_ = 1; // (once for each recording)
             draw->translate_x = mx + map_right(x_ - box_.view.x) * scale;
             draw->translate_y = my + (z_ - box_.view.z) * scale;
+            if (still_.texture != 0) { // (its pixels on the window's)
+                draw->translate_x = std::round(draw->translate_x);
+                draw->translate_y = std::round(draw->translate_y);
+            }
             draw->clipped = true;
             draw->clip = clip;
         }
@@ -305,7 +351,139 @@ class MapPicture {
         actor_draws_.clear();
     }
 
+    // (the full map closed, or not every area's any more: made again when it shows next)
+    void forget_still() {
+        if (still_.texture == 0 && next_.texture == 0 && !next_.going) {
+            return;
+        }
+        for (TextureId texture : {still_.texture, next_.texture}) {
+            if (texture != 0) {
+                recorder->ReleaseTexture(texture);
+            }
+        }
+        still_ = {};
+        next_ = {};
+        made_ = {};
+        geometry_ = {};
+    }
+
   private:
+    // The full map with every area shown: drawn into a texture, which is all each picture then draws. Its triangles are
+    // made on a thread of their own and drawn some with each picture; until all are, the last one stays, stretched and
+    // moved to where the map looks now.
+    struct Still {
+        Made made;
+        ChartLook look;
+        float cover_x = 0, cover_z = 0; // how far from its middle the box may reach before it is made again
+        double at_s = 0;
+        TextureId texture = 0;
+        int half_x = 0, half_y = 0; // its size, from the middle
+    };
+    struct NextStill : Still {
+        bool going = false;
+        std::future<ChartMesh> making;
+        float icon_size = 0;
+        ChartMesh mesh;
+        size_t sent = 0; // indices of it
+    };
+
+    void render_still(Rml::RenderManager &manager, const std::vector<ChartArea> &areas, Made now, const ChartLook &look,
+                      float icon_size, float half_x, float half_z) {
+        // (on the way to another scale, and while areas come one after another as they are read, the last one does)
+        const float stretch =
+            still_.texture != 0 ? now.pixels_per_unit / still_.made.pixels_per_unit : STRETCH;
+        if (box_.zooming && stretch > 1 / STRETCH && stretch < STRETCH) {
+            now.pixels_per_unit = still_.made.pixels_per_unit;
+        }
+        if (still_.texture != 0 && port_wall_seconds() - still_.at_s < AGAIN_S) {
+            now.fogs = still_.made.fogs, now.charts = still_.made.charts;
+        }
+        if (!next_.going && (still_.texture == 0 || !(now == still_.made) ||
+                             std::fabs(box_.view.x - still_.look.x) + half_x > still_.cover_x ||
+                             std::fabs(box_.view.z - still_.look.z) + half_z > still_.cover_z)) {
+            next_ = {};
+            next_.going = true;
+            next_.made = now;
+            next_.made.pixels_per_unit = look.pixels_per_unit;
+            next_.look = look;
+            next_.icon_size = icon_size;
+            next_.cover_x = half_x + (look.reach_x - half_x) * 0.9f;
+            next_.cover_z = half_z + (look.reach_z - half_z) * 0.9f;
+            next_.half_x = static_cast<int>(std::ceil(look.reach_x * look.pixels_per_unit));
+            next_.half_y = static_cast<int>(std::ceil(look.reach_z * look.pixels_per_unit));
+            // (copies: with every area as if seen, nothing the plans point to is read)
+            struct Area {
+                std::shared_ptr<const AreaChart> chart;
+                PortAutomapPlan plan;
+                float x, y, z;
+            };
+            std::vector<Area> own;
+            for (const ChartArea &area : areas) {
+                own.push_back({charts().held(area.chart->map), *area.plan, area.x, area.y, area.z});
+            }
+            next_.making = std::async(std::launch::async, [own = std::move(own), look] {
+                std::vector<ChartArea> all;
+                for (const Area &area : own) {
+                    all.push_back({area.chart.get(), &area.plan, area.x, area.y, area.z});
+                }
+                ChartMesh mesh;
+                chart_mesh(all, look, mesh);
+                return mesh;
+            });
+        } else if (next_.making.valid() &&
+                   next_.making.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            mesh_ = next_.making.get();
+            add_icons(areas, next_.look, next_.icon_size);
+            std::swap(mesh_, next_.mesh);
+        } else if (next_.going && !next_.making.valid()) {
+            send_some();
+        }
+        if (next_.going && !next_.making.valid() && next_.texture != 0 && next_.sent == next_.mesh.indices.size()) {
+            if (still_.texture != 0) {
+                recorder->ReleaseTexture(still_.texture);
+            }
+            still_ = next_;
+            still_.at_s = port_wall_seconds();
+            next_ = {};
+            made_ = still_.made;
+            x_ = still_.look.x, z_ = still_.look.z;
+            const float x = static_cast<float>(still_.half_x), y = static_cast<float>(still_.half_y);
+            mesh_.clear();
+            mesh_.vertices = {{-x, -y, 255, 255, 255, 255}, {x, -y, 255, 255, 255, 255}, {x, y, 255, 255, 255, 255},
+                              {-x, y, 255, 255, 255, 255}};
+            mesh_.indices = {0, 1, 2, 0, 2, 3};
+            Rml::Mesh square = rml_mesh(mesh_);
+            for (Rml::Vertex &v : square.vertices) {
+                v.tex_coord = {v.position.x > 0 ? 1.0f : 0.0f, v.position.y > 0 ? 1.0f : 0.0f};
+            }
+            geometry_ = manager.MakeGeometry(std::move(square));
+            arrow_geometry_ = {};
+        }
+    }
+
+    // the next of the triangles of the texture being made drawn into it
+    void send_some() {
+        const ChartMesh &mesh = next_.mesh;
+        const size_t end = std::min(next_.sent + SENT_AT_ONCE, mesh.indices.size());
+        TextureDrawing drawing;
+        drawing.id = next_.texture;
+        drawing.width = 2 * next_.half_x, drawing.height = 2 * next_.half_y;
+        if (next_.sent < end) {
+            const auto [low, high] = std::minmax_element(mesh.indices.begin() + static_cast<std::ptrdiff_t>(next_.sent),
+                                                         mesh.indices.begin() + static_cast<std::ptrdiff_t>(end));
+            const float x = static_cast<float>(next_.half_x), y = static_cast<float>(next_.half_y);
+            for (int i = *low; i <= *high; i++) {
+                const ChartVertex &v = mesh.vertices[static_cast<size_t>(i)];
+                drawing.vertices.push_back({v.x + x, v.y + y, v.r, v.g, v.b, v.a, 0, 0});
+            }
+            for (size_t i = next_.sent; i < end; i++) {
+                drawing.indices.push_back(static_cast<uint32_t>(mesh.indices[i] - *low));
+            }
+        }
+        next_.sent = end;
+        next_.texture = recorder->draw_texture(std::move(drawing));
+    }
+
     float arrow_size() const { return (box_.mini ? 13.0f : 17.0f) * std::max(1.0f, box_.dp); }
 
     // the mesh's vertices written over those of a recorded draw (as many: automap_arrow, automap_icon)
@@ -375,35 +553,47 @@ class MapPicture {
         icon_size_ = size * 1.15f;
         if (!box_.mini) {
             placed_signs().clear();
+            placed_icons().fill(false);
         }
         for (const ChartArea &area : areas) {
             offsets_.push_back({area.chart->map, area.x, area.y, area.z});
         }
+        const float beside = icon_size_ / look.pixels_per_unit; // (half of one still shows)
         for (const ChartArea &area : areas) {
-            const auto put = [&](MapIcon icon, float x, float y, float z, float grow, bool done, std::string label,
+            const auto put = [&](MapIcon icon, float x, float y, float z, float grow, float strength, std::string label,
                                  int over = 0) {
                 if (!look.reveal && !automap_seen_about(*area.plan, x, z, over)) {
+                    return;
+                }
+                if (!box_.mini) { // (the legend's: all of it, on the screen or not)
+                    placed_icons()[static_cast<size_t>(icon)] = true;
+                }
+                if (std::fabs(x + area.x - look.x) > look.reach_x + beside ||
+                    std::fabs(z + area.z - look.z) > look.reach_z + beside) {
+                    return;
+                }
+                if (look.levels_apart > 0 && &area != &areas[0] &&
+                    std::fabs(y + area.y - look.floor_y) > look.levels_apart) {
                     return;
                 }
                 const bool other_floor = std::fabs(y + area.y - look.floor_y) > PORT_AUTOMAP_SIGHT_UP;
                 automap_icon(mesh_, icon, map_right(x + area.x - look.x) * look.pixels_per_unit,
                              (z + area.z - look.z) * look.pixels_per_unit, size * grow,
-                             look.opacity * (other_floor ? 0.35f : 1.0f) * (done ? 0.4f : 1.0f));
+                             look.opacity * (other_floor ? 0.35f : 1.0f) * strength);
                 if (!box_.mini) { // (y grows downward)
                     label += !other_floor ? "" : y + area.y < look.floor_y ? " (above)" : " (below)";
                     placed_signs().push_back({x + area.x, z + area.z, std::move(label)});
                 }
             };
             const PortAutomapMarker *markers = nullptr;
-            const PortAutomapPlan *shown = port_automap_plan();
-            const int marker_count = shown != nullptr && shown->map == area.plan->map ? port_automap_markers(&markers) : 0;
+            const int marker_count = port_automap_markers_of(area.chart->map, &markers);
             for (int i = 0; i < marker_count; i++) {
                 const PortAutomapMarker &m = markers[i];
                 if (m.kind == PORT_AUTOMAP_MARK_MECHANISM || m.kind == PORT_AUTOMAP_MARK_DOOR
                         ? port_automap.cheat_mechanisms != 0
                                                           : port_automap.cheat_items != 0) {
-                    put(automap_marker_icon(m.kind, m.flags), m.x, m.y, m.z, 0.9f, (m.flags & PORT_AUTOMAP_MARK_DONE) != 0,
-                        automap_marker_label(m));
+                    put(automap_marker_icon(m.kind, m.flags), m.x, m.y, m.z, 0.9f,
+                        (m.flags & PORT_AUTOMAP_MARK_DONE) != 0 ? DONE : 1.0f, automap_marker_label(m));
                 }
             }
             const PortAutomapSpawn *spawns = nullptr;
@@ -411,7 +601,7 @@ class MapPicture {
                 port_automap.cheat_enemies != 0 ? port_automap_spawns_of(area.chart->map, &spawns) : 0;
             for (int i = 0; i < spawn_count; i++) {
                 if (automap_spawn_shows(spawns[i])) {
-                    put(MapIcon::spawn, spawns[i].x, spawns[i].y, spawns[i].z, 1.0f, false,
+                    put(MapIcon::spawn, spawns[i].x, spawns[i].y, spawns[i].z, 1.0f, 1.0f,
                         automap_spawn_label(spawns[i]), OVER_NOTHING);
                 }
             }
@@ -421,14 +611,23 @@ class MapPicture {
             for (int i = 0; i < way_count; i++) {
                 if (std::none_of(areas.begin(), areas.end(),
                                  [&](const ChartArea &other) { return other.chart->map == ways[i].to; })) {
-                    put(MapIcon::way, ways[i].x, ways[i].y, ways[i].z, 1.0f, false, automap_way_label(ways[i].to));
+                    put(MapIcon::way, ways[i].x, ways[i].y, ways[i].z, 1.0f, 1.0f, automap_way_label(ways[i].to));
                 }
             }
             const PortAutomapPlace *places = nullptr;
             const int place_count = port_automap_places_of(area.chart->map, &places);
             for (int i = 0; i < place_count; i++) {
-                put(automap_place_icon(places[i].kind), places[i].x, places[i].y, places[i].z, 1.2f, false,
+                put(automap_place_icon(places[i].kind), places[i].x, places[i].y, places[i].z, 1.2f, 1.0f,
                     automap_place_label(places[i].kind));
+            }
+            // those not used yet: a cheat's
+            std::array<PortAutomapPlace, PORT_AUTOMAP_PLACES> found;
+            const int found_count = port_automap.cheat_reveal != 0 || port_automap.cheat_mechanisms != 0
+                                        ? port_automap_found_of(area.chart->map, found.data())
+                                        : 0;
+            for (int i = 0; i < found_count; i++) {
+                const PortAutomapPlace &p = found[static_cast<size_t>(i)];
+                put(automap_place_icon(p.kind), p.x, p.y, p.z, 1.2f, UNUSED, automap_place_label(p.kind));
             }
         }
     }
@@ -445,6 +644,9 @@ class MapPicture {
     Box box_;
     Made made_;
     float x_ = 0, z_ = 0; // the mesh's (0, 0)
+    Still still_; // what is drawn in its place, when it has a texture
+    NextStill next_;
+    float stretch_ = 1; // for the still just recorded: made at another scale
     ChartMesh mesh_;
     std::vector<Offset> offsets_; // the areas drawn
     Rml::Geometry geometry_, arrow_geometry_;
@@ -473,6 +675,7 @@ struct FullMap {
     Rml::Vector2f at{0, 0}, size{0, 0};
     float dp = 1;
     float least = 0.001f, most = 1; // the scale's ends
+    size_t areas = 0; // how many were on it as it was measured
     MapBounds bounds;
     std::vector<Region> regions;
 };
@@ -536,6 +739,7 @@ class PlanElement final : public Rml::Element {
             }
             box.root = full.root;
             box.view = full.view;
+            box.zooming = full.view.pixels_per_unit != full.zoom_to;
             box.floor_y = full.floor_y;
         }
         picture_.render(*GetRenderManager(), box, player);
@@ -611,7 +815,7 @@ void register_automap_elements(Recorder &with) {
     Rml::Factory::RegisterElementInstancer("automap-sign", &sign);
 }
 
-constexpr int NAMES = 12; // the full map's names of the places on it, at most
+constexpr int NAMES = 24; // the full map's names of the places on it, at most
 
 struct AutomapView::State {
     Rml::ElementDocument *document = nullptr;
@@ -645,6 +849,7 @@ struct AutomapView::State {
 
     static std::vector<int> parts();
     void look_at(int root);
+    void measure();
     void open_full();
     void move_full(float dt);
     void zoom(float factor, float px, float py);
@@ -682,7 +887,7 @@ std::vector<int> AutomapView::State::parts() {
     std::vector<int> others;
     for (int i = 0; i < port_automap_area_count(); i++) {
         const int map = port_automap_area_at(i);
-        if (port_automap_area_seen(map) != 0 && port_automap_shape(map) != nullptr) {
+        if (area_shows(map) && port_automap_shape(map) != nullptr) {
             others.push_back(map);
         }
     }
@@ -700,6 +905,26 @@ void AutomapView::State::look_at(int root) {
     PortAutomapPlayer player;
     port_automap_player(&player);
     map.root = root;
+    measure();
+    map.view = automap_fit(map.bounds, map.size.x, std::max(map.size.y - 2 * std::max(foot_height(), TITLE_BAR * map.dp), 1.0f));
+    map.floor = 0;
+    if (root == player.map) {
+        map.floor_y = player.y;
+    } else { // the fullest height
+        map.floor_y = automap_next_floor(areas, -1.0e5f, false, port_automap.cheat_reveal != 0);
+    }
+    map.zoom_to = map.view.pixels_per_unit;
+    map.hold_x = map.view.x, map.hold_z = map.view.z;
+    map.hold_px = map.hold_py = 0;
+}
+
+// how far what is on it goes, where its places' names stand and how far out it zooms (again as areas come onto it)
+void AutomapView::State::measure() {
+    FullMap &map = full_map();
+    const std::vector<ChartArea> areas = areas_from(map.root);
+    PortAutomapPlayer player;
+    port_automap_player(&player);
+    map.areas = areas.size();
     map.bounds = {};
     map.regions.clear();
     std::map<int, MapBounds> regions;
@@ -717,18 +942,11 @@ void AutomapView::State::look_at(int root) {
     if (!map.bounds.any) {
         map.bounds.add(player.x, player.z, 1000);
     }
-    map.view = automap_fit(map.bounds, map.size.x, std::max(map.size.y - 2 * std::max(foot_height(), TITLE_BAR * map.dp), 1.0f));
-    map.least = map.view.pixels_per_unit * 0.6f;
-    map.most = std::max(map.size.y / CLOSEST, map.view.pixels_per_unit);
-    map.floor = 0;
-    if (root == player.map) {
-        map.floor_y = player.y;
-    } else { // the fullest height
-        map.floor_y = automap_next_floor(areas, -1.0e5f, false, port_automap.cheat_reveal != 0);
-    }
-    map.zoom_to = map.view.pixels_per_unit;
-    map.hold_x = map.view.x, map.hold_z = map.view.z;
-    map.hold_px = map.hold_py = 0;
+    const float fits =
+        automap_fit(map.bounds, map.size.x, std::max(map.size.y - 2 * std::max(foot_height(), TITLE_BAR * map.dp), 1.0f))
+            .pixels_per_unit;
+    map.least = fits * 0.6f;
+    map.most = std::max(map.size.y / CLOSEST, fits);
 }
 
 void AutomapView::State::open_full() {
@@ -862,6 +1080,11 @@ void AutomapView::State::describe_full() {
         const int count = port_automap_places_of(area.chart->map, &places);
         for (int i = 0; i < count; i++) {
             use(automap_place_icon(places[i].kind));
+        }
+        for (MapIcon icon : {MapIcon::save, MapIcon::merchant, MapIcon::heal, MapIcon::repair}) { // (those not used yet)
+            if (placed_icons()[static_cast<size_t>(icon)]) {
+                use(icon);
+            }
         }
         const PortAutomapWay *ways = nullptr;
         const int way_count = port_automap_ways_of(area.chart->map, &ways);
@@ -1036,6 +1259,9 @@ void AutomapView::update() {
         s.dragging = s.pointing = false;
         placed_signs().clear();
         placed_actors().clear();
+        for (MapPicture *picture : pictures()) {
+            picture->forget_still();
+        }
         s.stick_x = s.stick_y = s.pad_zoom_in = s.pad_zoom_out = 0;
     }
     if (port_automap.minimap_corner != s.corner) {
@@ -1064,6 +1290,9 @@ void AutomapView::update() {
             s.open_full();
         }
         if (full_map().placed) {
+            if (areas_from(full_map().root).size() != full_map().areas) {
+                s.measure(); // (more came onto it: the cheats' are read as it is looked at)
+            }
             s.move_full(dt);
             s.describe_full();
             s.describe_pointed();

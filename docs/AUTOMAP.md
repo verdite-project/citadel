@@ -35,7 +35,9 @@ reads the game's state: on or off, the game plays the same.
   not, a mechanism used or not, a door open or locked, where a way leads, and whether it is above or below the level
   looked at. Items and contents only show at all with the items cheat. In Japanese an item is "Item" (the font has no
   such letters).
-- **Places used**: where the player has saved, traded, healed or repaired. Only ones already used.
+- **Places used**: where the player has saved, traded, healed or repaired. Those not used yet only with a cheat,
+  fainter and with the same names: with `"cheat_reveal"` all of them, with `"cheat_mechanisms"` those the player has
+  seen the floor of.
 - **People**: those who live at peace, where they are now, on any map without a cheat, but only over a floor the player
   has seen: a speech bubble for someone who has something to say now ("Someone to talk to"), a figure for someone who
   has not ("Someone"). No name. One who has been attacked and fights back is an enemy from then on, and so is gone from
@@ -45,9 +47,10 @@ reads the game's state: on or off, the game plays the same.
 - **What would give the game away is a cheat, each off by default**, in the player menu: `"cheat_items"` (items lying
   there, remains to search, things that hold an item), `"cheat_mechanisms"` (doors, which have a sign of their own,
   levers and whatever else the player works by hand or with an item to move something; not what is for show, such as
-  grass that rustles), `"cheat_enemies"` (below) and `"cheat_reveal"` (areas the player has been in, drawn whole; what
-  was really seen is kept apart). The first three still show only where the player has been. For test pictures:
-  `--automap-cheats items,mechanisms,enemies,reveal`.
+  grass that rustles), `"cheat_enemies"` (below) and `"cheat_reveal"` (every area of the game, been there or not,
+  drawn whole and joined where they lie; what was really seen is kept apart, and nothing else shows once it is off
+  again). The first three show where the map does: with that one everywhere, without it only where the player has been.
+  For test pictures: `--automap-cheats items,mechanisms,enemies,reveal`.
 - **Enemies** (`"cheat_enemies"`): the living ones as they move, red triangles, named as the game's own book of creatures
   names them, those hidden or waiting in ambush too; gone as they die. And the places they come from: each lets out a
   set number in a whole game, and while none of them is about and some are left there is a red ring, with the name of
@@ -105,6 +108,24 @@ reads the game's state: on or off, the game plays the same.
     its ring although nothing comes until then.
   - A wall that breaks (`Automap_FindBreakables`) is a solid `MAP_OBJ_BREAKABLE` at least 390 wide and 340 high, flat,
     with no floor on top; it is given to the plan as `port_automap_build_breakable` while it stands.
+- **The areas not loaded** (`work/src/game/ui/automap_disc.c`, PC-only, in ui.patch). With "Whole Map" on every area of
+  the game is read off the player's disc, those the player's area leads to first; with only the items or mechanisms
+  cheat, the areas seen. All 42 map files are there about half a second after play begins, or after the cheat is turned
+  on, also while the full map holds the game (`port_automap_held_poll`).
+  - `port/platform/automap_disc.c` reads the files on a thread of its own, through its own handle on the image and its own
+    reader of the archive (`port/platform/arc_file.c`): the game's drive, its loader and their timing know nothing of it.
+  - The game's own functions then make the area of the file, in the host's memory: its model, its objects, its script. They
+    set it up from what the save keeps, as they would on coming there: items taken, things searched, places cleared, doors
+    left open. The labels its script starts with are run with only the commands that place and hide things in that area
+    let through (`Disc_Command`); whatever of the game's they use is put back after each step. The same code as for a
+    loaded area then reads the shape, markers, places and spawns from it (`automap_area.h`), so both agree. It
+    is let go of again at once: only what the map draws is kept.
+  - At most 1.5 ms of it is begun a game frame; the longest single step (the largest area's shape) takes 3 to 4 ms.
+  - An area is read again when what its signs were read from changes (`Disc_State`: its saved flags and counts, the
+    flags its doors ask after), no more often than every 3 seconds, and after a load of another save.
+  - An area not visited is never in the fog's files, nor does it get a shape file.
+- **Places not used yet** (`Automap_FindPlaces`): the objects whose script, by any of their events, asks for one of the
+  menus of `MapCmd_RequestEvent`. Read, not run, as for the mechanisms. All of the game's requests are in such scripts.
 - `port/platform/automap.c`:
   - the plan, 100 units a cell with up to four floors one over another: the fog only (a bit a floor a cell);
   - sight (`plan_see`), as the player moves 20 units or a door moves: 256 rays along the floor in steps of 50, each
@@ -119,6 +140,10 @@ reads the game's state: on or off, the game plays the same.
 - `port/ui/automap_view.cpp`: the elements. A map's triangles are made again when the fog, the height (in steps of
   25), the scale or the settings change, or the player nears the edge of what they cover; every other picture only
   moves them, the arrow and the creatures' signs (`AutomapView::follow`, from `port_overlay_draw_again` too).
+  - With every area shown the full map has half a million triangles, too many to send with each picture. It is made on a
+    thread, drawn into a texture a part with each picture (`MapPicture::Still`, `ui::TextureDrawing`), and each picture
+    draws that; while it zooms the last one is stretched. The minimap leaves out what is more than 1650 above or below the
+    player in other areas, so that the areas over and under do not cover it with lines.
 - Places used: `MapCmd_RequestEvent` (script.patch) tells `port_automap_place_used` which menu a map's script asks for.
 - Ways: when the player's area changes and the one left is still loaded and still, `port_automap_crossed` gets the
   player's place in each area's frame. Taken only when that is a step from where the player was last seen there (a
@@ -127,7 +152,9 @@ reads the game's state: on or off, the game plays the same.
   still read); an area whose floors changed since moves its fog to the new cells. The shapes are version 2, with the
   places enemies come from (1 is still read: no rings there until the area is visited again).
 - `--debug-at automap@V` opens or closes the full map without holding the game; `map-in`, `map-out`, `map-up`,
-  `map-down`, `map-fit` and `map-next` press its inputs; `map-point` moves the mouse to a sign. `STA_OVERLAY_LOG=FILE` writes a line for each picture: its
+  `map-down`, `map-fit` and `map-next` press its inputs; `map-point` moves the mouse to a sign, `map-reveal`
+  turns "Whole Map" on or off, and `map-dump` logs all that is known of each area (to compare one read off the disc with
+  the same loaded). `STA_OVERLAY_LOG=FILE` writes a line for each picture: its
   time, whether the overlays were laid out or drawn again, their microseconds, and a number that changes with them.
 
 ## Why it was slow
@@ -195,6 +222,30 @@ The unseen flushes take 0.04 ms of a 240 Hz picture's 4.2; the pictures come as 
 
 - Someone out over water shows only within 300 units of ground that was seen, so not all the way along.
 - An enemy that has walked over ground not seen yet has neither its triangle nor a ring at the place it came from.
+
+- With "Whole Map", an area whose script takes parts of it away by where the player stands in it shows them all until the
+  player is there. Its people are not shown while it is not loaded.
+
+## Checked (2026-12-30: every area)
+
+- Read off the disc against loaded, a new game begun in each of the 42 areas (`map-dump`): triangles, links, items,
+  mechanisms, doors, places and spawns are the same in 35. In areas 70 and 71 the live one has two or three triangles
+  fewer: a part its script takes away once the player is there. In areas 42 and 91 one enemy had died in the live run. In 81
+  one item is not offered to a player who holds it. Areas 52, 121 and 132 could not be compared: a new game begun there
+  never comes into play. A played save, teleported to 17
+  areas: the same but for those parts.
+- The state after a load: a new game with every area known, then a quick save of a played game loaded: all 42 areas'
+  signs as in a run that began with that save.
+- The game is the same with it: 2400 vblanks from a quick save with walking, the automap off, and on with every cheat:
+  all 1.1 GB sent to the GS (`--record-gs`) byte for byte the same. With no cheat, the fog's and shapes' files are byte for
+  byte those of the build before; with cheats the same floor is seen.
+- The overlays' time a picture at 60 Hz, 1280x960, every cheat on:
+
+  | | Median | 99 in 100 |
+  | --- | --- | --- |
+  | minimap, walking | 0.3 ms | 1.7 ms |
+  | full map, all of it, zoomed in and out | 0.2 ms | 1.8 ms |
+  | minimap, no cheat | 0.1 ms | 1.0 ms |
 
 ## Checked (2026-12-23: doors, people, enemies)
 

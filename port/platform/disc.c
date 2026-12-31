@@ -17,6 +17,7 @@ typedef struct {
 } DiscFile;
 
 static DiscImage *image;
+static char *image_path; /* (for port_disc_open_again) */
 static uint32_t disc_sectors;
 static DiscFile *files;
 static size_t file_count;
@@ -89,8 +90,19 @@ void port_disc_open(const char *path) {
     if (listed != ISO9660_OK) {
         PORT_FATAL("%s: not a readable ISO 9660 disc", path);
     }
+    image_path = malloc(strlen(path) + 1);
+    if (image_path != NULL) {
+        strcpy(image_path, path);
+    }
     port_options.english_disc = has_english_patch();
     port_log("disc: %s (%s), %zu files, %u sectors", path, disc_image_format(image), file_count, disc_sectors);
+}
+
+DiscImage *port_disc_open_again(void) {
+    FILE *file = image_path != NULL ? fopen(image_path, "rb") : NULL;
+    DiscImage *again = NULL;
+
+    return file != NULL && disc_image_open(file, &again) == DISC_IMAGE_OK ? again : NULL;
 }
 
 /* The disc's form of a path the game names: "cdrom0:\TARGET\STAZ.STZ;1" -> "\TARGET\STAZ.STZ". */

@@ -202,6 +202,21 @@ void drawing() {
     chart_mesh(areas, all, mesh);
     CHECK(look_at_world(mesh, 200, 100).a > 0.99f && look_at_world(mesh, 350, 50).a > 0.99f);
 
+    // another area far below: left out where levels are kept apart, and never the first
+    TestArea under(2);
+    under.floor(0, 0, 4000, 2000, 3000);
+    under.make();
+    ChartArea levels[] = {t.at(), under.at()};
+    const size_t alone = mesh.indices.size();
+    chart_mesh(levels, all, mesh);
+    CHECK(mesh.indices.size() > alone);
+    all.levels_apart = 1650;
+    chart_mesh(levels, all, mesh);
+    CHECK(mesh.indices.size() == alone);
+    all.floor_y = 9000;
+    chart_mesh(levels, all, mesh);
+    CHECK(!mesh.indices.empty());
+
     // the west half seen: there whole, softly gone a cell past it
     t.see(0, 0, 2000, 2000);
     chart_mesh(areas, look(), mesh);

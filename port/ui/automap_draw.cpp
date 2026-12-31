@@ -43,12 +43,37 @@ uint32_t faded(uint32_t rgba, float strength) {
            static_cast<uint32_t>(static_cast<float>(rgba & 0xffu) * std::clamp(strength, 0.0f, 1.0f) + 0.5f);
 }
 
-// A filled polygon with soft edges
+// A filled convex polygon with soft edges: a pixel more all round, fading to nothing. (Two corners each and no lines:
+// with the cheats a map has a thousand signs.)
 void solid(ChartMesh &mesh, std::span<const float> xy, uint32_t rgba) {
+    const size_t corners = xy.size() / 2;
+    const int first = static_cast<int>(mesh.vertices.size()), count = static_cast<int>(corners);
+    float mx = 0, my = 0;
+    for (size_t i = 0; i < corners; i++) {
+        mx += xy[i * 2] / static_cast<float>(corners), my += xy[i * 2 + 1] / static_cast<float>(corners);
+    }
     mesh.polygon(xy, rgba);
-    for (size_t i = 0; i < xy.size(); i += 2) {
-        const size_t n = (i + 2) % xy.size();
-        mesh.line(xy[i], xy[i + 1], xy[n], xy[n + 1], 1.0f, rgba, rgba);
+    // away from the middle, square to the side from corner i to the next
+    const auto out_of = [&](size_t i) {
+        const size_t j = (i + 1) % corners;
+        const float dx = xy[j * 2] - xy[i * 2], dy = xy[j * 2 + 1] - xy[i * 2 + 1];
+        const float length = std::max(std::hypot(dx, dy), 1e-4f);
+        const float side = (xy[i * 2] - mx) * dy - (xy[i * 2 + 1] - my) * dx < 0 ? -1.0f : 1.0f;
+        return std::array{dy / length * side, -dx / length * side};
+    };
+    for (size_t i = 0; i < corners; i++) {
+        const auto a = out_of((i + corners - 1) % corners), b = out_of(i);
+        const float x = a[0] + b[0], y = a[1] + b[1];
+        const float far = 2.0f / std::max(x * x + y * y, 1.0f); // (a sharp corner's no farther than 2 pixels)
+        ChartVertex v = mesh.vertices[static_cast<size_t>(first) + i];
+        v.x += x * far, v.y += y * far;
+        v.r = v.g = v.b = v.a = 0;
+        mesh.vertices.push_back(v);
+    }
+    for (int i = 0; i < count; i++) {
+        const int j = (i + 1) % count;
+        mesh.indices.insert(mesh.indices.end(), {first + i, first + j, first + count + i, first + count + i, first + j,
+                                                 first + count + j});
     }
 }
 
@@ -274,10 +299,21 @@ void automap_icon(ChartMesh &mesh, MapIcon icon, float x, float y, float size, f
     case MapIcon::spawn: { // a thin ring about a point
         const std::vector<float> xy = ring(14, x, y, r * 1.2f, 0);
         const float wide = std::max(size * 0.16f, 1.6f);
-        const auto around = [&](float width, uint32_t c) {
-            for (size_t i = 0; i < xy.size(); i += 2) {
-                const size_t n = (i + 2) % xy.size();
-                mesh.line(xy[i], xy[i + 1], xy[n], xy[n + 1], width, c, c);
+        const auto around = [&](float width, uint32_t c) { // (four rings of corners: soft, whole, whole, soft)
+            const int first = static_cast<int>(mesh.vertices.size()), corners = static_cast<int>(xy.size() / 2);
+            for (const float off : {-width / 2 - 0.5f, -width / 2 + 0.5f, width / 2 - 0.5f, width / 2 + 0.5f}) {
+                const bool soft = std::fabs(off) > width / 2;
+                const float k = (r * 1.2f + off) / (r * 1.2f);
+                for (size_t i = 0; i < xy.size(); i += 2) {
+                    const std::array at{x + (xy[i] - x) * k, y + (xy[i + 1] - y) * k};
+                    mesh.polygon(at, soft ? c & 0xffffff00u : c); // (a corner alone: no triangle)
+                }
+            }
+            for (int band = 0; band < 3; band++) {
+                for (int i = 0; i < corners; i++) {
+                    const int a = first + band * corners + i, b = first + band * corners + (i + 1) % corners;
+                    mesh.indices.insert(mesh.indices.end(), {a, b, a + corners, a + corners, b, b + corners});
+                }
             }
         };
         around(wide + 2, dark);
