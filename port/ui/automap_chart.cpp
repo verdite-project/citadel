@@ -621,16 +621,24 @@ class Painter {
         return std::min(BUCKETS - 1, static_cast<int>(std::fabs(y - floor_y) / BUCKET));
     }
     bool near(float x0, float x1, float z0, float z1) const {
-        return x1 + area_.x >= look_.x - look_.reach_x && x0 + area_.x <= look_.x + look_.reach_x &&
+        return any_shows(x0, x1, z0, z1) && x1 + area_.x >= look_.x - look_.reach_x && x0 + area_.x <= look_.x + look_.reach_x &&
                z1 + area_.z >= look_.z - look_.reach_z && z0 + area_.z <= look_.z + look_.reach_z;
     }
     float seen(float x, float z, float y) const {
-        return look_.reveal ? 1.0f : chart_seen(*area_.plan, x, z, y, area_.chart->breakables);
+        return look_.reveal ? shows(x, z, y) : shows(x, z, y) * chart_seen(*area_.plan, x, z, y, area_.chart->breakables);
+    }
+    float shows(float x, float z, float y) const { return area_.whole >= 1 ? 1.0f : chart_shows(area_, x, z, y); }
+    // whether any of it can show: something this wide (its own frame)
+    bool any_shows(float x0, float x1, float z0, float z1) const {
+        return area_.whole > 0 || std::any_of(area_.openings.begin(), area_.openings.end(), [&](const ChartPoint &o) {
+                   return x1 > o.x - STRETCH_REACH && x0 < o.x + STRETCH_REACH && z1 > o.z - STRETCH_REACH &&
+                          z0 < o.z + STRETCH_REACH;
+               });
     }
     // ... at a corner of something whose middle is (mx, mz): a corner on a wall that breaks goes by its own side of it
     float seen_from(float mx, float mz, float x, float z, float y) const {
         if (look_.reveal) {
-            return 1;
+            return shows(x, z, y);
         }
         const float d = std::hypot(mx - x, mz - z);
         const float k = area_.chart->breakables.empty() || d < 1e-3f ? 0.0f : std::min(4.0f / d, 0.5f);
@@ -659,7 +667,7 @@ class Painter {
         for (const float *p : {t.p[0], t.p[1], t.p[2]}) {
             shape_.push_back({p[0], p[2], p[1], 0});
         }
-        if ((all || look_.reveal) && y1 - y0 < 2 * BUCKET) {
+        if ((all || look_.reveal) && y1 - y0 < 2 * BUCKET && area_.whole >= 1) {
             fill(shape_);
             return;
         }
@@ -783,6 +791,16 @@ class Painter {
 };
 
 } // namespace
+
+float chart_shows(const ChartArea &area, float x, float z, float y) {
+    float stretch = 0;
+    for (const ChartPoint &o : area.openings) {
+        if (std::fabs(y - o.y) < STRETCH_HEIGHT) {
+            stretch = std::max(stretch, 1 - smooth(STRETCH_REACH * 0.4f, STRETCH_REACH, std::hypot(x - o.x, z - o.z)));
+        }
+    }
+    return area.whole + (1 - area.whole) * stretch * STRETCH_STRENGTH;
+}
 
 void chart_mesh(std::span<const ChartArea> areas, const ChartLook &look, ChartMesh &mesh) {
     struct Item {

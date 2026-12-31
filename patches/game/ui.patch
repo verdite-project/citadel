@@ -1242,10 +1242,10 @@ index 0000000000000000000000000000000000000000..ad3d81ac1014f291206c0212be58f671
 +#endif
 diff --git a/src/game/ui/automap_disc.c b/src/game/ui/automap_disc.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..9e54280cd3a231113891b8e83e926f9aa2ee443a
+index 0000000000000000000000000000000000000000..b2919ebb67a151b4182b6e244cccced3ee9ca22b
 --- /dev/null
 +++ b/src/game/ui/automap_disc.c
-@@ -0,0 +1,803 @@
+@@ -0,0 +1,805 @@
 +/* automap_disc.c: PC-only. The areas the automap's cheats show without the player having been there: each one's file is
 +   read off the disc apart from the game (port/platform/automap_disc.c), made into an area by the game's own functions
 +   in memory of its own, set as the game would set it now (Map_OnAreaLoaded, MapObj_RestoreState, its script's first
@@ -1899,7 +1899,7 @@ index 0000000000000000000000000000000000000000..9e54280cd3a231113891b8e83e926f9a
 +
 +        known->plain = !Disc_Cheats();
 +        /* (one from its file only is as the player last saw it, and stays) */
-+        if (known->plain) {
++        if (known->plain && port_automap_area_seen(area->id)) {
 +            break;
 +        }
 +        if (port_automap_plan_of(area->id) == NULL || (parts != 0 && parts != Automap_Parts(area))) {
@@ -1932,10 +1932,12 @@ index 0000000000000000000000000000000000000000..9e54280cd3a231113891b8e83e926f9a
 +}
 +
 +/* ---- Which ---- */
-+/* (with no cheat only what the map draws already: the messages there) */
++/* (with no cheat only what the map draws already, for the messages there, and what a place seen leads on into, for where
++   that is) */
 +static s32 Disc_Wanted(s32 map) {
 +    return port_automap.cheat_reveal ||
-+           (port_automap_area_seen(map) && (Disc_Cheats() || port_automap_plan_of(map) != NULL));
++           (port_automap_area_seen(map) ? Disc_Cheats() || port_automap_plan_of(map) != NULL
++                                        : port_automap_area_beside(map));
 +}
 +
 +/* the next to read: those the player's area leads to first */

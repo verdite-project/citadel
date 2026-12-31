@@ -9,17 +9,20 @@ reads the game's state: on or off, the game plays the same.
   moves and turns with every picture, those between the game's frames too. Its corner, size (a share of the picture's
   height), reach (game units from the player to its edge), opacity and the place's name along its foot are settings
   (`"minimap"`, `"corner"` 0 to 3, `"size"` 10 to 45, `"zoom"` 20 to 120 hundreds, `"opacity"` 20 to 100, `"name"`).
-- **The full map** (M, the `automap` binding), the game held under it: every explored area the player's leads to,
-  joined where they really lie, with the places' names.
+- **The full map** (M, the `automap` binding), the game held under it: one named place at a time, whole (see "One map a
+  place"), the player's own first.
 
   | | Mouse and keyboard | Controller |
   | --- | --- | --- |
   | Move | drag, arrows, WASD | either stick, D-pad |
   | Zoom | wheel (about the pointer), + and - | RT, LT |
   | The level above, below | Page Up, Page Down, Shift+wheel | RB, LB |
-  | All of it | Home | Y |
-  | Other explored parts, when some do not join on | Tab, Shift+Tab | X |
-  | Close | M, Esc | B |
+  | All of it | right click | click a stick |
+  | Through a way into another place | click it | A, the one lit (nearest the middle) |
+  | The place before | Backspace, or its button | B |
+  | The player's own place and level | Home, or its button | Y |
+  | The other places in turn | Tab, Shift+Tab | X |
+  | Close | M, Esc, Backspace on the own place | B on the own place |
 
   F1 closes it and opens the player menu. There is no controller button for opening it by default (`bindings`).
 - The floors at the player's height are bright, with a lighter rim along the walls and ice blue lines where a wall
@@ -45,13 +48,14 @@ reads the game's state: on or off, the game plays the same.
 - **Messages**: what is there to be read (writing on a wall, a tablet), on any map without a cheat, once the floor before
   it has been seen: a small page, named "Message". What it says is not told. It looks the same once read. Not what only
   says a line as it is used: a door that is locked, a lever, a body.
-- **Ways elsewhere**: where the player walked into an area that is not drawn beside this one, a hollow sea-blue
-  diamond. (Areas that join need none.)
+- **Ways into other places**: a hollow sea-blue diamond on the full map where the floor goes on into another place, with
+  that place's name; it lights under the mouse and a click goes there. One to a place not explored yet is fainter, says
+  "???" and cannot be clicked, and shows once the floor at the crossing was seen. (With `"cheat_reveal"` all are known.)
 - **What would give the game away is a cheat, each off by default**, in the player menu: `"cheat_items"` (items lying
   there, remains to search, things that hold an item), `"cheat_mechanisms"` (doors, which have a sign of their own,
   levers and whatever else the player works by hand or with an item to move something; not what is for show, such as
   grass that rustles), `"cheat_enemies"` (below) and `"cheat_reveal"` (every area of the game, been there or not,
-  drawn whole and joined where they lie; what was really seen is kept apart, and nothing else shows once it is off
+  drawn whole, a map a place; what was really seen is kept apart, and nothing else shows once it is off
   again). The first three show where the map does: with that one everywhere, without it only where the player has been.
   For test pictures: `--automap-cheats items,mechanisms,enemies,reveal`.
 - **Enemies** (`"cheat_enemies"`): the living ones as they move, red triangles, named as the game's own book of creatures
@@ -71,6 +75,38 @@ reads the game's state: on or off, the game plays the same.
   areas explored in an earlier run. They are read from the player's own disc as the player comes there and can be
   deleted: an area then shows again once visited. (So areas explored before 2026-12-22 show on the full map once
   visited again; what was seen of them is kept.)
+
+## One map a place
+
+The areas of the game lie over and through one another, and the tables that join them do not agree with each other all
+the way round. The names do cut it up well: each of the 42 areas belongs to one of the 15 places of the game's own book
+(its number over ten), and within every place the tables join all its areas and agree. So a map is a place
+(`port/ui/automap_places.cpp`), with and without cheats: the full map shows all of one and nothing of any other, and its
+signs are that place's only.
+
+- The places are in the book's order, "3 of 15" beside the name; without `"cheat_reveal"` only those explored are there,
+  and counted.
+- The tables' links are taken both ways round (some lead one way only), and an area known but not explored still joins
+  the two beside it. If nothing known joins two parts of a place, each has a map of its own under the same name.
+- It opens with all of the place in the box, at the player's level; another place at the level most of it lies at.
+- **Going from place to place** is as in Holyland's and Zeptar's map browsers. A way clicked opens its place where one
+  comes in, at that level, the way back lit for two seconds; no arrow, as the player is not there. The places left are a
+  history (32 of them): Back shows the one before as it was left, also after Tab; Home the player's own at once. A way
+  back into the player's own place is home. Closing the map, or the player coming into another place under it, goes home too.
+- A click takes the way within 18 dp of it, whatever other sign is nearer (many a way has a door in it), one of the level
+  looked at before one of another. A press that moves 5 dp or more is a drag, also when it begins on a way.
+- **Where a way is** (`automap_crossings`): an edge of an area's floor where the other area's, put where the table says, goes on at the
+  same height. Each of the 16 links between places has one such crossing, all of them floor to walk on: no drop, lift or
+  warp among them (what those do inside a place needs no way). With every area known that is 32 signs, and each has its
+  way back on the other side. One of the 16 the game itself leads only one way (its table has no way back, and coming
+  farther in unloads the place it was come from): the sign on its far side says "From ..., one way". Another area's table
+  is empty as well, but there the area come from stays loaded, and one walks back. No two crossings of a place are nearer than
+  1378 units. One more link in the tables, to an area 0 that is not there, is left out.
+- Without cheats, what lies past a floor's edge is known only from the area beyond, so those that an explored area leads
+  to are read off the disc too: their shapes only, in memory, never drawn or named.
+- **The minimap** shows the player's place, and of another only the stretch past a crossing, 1800 units and fading, at
+  0.6 of its strength, without signs, if that place is on the map. As the player crosses over the two change
+  places in 0.4 seconds.
 
 ## How
 
@@ -120,7 +156,8 @@ reads the game's state: on or off, the game plays the same.
     with no floor on top; it is given to the plan as `port_automap_build_breakable` while it stands.
 - **The areas not loaded** (`work/src/game/ui/automap_disc.c`, PC-only, in ui.patch). With "Whole Map" on every area of
   the game is read off the player's disc, those the player's area leads to first; with only the items or mechanisms
-  cheat, the areas seen; with none, those too, for the messages in them (their shapes are left as they are). All 42 map
+  cheat, the areas seen; with none, those too, for the messages in them (their shapes are left as they are), and those of other
+  places they lead to, for where the ways are. All 42 map
   files are there about half a second after play begins, or after the cheat is turned on, also while the full map holds the game (`port_automap_held_poll`).
   - `port/platform/automap_disc.c` reads the files on a thread of its own, through its own handle on the image and its own
     reader of the archive (`port/platform/arc_file.c`): the game's drive, its loader and their timing know nothing of it.
@@ -162,7 +199,8 @@ reads the game's state: on or off, the game plays the same.
   still read); an area whose floors changed since moves its fog to the new cells. The shapes are version 2, with the
   places enemies come from (1 is still read: no rings there until the area is visited again).
 - `--debug-at automap@V` opens or closes the full map without holding the game; `map-in`, `map-out`, `map-up`,
-  `map-down`, `map-fit` and `map-next` press its inputs; `map-point` moves the mouse to a sign, `map-reveal`
+  `map-down`, `map-fit`, `map-next`, `map-go`, `map-back` and `map-home` press its inputs; `map-point` moves the mouse
+  to the sign nearest the middle, `map-way` to the nearest way, `map-reveal`
   turns "Whole Map" on or off, and `map-dump` logs all that is known of each area (to compare one read off the disc with
   the same loaded). `STA_OVERLAY_LOG=FILE` writes a line for each picture: its
   time, whether the overlays were laid out or drawn again, their microseconds, and a number that changes with them.
@@ -226,8 +264,6 @@ The unseen flushes take 0.04 ms of a 240 Hz picture's 4.2; the pictures come as 
   drawn as walls.
 - Things that move on the map are not: platforms and boats that are objects rather than parts of the area.
 - No hazard floors: STA's floor types (`CollMeshVertex.type`) are not named yet.
-- Parts of the world that lie over one another at the same height would be drawn over one another, the player's on
-  top. Not looked for through the whole game.
 - No turning minimap, no notes or pins.
 
 - Someone out over water shows only within 300 units of ground that was seen, so not all the way along.
@@ -235,6 +271,7 @@ The unseen flushes take 0.04 ms of a 240 Hz picture's 4.2; the pictures come as 
 
 - With "Whole Map", an area whose script takes parts of it away by where the player stands in it shows them all until the
   player is there. Its people are not shown while it is not loaded.
+- On a place with several floors one over another the ones not looked at are dimmed, not hidden.
 
 ## Checked (2026-12-30: every area)
 

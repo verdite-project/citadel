@@ -774,6 +774,22 @@ int port_automap_area_seen(int map) {
     return index >= 0 && automap.plans[index].seen_cells > 0;
 }
 
+int port_automap_area_beside(int map) {
+    for (int i = 0; i < automap.count; i++) {
+        const PortAutomapShape *shape = &automap.plans[i].shape;
+
+        if (automap.plans[i].seen_cells <= 0 || automap.plans[i].view.map / 10 == map / 10) {
+            continue;
+        }
+        for (int k = 0; k < shape->link_count; k++) {
+            if (shape->links[k].to == map) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 const PortAutomapShape *port_automap_shape(int map) {
     const int index = plan_find(map);
 

@@ -77,7 +77,16 @@ struct ChartArea {
     const AreaChart *chart;
     const PortAutomapPlan *plan;
     float x, y, z;
+    // How much of it shows: all, 1. Less than that, only the stretches past these openings (in its frame) for sure,
+    // fading into the distance; 0, no more than those
+    float whole = 1;
+    std::vector<ChartPoint> openings = {};
 };
+constexpr float STRETCH_REACH = 1800.0f;   // a stretch past an opening goes this far
+constexpr float STRETCH_STRENGTH = 0.6f;   // ... and shows this strongly
+constexpr float STRETCH_HEIGHT = 900.0f;   // ... what is this far above or below the opening has no part in it
+// How strongly the area shows at a place of its own
+float chart_shows(const ChartArea &area, float x, float z, float y);
 
 struct ChartLook {
     float x = 0, z = 0;       // the mesh's (0, 0)

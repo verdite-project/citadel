@@ -37,6 +37,8 @@ constexpr float FULL_CLOSEST_FIT = 6000.0f; // world units the box's height show
 // The next floor above (up) or below the height y that has something explored: its height; y itself when there is none
 // (y grows downward)
 float automap_next_floor(std::span<const ChartArea> areas, float y, bool up, bool reveal);
+// The height about which the most of it lies: a place's to begin with, where the player is not
+float automap_fullest_floor(std::span<const ChartArea> areas, bool reveal);
 
 // What stands on the map
 enum class MapIcon { item, remains, container, mechanism, way, save, merchant, heal, repair, door, door_open, door_locked,
@@ -64,6 +66,9 @@ void automap_arrow(ChartMesh &mesh, float heading, float size);
 // Shore", "Save point". An item is named when the overlays' font can show its name (as automap_area_name), else "Item".
 std::string automap_marker_label(const PortAutomapMarker &marker);
 std::string automap_way_label(int to);
+// ... whose place is not known yet; ... that only leads here from `from`
+constexpr const char *UNKNOWN_WAY = "???";
+std::string automap_way_in_label(int from);
 // an enemy by its name in the game's book of creatures, else "Enemy"; a person's is not given away
 std::string automap_actor_label(const PortAutomapActor &actor);
 // a spot an enemy may still come from: whether it shows (one is left and none is out), and what it says

@@ -236,6 +236,9 @@ int port_automap_disc_busy(void);
 /* 1 once it is read: the file's bytes (aligned as the game's; freed with port_automap_disc_free), NULL when there is none */
 int port_automap_disc_take(int *map, uint8_t **file, size_t *size);
 void port_automap_disc_free(uint8_t *file);
+/* Whether an area of another named place (another tenth) that was seen leads to `map`: its shape is wanted, never shown,
+   to tell where the floor goes on into it (the full map's "???") */
+int port_automap_area_beside(int map);
 /* The game's side's own memory for it, outside what a save state keeps: block `which`, zeroed at first, always the same */
 #define PORT_AUTOMAP_DISC_KEPT 2
 void *port_automap_disc_kept(int which, size_t size);

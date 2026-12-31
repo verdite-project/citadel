@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 
 extern "C" {
 #include "port/language.h"
@@ -181,6 +182,22 @@ float automap_next_floor(std::span<const ChartArea> areas, float y, bool up, boo
     }
     const float past = FLOOR_APART + (static_cast<float>(best) + 0.5f) * FLOOR_BIN;
     return up ? y - past : y + past;
+}
+
+float automap_fullest_floor(std::span<const ChartArea> areas, bool reveal) {
+    std::map<int, int> bins;
+    each_seen(areas, reveal, [&](float, float y, float) { bins[static_cast<int>(std::floor(y / FLOOR_BIN))]++; });
+    int best = 0, most = 0;
+    for (const auto &[at, count] : bins) { // what is drawn bright with it: some 300 up and down
+        int about = 0;
+        for (auto it = bins.lower_bound(at - 3); it != bins.end() && it->first <= at + 3; ++it) {
+            about += it->second;
+        }
+        if (about > most) {
+            most = about, best = at;
+        }
+    }
+    return (static_cast<float>(best) + 0.5f) * FLOOR_BIN;
 }
 
 MapIcon automap_marker_icon(int kind, int flags) {
@@ -452,6 +469,8 @@ std::string automap_marker_label(const PortAutomapMarker &marker) {
 }
 
 std::string automap_way_label(int to) { return "Way to " + automap_area_name(to); }
+
+std::string automap_way_in_label(int from) { return "From " + automap_area_name(from) + ", one way"; }
 
 std::string automap_actor_label(const PortAutomapActor &actor) {
     if (actor.kind != PORT_AUTOMAP_ACTOR_ENEMY) {

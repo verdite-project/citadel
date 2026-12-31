@@ -12,7 +12,6 @@
 	</div>
 	<div id="full">
 		<automap-plan id="full-plan" mode="full"/>
-		<div id="names"></div>
 		<div id="heading"><span id="title"></span><span id="floor"></span></div>
 		<div id="foot">
 			<div id="legend">
@@ -20,7 +19,7 @@
 				<span id="legend-merchant"><automap-sign icon="merchant"/>Merchant</span>
 				<span id="legend-heal"><automap-sign icon="heal"/>Healing</span>
 				<span id="legend-repair"><automap-sign icon="repair"/>Repairs</span>
-				<span id="legend-way"><automap-sign icon="way"/>Way elsewhere</span>
+				<span id="legend-way"><automap-sign icon="way"/>Way to another place</span>
 				<span id="legend-item"><automap-sign icon="item"/>Item</span>
 				<span id="legend-remains"><automap-sign icon="remains"/>Remains</span>
 				<span id="legend-container"><automap-sign icon="container"/>Holds something</span>
@@ -34,6 +33,8 @@
 			</div>
 			<div id="keys"></div>
 		</div>
+		<div id="browse"><div id="back"></div><div id="home"></div></div>
+		<div id="lit"><automap-sign icon="way"/></div>
 		<div id="hint"></div>
 	</div>
 </body>

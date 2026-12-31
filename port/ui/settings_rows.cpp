@@ -872,8 +872,9 @@ const SettingRow interface_rows[] = {
      RowKind::toggle, off_on, {}, get_extended_stats, set_extended_stats},
     {"Automap",
      "A map drawn from the world's own floors and walls, that fills in with what you see as you explore. M shows "
-     "all of it, the game held under it: drag or arrows to move, the wheel to zoom, Page Up and Down for the levels "
-     "above and below. A minimap shows the part about you.\nPlaces you have saved, traded, healed or repaired at "
+     "the whole of the place you are in, the game held under it: drag or arrows to move, the wheel to zoom, Page Up and "
+     "Down for the levels above and below. Click a way into another place to see its map: Backspace goes back, Home to "
+     "yours, Tab through them all. A minimap shows the part about you.\nPlaces you have saved, traded, healed or repaired at "
      "are marked, and messages to read where you have been.",
      RowKind::toggle, off_on, {}, get_automap, set_automap},
     {"Minimap", "The part of the map about you, in a corner, while you play.", RowKind::toggle, off_on, {},
@@ -1292,7 +1293,7 @@ const SettingRow cheats_rows[] = {
      "without this.)\nNeeds Interface's Automap.",
      RowKind::toggle, off_on, {}, get_map_enemies, set_map_enemies, nullptr, nullptr, nullptr, automap_on},
     {"Whole Map",
-     "Every area of the game is on the map from the start, whole, been there or not, with the places to save, trade, "
+     "Every place of the game has its map from the start, whole, been there or not, with the spots to save, trade, "
      "heal and repair. What you have really seen is kept, and is all that shows again once this is off.\nNeeds Interface's Automap.",
      RowKind::toggle, off_on, {}, get_map_reveal, set_map_reveal, nullptr, nullptr, nullptr, automap_on},
     {"Teleport", "", RowKind::heading},
