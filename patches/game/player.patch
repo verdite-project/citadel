@@ -407,7 +407,7 @@ index 0000000000000000000000000000000000000000..649ff5ebb639a6a5da8beda659a75168
 +    GsPkt_EndLayer();
 +}
 diff --git a/src/game/player/player.c b/src/game/player/player.c
-index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392c994c152 100644
+index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..912b54ec62471471bbc721b1bdf9bd2e95ed9ec2 100644
 --- a/src/game/player/player.c
 +++ b/src/game/player/player.c
 @@ -1,5 +1,6 @@
@@ -417,13 +417,14 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
  #include "game/input.h"
  #include "game/item.h"
  #include "game/player.h"
-@@ -15,6 +16,18 @@
+@@ -15,6 +16,19 @@
  #include "game/item_id.h"
  #include "game/file_hash.h"
  #include "game/math.h"
 +#include "port/cheats.h"
 +#include "port/crosshair.h"
 +#include "port/draw_record.h"
++#include "port/even_diagonals.h"
 +#include "port/mouse_look.h"
 +#include "port/play_input.h"
 +
@@ -436,7 +437,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
  
  PlayerData player_data_storage;
  Vec player_climb_normal;
-@@ -201,6 +214,7 @@ static void Hud_DrawStatusTint(u32 status, s32 level, s32 time) {
+@@ -201,6 +215,7 @@ static void Hud_DrawStatusTint(u32 status, s32 level, s32 time) {
                   u2f(alpha) * sinf(TWO_PI * (f32)(time % (u8)period) / u2f(period)));
      GsPkt_BeginAD();
      GsPkt_SetReg(0x42, 0x44);
@@ -444,7 +445,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
      GsPkt_Flush();
      Hud_DrawQuad(-320, -224.0f + hud_letterbox, 320, 224.0f - hud_letterbox,
              a << 24 | b << 16 | g << 8 | r, 1, 0);
-@@ -208,6 +222,39 @@ static void Hud_DrawStatusTint(u32 status, s32 level, s32 time) {
+@@ -208,6 +223,39 @@ static void Hud_DrawStatusTint(u32 status, s32 level, s32 time) {
              (u8)alpha << 24 | b << 16 | g << 8 | r, 1, ctl->status_tex);
  }
  
@@ -484,7 +485,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
  void Hud_DrawOverlay(void) {
      ActorCtl *ctl;
      ActorCtl *ctl2;
-@@ -227,23 +274,26 @@ void Hud_DrawOverlay(void) {
+@@ -227,23 +275,26 @@ void Hud_DrawOverlay(void) {
      GsPkt_SetReg(0x41, gs_dbuff.draw0.scissor1);
      GsPkt_Flush();
      hud_letterbox = (Option_GetScreenRatio() == 2) ? 0x2C : 0;
@@ -522,7 +523,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
              GsPkt_Flush();
              Hud_DrawQuad(-0x140, -0xE0, 0x140, 0xE0, color, 1, ctl2->scope_tex);
          }
-@@ -260,6 +310,7 @@ void Hud_DrawOverlay(void) {
+@@ -260,6 +311,7 @@ void Hud_DrawOverlay(void) {
  
          GsPkt_BeginAD();
          GsPkt_SetReg(0x42, 0x48);
@@ -530,7 +531,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
          GsPkt_Flush();
          Hud_DrawQuad(-0x140, -224.0f + (f32)hud_letterbox, 0x140, 224.0f - (f32)hud_letterbox,
                  (alpha << 24) | 0x80, 1, 0);
-@@ -271,12 +322,15 @@ void Hud_DrawOverlay(void) {
+@@ -271,12 +323,15 @@ void Hud_DrawOverlay(void) {
          color = alphas.c[i - 1] << 24;
          GsPkt_BeginAD();
          GsPkt_SetReg(0x42, 0x44);
@@ -546,7 +547,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
  }
  
  void Player_DrawArms(Actor *actor) {
-@@ -323,7 +377,11 @@ void Player_DrawArms(Actor *actor) {
+@@ -323,7 +378,11 @@ void Player_DrawArms(Actor *actor) {
      Fog_ApplyDefault();
      for (i = 0; i < actor->mesh_count; i++) {
          def_idx = actor->bone_draw_parts[i];
@@ -558,7 +559,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
          if ((u32)i <= 1 || i == 15 || i == 29) {
              continue;
          }
-@@ -857,7 +915,7 @@ void PlayerProc_UpdateMove(Actor *actor) {
+@@ -857,7 +916,7 @@ void PlayerProc_UpdateMove(Actor *actor) {
      }
  
      if (!(ctl->pos.y < 18000.0f) || Player_CheckCeiling(actor)) {
@@ -567,7 +568,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
      }
  }
  
-@@ -998,6 +1056,17 @@ void PlayerProc_Update(Actor *actor, f32 dt) {
+@@ -998,6 +1057,17 @@ void PlayerProc_Update(Actor *actor, f32 dt) {
          }
  
          Player_UpdatePitch(actor, &input);
@@ -585,7 +586,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
          Player_UpdateWeaponInput(actor, &input);
      } else {
          sceVu0CopyVector(&ctl->velocity, &vec_zero);
-@@ -2127,11 +2196,11 @@ static void Player_UpdatePitch(Actor *actor, PlayerInput *input) {
+@@ -2127,11 +2197,11 @@ static void Player_UpdatePitch(Actor *actor, PlayerInput *input) {
          }
      } else {
          if (input->axis[PLAYER_AXIS_LOOK_DOWN] > 0.1f) {
@@ -599,8 +600,57 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
          }
  
          ctl->body->rot.x += delta * ctl->turn_speed;
-@@ -2269,13 +2338,13 @@ static void Player_UpdateWalk(Actor *actor, PlayerInput *input) {
+@@ -2181,6 +2251,25 @@ void Player_UpdateHeadBob(Actor *actor) {
+     }
+ }
  
++#if !PLATFORM_PS2
++/* PC: with Even Diagonals (port/include/port/even_diagonals.h), what this frame's input added to `before` goes where the
++   input points */
++static void Player_EvenPush(ActorCtl *ctl, const PlayerInput *input, const Vec *before) {
++    const Mtx *m = &ctl->body->m;
++    f32 x = ctl->velocity.x - before->x;
++    f32 z = ctl->velocity.z - before->z;
++
++    if (!port_even_diagonals()) {
++        return;
++    }
++    port_even_push(&x, &z, input->axis[PLAYER_AXIS_BACK] - input->axis[PLAYER_AXIS_FORWARD],
++            input->axis[PLAYER_AXIS_STRAFE_LEFT] - input->axis[PLAYER_AXIS_STRAFE_RIGHT], m->m[2].x, m->m[2].z,
++            m->m[0].x, m->m[0].z);
++    ctl->velocity.x = before->x + x;
++    ctl->velocity.z = before->z + z;
++}
++#endif
++
+ static void Player_UpdateWalk(Actor *actor, PlayerInput *input) {
+     Vec fwd_slow;
+     Vec fwd_fast;
+@@ -2196,10 +2285,16 @@ static void Player_UpdateWalk(Actor *actor, PlayerInput *input) {
+     f32 max_speed;
+     f32 base_speed;
+     ActorBody *body;
++#if !PLATFORM_PS2
++    Vec before;
++#endif
+ 
+     yaw = 0.0f;
+     ctl = &actor->body->ctl;
+     pitch = 0.0f;
++#if !PLATFORM_PS2
++    before = ctl->velocity;
++#endif
+     if (!(input->axis[PLAYER_AXIS_FORWARD] <= 0.2f) || !(input->axis[PLAYER_AXIS_BACK] <= 0.2f)) {
+         step = 0;
+         if (!(input->axis[PLAYER_AXIS_FORWARD] < 1.0f) && ctl->attack_kind == 0) {
+@@ -2267,15 +2362,19 @@ static void Player_UpdateWalk(Actor *actor, PlayerInput *input) {
+         }
+     }
+ 
++#if !PLATFORM_PS2
++    Player_EvenPush(ctl, input, &before);
++#endif
++
      if (!(input->axis[PLAYER_AXIS_TURN_RIGHT] <= 0.2f) &&
              input->axis[PLAYER_AXIS_TURN_LEFT] <= 0.2f) {
 -        yaw += input->axis[PLAYER_AXIS_TURN_RIGHT] *
@@ -615,7 +665,35 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
                 (0.0488692187f * (ctl->status->status[STATUS_HOBBLED] ? 0.5f : 1.0f));
      }
  
-@@ -2369,13 +2438,15 @@ static void Player_UpdateAir(Actor *actor, PlayerInput *input) {
+@@ -2328,6 +2427,9 @@ static void Player_UpdateAir(Actor *actor, PlayerInput *input) {
+     f32 speed;
+     f32 amount;
+     f32 rate;
++#if !PLATFORM_PS2
++    Vec before;
++#endif
+ 
+     ctl = &actor->body->ctl;
+     if (ctl->air_time < 0x3F) {
+@@ -2339,6 +2441,9 @@ static void Player_UpdateAir(Actor *actor, PlayerInput *input) {
+     }
+ 
+     if (ctl->air_time < 4) {
++#if !PLATFORM_PS2
++        before = ctl->velocity;
++#endif
+         if (input->axis[PLAYER_AXIS_FORWARD] > 0.0f) {
+             sceVu0ScaleVector(&push_fwd, &ctl->body->m.m[2],
+                     0.2f * (250.0f * -input->axis[PLAYER_AXIS_FORWARD]));
+@@ -2364,18 +2469,23 @@ static void Player_UpdateAir(Actor *actor, PlayerInput *input) {
+                     0.2f * (input->axis[PLAYER_AXIS_STRAFE_LEFT] * (100.0f * scale)));
+             sceVu0AddVector(&ctl->velocity, &push_left, &ctl->velocity);
+         }
++#if !PLATFORM_PS2
++        Player_EvenPush(ctl, input, &before);
++#endif
+     }
+ 
      if (input->axis[PLAYER_AXIS_TURN_RIGHT] > 0.0f) {
          scale = ctl->status->status[STATUS_HOBBLED] ? 0.5f : 1.0f;
          ctl->body->rot.y = ctl->body->rot.y +
@@ -633,7 +711,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
      }
  
      vel_y = ctl->velocity.y;
-@@ -2438,12 +2509,12 @@ static void Player_UpdateFreeMove(Actor *actor, PlayerInput *input, f32 dt) {
+@@ -2438,12 +2548,12 @@ static void Player_UpdateFreeMove(Actor *actor, PlayerInput *input, f32 dt) {
      }
  
      if (input->axis[PLAYER_AXIS_TURN_RIGHT] > 0.0f) {
@@ -648,7 +726,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
                              (0.048869219f * (ctl->status->status[STATUS_HOBBLED] ? 0.5f : 1.0f));
      }
  
-@@ -2659,6 +2730,13 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
+@@ -2659,6 +2769,13 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
          (c) = 1.0f;              \
      else if (bt & PAD_R2)        \
      (d) = 1.0f
@@ -662,7 +740,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
      switch (control_type % CONTROL_TYPE_COUNT) {
      case CONTROL_TYPE_1:
          input->axis[PLAYER_AXIS_FORWARD] = 7.0f * input_ports[0].pressure[2];
-@@ -2760,6 +2838,7 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
+@@ -2760,6 +2877,7 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
  
      input->pressed = input_ports[0].pressed;
      input->held = input_ports[0].buttons;
@@ -670,7 +748,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
      if (PlayerData_GetStatusLevel(STATUS_PARALYZE)) {
          memset(input->axis, 0, sizeof(input->axis));
          mask = PAD_TRIANGLE | PAD_SQUARE;
-@@ -3724,7 +3803,11 @@ void Player_OnHitEnemy(Actor *target, u32 damage, s32 part, u8 flag) {
+@@ -3724,7 +3842,11 @@ void Player_OnHitEnemy(Actor *target, u32 damage, s32 part, u8 flag) {
              wear = 8;
          }
  
@@ -682,7 +760,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
          Equip_WearWeaponOnHit(wear, (*part_def)->material);
          Player_PlayHitEnemySe(ctl->attack_kind, (*part_def)->material);
      }
-@@ -4138,7 +4221,7 @@ s32 Player_RollStatusEffect(u32 *inflict) {
+@@ -4138,7 +4260,7 @@ s32 Player_RollStatusEffect(u32 *inflict) {
          return 0;
      }
  
@@ -691,7 +769,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
          return 0;
      }
  
-@@ -4178,7 +4261,7 @@ void Player_AddStatus(s32 status, u32 level, s32 unused) {
+@@ -4178,7 +4300,7 @@ void Player_AddStatus(s32 status, u32 level, s32 unused) {
      }
  
      if (level == 1 || level == 2) {
@@ -700,7 +778,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
                  !Player_GetEquipEffect(EFFECT_STATUS_IMMUNE, 0, 0, 1) &&
                  !Equip_IsStatusImmune(status)) {
              value = pd->status[status] >> 24;
-@@ -4328,6 +4411,21 @@ void Camera_Update(Mtx *view) {
+@@ -4328,6 +4450,21 @@ void Camera_Update(Mtx *view) {
      }
  }
  
@@ -722,7 +800,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
  void Player_Push(Vec *impulse) {
      ActorBody *body;
      ActorCtl *ctl;
-@@ -4669,6 +4767,33 @@ void Player_Destroy(void) {
+@@ -4669,6 +4806,33 @@ void Player_Destroy(void) {
      Player_ReleaseHeldItem();
  }
  
@@ -756,7 +834,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392
  void Player_InitActor(Actor *actor, f32 dt) {
      ActorCtl *ctl;
      s32 size;
-@@ -4677,10 +4802,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
+@@ -4677,10 +4841,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
      player_actor = actor;
      Enemy_UpdateModelMatrix(actor);
      actor->animate = PlayerProc_Animate;

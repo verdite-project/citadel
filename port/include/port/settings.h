@@ -56,6 +56,7 @@ typedef struct {
                         that key is left unread, so that the default now reaches them) */
     int english; /* "language": "ja" (original) or "en" */
     int difficulty; /* PORT_DIFFICULTY_* (port/include/port/difficulty.h): "difficulty" "original", "citadel" */
+    int even_diagonals; /* "even_diagonals" (port/include/port/even_diagonals.h): live */
 } PortSettings;
 
 /* settings.json's text as settings: each value that is there and of its kind and range taken, the rest from
