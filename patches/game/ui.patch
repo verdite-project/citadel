@@ -4068,10 +4068,10 @@ index 6ed96782f52b82576b547ec1d3f8cd478854d9a9..58ed079a0fdfd329d2dc685fc52b5494
          list.elem_of = 0;
          list.step = 0;
 diff --git a/src/game/ui/ui_anim.c b/src/game/ui/ui_anim.c
-index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b8650df5a 100644
+index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6c639791285fd888153c374c7a21b0514e1c4b5c 100644
 --- a/src/game/ui/ui_anim.c
 +++ b/src/game/ui/ui_anim.c
-@@ -5,15 +5,23 @@
+@@ -5,15 +5,21 @@
  #include "game/input.h"
  #include "sdk/math.h"
  #include "sdk/eekernel.h"
@@ -4086,8 +4086,6 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b
  static void UiAnim_Step(s32 i);
  static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entry);
  
-+#define LIST_ROW_CHOSEN_X 354.0f /* PC: the chosen row's x in res.mnu's list 5 (element 4003) and option.mnu's list 0 */
-+
  UiAnim ui_anims[24];
 +#if !PLATFORM_PS2
 +static s32 ui_anim_drawn; /* PC: which list UiAnim_Draw draws a row of, and which */
@@ -4096,7 +4094,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b
  ArrowSwing ui_arrow_swing;
  f32 ui_scroll_frame_ex_slide;
  f32 ui_scroll_frame_slide;
-@@ -34,6 +42,7 @@ void Ui_DrawScrollFrameEx(s32 shown, s32 show_arrows, s32 first, s32 last, s32 r
+@@ -34,6 +40,7 @@ void Ui_DrawScrollFrameEx(s32 shown, s32 show_arrows, s32 first, s32 last, s32 r
      f32 target;
      f32 step;
  
@@ -4104,7 +4102,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b
      list = MenuLayout_Get(LAYOUT_OPTION)->lists[4];
      groups = MenuLayout_GetGroups(LAYOUT_OPTION);
      if (shown) {
-@@ -81,6 +90,7 @@ void Ui_DrawScrollFrame(s32 shown, s32 first, s32 last, s32 row) {
+@@ -81,6 +88,7 @@ void Ui_DrawScrollFrame(s32 shown, s32 first, s32 last, s32 row) {
      f32 target;
      f32 step;
  
@@ -4112,7 +4110,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b
      list = MenuLayout_Get(LAYOUT_OPTION)->lists[4];
      groups = MenuLayout_GetGroups(LAYOUT_OPTION);
      if (shown) {
-@@ -134,6 +144,9 @@ s32 UiAnim_SetTarget(s32 anim, s32 direct, f32 target) {
+@@ -134,6 +142,9 @@ s32 UiAnim_SetTarget(s32 anim, s32 direct, f32 target) {
      s32 i = anim % 24;
      UiAnimFlags *flags = &ui_anims[i].flags;
  
@@ -4122,7 +4120,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b
      if (flags->state == UI_ANIM_STATE_READY) {
          ui_anims[i].target = target;
          ui_anims[i].delta = 0.25f * (target - ui_anims[i].list.pos);
-@@ -167,6 +180,9 @@ void UiAnim_UpdateAll(void) {
+@@ -167,6 +178,9 @@ void UiAnim_UpdateAll(void) {
                  UiAnim_Step(i);
              }
  
@@ -4132,7 +4130,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b
              UiAnim_Bind(&anim->draw, &anim->list);
          }
  
-@@ -227,10 +243,13 @@ static void UiAnim_Bind(UiAnimDraw *draw, UiAnimList *list) {
+@@ -227,10 +241,13 @@ static void UiAnim_Bind(UiAnimDraw *draw, UiAnimList *list) {
                  draw->t = list->pos - (f32)i;
              }
  
@@ -4147,7 +4145,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b
          } while (i < list->count);
      }
  }
-@@ -262,9 +281,61 @@ void UiAnim_Set(s32 i, UiAnimDraw *draw, UiAnimList *list) {
+@@ -262,9 +279,61 @@ void UiAnim_Set(s32 i, UiAnimDraw *draw, UiAnimList *list) {
      if (list != NULL) {
          ui_anims[i].list = *list;
          ui_anims[i].target = list->pos;
@@ -4209,20 +4207,16 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b
  static void UiAnim_Draw(UiAnimDraw *draw) {
      UiElem elem;
      UiColor col;
-@@ -355,8 +426,25 @@ static void UiAnim_Draw(UiAnimDraw *draw) {
+@@ -355,8 +424,21 @@ static void UiAnim_Draw(UiAnimDraw *draw) {
      }
  
      elem.color = col;
 +#if !PLATFORM_PS2
 +    UiAnim_MouseLook(draw, list, &elem);
 +#endif
-+    /* PC: the menus spread: the option pages' rows at the left, every other list at the right. A list's rows above the
-+       chosen one would run on under the scroll bar and off the picture: they stand straight above it. */
++    /* PC: the menus spread: the option pages' rows at the left, every other list at the right */
 +    Ui_SetSection(draw->layout == LAYOUT_OPTION && draw->list != 0 ? PORT_WIDESCREEN_MENU_LEFT
 +                                                                 : PORT_WIDESCREEN_MENU_RIGHT);
-+    if (Ui_SectionsOn() && draw->list == (draw->layout == LAYOUT_OPTION ? 0 : 5) && elem.x > LIST_ROW_CHOSEN_X) {
-+        elem.x = LIST_ROW_CHOSEN_X;
-+    }
 +#if !PLATFORM_PS2
 +    UiAnim_MouseEntry(draw, &elem, &groups[elem.group]);
 +#endif
@@ -4235,7 +4229,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b
      } else {
          Ui_DrawList(&elem, &groups[elem.group], draw->proc, (sptr)draw->entry);
      }
-@@ -519,7 +607,7 @@ void UiProc_SetMarkedKeys(s32 key_a, s32 key_b) {
+@@ -519,7 +601,7 @@ void UiProc_SetMarkedKeys(s32 key_a, s32 key_b) {
      ui_marked_key_b = key_b;
  }
  
@@ -4244,7 +4238,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b
      Mtx2 m;
      UiColor col;
      UiSprite *sprite;
-@@ -555,13 +643,13 @@ static void UiProc_DrawIcon(UiSpriteDraw *s, s32 unused, u32 mode, s32 show_arro
+@@ -555,13 +637,13 @@ static void UiProc_DrawIcon(UiSpriteDraw *s, s32 unused, u32 mode, s32 show_arro
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[17].sprites[1];
          m.x = s->left;
          m.y = s->top + ui_arrow_swing.dx_neg;
@@ -4260,7 +4254,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b
          break;
      }
  }
-@@ -613,7 +701,7 @@ static void Ui_DrawScrollBar(f32 *track, s32 first, s32 last, s32 row) {
+@@ -613,7 +695,7 @@ static void Ui_DrawScrollBar(f32 *track, s32 first, s32 last, s32 row) {
      bottom[2] = track[2];
      bottom[3] = (f32)(s32)thumb_h + (4.0f + ((f32)(s32)ui_scroll_bar_pos + track[1]));
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
@@ -4269,7 +4263,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b
      Ui_DrawSpriteRotated(tex, top, groups[13].sprites[0].uv.v, &col, 0.0f, 0);
      Ui_DrawSpriteRotated(tex, body, groups[13].sprites[1].uv.v, &col, 0.0f, 0);
      Ui_DrawSpriteRotated(tex, bottom, groups[13].sprites[2].uv.v, &col, 0.0f, 0);
-@@ -741,7 +829,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
+@@ -741,7 +823,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
          s->color.b[1] = 0x80;
          s->color.b[2] = 0x40;
          Color_PulseB(ui_clock, s->color.b);
@@ -4278,7 +4272,7 @@ index 516fa5f20c82623c3153c23ac8342a23f7e349ab..6cda068c22c0323910db6207f8dd1b6b
  
          return;
      }
-@@ -752,7 +840,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
+@@ -752,7 +834,7 @@ static void UiProc_DrawText(UiSpriteDraw *s, s32 id, u32 mode, UiAnimEntry *entr
              sprite = MenuLayout_GetGroups(LAYOUT_RES)[19].sprites;
              m.x = s->left;
              m.y = s->top;
