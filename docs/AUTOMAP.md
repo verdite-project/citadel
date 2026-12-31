@@ -45,8 +45,8 @@ reads the game's state: on or off, the game plays the same.
   has seen: a speech bubble for someone who has something to say now ("Someone to talk to"), a figure for someone who
   has not ("Someone"). No name. One who has been attacked and fights back is an enemy from then on, and so is gone from
   the map without that cheat.
-- **Messages**: what is there to be read (writing on a wall, a tablet), on any map without a cheat, once the floor before
-  it has been seen: a small page, named "Message". What it says is not told. It looks the same once read. Not what only
+- **Messages**: what is there to be read (writing or a drawing on a wall, a tablet), on any map without a cheat, once the
+  floor before it has been seen: a small page, named "Message". What it says is not told. It looks the same once read. Not what only
   says a line as it is used: a door that is locked, a lever, a body.
 - **Ways into other places**: a hollow sea-blue diamond on the full map where the floor goes on into another place, with
   that place's name; it lights under the mouse and a click goes there. One to a place not explored yet is fainter, says
@@ -137,9 +137,12 @@ signs are that place's only.
     itself again behind the player), and locked when an item opens it and none of the saved flags its script asks after
     is set. Which item is not said. A door that is shut for another reason is only "Door".
   - Something to read (`Automap_IsMessage`) is a `MAP_OBJ_STATIC` with a script for the use button and for nothing else,
-    which shows a line of its area's own (`MapCmd_ShowMapMessage`, 1000 and up) and has no command but those that takes
-    (closing the box, waiting, the busy count): one command more and it is not. It shows while it is visible and can be
-    used. 24 are; every one that a run can be begun near was looked at, and is writing to be seen. Left out: one that
+    which shows a line of its area's own (`MapCmd_ShowMapMessage`, 1000 and up) or a picture over the screen
+    (`MapCmd_RunAction` 9, `MapSheet_Open`) and has no command but those that takes (closing the box, waiting, the busy
+    count; `port_automap_to_read`): one command more and it is not. It shows while it is visible and can be
+    used. 24 show a line and 13 a picture; every one that a run can be begun near was looked at, and is writing or a
+    drawing to be seen. No other command of the maps' scripts shows something to read, and the other two scripts that
+    show a picture belong to no object. Left out: one that
     says a line heard all over the game (a body), four that move as they are used and then say one of their own
     (mechanisms), and everything that is locked, wants something or gives something. The floor it is read
     from is the nearest one at its height within three cells (`automap_seen_before`): it may be set in the wall.

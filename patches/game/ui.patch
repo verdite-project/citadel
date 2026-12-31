@@ -1,9 +1,9 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..427cfb9b9d1692ebe80dbf2b8a67e072a0bf68c2
+index 0000000000000000000000000000000000000000..5895ef4016a3c0093d6ed39d9afe714bda54ad32
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,1264 @@
+@@ -0,0 +1,1263 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
@@ -635,17 +635,13 @@ index 0000000000000000000000000000000000000000..427cfb9b9d1692ebe80dbf2b8a67e072
 +}
 +
 +/* ---- Messages ---- */
-+/* A script that shows a line of its area's own and does nothing else at all: it closes the box shown before, waits and
-+   keeps count of those waiting. One that does anything besides, whatever it is, ends the look */
++/* A script that shows a line of its area's own or a picture (what each command counts as: port_automap_to_read), and
++   does nothing else at all but wait. One that does anything besides, whatever it is, ends the look */
 +static s32 Automap_CommandSays(const u32 *command, void *with) {
 +    const u32 op = *command >> 16;
++    s32 read;
 +
 +    switch (op) {
-+    case SCR_CMD_BASE_MAP: /* MapCmd_ShowMapMessage: area * 1000 + line; under 1000 it is one said all over the game */
-+        *(s32 *)with |= Automap_ScriptNumber(command, 0) >= 1000;
-+        return 0;
-+    case SCR_CMD_BASE_MAP + 1: /* MapCmd_ShowMessage: the same line, when the area has none of that number */
-+    case SCR_CMD_BASE_MAP + 65: /* MapCmd_AdjustBusy */
 +    case SCR_OP_WAIT:
 +    case SCR_OP_CALL:
 +    case SCR_OP_RETURN:
@@ -655,14 +651,17 @@ index 0000000000000000000000000000000000000000..427cfb9b9d1692ebe80dbf2b8a67e072
 +    case SCR_OP_ARITH:
 +    case SCR_OP_JUMP:
 +        return 0;
-+    case SCR_CMD_BASE_MAP + 10: /* MapCmd_RunAction: 5 closes the box */
-+        return Automap_ScriptNumber(command, 0) != 5;
 +    }
-+    return 1;
++    if (op < SCR_CMD_BASE_MAP) {
++        return 1;
++    }
++    read = port_automap_to_read((s32)op - SCR_CMD_BASE_MAP, Automap_ScriptNumber(command, 0));
++    *(s32 *)with |= read > 0;
++    return read < 0;
 +}
 +
 +/* Something there to be read: an object that stays as it is, with a script for the use button only, which only shows the
-+   line. (Not a door that says that it is locked, nor what is opened, worked or given something and also says so.) */
++   line or the picture. (Not a door that says that it is locked, nor what is opened, worked or given something and also says so.) */
 +static s32 Automap_IsMessage(MapObjArea *area, s32 i) {
 +    MapObjEntry *entry = &area->entries[i];
 +    s32 says = 0;

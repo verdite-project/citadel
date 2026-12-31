@@ -822,8 +822,20 @@ static void doors_by_size(void) {
     CHECK(!port_automap_fills_passage(534, 500, 550) && !port_automap_fills_passage(0, 0, 0));
 }
 
+/* what is there to be read: a line of its area's own or a picture, with nothing done besides */
+static void to_be_read(void) {
+    CHECK(port_automap_to_read(0, 43012) == 1 && port_automap_to_read(0, 12) == 0); /* (said all over the game) */
+    CHECK(port_automap_to_read(0, -1) == 0); /* (no number in the script itself) */
+    CHECK(port_automap_to_read(10, 9) == 1); /* a picture */
+    CHECK(port_automap_to_read(10, 5) == 0 && port_automap_to_read(1, 43012) == 0 && port_automap_to_read(65, 1) == 0);
+    CHECK(port_automap_to_read(10, 3) == -1); /* gives an item */
+    CHECK(port_automap_to_read(10, 7) == -1 && port_automap_to_read(10, -1) == -1);
+    CHECK(port_automap_to_read(14, 43) == -1 && port_automap_to_read(58, 1) == -1); /* moves something; a menu */
+}
+
 int main(void) {
     doors_by_size();
+    to_be_read();
     plans();
     fog_kept();
     markers();

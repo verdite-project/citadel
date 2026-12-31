@@ -785,6 +785,19 @@ int port_automap_fills_passage(float wide, float deep, float high) {
     return wide >= DOOR_WIDE && high >= DOOR_HIGH && deep <= wide * DOOR_FLAT;
 }
 
+int port_automap_to_read(int command, int argument) {
+    switch (command) {
+    case 0: /* MapCmd_ShowMapMessage: area * 1000 + line; under 1000 it is one said all over the game */
+        return argument >= 1000;
+    case 1:  /* MapCmd_ShowMessage: the same line, when the area has none of that number */
+    case 65: /* MapCmd_AdjustBusy: keeps count of those waiting */
+        return 0;
+    case 10: /* MapCmd_RunAction: 5 closes the box, 9 shows a picture over the screen (MapSheet_Open) */
+        return argument == 9 ? 1 : argument == 5 ? 0 : -1;
+    }
+    return -1;
+}
+
 int port_automap_area_beside(int map) {
     for (int i = 0; i < automap.count; i++) {
         const PortAutomapShape *shape = &automap.plans[i].shape;

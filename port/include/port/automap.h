@@ -171,6 +171,10 @@ typedef struct {
    where it stood. (Its script must be a door's too: src/game/ui/automap.c) */
 int port_automap_fills_passage(float wide, float deep, float high);
 
+/* What a map script's command (its place in map_cmd_table) with that first argument is to something that is there to be
+   read: 1 when it shows it, 0 when it only goes with that, -1 when it does something else, and so the thing is more */
+int port_automap_to_read(int command, int argument);
+
 /* the markers of area `map` now, once built (count at most PORT_AUTOMAP_MARKERS: the rest left out) */
 void port_automap_set_markers(int map, const PortAutomapMarker *list, int count);
 /* its markers: their count */
