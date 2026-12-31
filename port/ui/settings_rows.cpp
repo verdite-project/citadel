@@ -787,6 +787,9 @@ void set_difficulty(int difficulty) { port_options.difficulty = difficulty; }
 int get_even_diagonals() { return port_options.even_diagonals; }
 void set_even_diagonals(int on) { port_options.even_diagonals = on; }
 
+int get_modern_gun_view() { return port_options.modern_gun_view; }
+void set_modern_gun_view(int on) { port_options.modern_gun_view = on; }
+
 const Choice languages[] = {{"Japanese", 0}, {"English", 1}};
 const SettingRow gameplay_rows[] = {
     {"Game Language",
@@ -827,6 +830,14 @@ const SettingRow gameplay_rows[] = {
      {},
      get_even_diagonals,
      set_even_diagonals},
+    {"Modern Gun View",
+     "A raised gun is held at the right of the picture, or at the left in the left hand. Off: in the middle, as on the "
+     "PS2. Shots go to the middle either way.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_modern_gun_view,
+     set_modern_gun_view},
     {"Game Speed",
      "The game's clock while you are in control: everything moves that much faster.\nPauses, menus and "
      "movies, the music and the sounds keep their own speed.",

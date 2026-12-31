@@ -58,6 +58,7 @@ typedef struct {
     int english; /* "language": "ja" (original) or "en" */
     int difficulty; /* PORT_DIFFICULTY_* (port/include/port/difficulty.h): "difficulty" "original", "citadel" */
     int even_diagonals; /* "even_diagonals" (port/include/port/even_diagonals.h): live */
+    int modern_gun_view; /* "modern_gun_view" (port/include/port/gun_view.h): live */
 } PortSettings;
 
 /* settings.json's text as settings: each value that is there and of its kind and range taken, the rest from

@@ -33,6 +33,7 @@ static int same(PortSettings a, PortSettings b) {
     return a.renderer == b.renderer && a.scale == b.scale && a.frame_rate == b.frame_rate && a.vsync == b.vsync &&
            a.adaptive_sync == b.adaptive_sync && a.game_speed_q == b.game_speed_q && a.hud_fade == b.hud_fade &&
            a.crosshair == b.crosshair && a.difficulty == b.difficulty && a.even_diagonals == b.even_diagonals &&
+           a.modern_gun_view == b.modern_gun_view &&
            a.extended_stats == b.extended_stats && a.pickup_card == b.pickup_card &&
            a.pause_when_open == b.pause_when_open &&
            a.save_slot == b.save_slot && a.setup_version == b.setup_version &&
@@ -376,6 +377,7 @@ int main(void) {
                            0};
     chosen.english = 1;
     chosen.even_diagonals = 1;
+    chosen.modern_gun_view = 1;
     CHECK(port_settings_parse("{\"language\":\"en\"}", defaults).english == 1);
     CHECK(port_settings_parse("{\"language\":\"ja\"}", chosen).english == 0);
     CHECK(port_settings_parse("{\"language\":\"bogus\"}", chosen).english == 1);

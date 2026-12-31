@@ -211,6 +211,7 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     s.extended_stats = read_bool(root, "extended_stats", fallback.extended_stats);
     s.pickup_card = read_bool(root, "pickup_card", fallback.pickup_card);
     s.even_diagonals = read_bool(root, "even_diagonals", fallback.even_diagonals);
+    s.modern_gun_view = read_bool(root, "modern_gun_view", fallback.modern_gun_view);
     s.pause_when_open = read_bool(root, "pause_when_open", fallback.pause_when_open);
     s.save_slot = read_int(root, "save_slot", (Range){1, PORT_SAVE_SLOT_MOST}, fallback.save_slot);
     s.setup_version = read_int(root, "setup_version", (Range){0, 1000000}, fallback.setup_version);
@@ -298,6 +299,7 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddBoolToObject(root, "extended_stats", settings->extended_stats) == NULL ||
         cJSON_AddBoolToObject(root, "pickup_card", settings->pickup_card) == NULL ||
         cJSON_AddBoolToObject(root, "even_diagonals", settings->even_diagonals) == NULL ||
+        cJSON_AddBoolToObject(root, "modern_gun_view", settings->modern_gun_view) == NULL ||
         cJSON_AddBoolToObject(root, "pause_when_open", settings->pause_when_open) == NULL ||
         cJSON_AddNumberToObject(root, "save_slot", settings->save_slot) == NULL ||
         cJSON_AddNumberToObject(root, "setup_version", settings->setup_version) == NULL ||
