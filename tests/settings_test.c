@@ -49,6 +49,7 @@ static int same(PortSettings a, PortSettings b) {
 
 static void retired_names(void);
 static void play_preset_settings(void);
+static void confirm_button_settings(void);
 
 /* port/platform/controls_sdl.c and controls_json.c: the bindings' text, and "controls" read and written */
 static void controls(void) {
@@ -125,6 +126,7 @@ static void controls(void) {
     CHECK(s.controls.invert_y == 1);
     retired_names();
     play_preset_settings();
+    confirm_button_settings();
 }
 
 /* The bindings' old names, the DualShock 2's buttons and sticks: "triangle" and "square" are the menus' own actions
@@ -155,7 +157,7 @@ static void retired_names(void) {
     CHECK(s.controls.bindings[ACTION_ITEM_GUIDE][0] == key_g && s.controls.bindings[ACTION_ITEM_DATA][0] == key_h);
     char *text = port_settings_text(&s);
     CHECK(text != NULL && strstr(text, "\"item_guide\"") != NULL && strstr(text, "\"triangle\"") == NULL &&
-          strstr(text, "\"circle\"") == NULL && strstr(text, "\"left_stick_up\"") == NULL);
+          strstr(text, "\"circle\":") == NULL && strstr(text, "\"left_stick_up\"") == NULL);
     free(text);
 }
 
@@ -192,6 +194,45 @@ static void play_preset_settings(void) {
         CHECK(play_preset_from_id(play_preset_id(preset)) == preset && play_preset_label(preset)[0] != 0);
     }
     CHECK(play_preset_from_id("type_5") == -1);
+}
+
+/* "confirm_button": Cross trades the controller's two buttons, whatever the preset, and is no rebinding */
+static void confirm_button_settings(void) {
+    const int south = BINDING_PAD | SDL_GAMEPAD_BUTTON_SOUTH, east = BINDING_PAD | SDL_GAMEPAD_BUTTON_EAST;
+    PortSettings s = port_settings_parse("{\"controls\": {\"confirm_button\": \"cross\", \"play_preset\": \"type_1\"}}",
+                                         defaults);
+
+    CHECK(defaults.controls.confirm_button == PORT_CONFIRM_CIRCLE);
+    CHECK(defaults.controls.bindings[ACTION_INTERACT][BINDING_PAD_SLOT] == east);
+    CHECK(s.controls.confirm_button == PORT_CONFIRM_CROSS);
+    CHECK(s.controls.bindings[ACTION_INTERACT][BINDING_PAD_SLOT] == south);
+    CHECK(s.controls.bindings[ACTION_STATUS_MENU][BINDING_PAD_SLOT] == east);
+    CHECK(s.controls.bindings[ACTION_INTERACT][0] == defaults.controls.bindings[ACTION_INTERACT][0]); /* (keys stay) */
+    CHECK(port_controls_preset_of(&s.controls) == PLAY_PRESET_TYPE_1);
+
+    char *text = port_settings_text(&s);
+    CHECK(text != NULL && strstr(text, "\"confirm_button\"") != NULL && strstr(text, "\"interact\"") == NULL &&
+          strstr(text, "\"status_menu\"") == NULL);
+    CHECK(same(port_settings_parse(text, defaults), s));
+    free(text);
+
+    for (int preset = 0; preset < PLAY_PRESET_COUNT; preset++) { /* a preset chosen after keeps it */
+        port_controls_apply_preset(&s.controls, preset);
+        CHECK(s.controls.bindings[ACTION_INTERACT][BINDING_PAD_SLOT] == south);
+        CHECK(port_controls_preset_of(&s.controls) == preset);
+    }
+    s.controls.bindings[ACTION_STATUS_MENU][BINDING_PAD_SLOT] = BINDING_PAD | SDL_GAMEPAD_BUTTON_NORTH; /* the player's own */
+    port_controls_set_confirm(&s.controls, PORT_CONFIRM_COUNT);
+    CHECK(s.controls.confirm_button == PORT_CONFIRM_CROSS);
+    port_controls_set_confirm(&s.controls, PORT_CONFIRM_CIRCLE);
+    CHECK(s.controls.bindings[ACTION_INTERACT][BINDING_PAD_SLOT] == east);
+    CHECK(s.controls.bindings[ACTION_STATUS_MENU][BINDING_PAD_SLOT] == (BINDING_PAD | SDL_GAMEPAD_BUTTON_NORTH));
+
+    s = port_settings_parse("{\"controls\": {\"confirm_button\": \"cross\", \"bindings\": {\"interact\": [\"none\","
+                            " \"none\", \"pad:x\"]}}}", defaults);
+    CHECK(s.controls.bindings[ACTION_INTERACT][BINDING_PAD_SLOT] == (BINDING_PAD | SDL_GAMEPAD_BUTTON_WEST));
+    s = port_settings_parse("{\"controls\": {\"confirm_button\": 1}}", defaults);
+    CHECK(port_controls_same(&s.controls, &defaults.controls));
 }
 
 /* controls_sdl.c's rebinding: a slot set, and a slot waiting for the next key or button */

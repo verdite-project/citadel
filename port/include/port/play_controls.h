@@ -51,8 +51,8 @@ int play_preset_from_id(const char *id);
 /* For people: "Type 4 Reverse" */
 const char *play_preset_label(int preset);
 
-/* The preset's bindings written into the play actions' slots, and controls->play_preset set to it; the rest of the
-   table is unchanged. A preset out of range changes nothing. */
+/* The preset's bindings written into the play actions' slots, and controls->play_preset set to it (as
+   controls->confirm_button has the face buttons); the rest of the table is unchanged. A preset out of range changes nothing. */
 void port_controls_apply_preset(PortControls *controls, int preset);
 /* The preset whose bindings the play actions' slots are, all of them as it gives them; -1 when none is (changed) */
 int port_controls_preset_of(const PortControls *controls);

@@ -91,6 +91,27 @@ static void read_preset(const cJSON *object, PortControls *controls) {
     port_controls_apply_preset(controls, preset);
 }
 
+/* "confirm_button": the face buttons as it has them (before "bindings" changes some) */
+static const char *const confirm_names[PORT_CONFIRM_COUNT] = {
+    [PORT_CONFIRM_CIRCLE] = "circle",
+    [PORT_CONFIRM_CROSS] = "cross",
+};
+
+static void read_confirm_button(const cJSON *object, PortControls *controls) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, "confirm_button");
+
+    if (item == NULL) {
+        return;
+    }
+    for (int button = 0; cJSON_IsString(item) && button < PORT_CONFIRM_COUNT; button++) {
+        if (strcmp(item->valuestring, confirm_names[button]) == 0) {
+            port_controls_set_confirm(controls, button);
+            return;
+        }
+    }
+    fprintf(stderr, "[port] settings: controls: confirm_button is circle or cross\n");
+}
+
 static int read_flag(const cJSON *object, const char *key, int fallback) {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, key);
     return cJSON_IsBool(item) ? cJSON_IsTrue(item) : fallback;
@@ -104,6 +125,7 @@ void port_controls_from_json(const cJSON *object, PortControls *controls) {
         return;
     }
     read_preset(object, controls);
+    read_confirm_button(object, controls);
     if (cJSON_IsNumber(press) && press->valuedouble >= PORT_TRIGGER_PRESS_MIN &&
         press->valuedouble <= PORT_TRIGGER_PRESS_MAX) {
         controls->trigger_press = (int)press->valuedouble;
@@ -158,9 +180,7 @@ static int add_action(cJSON *bindings, const PortControls *controls, int action)
 }
 
 cJSON *port_controls_to_json(const PortControls *controls) {
-    PortControls defaults = port_controls_defaults();
-
-    port_controls_apply_preset(&defaults, controls->play_preset); /* (a play action written when not its preset's) */
+    const PortControls defaults = port_controls_unchanged(controls); /* (a play action written when not its preset's) */
     cJSON *object = cJSON_CreateObject();
     cJSON *bindings;
     int ok;
@@ -177,7 +197,8 @@ cJSON *port_controls_to_json(const PortControls *controls) {
          cJSON_AddBoolToObject(object, "mouse_invert_y", controls->invert_y) != NULL &&
          cJSON_AddBoolToObject(object, "mouse_lead", controls->mouse_lead) != NULL &&
          cJSON_AddBoolToObject(object, "menu_mouse", controls->menu_mouse) != NULL &&
-         cJSON_AddStringToObject(object, "play_preset", play_preset_id(controls->play_preset)) != NULL;
+         cJSON_AddStringToObject(object, "play_preset", play_preset_id(controls->play_preset)) != NULL &&
+         cJSON_AddStringToObject(object, "confirm_button", confirm_names[controls->confirm_button]) != NULL;
     bindings = ok ? cJSON_AddObjectToObject(object, "bindings") : NULL;
     ok = bindings != NULL;
     for (int action = 0; ok && action < ACTION_COUNT; action++) {
@@ -197,5 +218,5 @@ int port_controls_same(const PortControls *a, const PortControls *b) {
            a->stick_turn_speed == b->stick_turn_speed && a->invert_stick_x == b->invert_stick_x && a->invert_stick_y == b->invert_stick_y &&
            a->mouse_look == b->mouse_look && a->mouse_sensitivity == b->mouse_sensitivity &&
            a->invert_y == b->invert_y && a->mouse_lead == b->mouse_lead && a->menu_mouse == b->menu_mouse &&
-           a->play_preset == b->play_preset;
+           a->play_preset == b->play_preset && a->confirm_button == b->confirm_button;
 }

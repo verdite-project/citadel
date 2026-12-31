@@ -143,6 +143,12 @@ picture. What the mouse does goes in as the menu's own input: its cursor, or a b
 | Stats panel (`stats_panel`) | F6 | with extended stats on (docs/EXTENDED_STATS.md) |
 | Map (`automap`) | M | with the automap on; the map's own keys are in docs/AUTOMAP.md |
 
+**Confirm Button** (the player menu's Controls; `confirm_button`): `circle`, the default, is the game's own way: the
+controller's right button (Circle, B) is Interact / Confirm, the bottom one (Cross, A) Status menu / Back. `cross`
+trades the two, as most western games have them. It changes the controller's slots of those two actions
+(`port_controls_set_confirm`), so Key Bindings and the game's help lines show it; keys, and other buttons bound there,
+stay. A pad script (`--press circle`) means the game's own buttons, whatever the setting.
+
 F1 and L3 + R3 (the player menu, docs/PLAYER_MENU.md), Shift+F1 (the developer menu), Pause and Shift+P (the
 profiler) are not rebound.
 
@@ -168,6 +174,7 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
     "mouse_invert_y": false,
     "menu_mouse": true,
     "play_preset": "type_4",
+    "confirm_button": "circle",
     "bindings": {
         "fire": ["mouse:left", "none", "trigger:righttrigger", "none"],
         "turn_left": ["key:Left", "none", "stick:right_left", "none"],
@@ -178,7 +185,9 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
 
 - `play_preset`: the play actions' preset, `type_1 type_2 type_3 type_3_reverse type_4 type_4_reverse` (`type_4`).
   The play actions start from it; `bindings` changes some.
-- `bindings` holds only the actions changed from their defaults (a play action's: its preset's), each with its four
+- `confirm_button`: `circle` or `cross` (`circle`), above.
+- `bindings` holds only the actions changed from their defaults (a play action's: its preset's, as
+  `confirm_button` has it), each with its four
   slots (fewer given: the rest are none). Actions:
   - play: `walk_forward walk_back turn_left turn_right strafe_left strafe_right look_up look_down level_view
     attack_up attack_down attack_left attack_right fire lower_weapon magic switch_hands interact status_menu use_item
