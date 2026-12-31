@@ -7,9 +7,10 @@
 3. the same again, loading the quick save in play 100 vblanks later: this build made its exact save state, so the
    load must be exact (the state);
 then a fourth run loads it from the title screen (exact again); a fifth takes five quick saves in a row, of which
-the history keeps the newest three with their states, and a sixth loads the history's newest (exact); a seventh,
-with the slot's state removed, loads the save image from the title screen: the player must come back where saved (the game puts him within a step). Each run's
-log is in the work folder.
+the save slot keeps the newest three with their states, and a sixth loads one of them by its file (exact); a
+seventh, with the newest one's state removed, loads its save image from the title screen: the player must come back
+where saved (the game puts him within a step). Each run starts without saves (the walk is New Game's without the
+choice of a slot) or with an earlier run's. Each run's log is in the work folder.
 
     tools/quick_test.py --disc ISO [--build out/linux-clang] [--save-at 5600] [--work out/quick_test] [--keep]
 """
@@ -26,10 +27,11 @@ WALK = ["600:circle", "1500:start", "1800:circle", "2400:circle", "3000:circle",
 TITLE = ["600:circle", "1500:start"]
 
 
-def run(args, work, name, frames, presses, extra, dump_at=()):
+def run(args, work, name, frames, presses, extra, dump_at=(), saves=None):
+    """saves: the run whose saves this one has (none: its own, empty)"""
     env = dict(os.environ, STA_DATA_DIR=os.path.join(work, "data"))
     dump = os.path.join(work, name)
-    command = [os.path.join(args.build, "citadel"), "--disc", args.disc, "--saves", os.path.join(work, "saves"),
+    command = [os.path.join(args.build, "citadel"), "--disc", args.disc, "--saves", os.path.join(work, "saves", saves or name),
                "--headless", "--fast", "--frames", str(frames)] + extra
     if dump_at:
         os.makedirs(dump, exist_ok=True)
@@ -63,6 +65,8 @@ def main():
     after = [args.save_at + d for d in (50, 150, 300)]
     frames = after[-1] + 1
     failed = []
+    exact = lambda lines: any("exactly (its save state)" in l for l in lines) and any("state: loaded" in l for l in lines)
+    ring = lambda name: os.path.join(work, "saves", name, "slot01", "quick")
 
     print("plain")
     _, bad = run(args, work, "plain", frames, WALK, [], after)
@@ -70,7 +74,7 @@ def main():
         failed.append("the plain run did not end well")
     print(f"quick save at {args.save_at}")
     lines, bad = run(args, work, "saved", frames, WALK, ["--quick-save-at", str(args.save_at)], after)
-    if bad or not any("saved quick save 0" in l for l in lines):
+    if bad or not os.path.exists(os.path.join(ring("saved"), "q0.staquick")):
         failed.append("no quick save written")
     for v in after:
         name = f"frame_{v:06d}.png"
@@ -79,33 +83,30 @@ def main():
     print(f"loaded in play at {args.save_at + 100}")
     lines, bad = run(args, work, "in_play", frames, WALK,
                      ["--quick-save-at", str(args.save_at), "--quick-load", f"{args.save_at + 100}:0"])
-    if bad or not any("exactly (its save state)" in l for l in lines) or not any("state: loaded" in l for l in lines):
+    if bad or not exact(lines):
         failed.append("the load in play was not exact")
     print("loaded from the title screen")
-    lines, bad = run(args, work, "title", 2600, TITLE, ["--quick-load", "0"])
-    if bad or not any("exactly (its save state)" in l for l in lines) or not any("state: loaded" in l for l in lines):
+    lines, bad = run(args, work, "title", 2600, TITLE, ["--quick-load", "0"], saves="saved")
+    if bad or not exact(lines):
         failed.append("the load from the title screen was not exact")
-    print("the history: five quick saves in a row keep the newest three, each with its state's copy")
-    history = os.path.join(work, "data", "quicksaves", "history")
-    shutil.rmtree(history, ignore_errors=True)
+    print("five quick saves in a row: the slot keeps the newest three, each with its state and picture")
     saves = ",".join(str(args.save_at + 10 * i) for i in range(5))
-    lines, bad = run(args, work, "history", args.save_at + 100, WALK, ["--quick-save-at", saves])
-    kept = sorted(f for f in os.listdir(history) if f.endswith(".staquick")) if os.path.isdir(history) else []
-    states = [f for f in os.listdir(history) if f.endswith(".stastate")] if os.path.isdir(history) else []
-    print(f"  kept {kept}, states {len(states)}")
-    if bad or kept != ["history-000003.staquick", "history-000004.staquick", "history-000005.staquick"] or \
-            len(states) != 3:
-        failed.append("the history did not keep the newest three with their states")
+    lines, bad = run(args, work, "ring", args.save_at + 100, WALK, ["--quick-save-at", saves])
+    written = [l.split("quick: saved ")[1].split(": area")[0][-11:-9] for l in lines if "quick: saved " in l]
+    kept = sorted(os.listdir(ring("ring"))) if os.path.isdir(ring("ring")) else []
+    print(f"  written {written}, kept {kept}")
+    if bad or written != ["q0", "q1", "q2", "q0", "q1"] or \
+            kept != sorted(f"q{n}.{end}" for n in range(3) for end in ("staquick", "stastate", "stathumb")):
+        failed.append("the slot did not keep the newest three with their states")
     else:
-        print("loaded from the title screen: the history's newest")
-        lines, bad = run(args, work, "title_history", 2600, TITLE,
-                         ["--quick-load", os.path.join(history, "history-000005.staquick")])
-        if bad or not any("exactly (its save state)" in l for l in lines) or \
-                not any("state: loaded" in l for l in lines):
-            failed.append("the history's save did not load exactly")
+        print("loaded from the title screen by its file: the oldest of them")
+        lines, bad = run(args, work, "title_file", 2600, TITLE,
+                         ["--quick-load", os.path.join(ring("ring"), "q2.staquick")], saves="ring")
+        if bad or not exact(lines):
+            failed.append("the save did not load exactly by its file")
     print("loaded from the title screen, its exact state removed: the save image")
-    os.remove(os.path.join(work, "data", "quicksaves", "quick0.stastate"))
-    lines, bad = run(args, work, "title_image", 2600, TITLE, ["--quick-load", "0"])
+    os.remove(os.path.join(ring("saved"), "q0.stastate"))
+    lines, bad = run(args, work, "title_image", 2600, TITLE, ["--quick-load", "0"], saves="saved")
     if bad or not any("quick: loaded: " in l and "not area" not in l for l in lines):
         failed.append("the save image's load from the title screen did not put the player back")
 
