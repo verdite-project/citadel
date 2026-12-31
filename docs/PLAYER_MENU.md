@@ -82,7 +82,7 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | Controls | Controller: Confirm Button, Invert Right Stick X / Y, Stick Turn Speed, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis, Low-Latency Mouse Look, Mouse in Menus, Stat Tooltips | `docs/CONTROLS.md` |
 | Key Bindings | Control Preset, Reset to Defaults; each action's four slots, under Movement, Combat, Actions, Menus, The Port's Own | `docs/CONTROLS.md` |
 | Cheats | Invincible, Enemies Ignore You, No Weight Limit, Crosshair; Map: Items, Mechanisms and Enemies on Map, Whole Map; Teleport: Map Number, Go There; Give: All Weapons and Armour, All Items, Max Stats, Everything | `docs/CHEATS.md` |
-| Gameplay | Game Language, Difficulty, Even Diagonal Movement, Game Speed, Save Slot, Quick Save, Quick Load, Open Saves Folder, Pause While Open | `docs/DIFFICULTY.md`, `docs/PACING.md`, `docs/QUICK_SAVES.md` |
+| Gameplay | Game Language, Difficulty, Even Diagonal Movement, Modern Gun View, Game Speed, Save Slot, Quick Save, Quick Load, Open Saves Folder, Pause While Open | `docs/DIFFICULTY.md`, `docs/PACING.md`, `docs/QUICK_SAVES.md` |
 | Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |
 | Quit | Quit to Desktop: the same way out as closing the window | |
 
