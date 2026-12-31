@@ -14,6 +14,7 @@ Stages:
   geometry  the native draws against VU1's, picture by picture, with the filtering and fog set alike
   motion    the poses made between game frames against the game's own (STA_MOTION_CHECK), over random play: near them,
             no limb stretched, nothing that moves left out
+  menus     each menu's pieces between game frames start from their own places in the frame before (menu_motion_test.py)
   fog       no flash, and the same picture at the same moment at 60, 120 and 240 Hz
   states    a save state loaded while native draws are pending
   repeat    the same run twice gives the same pictures byte for byte
@@ -44,6 +45,7 @@ import time
 import numpy
 from PIL import Image
 
+import menu_motion_test
 import motion_compare
 import native_census
 import sta_runs
@@ -176,6 +178,13 @@ class Checks:
             return 32
         cases = self.areas(("boatman", "area_11"), ("boatman", "area_10", "area_11", "area_33", "area_70", "area_91"))
         return [partial(part, c) for c in cases], "pictures within the limits"
+
+    def menus(self):
+        def part(case):
+            folder = self.folder / f"menus_{case}"
+            self.tool(f"menus_{case}", "menu_motion_test.py", "--out", folder, "--cases", case, "--jobs", 1)
+            return 1
+        return [partial(part, c) for c in menu_motion_test.CASES], "menus moved piece by piece"
 
     def fog(self):
         def part():
@@ -362,7 +371,7 @@ class Checks:
         return [part], "vblanks with no message"
 
 
-STAGES = ["shader", "coverage", "textures", "same_game", "geometry", "motion", "fog", "states", "repeat", "few_sets", "saves",
+STAGES = ["shader", "coverage", "textures", "same_game", "geometry", "motion", "menus", "fog", "states", "repeat", "few_sets", "saves",
           "slow_gpu", "wander", "pictures", "vulkan"]
 
 

@@ -1285,7 +1285,7 @@ void Builder::ui(const UiPacket &ui, const GsPrim &state) {
                 }
             }
         }
-        if (quad.identity != 0 && emitted != 0) {
+        if (emitted != 0) {
             scene.ui_instances.push_back({quad.identity, texture, static_cast<uint32_t>(first),
                                           static_cast<uint32_t>(scene.vertices.size() - first),
                                           (prim.flags << 2) | emitted});

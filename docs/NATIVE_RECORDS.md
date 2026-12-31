@@ -388,9 +388,26 @@ from its record. The startup logo selects repeat explicitly. Damage flashes, sta
 crosshair and scope use the game's overlay blend, depth and texture choices. Across nine area
 starts the overlay change left all 36 sampled frames identical. Each run reported ten UI triangles
 using inherited state including startup, with zero mismatches. Shared atlas uploads remain
-available to compatibility draws. Layout elements and animated side arrows carry stable draw identities. The renderer
-interpolates matching corners and holds the current pose across ambiguous identities, texture changes
-and large position jumps.
+available to compatibility draws.
+
+The renderer moves every 2D piece between the game's frames, corners and colours (`scn_ui_motion.h`), and finds each in
+the frame before by its name (`port/include/port/ui_record.h`). A list whose rows pass through the layout's places names
+the row: the save and load wheels (their slot) and every `ui_anims` list. **A new list of that kind must call
+`port_ui_row`**: its rows show the same plates, in a drawing order that shifts as it turns, and without a name slot 1's
+plates went to its neighbour for a frame. Elsewhere the layout's element is the name (`Ui_DrawList`, `Ui_DrawElem`);
+within either, sprites and letters are counted as drawn.
+
+What is drawn outside these (messages, scroll bars, the screen's tints) has no name. It is found again by its texture and texture
+coordinates and its place in the drawing order: the two frames' orders are laid along each other so that most pieces
+match, in runs that move together. A match is believed when the piece has not moved, when the one drawn just before or
+after moved with it, or when nothing else looks like it. Pieces the frame before did not
+have, drawn one after another, go together with the nearest one matched, of their own list if it has any. Ambiguous pieces, other pictures and jumps of more than 128 pixels hold the current pose.
+
+A picture at the very start of the way must be the game's previous frame. Against the same run at 30 a second, pixels
+off by more than 8, on average: the pause menu coming in 13.0% before and 0.8% after (area 61), going out 12.1% and 0.7%
+(area 10), the title's list 1.1% and 0.5%. What is left is mostly pieces in their first frame.
+`tools/menu_motion_test.py` checks this over the title, options, save wheel, status, databook and shop (the `menus` stage
+of `tools/native_check.py`): at most 0.6% on the save wheel, where rows without names made 21%.
 
 With `STA_MATERIAL_CHECK=1`, loading state 4,799 and playing through vblank 5,334 yielded 13,250
 to 13,300 direct UI triangles in each of areas 10, 61 and 91, with zero material mismatches.
