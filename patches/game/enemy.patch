@@ -243,36 +243,15 @@ index 6d1bca61cf0fe7e92ab353532d4eec58de556244..6d49a05b58007dcc744949820b6e1ebc
      EnemyCmd_ClampHpFromFlag, EnemyCmd_SetUnk0Bit2, EnemyCmd_SetNoWallCollision,
      EnemyCmd_SetAlwaysActive, EnemyCmd_SetAirState, EnemyCmd_ReturnToTitle, EnemyCmd_DisableRewards,
 diff --git a/src/game/enemy/enemy_state.c b/src/game/enemy/enemy_state.c
-index 50d909f615f5af4a99420774eefa1fb193afe68e..dc564e9a3f63f827a47a6d782786e499ae60d3da 100644
+index 50d909f615f5af4a99420774eefa1fb193afe68e..4bc04fd75fe8dd184836047087ec3a9bbce651ed 100644
 --- a/src/game/enemy/enemy_state.c
 +++ b/src/game/enemy/enemy_state.c
-@@ -1,6 +1,7 @@
- #include "game/enemy.h"
- #include "game/gfx.h"
- #include "game/player.h"
-+#include "port/difficulty.h"
- 
- /* As this unit calls them: the callers disagree on u8/s16 versus s32, so no header has them. */
- void EnemyScr_PartBroken(Actor *, u8);
-@@ -86,6 +87,9 @@ void Enemy_CountHitTaken(Actor *actor) {
-     }
- }
- 
-+/* PC: the quarter points kills left over at the Citadel difficulty (port/include/port/difficulty.h) */
-+static PortRewardCarry enemy_reward_carry = PORT_REWARD_CARRY_START;
-+
- void Enemy_Kill(Actor *actor, s32 cause) {
-     if (!actor->body->ctl.base->dead) {
-         actor->body->ctl.base->dead = 1;
-@@ -96,7 +100,10 @@ void Enemy_Kill(Actor *actor, s32 cause) {
+@@ -96,7 +96,7 @@ void Enemy_Kill(Actor *actor, s32 cause) {
              }
  
              if (!actor->enemy.no_reward) {
 -                Player_AddBaseStats(actor->def->reward.stats);
-+                PortReward given = port_difficulty_reward(
-+                        port_difficulty(), actor->def->reward.stats, &enemy_reward_carry);
-+
-+                Player_AddBaseStats(given.stats);
++                Difficulty_AddReward(actor->def->reward.stats); /* PC: the difficulty's share of them */
              }
          }
      }

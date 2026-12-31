@@ -1,12 +1,15 @@
 /* The game's difficulty. Shadow Tower Abyss has no levels: each kill adds its creature's points to the eight stats
-   (Enemy_Kill), and no creature grows with the player, so what the player survives rises all game. That made room for
-   the PS2's slow turning and aiming, which a mouse or a modern stick setup does not need. "Citadel" is meant to be fair
-   with those, not hard: three quarters of each kill's points to the four body stats (HP, weapons, the weight limit), and
-   all of them to the four magic stats: MP and spell damage multiply, so a caster would lose twice, and a mouse helps
-   spells least (docs/DIFFICULTY.md has the numbers). Soul Pots, drops and creatures are the same in both.
+   (Enemy_Kill), and no creature grows with the player, so what the player survives rises all game. "Citadel" is meant
+   to be harder than the PS2's game, and still fair with a mouse or a controller: three quarters of each kill's points
+   count for the four body stats (HP, weapons, the weight limit), and all of them for the four magic stats: MP and
+   spell damage multiply, so a caster would lose twice (docs/DIFFICULTY.md has the numbers). Soul Pots, drops and
+   creatures are the same in both.
 
-   The setting: port_options.difficulty (--difficulty, settings.json's "difficulty", the player menu's Gameplay tab). It
-   counts for the kills made while it is on: stats already earned stay as they are. The game's thread. */
+   Every kill's points are recorded at both difficulties, and the save keeps the record, so a change of difficulty puts
+   the stats where they belong at once, either way.
+
+   The setting: port_options.difficulty (--difficulty, settings.json's "difficulty", the player menu's Gameplay tab).
+   The game's thread. */
 #ifndef PORT_DIFFICULTY_H
 #define PORT_DIFFICULTY_H
 
@@ -19,7 +22,7 @@ extern "C" {
 
 typedef enum {
     PORT_DIFFICULTY_ORIGINAL, /* the PS2's (the default) */
-    PORT_DIFFICULTY_CITADEL,  /* fewer of each kill's points to the body stats */
+    PORT_DIFFICULTY_CITADEL,  /* a share of the kills' points held back from the body stats */
     PORT_DIFFICULTY_COUNT
 } PortDifficulty;
 
@@ -51,25 +54,28 @@ int port_difficulty(void);
 
 #define PORT_STAT_COUNT 8
 
-#define PORT_REWARD_QUARTERS 4 /* a whole point */
-
-/* The quarter points kills have left over, by stat. Most kills give a stat 1 point or none: without these, a share of
-   a point would round to nothing. The game's side owns it, so save states hold it; a card save or quick save does
-   not. */
+/* The player's kills in points, by stat: what a save keeps beside the stats (all 0 in a new game, and in a save made
+   before there was a record: its kills so far stay as they are) */
 typedef struct {
-    unsigned char quarters[PORT_STAT_COUNT]; /* 0 to PORT_REWARD_QUARTERS - 1 */
-} PortRewardCarry;
-/* What each start of the program begins with: every stat half a point up, so that points round to the nearest, and
-   many short sessions favour no stat over another */
-#define PORT_REWARD_CARRY_START {{2, 2, 2, 2, 2, 2, 2, 2}}
+    unsigned short earned[PORT_STAT_COUNT]; /* what the creatures killed gave, at any difficulty */
+    unsigned short held[PORT_STAT_COUNT];   /* how much of it the stats are without now */
+} PortKillPoints;
 
-/* What a kill whose creature gives `reward` adds to the stats: the difficulty's share of it, with `carry`'s quarter
-   points, which it updates */
+#define PORT_STAT_MOST 999 /* the game's own limit for a stat */
+
+/* What to add to each stat; below 0 to take away */
 typedef struct {
-    unsigned short stats[PORT_STAT_COUNT];
-} PortReward;
-PortReward port_difficulty_reward(PortDifficulty difficulty, const unsigned short reward[PORT_STAT_COUNT],
-                                  PortRewardCarry *carry);
+    short stats[PORT_STAT_COUNT];
+} PortStatChange;
+
+/* What a kill that gives `reward` changes in `stats` at `difficulty`, recording it in `points`. With no reward (NULL)
+   what a change of difficulty does: 0s when the stats already stand where it puts them. The change keeps each stat
+   from 0 to PORT_STAT_MOST. */
+PortStatChange port_difficulty_change(PortDifficulty difficulty, const unsigned short reward[PORT_STAT_COUNT],
+                                      PortKillPoints *points, const unsigned short stats[PORT_STAT_COUNT]);
+
+/* Whether a record read from a save can be one of ours */
+int port_kill_points_valid(const PortKillPoints *points);
 
 #ifdef __cplusplus
 }

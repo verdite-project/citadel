@@ -744,10 +744,10 @@ const SettingRow gameplay_rows[] = {
      nullptr,
      [] { return !port_options.english_disc; }},
     {"Difficulty",
-     "Original: the PS2's balance, made for its slow turning and aiming.\nCitadel: balanced for a mouse or a modern "
-     "controller setup. Each kill raises Stamina, Vitality, Strength and Dexterity three quarters as much; "
-     "magic stats, creatures, items and Soul Pots are unchanged. It counts for kills made while it is on: changing back "
-     "does not return points already missed.",
+     "Original: the PS2's balance, made for its slow turning and aiming.\nCitadel: harder, and fair with a mouse or a "
+     "modern controller. Each kill raises Stamina, Vitality, Strength and Dexterity three quarters as much; magic "
+     "stats, creatures, items and Soul Pots are unchanged. Change it at any time: your stats follow. Kills in saves "
+     "from before Citadel kept count of them stay as they are.",
      RowKind::choice,
      difficulties,
      {},

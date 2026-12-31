@@ -5,10 +5,12 @@ Original is the default.
 
 **Citadel** gives three quarters of each kill's points to the four body stats (Stamina, Vitality, Strength, Dexterity)
 and all of them to the four magic stats. Nothing else changes: creatures, equipment, drops and Soul Pots are the PS2's.
-It is meant to be fair with a mouse or a modern controller setup, not to be a hard mode.
+It is meant to be harder than the PS2's game, which most players find easy, and fair with a mouse or a modern
+controller setup.
 
-It counts for the kills made while it is on, in any save, and saves are the same in both. Creatures come back a limited
-number of times, so going back to Original does not return the points already missed. The menu says so.
+It can be changed at any time, in any save. Each kill's points are recorded at both difficulties, and the stats move at
+once to where the chosen one puts them: to Original with every point, to Citadel with three quarters. The record is in
+the save. Kills made before there was a record (saves of older builds, and of the PS2) stay as they were counted.
 
 ## Why
 
@@ -57,17 +59,30 @@ They take every creature as killed; a player who passes some by has less. One at
 
 ## How
 
-`Enemy_Kill` (`work/src/game/enemy/enemy_state.c`) asks `port_difficulty_reward` (`port/platform/difficulty.c`) what
-the kill gives. Its table `reward_quarters` holds each difficulty's share for each stat, in quarters: a new balance is
-a new row. Most rewards are 1 point to a stat, so the quarter points left over are kept for the next kill. They are
-not saved; each start of the program begins with every stat half a point up, so points round to the nearest and short
-sessions favour no stat.
+`Enemy_Kill` hands the kill's points to `Difficulty_AddReward` (`work/src/game/player/difficulty.c`), and
+`port_difficulty_change` (`port/platform/difficulty.c`) says what they change in the stats. Its table `share_quarters`
+holds each difficulty's share for each stat, in quarters: a new balance is a new row. `Difficulty_Frame` asks the same
+once a frame in play, without a kill, which is how a changed setting reaches the stats.
 
-## Checked (2026-12-30)
+The record is two numbers for each stat: the points earned from kills, and how many of them the stat is without. A
+stat's share is always worked out from all the points earned, to the nearest, so no quarter point is lost, over saves
+and restarts too. At a stat's limit (999) the record keeps what could not be added or taken, so changing back ends where
+it began.
 
-- Unit tests: `difficulty` (each stat's share of any run of kills, no point lost; short sessions), `settings` (the key).
-- In the game: a kill in map 12 in both modes, and another after a quick save and a restart, gave the expected stats.
+**In the save** the record takes 32 bytes the game never uses, `pc_kill_points` in the first four `MapState`s (offset
+0x58, 8 bytes each). They are 0 in a new game and in the PS2's saves. The save's size and form are unchanged, so older
+builds load it, ignoring the record; kills made there are not recorded. The free bytes at 0x48 are not used: they follow
+`bits`, which the game writes without checking its bounds.
+
+## Checked
+
+- Unit tests: `difficulty` (each share after any run of kills; changing after any kill gives the stats of a game played
+  at that difficulty throughout; saves without a record; the stats' limits), `settings` (the key).
+- In the game, map 42: a kill and nine more rewards at Citadel, changed to Original and back twice (854 and 926 HP
+  each time), quick-saved, then loaded in another run at each difficulty: every stat as expected. A quick save of an
+  older build kept its stats. A creature killed by another creature gives nothing, as on the PS2.
 - In the game: map 130 with the stats of Citadel at that point and no armour: 3712 HP and blows of 1975 and 1054, the
   model's to the point. Original's (4746 HP; 1789, 960) too.
-- ASan and UBSan with a kill: nothing in the new code (the reports are in the game's own `script.c` and `light.c`).
-- Not checked: a playthrough by hand; blows in maps 50-53, 100-101 and 120-123 (runs there met no creature).
+- ASan and UBSan with that save loaded and saved again: nothing in the new code.
+- Not checked: a playthrough by hand; a memory card save (it writes the same image as a quick save); blows in maps
+  50-53, 100-101 and 120-123 (runs there met no creature).

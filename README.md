@@ -37,7 +37,7 @@ anywhere, movies and the game over screen included ([docs/QUICK_SAVES.md](docs/Q
 
 ## Difficulty
 
-**F1 > Gameplay > Difficulty**: Original, or Citadel, balanced for a mouse or a modern controller setup
+**F1 > Gameplay > Difficulty**: Original, or Citadel, harder and fair with a mouse or a modern controller
 ([docs/DIFFICULTY.md](docs/DIFFICULTY.md)).
 
 Cheats are in the F1 menu's Cheats tab ([docs/CHEATS.md](docs/CHEATS.md)).
