@@ -282,6 +282,7 @@ add_library(sta_port STATIC
     port/platform/menu_mouse.c
     port/platform/stat_tips.c
     port/platform/stat_tips_text.c
+    port/platform/pickup_card.c
     port/platform/dev_events.c
     port/platform/log_ring.c
     port/platform/captures.c
@@ -870,6 +871,11 @@ add_executable(stat_tips_test tests/stat_tips_test.c port/platform/stat_tips.c p
 target_include_directories(stat_tips_test PRIVATE port/include)
 target_compile_options(stat_tips_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME stat_tips COMMAND stat_tips_test)
+# the pick-up card (port/include/port/pickup_card.h)
+add_executable(pickup_card_test tests/pickup_card_test.c port/platform/pickup_card.c port/platform/stat_tips_text.c)
+target_include_directories(pickup_card_test PRIVATE port/include)
+target_compile_options(pickup_card_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME pickup_card COMMAND pickup_card_test)
 if(SDL3_FOUND) # the play actions' presets (port/include/port/play_controls.h): each plays as the game's Control Type
     add_executable(play_controls_test tests/play_controls_test.c port/platform/play_controls.c
                    port/platform/controls_sdl.c port/platform/key_script.c port/platform/key_hints.c

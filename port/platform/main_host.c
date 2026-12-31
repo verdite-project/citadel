@@ -30,6 +30,7 @@
 #include "port/key_script.h"
 #include "port/log_ring.h"
 #include "port/pacing.h"
+#include "port/pickup_card.h"
 #include "port/platform.h"
 #include "port/play_priority.h"
 #include "port/profile_run.h"
@@ -176,6 +177,8 @@ static void usage(void) {
         "                     or the mouse in the menus: 700:move 320 200, 710:click, 720:wheel down 3\n"
         "  --menu-mouse on|off (developers) Mouse in Menus (on)\n"
         "  --stat-tooltips on|off (developers) Stat Tooltips (on)\n"
+        "  --pickup-card on|off (developers) Pick-Up Card (on; with --press only when asked for)\n"
+        "  --hold-item V:ITEM (developers) hold that item up from vblank V, as when picking it up (repeatable)\n"
         "  --bind ACTION:INPUT (developers) bind an action's first key or controller slot, by settings.json's name and\n"
         "                     --key's, e.g. interact:Left Shift (repeatable)\n"
         "  --key-hints symbols|keys|xbox|playstation|nintendo (developers) the names the game's help lines give its\n"
@@ -277,6 +280,7 @@ static void set_defaults(void) {
     port_options.frame_rate = 60;
     port_options.game_speed_q = PORT_GAME_SPEED_LEAST_Q;
     port_options.hud_fade = PORT_HUD_FADE_OFF;
+    port_options.pickup_card = 1;
     port_options.crosshair = PORT_CROSSHAIR_OFF;
     port_options.pause_when_open = 1;
     port_automap = port_automap_defaults();
@@ -497,6 +501,14 @@ static void parse_options(int argc, char **argv) {
             port_automap.cheat_enemies = strstr(what, "enemies") != NULL;
         } else if (strcmp(arg, "--extended-stats") == 0) {
             port_options.extended_stats = 1;
+        } else if (strcmp(arg, "--pickup-card") == 0 && i + 1 < argc) {
+            port_options.pickup_card = strcmp(argv[++i], "off") != 0;
+            port_options.pickup_card_asked = 1;
+        } else if (strcmp(arg, "--hold-item") == 0 && i + 1 < argc) {
+            if (!port_pickup_card_add_test(argv[++i])) {
+                fprintf(stderr, "--hold-item %s: not VBLANK:ITEM\n", argv[i]);
+                exit(2);
+            }
         } else if (strcmp(arg, "--vsync") == 0) {
             port_options.vsync = 1;
         } else if (strcmp(arg, "--adaptive-sync") == 0) {

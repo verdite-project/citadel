@@ -353,7 +353,7 @@ index a39d4183b5b8c32c37a9127d75415d26eb1ace27..b4d37969d5e6772f5e8d7a77fe79f16d
      s32 track_size;
      u16 vol_r;
 diff --git a/include/game/ui.h b/include/game/ui.h
-index be8ad95da629ed0d0cb245618238a1b34b7c9019..b7c9dc6b40beb8475332bc065a2cec964b2a0afa 100644
+index be8ad95da629ed0d0cb245618238a1b34b7c9019..a98c9a60b32ffe2999fb68bb8d4dfd4d14c930f0 100644
 --- a/include/game/ui.h
 +++ b/include/game/ui.h
 @@ -243,7 +243,11 @@ extern s32 option_key_assign_id;
@@ -420,7 +420,7 @@ index be8ad95da629ed0d0cb245618238a1b34b7c9019..b7c9dc6b40beb8475332bc065a2cec96
  void SaveMenu_LerpSlotRow(f32 *out_x, f32 *out_y, u8 *out_rgba, f32 pos);
  void SaveMenu_ScanCard(MenuEvent *ev);
  void SaveMenu_SetClearData(s32 clear);
-@@ -588,6 +595,44 @@ void Text_DrawGlyphs(s32 mode);
+@@ -588,6 +595,46 @@ void Text_DrawGlyphs(s32 mode);
  void Text_DrawSpaced(
          f32 x, f32 y, s32 spacing, const char *str, u32 align, UiColor color, f32 scale);
  f32 Text_MeasureWidth(const u16 *s, s32 spacing, f32 scale, f32 width_scale);
@@ -452,6 +452,8 @@ index be8ad95da629ed0d0cb245618238a1b34b7c9019..b7c9dc6b40beb8475332bc065a2cec96
 +void Ui_MouseWheel(MenuEvent *ev, u32 up, u32 down);
 +#define TIP_TITLE 0x6C8058 /* the plates' text: a name, as the stats' signs; and the rest */
 +#define TIP_TEXT 0x808080
++#define TIP_LABEL 0x646464 /* a figure's name */
++void PickupCard_Draw(void);
 +void StatTip_Draw(void);
 +void StatTip_HpMp(UiElem *elem, UiSpriteGroup *group);
 +void StatTip_ItemStone(UiElem *elem);

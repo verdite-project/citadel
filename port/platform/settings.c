@@ -59,6 +59,7 @@ static PortSettings now(void) {
     s.hud_fade = port_options.hud_fade;
     s.crosshair = port_options.crosshair;
     s.extended_stats = port_options.extended_stats;
+    s.pickup_card = port_options.pickup_card;
     s.pause_when_open = port_options.pause_when_open;
     s.quick_slot = port_options.quick_slot;
     s.setup_version = port_options.setup_version;
@@ -173,6 +174,7 @@ void port_settings_load(void) {
                              port_options.vsync,
                              port_options.adaptive_sync,
                              port_options.extended_stats,
+                             port_options.pickup_card,
                              port_options.hud_fade,
                              port_options.crosshair,
                              port_options.game_speed_q,
@@ -219,6 +221,9 @@ void port_settings_load(void) {
     port_options.pause_when_open = settings.kept.pause_when_open;
     port_options.quick_slot = settings.kept.quick_slot;
     port_options.setup_version = settings.kept.setup_version;
+    if (!port_options.pickup_card_asked) { /* (--pickup-card wins) */
+        port_options.pickup_card = settings.kept.pickup_card;
+    }
     port_options.extended_stats = port_options.extended_stats || settings.kept.extended_stats; /* (--extended-stats wins) */
     {
         int on = port_automap.enabled || settings.kept.automap.enabled; /* (--automap wins) */
@@ -271,6 +276,7 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.hud_fade, was->hud_fade, is->hud_fade);
     changed |= take(&settings.kept.crosshair, was->crosshair, is->crosshair);
     changed |= take(&settings.kept.extended_stats, was->extended_stats, is->extended_stats);
+    changed |= take(&settings.kept.pickup_card, was->pickup_card, is->pickup_card);
     changed |= take(&settings.kept.pause_when_open, was->pause_when_open, is->pause_when_open);
     changed |= take(&settings.kept.english, was->english, is->english);
     changed |= take(&settings.kept.quick_slot, was->quick_slot, is->quick_slot);

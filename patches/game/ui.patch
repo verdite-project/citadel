@@ -1774,7 +1774,7 @@ index e24369c00ad5d04512db55fcb49c9e10f3303ad4..fa455c6b8f219c16097a9cbc2c2880bd
              if (buttons & PAD_UP) {
                  game_over_cursor_alpha = 0.0f;
 diff --git a/src/game/ui/hud_draw.c b/src/game/ui/hud_draw.c
-index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..abf870b43b955663b23bce28af6c65ad7479950f 100644
+index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..e5e98824f4329ba04dc299d2ffbfcb252bebfb90 100644
 --- a/src/game/ui/hud_draw.c
 +++ b/src/game/ui/hud_draw.c
 @@ -9,6 +9,9 @@
@@ -1787,7 +1787,7 @@ index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..abf870b43b955663b23bce28af6c65ad
  /* Layout element ids of the HUD's equipment slots (frontend.mnu, list 0; Hud_DrawEquipSlot
     matches them against the elements it draws). Each is one sprite of the HUD texture; the
     two-letter suffixes are the hand a sprite belongs to, the plain names the weapon slot's
-@@ -106,15 +109,42 @@ void Hud_ClearPipFades(void) {
+@@ -106,15 +109,43 @@ void Hud_ClearPipFades(void) {
      }
  }
  
@@ -1827,6 +1827,7 @@ index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..abf870b43b955663b23bce28af6c65ad
 +        Ui_SetAlphaClamped(0x80);
 +    }
 +    Hud_MarkWidescreen(PORT_WIDESCREEN_2D);
++    PickupCard_Draw(); /* PC: the item held up (pickup_card.c) */
  }
  
  static void Hud_DrawStatus(UiList *list, UiSpriteGroup *groups) {
@@ -3387,6 +3388,238 @@ index 0000000000000000000000000000000000000000..f5171b23e10a96a83316f747d2159f3f
 +    color.b[3] = (s32)(128.0f * alpha);
 +    TipPanel_Piece(stone, 50.0f, 40.0f, 150.0f, 90.0f, rect[0] + INSIDE, rect[1] + INSIDE, rect[2] - INSIDE,
 +            rect[3] - INSIDE, &color);
++}
+diff --git a/src/game/ui/pickup_card.c b/src/game/ui/pickup_card.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d3fda01995d245d14da09967010c8576e56321d2
+--- /dev/null
++++ b/src/game/ui/pickup_card.c
+@@ -0,0 +1,226 @@
++/* pickup_card.c: PC-only. The card of an item the player holds up to take or put back (port/include/port/pickup_card.h):
++   its name, the game's description and its figures, on the tooltips' plate (tip_panel.c), at the picture's left, under
++   the HUD's bars and clear of the item. It reads what the menus read: Equip_CalcStatBars' figures and the item table's. */
++#include "game/ee.h"
++#include "game/item.h"
++#include "game/player.h"
++#include "game/save.h"
++#include "game/ui.h"
++#include "actor.h"
++#include "obj3d.h"
++#include "sdk/stdio.h"
++#include "sdk/string.h"
++#include "port/language.h"
++#include "port/pickup_card.h"
++#include "port/ui_record.h"
++#include "port/widescreen.h"
++
++#define LEFT 14.0f /* its place: the item is held up in the middle */
++#define TOP 86.0f  /* under the HUD's bars */
++#define BOTTOM 312.0f /* over the messages, where it can be */
++#define ROOM 216.0f
++#define ONE_COLUMN 4  /* so many attributes and values stand under each other, more in two columns */
++#define VALUE_GAP 10.0f  /* between a figure's name and its value, at the least */
++#define COLUMN_GAP 16.0f
++#define TITLE_SCALE 0.85f
++#define TEXT_SCALE 0.7f
++#define LINE 24.0f
++#define GAP 5.0f
++#define PAD_X 11.0f
++#define PAD_Y 8.0f
++#define CARD_ELEMENTS 0x43415244u /* "CARD": as stat_tips.c's */
++
++static void PickupCard_ReadItem(PortCardItem *out, s32 id) {
++    ItemDefinition *item = &Item_GetTable()[id];
++    InventoryEntry *entry = Inventory_GetEntry(id);
++    u16 bonus[8], values[8], unused_bonus[8], unused_values[8];
++    s32 i;
++
++    Equip_CalcStatBars(bonus, values, unused_bonus, unused_values, id);
++    for (i = 0; i < 8; i++) {
++        out->stats[i] = (s16)bonus[i];
++    }
++    for (i = 0; i < 6; i++) {
++        out->values[i] = (s16)values[i];
++    }
++    sprintf(out->weight, "%3.1f", item->weight / 10.0f); /* (as the menus do: this arithmetic makes 0.7 a 0.6) */
++    out->max_durability = 0;
++    out->carried = 0;
++    out->rounds = -1;
++    if (item->category == ITEM_CATEGORY_CONSUMABLE) {
++        out->carried = entry->count;
++        if (item->use.use_type == ITEM_USE_AMMO) {
++            out->rounds = entry->rounds;
++        }
++    } else if (item->category != ITEM_CATEGORY_ARMOUR ||
++               (item->type != ARMOUR_BRACELET && item->type != ARMOUR_AMULET)) { /* (theirs is "---") */
++        out->max_durability = item->max_durability;
++    }
++}
++
++/* The text, the English without its own line breaks, which are for the item menu's place (the Japanese has no stop
++   there) */
++static void PickupCard_Describe(u16 *out, s32 size, const char *text) {
++    s32 i, to = 0;
++
++    out[0] = 0;
++    if (text == NULL) {
++        return;
++    }
++    Sjis_ToWide(out, size, (const u8 *)text, (s32)strlen(text));
++    for (i = 0; out[i] != 0; i++) {
++        if (out[i] != '\n' || !port_english()) {
++            out[to++] = out[i];
++        } else if (to > 0 && out[to - 1] != ' ') {
++            out[to++] = ' ';
++        }
++    }
++    while (to > 0 && (out[to - 1] == ' ' || out[to - 1] == '\n')) {
++        to--;
++    }
++    out[to] = 0;
++}
++
++/* A figure's place: the attributes and values in one column or two, then the durability, weight and count one a line */
++typedef struct {
++    s32 column, line;
++} CardPlace;
++
++static s32 PickupCard_Arrange(CardPlace *places, const PortCardRow *rows, s32 count, s32 *columns) {
++    s32 figures = 0, i, line = 0;
++
++    while (figures < count && rows[figures].name < STAT_TIP_DURABILITY) {
++        figures++;
++    }
++    *columns = figures > ONE_COLUMN ? 2 : 1;
++    for (i = 0; i < count; i++) {
++        places[i].column = i < figures ? i % *columns : 0;
++        places[i].line = line;
++        if (i >= figures - 1 || places[i].column == *columns - 1) {
++            line++;
++        }
++    }
++
++    return line;
++}
++
++static void PickupCard_DrawItem(s32 id, f32 alpha) {
++    PortCardItem item;
++    PortCardRow rows[PICKUP_CARD_ROWS];
++    CardPlace places[PICKUP_CARD_ROWS];
++    u16 name[128], text[512], lines[512], label[64], value[PICKUP_CARD_VALUE];
++    f32 names[2] = { 0.0f, 0.0f }, values[2] = { 0.0f, 0.0f }; /* the columns' widest */
++    f32 widest = 0.0f, title, figures, width, height, wide, y, rect[4];
++    f32 step = LINE * TEXT_SCALE;
++    f32 title_scale = TITLE_SCALE;
++    s32 count, columns, figure_lines, line_count = 0, i;
++
++    PickupCard_ReadItem(&item, id);
++    count = port_pickup_card_rows(&item, rows);
++    figure_lines = PickupCard_Arrange(places, rows, count, &columns);
++    PickupCard_Describe(name, 128, DbItem_GetName(id));
++    PickupCard_Describe(text, 512, DbItem_GetText(id));
++    if (name[0] == 0) {
++        return;
++    }
++
++    title = TipPanel_Width(name, title_scale);
++    if (title > ROOM) {
++        title_scale *= ROOM / title;
++        title = ROOM;
++    }
++    if (text[0] != 0) {
++        line_count = TipPanel_Wrap(lines, 512, text, TEXT_SCALE, ROOM, &widest);
++    }
++    for (i = 0; i < count; i++) {
++        port_stat_tips_wide(label, 64, port_pickup_card_name(rows[i].name));
++        port_stat_tips_wide(value, PICKUP_CARD_VALUE, rows[i].value);
++        wide = TipPanel_Width(label, TEXT_SCALE);
++        names[places[i].column] = wide > names[places[i].column] ? wide : names[places[i].column];
++        wide = TipPanel_Width(value, TEXT_SCALE);
++        if (columns == 2 && rows[i].name >= STAT_TIP_DURABILITY) {
++            continue; /* (its value goes on into the other column's place) */
++        }
++        values[places[i].column] = wide > values[places[i].column] ? wide : values[places[i].column];
++    }
++    figures = count == 0 ? 0.0f : names[0] + VALUE_GAP + values[0];
++    figures += columns == 2 ? COLUMN_GAP + names[1] + VALUE_GAP + values[1] : 0.0f;
++    width = title > widest ? title : widest;
++    width = (figures > width ? figures : width) + 2.0f * PAD_X;
++    height = LINE * TITLE_SCALE + 2.0f + step * (line_count + figure_lines) + 2.0f * PAD_Y;
++    height += figure_lines > 0 ? GAP : 0.0f;
++
++    rect[0] = LEFT;
++    rect[1] = TOP + 0.5f * (BOTTOM - TOP - height);
++    rect[1] = rect[1] < TOP ? TOP : rect[1];
++    rect[2] = rect[0] + width;
++    rect[3] = rect[1] + height;
++    Ui_SetSection(PORT_WIDESCREEN_MENU_LEFT);
++    port_ui_element(CARD_ELEMENTS, id, 0);
++    TipPanel_Draw(rect, alpha);
++    y = rect[1] + PAD_Y;
++    TipPanel_Text(rect[0] + PAD_X, y, name, TEXT_ALIGN_LEFT, TIP_TITLE, alpha, title_scale);
++    y += LINE * TITLE_SCALE + 2.0f;
++    if (line_count > 0) {
++        TipPanel_Text(rect[0] + PAD_X, y, lines, TEXT_ALIGN_LEFT, TIP_TEXT, alpha, TEXT_SCALE);
++        y += step * line_count;
++    }
++    y += GAP;
++    for (i = 0; i < count; i++) {
++        s32 column = places[i].column;
++        f32 x = rect[0] + PAD_X + (column == 0 ? 0.0f : names[0] + VALUE_GAP + values[0] + COLUMN_GAP);
++        f32 end = x + names[column] + VALUE_GAP;
++        s32 on = columns == 2 && rows[i].name >= STAT_TIP_DURABILITY; /* (from the values' left) */
++
++        port_stat_tips_wide(label, 64, port_pickup_card_name(rows[i].name));
++        port_stat_tips_wide(value, PICKUP_CARD_VALUE, rows[i].value);
++        TipPanel_Text(x, y + step * places[i].line, label, TEXT_ALIGN_LEFT, TIP_LABEL, alpha, TEXT_SCALE);
++        TipPanel_Text(on ? end : end + values[column], y + step * places[i].line, value,
++                on ? TEXT_ALIGN_LEFT : TEXT_ALIGN_RIGHT, TIP_TEXT, alpha, TEXT_SCALE);
++    }
++    Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
++    Ui_FlushSprites();
++    port_ui_element_end();
++    Ui_SetSection(PORT_WIDESCREEN_2D);
++}
++
++/* (developers) --hold-item: the item in the player's hand, as Player_TryPickup has one of the floor's */
++static void PickupCard_Test(ActorCtl *ctl) {
++    s32 id;
++    Obj3D *item;
++
++    if (ctl->pickup_target != NULL || (id = port_pickup_card_test()) == 0 || id >= ITEM_MAX) {
++        return;
++    }
++    item = ItemObj_SpawnAt(id, &ctl->body->pos, &ctl->body->rot);
++    if (item != NULL) {
++        ctl->pickup_reach = 1;
++        ctl->pickup_return = 0;
++        ctl->pickup_target = item;
++    }
++}
++
++/* Over the HUD, each game frame of play */
++void PickupCard_Draw(void) {
++    ActorCtl *ctl = Player_Exists() ? Player_GetCtl() : NULL;
++    Obj3D *item;
++    f32 alpha;
++
++    if (ctl == NULL) {
++        port_pickup_card_alpha(0, 0);
++        return;
++    }
++
++    PickupCard_Test(ctl);
++    item = ctl->pickup_target;
++    if (item == NULL || !port_pickup_card_on() || item->item_id <= 0 || item->item_id >= ITEM_MAX ||
++            PlayerData_Get()->summary.hp <= 0) {
++        port_pickup_card_alpha(0, 0);
++        return;
++    }
++
++    alpha = port_pickup_card_alpha(ctl->pickup_reach, ctl->pickup_return);
++    if (alpha > 0.0f) {
++        PickupCard_DrawItem(item->item_id, alpha);
++    }
 +}
 diff --git a/src/game/ui/shop.c b/src/game/ui/shop.c
 index 2d5d6ba208482f19462dbf687c9800abc4b2ad1f..102f7d3e821c1bc84b52085a98c7d94d00cefb4d 100644
