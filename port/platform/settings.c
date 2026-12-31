@@ -133,9 +133,7 @@ static void write_at_exit(void) {
 
 /* the actions the player rebound, by name */
 static void log_controls(const PortControls *controls) {
-    PortControls defaults = port_controls_defaults();
-
-    port_controls_apply_preset(&defaults, controls->play_preset);
+    const PortControls defaults = port_controls_unchanged(controls);
     char names[512] = "";
     size_t used = 0;
     int count = 0;

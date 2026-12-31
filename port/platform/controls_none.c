@@ -26,6 +26,20 @@ void port_controls_apply_preset(PortControls *controls, int preset) {
     }
 }
 
+void port_controls_set_confirm(PortControls *controls, int confirm_button) {
+    if (confirm_button >= 0 && confirm_button < PORT_CONFIRM_COUNT) {
+        controls->confirm_button = confirm_button;
+    }
+}
+
+PortControls port_controls_unchanged(const PortControls *controls) {
+    PortControls defaults = port_controls_defaults();
+
+    port_controls_apply_preset(&defaults, controls->play_preset);
+    port_controls_set_confirm(&defaults, controls->confirm_button);
+    return defaults;
+}
+
 int port_controls_preset_of(const PortControls *controls) {
     return controls->play_preset;
 }

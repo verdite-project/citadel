@@ -1006,8 +1006,26 @@ void set_menu_mouse(int on) {
     port_controls_set(&c);
 }
 
+constexpr Choice confirm_buttons[] = {{"Circle / B", PORT_CONFIRM_CIRCLE}, {"Cross / A", PORT_CONFIRM_CROSS}};
+int get_confirm_button() { return port_controls()->confirm_button; }
+void set_confirm_button(int button) {
+    PortControls c = controls_now();
+    port_controls_set_confirm(&c, button);
+    port_controls_set(&c);
+}
+
 const SettingRow controls_rows[] = {
     {"Controller", "", RowKind::heading},
+    {"Confirm Button",
+     "The controller's button for OK in the game's menus, and to talk, open and take in play. The other one cancels, "
+     "and opens the status menu. The game's prompts follow.\n"
+     "Circle / B: the right button, as the game was made.\n"
+     "Cross / A: the bottom button, as in most western games.\nThe keyboard and this menu stay as they are.",
+     RowKind::choice,
+     confirm_buttons,
+     {},
+     get_confirm_button,
+     set_confirm_button},
     {"Invert Right Stick X",
      "Pushing the right stick left turns right.",
      RowKind::toggle,
@@ -1180,8 +1198,7 @@ constexpr const char *PLAY_PRESET_HELP =
     "On the keyboard all are alike but for A and D, which turn in Types 1 and 3.";
 
 void reset_bindings() {
-    PortControls defaults = port_controls_defaults();
-    port_controls_apply_preset(&defaults, port_controls()->play_preset);
+    const PortControls defaults = port_controls_unchanged(port_controls());
     for (int action = 0; action < ACTION_COUNT; action++) {
         for (int slot = 0; slot < BINDING_SLOTS; slot++) {
             port_controls_set_binding(action, slot, defaults.bindings[action][slot]);
