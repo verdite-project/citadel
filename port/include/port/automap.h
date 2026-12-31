@@ -167,6 +167,10 @@ typedef struct {
     float x, y, z; /* where, in the area's frame */
 } PortAutomapMarker;
 
+/* Whether what the player opens by hand is a door by its size as it stands closed: flat, and big enough to go through
+   where it stood. (Its script must be a door's too: src/game/ui/automap.c) */
+int port_automap_fills_passage(float wide, float deep, float high);
+
 /* the markers of area `map` now, once built (count at most PORT_AUTOMAP_MARKERS: the rest left out) */
 void port_automap_set_markers(int map, const PortAutomapMarker *list, int count);
 /* its markers: their count */

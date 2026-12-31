@@ -123,9 +123,14 @@ signs are that place's only.
     A wall that breaks is never one, not even with a script of its own.
   - A door (`Automap_IsDoorScript`, `Automap_MeasureDoor`) is a mechanism whose script for the use button plays motions
     of its own object and moves no other but by that one's own event (a lever moves what it works too), and that
-    closed fills a passage: flat, at least 390 wide and 340 high. In 27 areas (every one a run can begin in; area 52
-    cannot be begun in, and has no script for the use button) that is 153 of the 182 mechanisms; a picture of one or two
-    of each model was looked at: all are doors. The other 29 are levers, pedestals and the like. Some of the doors
+    closed fills a passage (`port_automap_fills_passage`): flat, at least 320 wide and 260 high. The least of the game's
+    doors is 350 by 280; that is less than a wall that breaks, whose limits these once were (`BREAKABLE_WIDE`). The
+    leaves of a wide gate play one another's motions: they are a door each when they fill the passage together, each
+    is worked by hand itself, and a lever's other is not. It is measured as it stands closed, on a copy of its model at
+    the beginning of the motion that opens it, so one that stands open as its area is come into, or a gate opened for
+    good, is a door all the same. In all 42 areas that is 228 of the 298 mechanisms; the other 70 are levers,
+    pedestals, basins, lamps, what calls a lift, and the like: each model was looked at. Two with a door's script stay
+    mechanisms: they are as deep as they are wide and look like the wall about them. Some of the doors
     look like the wall about them until they open, and nothing in the data tells those from the rest: so doors stay
     behind the cheat.
     It is open when nothing of it is met through its middle at half its height (checked every 10 frames; it shuts
@@ -260,7 +265,7 @@ The unseen flushes take 0.04 ms of a 240 Hz picture's 4.2; the pictures come as 
 
 - `MapPart.area_link` parts are wide stretches of floor that load the next area, not doorways: nothing in the data says
   where a doorway is. The link table does say where the next area lies, exactly, which is why areas can be joined.
-- A door that stands open as its area is come into is a "Mechanism" until it has closed once. Doors are signs, not
+- Doors are signs, not
   drawn as walls.
 - Things that move on the map are not: platforms and boats that are objects rather than parts of the area.
 - No hazard floors: STA's floor types (`CollMeshVertex.type`) are not named yet.

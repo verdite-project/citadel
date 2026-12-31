@@ -774,6 +774,17 @@ int port_automap_area_seen(int map) {
     return index >= 0 && automap.plans[index].seen_cells > 0;
 }
 
+/* The least of the game's doors measures 350 by 280, as wide as a player who goes through needs; what else plays its own
+   motions as it is worked is a pedestal's 124 by 228. A wall that looks like the rest until it opens is as deep as it is
+   wide in some places: those are left as they are, no doors */
+#define DOOR_WIDE 320.0f
+#define DOOR_HIGH 260.0f
+#define DOOR_FLAT 0.65f
+
+int port_automap_fills_passage(float wide, float deep, float high) {
+    return wide >= DOOR_WIDE && high >= DOOR_HIGH && deep <= wide * DOOR_FLAT;
+}
+
 int port_automap_area_beside(int map) {
     for (int i = 0; i < automap.count; i++) {
         const PortAutomapShape *shape = &automap.plans[i].shape;

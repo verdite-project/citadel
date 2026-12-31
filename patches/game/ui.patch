@@ -1,9 +1,9 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..2b58c8ca3f7c63694e6fe36382a8c97473971986
+index 0000000000000000000000000000000000000000..427cfb9b9d1692ebe80dbf2b8a67e072a0bf68c2
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,1177 @@
+@@ -0,0 +1,1264 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
@@ -13,6 +13,7 @@ index 0000000000000000000000000000000000000000..2b58c8ca3f7c63694e6fe36382a8c974
 +#include "game/collision_mesh.h"
 +#include "game/enemy.h"
 +#include "game/gfx.h"
++#include "game/model.h"
 +#include "game/map.h"
 +#include "game/save.h"
 +#include "game/mdl.h"
@@ -187,6 +188,7 @@ index 0000000000000000000000000000000000000000..2b58c8ca3f7c63694e6fe36382a8c974
 +static struct {
 +    float low[ANGLES + 1], high[ANGLES + 1]; /* by angle, then its height */
 +    s32 walls, floors;
++    float deep; /* the least it measures any way (Automap_Side) */
 +} automap_size;
 +
 +static void Automap_Measure(const float corners[3][3], s32 floor, s32 type) {
@@ -214,29 +216,34 @@ index 0000000000000000000000000000000000000000..2b58c8ca3f7c63694e6fe36382a8c974
 +    }
 +}
 +
-+/* 1 when what was measured is as wide and high as a passage and flat, and has walls */
-+static s32 Automap_IsFlat(Automap_Breakable *out) {
-+    float deep = 0, wide = 0;
-+    s32 k;
++/* the way what was measured is widest across its flat side: its angle, and how it lies; -1 when it has no walls */
++static s32 Automap_Side(Automap_Breakable *out) {
++    s32 found = -1, k;
 +
-+    if (automap_size.walls == 0 || automap_size.high[ANGLES] - automap_size.low[ANGLES] < BREAKABLE_HIGH) {
-+        return 0;
++    if (automap_size.walls == 0) {
++        return -1;
 +    }
 +    for (k = 0; k < ANGLES; k++) {
 +        const float across = automap_size.high[k] - automap_size.low[k];
 +
-+        if (k == 0 || across < deep) {
++        if (k == 0 || across < automap_size.deep) {
 +            const s32 side = (k + ANGLES / 2) % ANGLES;
 +
-+            deep = across;
-+            wide = automap_size.high[side] - automap_size.low[side];
++            automap_size.deep = across;
++            found = side;
 +            out->along[0] = cosf((float)side * (3.14159265f / ANGLES));
 +            out->along[1] = sinf((float)side * (3.14159265f / ANGLES));
 +            out->middle = (automap_size.high[side] + automap_size.low[side]) * 0.5f;
-+            out->wide = wide;
++            out->wide = automap_size.high[side] - automap_size.low[side];
 +        }
 +    }
-+    return wide >= BREAKABLE_WIDE && deep <= wide * BREAKABLE_FLAT;
++    return found;
++}
++
++/* 1 when what was measured is as wide and high as a passage and flat, and has walls */
++static s32 Automap_IsFlat(Automap_Breakable *out) {
++    return Automap_Side(out) >= 0 && automap_size.high[ANGLES] - automap_size.low[ANGLES] >= BREAKABLE_HIGH &&
++           out->wide >= BREAKABLE_WIDE && automap_size.deep <= out->wide * BREAKABLE_FLAT;
 +}
 +
 +static s32 Automap_IsWall(Automap_Breakable *out) {
@@ -674,66 +681,146 @@ index 0000000000000000000000000000000000000000..2b58c8ca3f7c63694e6fe36382a8c974
 +
 +/* ---- Doors ---- */
 +/* What a door's script does and a lever's does not: it plays its own object's motions, and moves no other but by an
-+   event of that one's own (MapCmd_TriggerObject). A lever plays its own too, then moves the thing it works */
++   event of that one's own (MapCmd_TriggerObject). A lever plays its own too, then moves the thing it works. The leaves
++   of a wide gate each play the motions of all of them: those others are told apart below */
 +typedef struct {
 +    s32 area, id, own;
++    s32 leaves[DOOR_LEAVES], leaf_count; /* the others it plays motions of, by the number in their ids */
++    s32 shown; /* it shows or hides something: only a gate's may */
 +} Automap_Own;
++
++static s32 Automap_AddLeaf(Automap_Own *own, s32 id) {
++    s32 k;
++
++    for (k = 0; k < own->leaf_count; k++) {
++        if (own->leaves[k] == id) {
++            return 0;
++        }
++    }
++    if (own->leaf_count == DOOR_LEAVES) {
++        return 1;
++    }
++    own->leaves[own->leaf_count++] = id;
++    return 0;
++}
 +
 +static s32 Automap_CommandOwn(const u32 *command, void *with) {
 +    Automap_Own *own = with;
 +    const u32 op = *command >> 16;
 +
-+    if (op == SCR_CMD_BASE_MAP + 14 && Automap_ScriptNumber(command, 0) == own->area &&
-+            Automap_ScriptNumber(command, 1) == own->id) { /* MapCmd_SetObjectAnimFrame: area, id, motion */
++    if (op == SCR_CMD_BASE_MAP + 14 && Automap_ScriptNumber(command, 0) == own->area) {
++        /* MapCmd_SetObjectAnimFrame: area, id, motion */
++        if (Automap_ScriptNumber(command, 1) != own->id) {
++            return Automap_AddLeaf(own, Automap_ScriptNumber(command, 1));
++        }
 +        own->own = 1;
++        return 0;
++    }
++    if (op == SCR_CMD_BASE_MAP + 28 && Automap_ScriptNumber(command, 0) == own->area) {
++        own->shown = 1;
 +        return 0;
 +    }
 +    return op != SCR_CMD_BASE_MAP + 13 && Automap_CommandMoves(command);
 +}
 +
-+static s32 Automap_IsDoorScript(MapObjArea *area, s32 i) {
-+    MapObjEntry *entry = &area->entries[i];
++/* the object whose number in its id that is, when it is one the player works by hand itself, else -1 (a script's id is
++   the first object's that has it) */
++static s32 Automap_WorkedObject(MapObjArea *area, s32 id) {
++    s32 k;
++
++    for (k = 0; k < area->entry_count; k++) {
++        const MapObjEntry *entry = &area->entries[k];
++
++        if (entry->id % 100 == id) {
++            return area->nodes[entry->node_index].type == MAP_OBJ_STATIC && (entry->id / 100 & EVENT_USE) != 0 ? k : -1;
++        }
++    }
++    return -1;
++}
++
++/* 1 when it has a door's script: the door's object and its other leaves' */
++static s32 Automap_IsDoorScript(MapObjArea *area, s32 i, Automap_Door *door) {
 +    Automap_Own own;
 +    s32 k;
 +
++    memset(door, 0, sizeof(*door));
++    memset(&own, 0, sizeof(own));
 +    own.area = area->id;
-+    own.id = entry->id % 100;
-+    own.own = 0;
-+    if (area->nodes[entry->node_index].type != MAP_OBJ_STATIC || (entry->id / 100 & EVENT_USE) == 0) {
++    own.id = area->entries[i].id % 100;
++    if (Automap_WorkedObject(area, own.id) != i ||
++            Automap_ScriptEach(*area->script, (u32)own.id + EVENT_USE * 100, Automap_CommandOwn, &own) != 0 || !own.own ||
++            (own.shown && own.leaf_count == 0)) {
 +        return 0;
 +    }
-+    for (k = 0; k < i; k++) { /* (a script's id is the first object's that has it) */
-+        if (area->entries[k].id % 100 == own.id) {
++    door->object = (s16)i;
++    for (k = 0; k < own.leaf_count; k++) { /* (a lever's other is not worked by hand: a door, a lift, what it holds) */
++        const s32 leaf = Automap_WorkedObject(area, own.leaves[k]);
++
++        if (leaf < 0) {
 +            return 0;
 +        }
++        door->leaves[door->leaf_count++] = (s16)leaf;
 +    }
-+    return Automap_ScriptEach(*area->script, (u32)own.id + EVENT_USE * 100, Automap_CommandOwn, &own) == 0 && own.own;
++    return 1;
 +}
 +
-+/* 1 while the last motion its script had it play is the one that opens it (every door's in the game: 10 opens it, 11
-+   closes it) */
++/* The object's model as its door stands closed, however it stands now: a copy of it at the beginning of the motion that
++   opens it (every door's in the game: 10 opens it, 11 closes it). The game's own is only read */
 +#define DOOR_OPENS 10
-+static s32 Automap_DoorOpened(MapObjArea *area, s32 i, const MdlInst *inst) {
++#define DOOR_MODEL 0x8000
++static MdlInst *Automap_ClosedModel(MapObjArea *area, s32 i) {
++    static __attribute__((aligned(64))) u8 copy[DOOR_MODEL];
++    MdlInst *inst = Automap_SolidModel(area, i), *closed = (MdlInst *)copy;
 +    const MapObjAnimationMap *map = area->animations != NULL ? &area->animations[area->entries[i].node_index] : NULL;
++    size_t size;
 +
-+    return map != NULL && map->motion_ids != NULL && (u32)DOOR_OPENS < map->count &&
-+           map->motion_ids[DOOR_OPENS] == inst->motion && inst->frame != 0.0f; /* (0: it has not begun) */
++    if (inst == NULL || (*inst->res)->motion_count < 2 || !area->states[i].visible || map == NULL ||
++            map->motion_ids == NULL || (u32)DOOR_OPENS >= map->count) {
++        return NULL;
++    }
++    size = sizeof(MdlInst) + 2 * MDL_FRAME_SIZE(inst->bone_count);
++    if (size > sizeof(copy)) {
++        return NULL;
++    }
++    memcpy(copy, inst, size);
++    Mdl_AnimateAll(closed, map->motion_ids[DOOR_OPENS], 0.0f);
++    Mdl_UpdateBoneMatricesCur(closed, &area->states[i].transform);
++    return closed;
 +}
 +
-+/* It is a door when it also fills a passage as it stands closed: flat, and as wide and high. One that stands open as
-+   the area is come into is measured once it has closed (until then it is a mechanism) */
-+static void Automap_MeasureDoor(MapObjArea *area, Automap_Door *door) {
-+    MdlInst *inst = Automap_SolidModel(area, door->object);
-+    s32 k;
++static s32 Automap_MeasureClosed(MapObjArea *area, s32 i) {
++    MdlInst *closed = Automap_ClosedModel(area, i);
 +
-+    if (inst == NULL || (*inst->res)->motion_count < 2 || !Automap_Stands(area, door->object) ||
-+            Automap_DoorOpened(area, door->object, inst)) {
++    if (closed != NULL) {
++        Automap_ObjectTriangles(area, i, closed, Automap_Measure);
++    }
++    return closed != NULL;
++}
++
++/* It is a door when it also fills a passage as it stands closed, with its other leaves when it has some: flat, and as
++   wide and high as one that is gone through (port_automap_fills_passage: less than a wall that breaks) */
++static void Automap_MeasureDoor(MapObjArea *area, Automap_Door *door) {
++    s32 k, side;
++
++    automap_size.walls = automap_size.floors = 0;
++    if (!Automap_MeasureClosed(area, door->object)) {
 +        return;
 +    }
-+    automap_size.walls = automap_size.floors = 0;
-+    Automap_ObjectTriangles(area, door->object, inst, Automap_Measure);
-+    if (!Automap_IsFlat(&door->shape)) {
++    for (k = 0; k < door->leaf_count; k++) {
++        if (!Automap_MeasureClosed(area, door->leaves[k])) {
++            return;
++        }
++    }
++    side = Automap_Side(&door->shape);
++    if (side < 0 || !port_automap_fills_passage(door->shape.wide, automap_size.deep,
++                            automap_size.high[ANGLES] - automap_size.low[ANGLES])) {
 +        return;
++    }
++    if (door->leaf_count != 0) { /* (each leaf opens for itself) */
++        automap_size.walls = automap_size.floors = 0;
++        Automap_MeasureClosed(area, door->object);
++        door->shape.middle = (automap_size.high[side] + automap_size.low[side]) * 0.5f;
++        door->shape.wide = automap_size.high[side] - automap_size.low[side];
 +    }
 +    /* its middle a quarter turn on from its width */
 +    for (k = 0; k < ANGLES; k++) {
@@ -790,6 +877,9 @@ index 0000000000000000000000000000000000000000..2b58c8ca3f7c63694e6fe36382a8c974
 +    if (inst == NULL) {
 +        return 0;
 +    }
++    if (!Automap_Stands(area, door->object)) {
++        return 1; /* (a gate that was opened for good: nothing of it is met any more) */
++    }
 +    automap_looking = door;
 +    automap_door_met = 0;
 +    Automap_ObjectTriangles(area, door->object, inst, Automap_MeetDoor);
@@ -841,12 +931,9 @@ index 0000000000000000000000000000000000000000..2b58c8ca3f7c63694e6fe36382a8c974
 +                                  Automap_IsMessage(area, i);
 +        automap_of->door_of[i] = 0;
 +        count += automap_of->mechanisms[i];
-+        if (automap_of->mechanisms[i] && automap_of->door_count < DOORS && Automap_IsDoorScript(area, i)) {
-+            Automap_Door *door = &automap_of->doors[automap_of->door_count++];
-+
-+            memset(door, 0, sizeof(*door));
-+            door->object = (s16)i;
-+            automap_of->door_of[i] = (u8)automap_of->door_count;
++        if (automap_of->mechanisms[i] && automap_of->door_count < DOORS &&
++                Automap_IsDoorScript(area, i, &automap_of->doors[automap_of->door_count])) {
++            automap_of->door_of[i] = (u8)++automap_of->door_count;
 +        }
 +    }
 +    return count;
@@ -1183,10 +1270,10 @@ index 0000000000000000000000000000000000000000..2b58c8ca3f7c63694e6fe36382a8c974
 +}
 diff --git a/src/game/ui/automap_area.h b/src/game/ui/automap_area.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ad3d81ac1014f291206c0212be58f671dffd7c10
+index 0000000000000000000000000000000000000000..c7ef6771637a6ded2e6a8e96cb45613177c3c760
 --- /dev/null
 +++ b/src/game/ui/automap_area.h
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,56 @@
 +/* automap_area.h: PC-only. What automap.c takes from an area, and what automap_disc.c needs of it to have the same
 +   taken from an area it read off the disc itself. */
 +#ifndef GAME_UI_AUTOMAP_AREA_H
@@ -1197,6 +1284,7 @@ index 0000000000000000000000000000000000000000..ad3d81ac1014f291206c0212be58f671
 +
 +#define BREAKABLE_WALLS 32
 +#define DOORS 64
++#define DOOR_LEAVES 8 /* a gate's other leaves, at most */
 +#define OBJECTS 1024
 +
 +typedef struct {
@@ -1210,6 +1298,8 @@ index 0000000000000000000000000000000000000000..ad3d81ac1014f291206c0212be58f671
 +    u8 measured; /* its shape as it stands closed is known: it is a door */
 +    Automap_Breakable shape;
 +    float across, y; /* its middle the other way than its width, and half way up */
++    s16 leaves[DOOR_LEAVES]; /* the gate's others, that it opens with */
++    s32 leaf_count;
 +} Automap_Door;
 +
 +/* What is found out once about an area's objects, as it is come into */

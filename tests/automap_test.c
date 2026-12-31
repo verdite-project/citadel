@@ -812,7 +812,18 @@ static void full_map(void) {
     CHECK(!port_automap_full_open());
 }
 
+/* a door by its size as it stands closed: the least of the game's are, a pedestal and what is as deep as wide are not */
+static void doors_by_size(void) {
+    CHECK(port_automap_fills_passage(350, 20, 280) && port_automap_fills_passage(357, 40, 286));
+    CHECK(port_automap_fills_passage(409, 90, 270) && port_automap_fills_passage(600, 60, 660));
+    CHECK(!port_automap_fills_passage(124, 40, 228) && !port_automap_fills_passage(209, 90, 200));
+    CHECK(!port_automap_fills_passage(288, 60, 228)); /* (no door: what a lift is called with) */
+    CHECK(!port_automap_fills_passage(376, 90, 170)); /* (wide, but low) */
+    CHECK(!port_automap_fills_passage(534, 500, 550) && !port_automap_fills_passage(0, 0, 0));
+}
+
 int main(void) {
+    doors_by_size();
     plans();
     fog_kept();
     markers();
