@@ -280,6 +280,8 @@ add_library(sta_port STATIC
     port/platform/key_script.c
     port/platform/key_hints.c
     port/platform/menu_mouse.c
+    port/platform/stat_tips.c
+    port/platform/stat_tips_text.c
     port/platform/dev_events.c
     port/platform/log_ring.c
     port/platform/captures.c
@@ -863,6 +865,11 @@ add_executable(menu_mouse_test tests/menu_mouse_test.c port/platform/menu_mouse.
 target_include_directories(menu_mouse_test PRIVATE port/include)
 target_compile_options(menu_mouse_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME menu_mouse COMMAND menu_mouse_test)
+# the tooltips over its stats (port/include/port/stat_tips.h)
+add_executable(stat_tips_test tests/stat_tips_test.c port/platform/stat_tips.c port/platform/menu_mouse.c)
+target_include_directories(stat_tips_test PRIVATE port/include)
+target_compile_options(stat_tips_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME stat_tips COMMAND stat_tips_test)
 if(SDL3_FOUND) # the play actions' presets (port/include/port/play_controls.h): each plays as the game's Control Type
     add_executable(play_controls_test tests/play_controls_test.c port/platform/play_controls.c
                    port/platform/controls_sdl.c port/platform/key_script.c port/platform/key_hints.c

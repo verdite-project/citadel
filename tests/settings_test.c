@@ -87,6 +87,7 @@ static void controls(void) {
     chosen.controls.invert_stick_y = 1;
     chosen.controls.mouse_look = 0;
     chosen.controls.menu_mouse = 0;
+    chosen.controls.stat_tips = 0;
     chosen.controls.mouse_sensitivity = 2.5;
     chosen.controls.invert_y = 1;
     char *text = port_settings_text(&chosen);
@@ -117,8 +118,11 @@ static void controls(void) {
     s = port_settings_parse("{\"controls\": {\"mouse_sensitivity\": 0.5, \"mouse_look\": false}}", defaults);
     CHECK(s.controls.mouse_sensitivity == 0.5 && s.controls.mouse_look == 0);
     CHECK(s.controls.menu_mouse == 1); /* (on, unless it says not) */
+    CHECK(s.controls.stat_tips == 1);
     s = port_settings_parse("{\"controls\": {\"menu_mouse\": false}}", defaults);
     CHECK(s.controls.menu_mouse == 0);
+    s = port_settings_parse("{\"controls\": {\"stat_tooltips\": false}}", defaults);
+    CHECK(s.controls.stat_tips == 0 && s.controls.menu_mouse == 1);
     s = port_settings_parse("{\"controls\": {\"invert_y\": true}}", defaults); /* (the old name: left out) */
     CHECK(s.controls.invert_y == 0);
     s = port_settings_parse("{\"controls\": {\"invert_y\": false, \"mouse_invert_y\": true}}", defaults);

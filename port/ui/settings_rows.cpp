@@ -986,6 +986,13 @@ void set_mouse_lead(int on) {
     port_controls_set(&c);
 }
 
+bool mouse_in_menus_on() { return port_controls()->menu_mouse != 0; }
+int get_stat_tips() { return port_controls()->stat_tips; }
+void set_stat_tips(int on) {
+    PortControls c = controls_now();
+    c.stat_tips = on;
+    port_controls_set(&c);
+}
 int get_menu_mouse() { return port_controls()->menu_mouse; }
 void set_menu_mouse(int on) {
     PortControls c = controls_now();
@@ -1076,6 +1083,17 @@ const SettingRow controls_rows[] = {
      {},
      get_menu_mouse,
      set_menu_mouse},
+    {"Stat Tooltips",
+     "In the game's menus, the pointer held on a stat shows what the stat does. Needs Mouse in Menus.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_stat_tips,
+     set_stat_tips,
+     nullptr,
+     nullptr,
+     nullptr,
+     mouse_in_menus_on},
 };
 
 // ---- Key Bindings ---------------------------------------------------------------------------------------------------

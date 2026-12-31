@@ -14,6 +14,7 @@ PortControls port_controls_defaults(void) {
     controls.stick_turn_speed = PORT_STICK_TURN_SPEED_DEFAULT;
     controls.mouse_sensitivity = 1.0;
     controls.menu_mouse = 1;
+    controls.stat_tips = 1;
     controls.play_preset = PLAY_PRESET_DEFAULT;
     return controls;
 }

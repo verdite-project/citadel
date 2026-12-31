@@ -123,6 +123,7 @@ void port_controls_from_json(const cJSON *object, PortControls *controls) {
     controls->invert_y = read_flag(object, "mouse_invert_y", controls->invert_y);
     controls->mouse_lead = read_flag(object, "mouse_lead", controls->mouse_lead);
     controls->menu_mouse = read_flag(object, "menu_mouse", controls->menu_mouse);
+    controls->stat_tips = read_flag(object, "stat_tooltips", controls->stat_tips);
     {
         const cJSON *sensitivity = cJSON_GetObjectItemCaseSensitive(object, "mouse_sensitivity");
 
@@ -177,6 +178,7 @@ cJSON *port_controls_to_json(const PortControls *controls) {
          cJSON_AddBoolToObject(object, "mouse_invert_y", controls->invert_y) != NULL &&
          cJSON_AddBoolToObject(object, "mouse_lead", controls->mouse_lead) != NULL &&
          cJSON_AddBoolToObject(object, "menu_mouse", controls->menu_mouse) != NULL &&
+         cJSON_AddBoolToObject(object, "stat_tooltips", controls->stat_tips) != NULL &&
          cJSON_AddStringToObject(object, "play_preset", play_preset_id(controls->play_preset)) != NULL;
     bindings = ok ? cJSON_AddObjectToObject(object, "bindings") : NULL;
     ok = bindings != NULL;
@@ -197,5 +199,5 @@ int port_controls_same(const PortControls *a, const PortControls *b) {
            a->stick_turn_speed == b->stick_turn_speed && a->invert_stick_x == b->invert_stick_x && a->invert_stick_y == b->invert_stick_y &&
            a->mouse_look == b->mouse_look && a->mouse_sensitivity == b->mouse_sensitivity &&
            a->invert_y == b->invert_y && a->mouse_lead == b->mouse_lead && a->menu_mouse == b->menu_mouse &&
-           a->play_preset == b->play_preset;
+           a->stat_tips == b->stat_tips && a->play_preset == b->play_preset;
 }

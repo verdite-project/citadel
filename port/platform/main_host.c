@@ -175,6 +175,7 @@ static void usage(void) {
         "                     700:E, 800:mouse.left, 900:pad.b:30 (repeatable; docs/CONTROLS.md)\n"
         "                     or the mouse in the menus: 700:move 320 200, 710:click, 720:wheel down 3\n"
         "  --menu-mouse on|off (developers) Mouse in Menus (on)\n"
+        "  --stat-tooltips on|off (developers) Stat Tooltips (on)\n"
         "  --bind ACTION:INPUT (developers) bind an action's first key or controller slot, by settings.json's name and\n"
         "                     --key's, e.g. interact:Left Shift (repeatable)\n"
         "  --key-hints symbols|keys|xbox|playstation|nintendo (developers) the names the game's help lines give its\n"
@@ -548,6 +549,11 @@ static void parse_options(int argc, char **argv) {
             PortControls controls = *port_controls();
 
             controls.menu_mouse = strcmp(argv[++i], "off") != 0;
+            port_controls_set(&controls);
+        } else if (strcmp(arg, "--stat-tooltips") == 0 && i + 1 < argc) {
+            PortControls controls = *port_controls();
+
+            controls.stat_tips = strcmp(argv[++i], "off") != 0;
             port_controls_set(&controls);
         } else if (strcmp(arg, "--bind") == 0 && i + 1 < argc) {
             if (!bind_action(argv[++i])) {
