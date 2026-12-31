@@ -81,6 +81,7 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | Sound | Master Volume, Mute; Volumes: Music and Movies, Area Music, Sound Effects, Menu Sounds | below, "Sound" |
 | Controls | Controller: Invert Right Stick X / Y, Stick Turn Speed, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis | `docs/CONTROLS.md` |
 | Key Bindings | Control Preset, Reset to Defaults; each action's four slots, under Movement, Combat, Actions, Menus: The Controller's Buttons, Menus: The Sticks, The Port's Own | `docs/CONTROLS.md` |
+| Cheats | Invincible, Enemies Ignore You, No Weight Limit, Crosshair; Map: Items, Mechanisms and Enemies on Map, Whole Map; Teleport: Map Number, Go There; Give: All Weapons and Armour, All Items, Max Stats, Everything | `docs/CHEATS.md` |
 | Gameplay | Game Language, Game Speed, Quick Save Slot, Quick Save, Quick Load, Earlier Save, Load Earlier Save, Pause While Open | `docs/PACING.md` |
 | Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |
 | Quit | Quit to Desktop: the same way out as closing the window | |

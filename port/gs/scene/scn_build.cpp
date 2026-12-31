@@ -724,7 +724,7 @@ struct Builder::State {
         if (!model && !ui) return nullptr;
         const auto &m = model ? model->surface : ui->surface;
         const auto &image = model ? model->image : ui->image;
-        unsigned kind = ui ? 3 : model->pass == model_billboard ? 2 : model->pass == PORT_MODEL_LIGHT_MAPPED ? 1 : 0;
+        unsigned kind = ui ? 3 : model_made_by_shader(model->pass) ? 2 : model->pass == PORT_MODEL_LIGHT_MAPPED ? 1 : 0;
         if (!m.valid || !use_materials || (m.textured && (!image || !use_images))) {
             ++stats.material_fallback[kind];
             return nullptr;
@@ -1566,7 +1566,7 @@ void Builder::draw_primitive(const GsPrim &prim, const ModelPacket *model, const
     d.pipeline.colour_mask = writes_colour ? mask : 0;
     d.pipeline.mesh = from_mesh;
     d.pipeline.model = model != nullptr;
-    d.pipeline.clip_lighting = model && model->pass != model_billboard && model->pass != PORT_MODEL_INSIDE &&
+    d.pipeline.clip_lighting = model && !model_made_by_shader(model->pass) && model->pass != PORT_MODEL_INSIDE &&
                                model->pose->setup.clip_test;
     d.shown = s.frame_piece ? Shown::frame_only
               : off_picture || (from_mesh && (mesh_v[2]->flags & PORT_GS_MESH_BETWEEN_ONLY)) ? Shown::between_only
@@ -1706,7 +1706,7 @@ void Builder::draw_primitive(const GsPrim &prim, const ModelPacket *model, const
         uint32_t index = static_cast<uint32_t>(scene.model_draws.size());
         auto count = static_cast<uint32_t>(model->geometry->vertices.size());
         auto targets = static_cast<uint32_t>(model->geometry->targets.size());
-        const bool over_map = model->pass != model_billboard && !(pose.motion.record.flags & PORT_DRAW_MAP_PART);
+        const bool over_map = !model_made_by_shader(model->pass) && !(pose.motion.record.flags & PORT_DRAW_MAP_PART);
         const uint32_t draw_flags = (gouraud ? 0u : model_draw_flat) | (over_map ? model_draw_over_map : 0u);
         scene.model_draws.push_back({static_cast<uint32_t>(scene.model_setups.size() - 1),
                                      model->pass, 0, draw_flags, 0, targets,
@@ -1971,8 +1971,8 @@ bool Builder::frame_resources(PortStateIo *io, Scene &frame) {
         if (!geometry) {
             geometry = std::make_shared<ModelGeometry>();
             geometry->key = key;
-            if (frame.model_draws[i].pass == model_billboard) {
-                geometry->vertices.resize(4);
+            if (model_made_by_shader(frame.model_draws[i].pass)) {
+                geometry->vertices.resize(model_shader_vertices(frame.model_draws[i].pass));
             } else if (auto found = blocks.find(key); found != blocks.end() && found->second) {
                 const auto &v = *found->second;
                 geometry->vertices.assign(v.vertices, v.vertices + v.count);

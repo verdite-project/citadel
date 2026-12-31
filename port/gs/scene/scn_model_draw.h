@@ -37,7 +37,11 @@ struct ModelImage {
     std::vector<uint32_t> rgba;
 };
 
-inline constexpr uint32_t model_billboard = 3; // scn_model.vert, after the three PortModelPass values
+// scn_model.vert's, after the three PortModelPass values: shapes the shader makes, with no vertices of their own
+inline constexpr uint32_t model_billboard = 3, model_beam = 4;
+inline constexpr bool model_made_by_shader(uint32_t pass) { return pass == model_billboard || pass == model_beam; }
+// ... and the vertices their draws count: a billboard's corners; a beam's 4 triangles and its spot's 48, plus two
+inline constexpr size_t model_shader_vertices(uint32_t pass) { return pass == model_beam ? 54 : 4; }
 
 struct UiPacket {
     std::vector<PortGsUiQuad> quads;
@@ -106,7 +110,13 @@ class ModelPackets {
     uint64_t skeleton_number_ = 0; // PortDrawRecord.skeleton of skeleton_
     uint64_t frame_ = 0;
     uint64_t billboard_serial_ = uint64_t{1} << 32;
-    std::shared_ptr<ModelGeometry> quad_;
+    std::shared_ptr<ModelGeometry> quad_, beam_;
+
+    static std::shared_ptr<ModelGeometry> made_by_shader(uint32_t pass) {
+        auto geometry = std::make_shared<ModelGeometry>();
+        geometry->vertices.resize(model_shader_vertices(pass));
+        return geometry;
+    }
 
     template<class Packet>
     void bind_image(Packet &packet, const PortModelTexture *texture) {
@@ -147,8 +157,7 @@ public:
     // is the emitter position. The shader rotates and sizes its corners after projection.
     ModelPacket capture(const PortGsBillboard &b) {
         if (!quad_) {
-            quad_ = std::make_shared<ModelGeometry>();
-            quad_->vertices.resize(4);
+            quad_ = made_by_shader(model_billboard);
         }
         auto pose = std::make_shared<ModelPose>();
         pose->serial = billboard_serial_++;
@@ -176,6 +185,37 @@ public:
         rows[2][2] = b.cosine;
         rows[2][3] = b.depth_bias;
         bind_image(packet, b.texture);
+        return packet;
+    }
+
+    // As a billboard, with the aim's frame for its bone: the pictures between turn that and move the ends in it, which
+    // are the material's (scn_model.vert's beam_vertex).
+    ModelPacket capture(const PortGsBeam &b) {
+        if (!beam_) {
+            beam_ = made_by_shader(model_beam);
+        }
+        auto pose = std::make_shared<ModelPose>();
+        pose->serial = billboard_serial_++;
+        ModelMotion &motion = pose->motion;
+        motion.key = {b.beam.identity, 2, 0, b.layer, b.view_fixed != 0};
+        std::memcpy(motion.camera, b.camera, sizeof(motion.camera));
+        std::memcpy(motion.view, b.view, sizeof(motion.view));
+        motion.fog.params[1] = 1.0f;
+        motion.record.bone_count = 1;
+        std::memcpy(motion.record.bones[0], b.beam.frame, sizeof(b.beam.frame));
+        PortModelState state{&motion.record, motion.camera, &motion.view, &motion.fog, &motion.waves, nullptr};
+        pose->setup = port_model_setup(&state);
+        ModelPacket packet{pose, beam_, {}, model_beam, b.prim, {}, 0, b.surface};
+        auto &rows = packet.material.rows;
+        for (int i = 0; i < 4; ++i) {
+            rows[0][i] = static_cast<float>((b.beam.rgba >> (8 * i)) & 255);
+        }
+        for (int i = 0; i < 3; ++i) {
+            rows[1][i] = b.beam.from[i];
+            rows[2][i] = b.beam.to[i];
+        }
+        rows[1][3] = b.beam.half_width;
+        rows[2][3] = b.beam.spot_radius;
         return packet;
     }
 

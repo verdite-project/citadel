@@ -128,7 +128,7 @@ index 972d20f7be135b09296aedab6ccf7d139f4183bf..8406ce760bcdab6ae5fcadda17676064
  
  void Dma_ClearBuffer(void) {
 diff --git a/src/game/core/game_main.c b/src/game/core/game_main.c
-index c6a37a2c65f560b0544fd88c95e51b9449ea672d..797acbe8af7cb93e27dd90ff21e1935a939311b9 100644
+index c6a37a2c65f560b0544fd88c95e51b9449ea672d..4d51c640b8dc7234f4b1ceab714d4b714f3e8b5f 100644
 --- a/src/game/core/game_main.c
 +++ b/src/game/core/game_main.c
 @@ -15,7 +15,13 @@
@@ -237,7 +237,15 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..797acbe8af7cb93e27dd90ff21e1935a
      GsPkt_EndLayer();
      if (!skip_world_draw) {
          GsPkt_SetLayerTop(0);
-@@ -420,11 +445,15 @@ static void Frame_RenderGame(void) {
+@@ -388,6 +413,7 @@ static void Frame_RenderGame(void) {
+         Enemies_DrawAll();
+         Player_DrawArms(player_actor);
+         ItemObj_Draw();
++        Player_DrawGunLaser(); /* PC */
+         Gfx_SetCullFar(20000.0f);
+         GsPkt_SetLayerTop(4);
+         GsPkt_BeginAD();
+@@ -420,11 +446,15 @@ static void Frame_RenderGame(void) {
      GsPkt_SetReg(0x41, 0x27F0000 | (s64)0x1BF0000 << 32);
      GsPkt_SetReg(0x49, 0);
      GsPkt_Flush();
@@ -253,7 +261,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..797acbe8af7cb93e27dd90ff21e1935a
      GsPkt_EndLayer();
      Mdl_Nop();
      GsPkt_ResetLayer();
-@@ -517,7 +546,7 @@ static void Frame_UpdateGame(f32 dt) {
+@@ -517,7 +547,7 @@ static void Frame_UpdateGame(f32 dt) {
          ScreenFx_SetEnabled(0);
          Vibe_Enable(0);
          Vibe_Update(Option_GetVibration(), dt);
@@ -262,7 +270,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..797acbe8af7cb93e27dd90ff21e1935a
      } else {
          start = Timer_GetTicks();
          if (Game_IsAreaActiveInline(map_areas[0])) {
-@@ -547,6 +576,9 @@ static void Frame_UpdateGame(f32 dt) {
+@@ -547,6 +577,9 @@ static void Frame_UpdateGame(f32 dt) {
  
  static void Game_Shutdown(void) {
      Vibe_StopAll();
@@ -272,7 +280,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..797acbe8af7cb93e27dd90ff21e1935a
      Frame_FlushN(4);
      Res_Free(0);
      Gfx_FlipBuffers();
-@@ -665,6 +697,8 @@ static void Loading_Loop(s32 area_id) {
+@@ -665,6 +698,8 @@ static void Loading_Loop(s32 area_id) {
                      if ((u8)Save_GetNewGamePlus() == 1) {
                          Player_LoadStartPos(*map_areas[map_slot]);
                          Player_SetNewGamePlus(2);
@@ -281,7 +289,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..797acbe8af7cb93e27dd90ff21e1935a
                      }
                  } else {
                      Player_LoadStartPos(*map_areas[map_slot]);
-@@ -809,6 +843,7 @@ static s32 Game_MainLoop(s32 area_id) {
+@@ -809,6 +844,7 @@ static s32 Game_MainLoop(s32 area_id) {
          Gfx_SendPacket();
          Frame_UpdateGame(0.033333335f);
          Player_StorePosition();
@@ -289,7 +297,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..797acbe8af7cb93e27dd90ff21e1935a
          if (Game_IsAreaActiveInline(map_areas[0])) {
              Map_BuildLights(*map_areas[0]);
          }
-@@ -895,7 +930,7 @@ static void Frame_RenderLoading(void) {
+@@ -895,7 +931,7 @@ static void Frame_RenderLoading(void) {
      rect.x1 = 0x9400;
      rect.color = 0x80000000;
      rect.y1 = (s32)(2048.0f + half_h) << 4;
@@ -298,7 +306,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..797acbe8af7cb93e27dd90ff21e1935a
      GsPkt_EndLayer();
      GsPkt_SetLayer(5, -2);
      GsPkt_BeginAD();
-@@ -970,9 +1005,10 @@ static s32 Game_MenuLoop(s32 menu) {
+@@ -970,9 +1006,10 @@ static s32 Game_MenuLoop(s32 menu) {
          sceVu0MulMatrix(&camera_screen_matrix, &frame_mtx.view_screen, &camera);
          sceVu0MulMatrix(&camera_clip_matrix, &frame_view_clip, &camera);
          Menu_Update();
@@ -310,7 +318,7 @@ index c6a37a2c65f560b0544fd88c95e51b9449ea672d..797acbe8af7cb93e27dd90ff21e1935a
          Frame_RenderLoading();
          frame_counter++;
      }
-@@ -992,7 +1028,11 @@ static void Game_Boot(void) {
+@@ -992,7 +1029,11 @@ static void Game_Boot(void) {
      Dma_ClearBuffer();
      Mem_Init();
      Game_InitSaveIcon();
@@ -735,10 +743,10 @@ index 8304bff94bb9a205ab5582e2686bf3fcb680e566..ca40608da2dfe13a647ff941e028bfe8
              capacity *= 2;
 diff --git a/src/game/core/quicksave.c b/src/game/core/quicksave.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..ee0c67e3c4205e4ccc6796ef5895e4ceab2df68a
+index 0000000000000000000000000000000000000000..b72e06647fa2d5dd5f9c99c93fbc16a53eb8356d
 --- /dev/null
 +++ b/src/game/core/quicksave.c
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,269 @@
 +/* Quick saves, the game's side (port/include/port/quicksave.h; the host's side is port/platform/quicksave.c), as
 +   Holyland's game/quicksave.c: a save takes the image a save point's save writes (Save_StoreGame) and puts back
 +   everything that made, so the game goes on as if nothing had happened; a load checks the image's chunks against the
@@ -954,6 +962,7 @@ index 0000000000000000000000000000000000000000..ee0c67e3c4205e4ccc6796ef5895e4ce
 +    if (!in_play) {
 +        Quick_StartHere();
 +    }
++    Cheats_Frame(in_play ? Quick_NotInPlay() : "not in play");
 +
 +    /* the game's clock: at --game-speed's while the player is in control, the PS2's 1x otherwise
 +       (port/include/port/game_speed.h) */

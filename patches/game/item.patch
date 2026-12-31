@@ -1,8 +1,58 @@
 diff --git a/src/game/item/item_object.c b/src/game/item/item_object.c
-index 8a7cd801b99c08a78ac0b90a1b1d0cee78acd8e2..3ac4b96c7fac5cb007f4d3289cfb3aa3c42eae80 100644
+index 8a7cd801b99c08a78ac0b90a1b1d0cee78acd8e2..39fb1cccdd6a70213fa42e5bb37c9e77930f2ee2 100644
 --- a/src/game/item/item_object.c
 +++ b/src/game/item/item_object.c
-@@ -756,6 +756,15 @@ static inline void ItemObj_UpdateMatrixB(Obj3D *o) {
+@@ -682,6 +682,49 @@ void ItemObj_SetAnim(Obj3D *o, s32 anim) {
+     }
+ }
+ 
++/* PC: the muzzle flash found, the foremost effect a weapon's firing motion spawns (a flintlock's pan flashes too): its
++   bone, and its place there. Only ItemObj_GetMuzzle's: a motion's event function has no argument of its caller's. */
++static struct {
++    s32 found;
++    u8 bone;
++    Vec place;
++} item_muzzle;
++
++static void ItemObj_TakeMuzzle(MdlInst *inst, s32 motion, u8 bone, MdlMotionEvent *ev, f32 t, MdlMotionParam *params,
++        u8 starting) {
++    const f32 *place = &params[ev->param + ev->offset].f;
++
++    if (ev->kind == MDL_EVENT_EFFECT && (!item_muzzle.found || place[2] < item_muzzle.place.z)) { /* (-z ahead) */
++        item_muzzle.found = 1;
++        item_muzzle.bone = bone;
++        item_muzzle.place.x = place[0];
++        item_muzzle.place.y = place[1];
++        item_muzzle.place.z = place[2];
++        item_muzzle.place.w = 1.0f;
++    }
++}
++
++/* PC: where the weapon's muzzle is now, in the world: where its firing motion (Player_StartGunMotion's 1) spawns its
++   flash (Attack_SpawnSfx). 0 when it has none. */
++s32 ItemObj_GetMuzzle(Obj3D *o, Vec *out) {
++    MdlInst *inst;
++
++    if (o == NULL || !o->state.f.loaded) {
++        return 0;
++    }
++    inst = *o->mdl;
++    item_muzzle.found = 0;
++    if ((*inst->res)->motion_count != 0) {
++        /* (every event of the motion: the times run back from after its end to before its start) */
++        Mdl_RunMotionEvents(inst, ItemObj_GetMotion(o, 1), 1.0e6f, -1.0f, ItemObj_TakeMuzzle);
++    }
++    if (!item_muzzle.found) {
++        return 0;
++    }
++    sceVu0ApplyMatrix(out, &MDL_FRAME(inst, gs_dbuff_index)->bones[item_muzzle.bone + 1].m, &item_muzzle.place);
++    return 1;
++}
++
+ static void ItemObj_SpawnProjectile(MdlInst *inst, s32 motion, u8 bone, MdlMotionEvent *ev, f32 t,
+         MdlMotionParam *params, s32 starting) {
+     Attack attack;
+@@ -756,6 +799,15 @@ static inline void ItemObj_UpdateMatrixB(Obj3D *o) {
      }
  }
  
@@ -18,7 +68,7 @@ index 8a7cd801b99c08a78ac0b90a1b1d0cee78acd8e2..3ac4b96c7fac5cb007f4d3289cfb3aa3
  static void ItemObj_Animate(Obj3D *obj, f32 dt) {
      s32 i;
      MdlInst *inst;
-@@ -838,8 +847,13 @@ static void ItemObj_Animate(Obj3D *obj, f32 dt) {
+@@ -838,8 +890,13 @@ static void ItemObj_Animate(Obj3D *obj, f32 dt) {
  
      if (played && o->state.f.visible) {
          item_event_obj = o;

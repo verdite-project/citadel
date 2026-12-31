@@ -5986,6 +5986,10 @@ void scene_billboard(const PortGsBillboard *billboard) {
     post(th->models.capture(*billboard), false);
 }
 
+void scene_beam(const PortGsBeam *beam) {
+    post(th->models.capture(*beam), false);
+}
+
 void scene_model(const PortGsModel *model) {
     post(th->models.capture(*model), false);
 }
@@ -6206,6 +6210,7 @@ extern "C" const PortGsRenderer port_gs_scene = {"scene",
                                                  scn::scene_world_gif,
                                                  scn::scene_model,
                                                  scn::scene_billboard,
+                                                 scn::scene_beam,
                                                  scn::scene_shadow_volume,
                                                  scn::scene_ui,
                                                  scn::scene_capture_between,

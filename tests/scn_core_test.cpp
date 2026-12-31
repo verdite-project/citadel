@@ -1478,6 +1478,49 @@ static void test_billboard_draws() {
     }
 }
 
+static void test_beam_draws() {
+    ModelPackets packets;
+    PortGsBeam b{};
+    for (auto &camera : b.camera) {
+        for (int i = 0; i < 4; ++i) camera[i][i] = 1;
+    }
+    for (int i = 0; i < 4; ++i) b.beam.frame[i][i] = 1;
+    b.beam.frame[3][2] = 30;
+    b.beam.identity = 42;
+    b.beam.from[1] = 45;
+    b.beam.to[2] = 1000;
+    b.beam.half_width = 0.5f;
+    b.beam.spot_radius = 4;
+    b.beam.rgba = 0x801010FF;
+    b.view_fixed = 1;
+    auto a = packets.capture(b);
+    b.beam.to[2] = 500;
+    auto c = packets.capture(b);
+    // The next frame's is the same beam, and no billboard of the same identity is.
+    CHECK(a.pose != c.pose && a.geometry == c.geometry);
+    CHECK(a.pose->motion.key == c.pose->motion.key && a.pose->motion.key.view_fixed);
+    PortGsBillboard other{};
+    other.identity = 42;
+    CHECK(!(packets.capture(other).pose->motion.key == a.pose->motion.key));
+    CHECK(a.pose->setup.screen[0][3][2] == 30); // the frame is its bone
+    CHECK(a.material.rows[0][0] == 255 && a.material.rows[0][1] == 16 && a.material.rows[0][3] == 128);
+    CHECK(a.material.rows[1][1] == 45 && a.material.rows[1][3] == 0.5f);
+    CHECK(a.material.rows[2][2] == 1000 && a.material.rows[2][3] == 4 && c.material.rows[2][2] == 500);
+
+    Builder builder(1, 1);
+    GsPrim p{};
+    p.type = GS_TRIANGLE;
+    p.ctx.frame = 10ull << 16;
+    p.ctx.scissor = 639ull << 16 | 447ull << 48;
+    builder.draw(p, &a);
+    Scene scene;
+    Scanout scan;
+    uint64_t privileged[30]{};
+    builder.vblank(privileged, scene, scan);
+    // 4 triangles of beam and 16 slices of spot, 3 each
+    CHECK(scene.draws.size() == 1 && scene.draws[0].instances == 1 && scene.draws[0].vertex_count == (4 + 16 * 3) * 3);
+}
+
 static void test_ui_draws() {
     PortGsUiQuad q{};
     q.triangles = 3;
@@ -1629,6 +1672,7 @@ int main() {
     test_screen_layers();
     test_ui_draws();
     test_billboard_draws();
+    test_beam_draws();
     test_model_draws();
     test_turn_screen_points();
     test_shadow_box();

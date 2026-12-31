@@ -22,7 +22,7 @@ index 57bd41e8a8001394ea51c6e322da0e722cf95d0c..65f7926410a3d4cd3aca1bbc2541447a
  /* A file chunk's FOURCC: the four characters as the little-endian u32 the file stores. */
  #define CHUNK_ID(a, b, c, d) ((a) | ((b) << 8) | ((c) << 16) | ((d) << 24))
 diff --git a/include/game/core.h b/include/game/core.h
-index 9b32dd20a0f9216d428d5370ed514621b865c4c6..2aa24430e44e39b1a2ec525e0261d2dd128272da 100644
+index 9b32dd20a0f9216d428d5370ed514621b865c4c6..34ca7a11cd9add489a0d94c566624f4739e863ee 100644
 --- a/include/game/core.h
 +++ b/include/game/core.h
 @@ -100,8 +100,8 @@ typedef struct {
@@ -69,13 +69,14 @@ index 9b32dd20a0f9216d428d5370ed514621b865c4c6..2aa24430e44e39b1a2ec525e0261d2dd
      MovieReadBuf *read_buf; /* the file read ring */
      s32 unk_2C;
  } MovieBufs;
-@@ -637,6 +637,10 @@ s32 Game_IsPaused(void);
+@@ -637,6 +637,11 @@ s32 Game_IsPaused(void);
  u64 Game_IsSplatterEnabled(void);
  void Game_RequestExit(s32 out);
  void Game_RequestLoadedGame(void);
 +/* PC: quick saves (src/game/core/quicksave.c, port/include/port/quicksave.h): a request taken, once a frame by the
 +   main loop (in_play 1) and the menu loop (0) */
 +void Quick_Frame(s32 in_play);
++void Cheats_Frame(const char *why_not); /* PC: src/game/player/cheats.c */
 +s32 Quick_TakeTeleportStart(void); /* PC: a teleport's load puts the player at the map's start (once) */
  void Game_RequestNewGame(void);
  void Game_RequestTitle(void);
@@ -211,6 +212,18 @@ index dd382465eae965c40b12d1d2b6700b33168840ef..a03a54ceb45a0581436aefffbb57c77a
 -#define ExitHandler() asm __volatile__("sync\n ei\n")
 +#define ExitHandler() ((void)0) /* PC: no interrupt handler to leave */
  #endif
+diff --git a/include/game/item.h b/include/game/item.h
+index bb37bd20fd465882304a2cfca9db9d754b18d806..08e1a3e9eacd7044498fe9326ed5f05a1e1037ab 100644
+--- a/include/game/item.h
++++ b/include/game/item.h
+@@ -236,6 +236,7 @@ void ItemObj_PickUp(Obj3D *o);
+ void ItemObj_ResetAll(void);
+ void ItemObj_SaveState(void);
+ void ItemObj_SetAnim(Obj3D *o, s32 anim);
++s32 ItemObj_GetMuzzle(Obj3D *o, Vec *out); /* PC */
+ void ItemObj_SetPools(MemPool *pool, MdlPool *models);
+ void ItemObj_SetRotation(Obj3D *o, s32 anim);
+ Obj3D *ItemObj_SpawnAt(s16 id, Vec *pos, Vec *rot);
 diff --git a/include/game/map_object.h b/include/game/map_object.h
 index 195bb268da0ac13a4ea25c48ca7d5c8bb4128fa4..a853f4bf9cfd34991569af0e439c13de81f31ed9 100644
 --- a/include/game/map_object.h
@@ -261,7 +274,7 @@ index 427d08ef88261e0d71b6c348c4cd0a677db8c637..88ac32e812b582b21c711bea19b0113a
  void Mdl_ReleaseTexAnims(MdlRes **handle);
  void Mdl_RunMotionEvents(MdlInst *inst, s32 motion, f32 t0, f32 t1, MdlMotionEventFn cb);
 diff --git a/include/game/player.h b/include/game/player.h
-index 6dc85909e4e21a7b9af0f2a5ae11148d52aa3995..add8bf49b0bb0a451ea34f70c0200e2907520480 100644
+index 6dc85909e4e21a7b9af0f2a5ae11148d52aa3995..dd9db10469b52491439e5ff4057cd2f00a8391ad 100644
 --- a/include/game/player.h
 +++ b/include/game/player.h
 @@ -5,6 +5,7 @@
@@ -280,6 +293,23 @@ index 6dc85909e4e21a7b9af0f2a5ae11148d52aa3995..add8bf49b0bb0a451ea34f70c0200e29
  s32 Equip_AddWear(s16 id, s32 wear);
  void Equip_Assign(s16 *slots, s32 slot, s16 id);
  void Equip_CalcStatBars(u16 *bonus, u16 *damage, u16 *bonus_diff, u16 *damage_diff, s32 item_id);
+@@ -153,6 +155,7 @@ void PlayerData_TickBuffs(void);
+ void PlayerData_TickStatus(void);
+ void Player_AddBaseStats(u16 *add);
+ void Player_AddHp(s32 amount);
++void Player_ChangeHp(s32 amount); /* PC: past the Invincible cheat */
+ void Player_AddStatus(s32 status, u32 level, s32 unused);
+ s32 Player_ApplyDamage(s32 damage, s32 flash, s32 vibrate, s32 hurt_se);
+ void Player_CalcAttack(Attack *attack, u32 *inflict, s32 attack_kind);
+@@ -166,6 +169,8 @@ void Player_CopyRotation(Vec *v);
+ void Player_CopyVec(Vec *v);
+ void Player_Destroy(void);
+ void Player_DrawArms(Actor *actor);
++void Player_DrawGunLaser(void); /* PC */
++void Laser_Draw(const ActorCtl *ctl, Obj3D *weapon); /* PC: src/game/player/gun_laser.c */
+ s32 Player_Exists(void);
+ void Player_FillAttackGauge(ActorCtl *ctl);
+ void Player_FillMagicGauge(ActorCtl *ctl);
 diff --git a/include/game/sound.h b/include/game/sound.h
 index 4627d23e326d1da5ab2d70834b1ee947a031fd31..ce615b8f241c99ac4c85ce58e0565c9a1a080dc0 100644
 --- a/include/game/sound.h
