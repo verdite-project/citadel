@@ -9,14 +9,47 @@
 
 #define BINDING_TEXT 64
 
+/* The DualShock 2's buttons and sticks were bound by name until 2026-12-30. Two were all the menus' and are the menus'
+   own actions now; the rest are left out (the play actions give them: play_controls.h). */
+static const struct {
+    const char *old, *id;
+} renamed[] = {{"triangle", "item_guide"}, {"square", "item_data"}};
+static const char *const retired[] = {
+    "up", "down", "left", "right", "cross", "circle", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select",
+    "left_stick_up", "left_stick_down", "left_stick_left", "left_stick_right",
+    "right_stick_up", "right_stick_down", "right_stick_left", "right_stick_right",
+};
+
+/* the action an entry of `table` is for (-1: none), *skip set when it is an old name left out */
+static int entry_action(const cJSON *table, const char *name, int *skip) {
+    *skip = 0;
+    if (name == NULL) {
+        return -1;
+    }
+    for (size_t i = 0; i < sizeof(renamed) / sizeof(renamed[0]); i++) {
+        if (strcmp(name, renamed[i].old) == 0) {
+            *skip = cJSON_GetObjectItemCaseSensitive(table, renamed[i].id) != NULL; /* (the new name's wins) */
+            return port_controls_action_from_id(renamed[i].id);
+        }
+    }
+    for (size_t i = 0; i < sizeof(retired) / sizeof(retired[0]); i++) {
+        *skip |= strcmp(name, retired[i]) == 0;
+    }
+    return port_controls_action_from_id(name);
+}
+
 static void read_bindings(const cJSON *table, PortControls *controls) {
     const cJSON *entry;
 
     cJSON_ArrayForEach(entry, table) {
-        int action = entry->string != NULL ? port_controls_action_from_id(entry->string) : -1;
+        int skip;
+        int action = entry_action(table, entry->string, &skip);
         int slot = 0;
         const cJSON *item;
 
+        if (skip) {
+            continue;
+        }
         if (action < 0 || !cJSON_IsArray(entry)) {
             fprintf(stderr, "[port] settings: controls: no action called \"%s\"\n",
                     entry->string != NULL ? entry->string : "");
@@ -86,7 +119,8 @@ void port_controls_from_json(const cJSON *object, PortControls *controls) {
     controls->invert_stick_x = read_flag(object, "invert_stick_x", controls->invert_stick_x);
     controls->invert_stick_y = read_flag(object, "invert_stick_y", controls->invert_stick_y);
     controls->mouse_look = read_flag(object, "mouse_look", controls->mouse_look);
-    controls->invert_y = read_flag(object, "invert_y", controls->invert_y);
+    /* ("invert_y" until 2026-12-30, left out: up looked down then, so it was turned on to put that right) */
+    controls->invert_y = read_flag(object, "mouse_invert_y", controls->invert_y);
     controls->mouse_lead = read_flag(object, "mouse_lead", controls->mouse_lead);
     {
         const cJSON *sensitivity = cJSON_GetObjectItemCaseSensitive(object, "mouse_sensitivity");
@@ -139,7 +173,7 @@ cJSON *port_controls_to_json(const PortControls *controls) {
          cJSON_AddBoolToObject(object, "invert_stick_y", controls->invert_stick_y) != NULL &&
          cJSON_AddBoolToObject(object, "mouse_look", controls->mouse_look) != NULL &&
          cJSON_AddNumberToObject(object, "mouse_sensitivity", controls->mouse_sensitivity) != NULL &&
-         cJSON_AddBoolToObject(object, "invert_y", controls->invert_y) != NULL &&
+         cJSON_AddBoolToObject(object, "mouse_invert_y", controls->invert_y) != NULL &&
          cJSON_AddBoolToObject(object, "mouse_lead", controls->mouse_lead) != NULL &&
          cJSON_AddStringToObject(object, "play_preset", play_preset_id(controls->play_preset)) != NULL;
     bindings = ok ? cJSON_AddObjectToObject(object, "bindings") : NULL;

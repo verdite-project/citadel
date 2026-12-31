@@ -23,9 +23,6 @@ The profiler's keys are Shift and a letter, listed along its bottom:
 | Shift+B | save the run to the captures folder (`captures/profile_<vblank>_<time>.txt`, `--captures DIR`) |
 | Shift+N | copy everything shown, in full, as text |
 
-**Shift is also the pad's L3 (left Shift) and R3 (right Shift)**, so the game sees L3 or R3 held while you press
-these. Shadow Tower Abyss gives them little to do; if that gets in the way, press them while the game is paused (Shift+F1, Pause).
-
 ## What it shows
 
 - **The head**: pictures shown a second against 60, the CPU's speed, the game's memory, the clock's cost; the last

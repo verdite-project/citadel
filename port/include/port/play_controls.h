@@ -14,10 +14,14 @@
    amounts and its button bits from them (port/include/port/play_input.h). A pad script (--press) plays the pad as
    Type 4 instead, as the game reads it, so scripted runs are as before.
 
+   The rest of the game reads the pad's own buttons: its menus, messages and prompts, and the map scripts in play.
+   Those are made from the same slots ("The pad" below).
+
    A new preset is a new entry in the table (PlayPreset, play_controls.c's names, controls_sdl.c's bindings). */
 #ifndef PORT_PLAY_CONTROLS_H
 #define PORT_PLAY_CONTROLS_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "port/controls.h"
@@ -68,6 +72,46 @@ typedef float (*PlayBindingAmount)(int binding, const void *devices);
 uint32_t play_action_amounts(const PortControls *controls, PlayBindingAmount amount_of, const void *devices,
                          float out[PLAY_ACTION_COUNT]);
 
+/* ---- The pad --------------------------------------------------------------------------------------------------------
+   The DualShock 2's buttons as the menus, messages, prompts and map scripts read them, from what is held. A press is
+   read by where it comes: in play, or in the menus (port_play_in_menus: anything but the player walking about).
+
+   In play each play action gives the button Type 4 has it on, for the map scripts.
+   In the menus Interact is Circle (confirm), Status menu Cross (back), ACTION_ITEM_GUIDE Triangle, ACTION_ITEM_DATA
+   Square, Use shortcut item START and Pause menu SELECT; the keys of walking, stepping aside and turning are the
+   d-pad, unless one of these has the key too. Some inputs have a meaning there whatever they are bound to
+   (PlayFixedInput), so that no binding locks the player out. */
+typedef struct {
+    int binding;
+    uint16_t in_menus; /* the pad's bits it gives in the menus */
+    uint16_t in_play;  /* and in play, unless a play action with a button has it (a controller's own d-pad, L1...) */
+    int always;        /* in the menus: 1 whatever has it, 0 unless one of the menus' actions has it */
+} PlayFixedInput;
+
+/* (controls_sdl.c) The inputs with such a meaning */
+const PlayFixedInput *play_fixed_inputs(size_t *count);
+
+/* The bits everything held gives, in the menus or in play */
+uint16_t play_pad_buttons(const PortControls *controls, const PlayFixedInput *fixed, size_t fixed_count, int in_menus,
+                          PlayBindingAmount amount_of, const void *devices);
+
+/* What carries over as play gives way to a menu and back, so that one press does one thing */
+typedef struct {
+    int in_menus;
+    uint16_t waiting; /* bits what was held gave anew as the place changed: off until let go */
+    uint32_t spent;   /* (a bit per PlayFixedInput) the keys that always confirm or go back held in the menus: nothing
+                         in play until let go */
+} PlayPadLatch;
+
+/* The bits to give, from what is held read both ways: a key held as a menu opens or closes that means another button
+   there (Return: START in play, Circle in a menu) presses nothing until it is let go */
+uint16_t play_pad_latch(PlayPadLatch *latch, int in_menus, uint16_t play_buttons, uint16_t menu_buttons);
+/* play_action_amounts, less the presses that acted in the menus: the click that closed a message is no blow */
+uint32_t play_action_amounts_after_menus(const PortControls *controls, const PlayFixedInput *fixed, size_t fixed_count,
+                                         PlayPadLatch *latch, int in_menus, PlayBindingAmount amount_of,
+                                         const void *devices, float out[PLAY_ACTION_COUNT]);
+
+/* ---- The player code's input ------------------------------------------------------------------------------------- */
 /* The player code's twelve amounts (PlayerAxis's order, game/player.h) */
 #define PLAY_AXIS_COUNT 12
 /* The play action behind one of them (0 to PLAY_AXIS_COUNT - 1) */
@@ -104,6 +148,8 @@ typedef struct {
      right stick held down did. `lower_on_controller`: whether a controller slot of Lower weapon has a binding. */
 /* The player code took the frame: the game is in play */
 void play_latch_moved(PlayLatch *latch);
+/* Whether a menu, a message or a scene has the pad: a second read with no play_latch_moved between */
+int play_latch_in_menus(const PlayLatch *latch);
 PlayFrame play_latch_frame(PlayLatch *latch, const float amounts[PLAY_ACTION_COUNT], int lower_on_controller);
 
 /* ---- The game's reads (port/platform/play_input.c) ---------------------------------------------------------------- */
@@ -116,6 +162,9 @@ uint32_t port_play_host_amounts(float out[PLAY_ACTION_COUNT]);
 void port_play_capture(void);
 /* (port/sdk/libpad.c, scePadRead of port 0) the game reads the pad: the captured amounts become its frame */
 void port_play_latch(void);
+/* (the game's thread) 1 while a menu, a message, a prompt, a movie or the title has the pad, 0 while the player walks
+   about: the player code has not taken its input in the game's last two reads */
+int port_play_in_menus(void);
 /* (the game's thread) Automatic walking ends: the window or a menu took the input away, or another game was loaded */
 void port_play_stop_auto_walk(void);
 

@@ -144,7 +144,7 @@ std::string controls_preview(const SetupFlow &flow, PadFamily family) {
         if (!right.empty()) {
             line(out, pad_glyph_rml(family, PadButton::right_stick), right.c_str());
         }
-        line(out, pad_button_of(ACTION_INTERACT, family), "Interact");
+        line(out, pad_button_of(ACTION_INTERACT, family), "Interact and Confirm");
     } else {
         line(out,
              keys_of({ACTION_WALK_FORWARD, ACTION_TURN_LEFT, ACTION_STRAFE_LEFT, ACTION_WALK_BACK, ACTION_TURN_RIGHT,
@@ -155,7 +155,7 @@ std::string controls_preview(const SetupFlow &flow, PadFamily family) {
                  ? key_glyph_rml("Mouse")
                  : keys_of({ACTION_LOOK_UP, ACTION_TURN_LEFT, ACTION_LOOK_DOWN, ACTION_TURN_RIGHT}),
              "Look and Turn");
-        line(out, keys_of({ACTION_INTERACT}), "Interact");
+        line(out, keys_of({ACTION_INTERACT}), "Interact and Confirm");
     }
     out += caption("Change the preset or any key and button in F1 > Key Bindings.");
     return out + "</preview>";

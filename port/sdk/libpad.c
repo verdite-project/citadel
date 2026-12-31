@@ -5,6 +5,7 @@
 
 #include "port/host.h"
 #include "port/input.h"
+#include "port/key_script.h"
 #include "port/platform.h"
 #include "port/play_controls.h"
 #include "port/savestate.h"
@@ -17,6 +18,7 @@ static unsigned char held[PORT_PAD_REPORT_BYTES];
 static PortPadMode pad_mode = PORT_PAD_ANALOG; /* pressure once the game enters it */
 
 void port_pad_poll(long long vblank) {
+    port_key_script_at(vblank);
     port_pad_report(port_input_state(vblank), pad_mode, held);
     port_play_capture(); /* (the play actions with the pad: port/include/port/play_controls.h) */
 }

@@ -38,18 +38,18 @@ int main(void) {
     const double degree = 3.14159265358979323846 / 180.0;
     float yaw, pitch;
 
-    /* 100 pixels right and 10 up at 1.0: 15 degrees right, 1.5 up (negative: STA's) */
+    /* 100 pixels right and 10 up at 1.0: 15 degrees right, 1.5 up (positive: STA's) */
     port_mouse_look_turn(100.0, -10.0, 1.0, 0, &yaw, &pitch);
-    CHECK(near(yaw, 15.0 * degree) && near(pitch, -1.5 * degree));
+    CHECK(near(yaw, 15.0 * degree) && near(pitch, 1.5 * degree));
     /* inverted: the tilt the other way, the turn the same */
     port_mouse_look_turn(100.0, -10.0, 1.0, 1, &yaw, &pitch);
-    CHECK(near(yaw, 15.0 * degree) && near(pitch, 1.5 * degree));
+    CHECK(near(yaw, 15.0 * degree) && near(pitch, -1.5 * degree));
     /* sensitivity scales both */
     port_mouse_look_turn(-20.0, 20.0, 2.5, 0, &yaw, &pitch);
-    CHECK(near(yaw, -7.5 * degree) && near(pitch, 7.5 * degree));
+    CHECK(near(yaw, -7.5 * degree) && near(pitch, -7.5 * degree));
     /* a jump of the cursor held to 4096 pixels */
     port_mouse_look_turn(1e9, -1e9, 1.0, 0, &yaw, &pitch);
-    CHECK(near(yaw, 4096.0 * 0.15 * degree) && near(pitch, -4096.0 * 0.15 * degree));
+    CHECK(near(yaw, 4096.0 * 0.15 * degree) && near(pitch, 4096.0 * 0.15 * degree));
     port_mouse_look_turn(0.0, 0.0, 1.0, 0, &yaw, &pitch);
     CHECK(yaw == 0.0f && pitch == 0.0f);
 

@@ -26,6 +26,7 @@
 #include "port/crosshair.h"
 #include "port/hud_fade.h"
 #include "port/input.h"
+#include "port/key_script.h"
 #include "port/log_ring.h"
 #include "port/pacing.h"
 #include "port/platform.h"
@@ -169,6 +170,8 @@ static void usage(void) {
         "  --record-gs FILE   (developers) record what the GS is given (from vblank V with --record-from V), for\n"
         "                     gs_replay and gs_census\n"
         "  --press V:B[+B][:H] hold buttons B from vblank V for H vblanks (6), e.g. 700:circle (repeatable)\n"
+        "  --key V:INPUT[:H]  (developers) hold a key, mouse button or controller input through the bindings, e.g.\n"
+        "                     700:E, 800:mouse.left, 900:pad.b:30 (repeatable; docs/CONTROLS.md)\n"
         "  --dev-menu-shot TAB@V[,...] (developers) open the F1 menu on TAB at vblank V and write the window to\n"
         "                     dev_TAB_V.png\n"
         "  --captures DIR     where F8's folders, profile runs and shots go (the data folder's captures)\n"
@@ -508,6 +511,11 @@ static void parse_options(int argc, char **argv) {
         } else if (strcmp(arg, "--press") == 0 && i + 1 < argc) {
             if (!port_input_script_add(argv[++i])) {
                 fprintf(stderr, "--press %s: not VBLANK:BUTTON[+BUTTON...][:HOLD]\n", argv[i]);
+                exit(2);
+            }
+        } else if (strcmp(arg, "--key") == 0 && i + 1 < argc) {
+            if (!port_key_script_add(argv[++i])) {
+                fprintf(stderr, "--key %s: not VBLANK:INPUT[:HOLD]\n", argv[i]);
                 exit(2);
             }
         } else if (strcmp(arg, "--dev-menu-shot") == 0 && i + 1 < argc) {

@@ -331,7 +331,7 @@ index 0000000000000000000000000000000000000000..649ff5ebb639a6a5da8beda659a75168
 +    GsPkt_EndLayer();
 +}
 diff --git a/src/game/player/player.c b/src/game/player/player.c
-index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..5c2a91f54afa442563ab616cda0bfe02500ff58d 100644
+index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..4fc7b4db0042b7b4022b09ea8ae44392c994c152 100644
 --- a/src/game/player/player.c
 +++ b/src/game/player/player.c
 @@ -1,5 +1,6 @@
@@ -572,20 +572,21 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..5c2a91f54afa442563ab616cda0bfe02
                              (0.048869219f * (ctl->status->status[STATUS_HOBBLED] ? 0.5f : 1.0f));
      }
  
-@@ -2659,6 +2730,12 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
+@@ -2659,6 +2730,13 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
          (c) = 1.0f;              \
      else if (bt & PAD_R2)        \
      (d) = 1.0f
 +#if !PLATFORM_PS2
 +    /* PC: the port's play actions (port/include/port/play_input.h), bound directly in place of the control type,
-+       unless a pad script plays (then the pad as Type 4, Option_GetControlType) */
-+    if (!port_play_input(input->axis, &input->pressed, &input->held))
++       unless a pad script plays or an item picked up waits for an answer (then the pad as Type 4,
++       Option_GetControlType) */
++    if (!port_play_input(input->axis, &input->pressed, &input->held, actor->body->ctl.pickup_reach != 0))
 +#endif
 +    {
      switch (control_type % CONTROL_TYPE_COUNT) {
      case CONTROL_TYPE_1:
          input->axis[PLAYER_AXIS_FORWARD] = 7.0f * input_ports[0].pressure[2];
-@@ -2760,6 +2837,7 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
+@@ -2760,6 +2838,7 @@ static void Player_MapControls(Actor *actor, PlayerInput *input) {
  
      input->pressed = input_ports[0].pressed;
      input->held = input_ports[0].buttons;
@@ -593,7 +594,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..5c2a91f54afa442563ab616cda0bfe02
      if (PlayerData_GetStatusLevel(STATUS_PARALYZE)) {
          memset(input->axis, 0, sizeof(input->axis));
          mask = PAD_TRIANGLE | PAD_SQUARE;
-@@ -3724,7 +3802,11 @@ void Player_OnHitEnemy(Actor *target, u32 damage, s32 part, u8 flag) {
+@@ -3724,7 +3803,11 @@ void Player_OnHitEnemy(Actor *target, u32 damage, s32 part, u8 flag) {
              wear = 8;
          }
  
@@ -605,7 +606,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..5c2a91f54afa442563ab616cda0bfe02
          Equip_WearWeaponOnHit(wear, (*part_def)->material);
          Player_PlayHitEnemySe(ctl->attack_kind, (*part_def)->material);
      }
-@@ -4138,7 +4220,7 @@ s32 Player_RollStatusEffect(u32 *inflict) {
+@@ -4138,7 +4221,7 @@ s32 Player_RollStatusEffect(u32 *inflict) {
          return 0;
      }
  
@@ -614,7 +615,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..5c2a91f54afa442563ab616cda0bfe02
          return 0;
      }
  
-@@ -4178,7 +4260,7 @@ void Player_AddStatus(s32 status, u32 level, s32 unused) {
+@@ -4178,7 +4261,7 @@ void Player_AddStatus(s32 status, u32 level, s32 unused) {
      }
  
      if (level == 1 || level == 2) {
@@ -623,7 +624,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..5c2a91f54afa442563ab616cda0bfe02
                  !Player_GetEquipEffect(EFFECT_STATUS_IMMUNE, 0, 0, 1) &&
                  !Equip_IsStatusImmune(status)) {
              value = pd->status[status] >> 24;
-@@ -4328,6 +4410,21 @@ void Camera_Update(Mtx *view) {
+@@ -4328,6 +4411,21 @@ void Camera_Update(Mtx *view) {
      }
  }
  
@@ -645,7 +646,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..5c2a91f54afa442563ab616cda0bfe02
  void Player_Push(Vec *impulse) {
      ActorBody *body;
      ActorCtl *ctl;
-@@ -4669,6 +4766,33 @@ void Player_Destroy(void) {
+@@ -4669,6 +4767,33 @@ void Player_Destroy(void) {
      Player_ReleaseHeldItem();
  }
  
@@ -679,7 +680,7 @@ index 21a8f0bad408250b3e5ecf487ee4d17c6689e476..5c2a91f54afa442563ab616cda0bfe02
  void Player_InitActor(Actor *actor, f32 dt) {
      ActorCtl *ctl;
      s32 size;
-@@ -4677,10 +4801,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
+@@ -4677,10 +4802,22 @@ void Player_InitActor(Actor *actor, f32 dt) {
      player_actor = actor;
      Enemy_UpdateModelMatrix(actor);
      actor->animate = PlayerProc_Animate;

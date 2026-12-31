@@ -34,6 +34,10 @@ void port_play_latch(void) {
     frame_from_stick = captured_from_stick;
 }
 
+int port_play_in_menus(void) {
+    return play_latch_in_menus(&latch);
+}
+
 void port_play_stop_auto_walk(void) {
     latch.auto_walk = 0;
 }
@@ -48,11 +52,13 @@ float port_play_view_speed(int player_axis) {
     return (float)port_controls()->stick_turn_speed / 100.0f;
 }
 
-int port_play_input(float axis[12], unsigned *pressed, unsigned *held) {
-    if (port_input_scripted()) {
+int port_play_input(float axis[12], unsigned *pressed, unsigned *held, int asking) {
+    if (!asking) {
+        play_latch_moved(&latch);
+    }
+    if (asking || port_input_scripted()) {
         return 0;
     }
-    play_latch_moved(&latch);
     memcpy(axis, frame.axis, sizeof(frame.axis));
     *pressed = frame.pressed;
     *held = frame.held;

@@ -31,8 +31,8 @@ void port_mouse_look_turn(double dx, double dy, double sensitivity, int invert_y
     double radians_per_pixel = sensitivity * PORT_MOUSE_DEGREES_PER_PIXEL * PI / 180.0;
 
     *yaw = (float)(clamp_pixels(dx) * radians_per_pixel);
-    /* (STA's tilt is negative up: the mouse moved up, dy < 0, looks up) */
-    *pitch = (float)(clamp_pixels(dy) * radians_per_pixel * (invert_y ? -1.0 : 1.0));
+    /* (STA's tilt, ActorBody.rot.x, is positive up: the mouse moved up, dy < 0, looks up) */
+    *pitch = (float)(clamp_pixels(dy) * radians_per_pixel * (invert_y ? 1.0 : -1.0));
 }
 
 static int on(void) {
@@ -62,7 +62,7 @@ int port_mouse_look(float *yaw, float *pitch) {
 }
 
 /* STA_MOUSE_LEAD_PROBE=DEGREES[,TILT] (developers): instant mouse look on in any run, scripted too, its hand that far
-   to the right (and TILT degrees down, STA's positive pitch) from the start and never spent: every picture of the
+   to the right (and TILT degrees down, STA's negative pitch) from the start and never spent: every picture of the
    player's view drawn turned by it (a check of the turn on the game's own batches) */
 /* "DEGREES[,TILT]" read into its two angles: 1, or 0 when it is not that (the turn within 180 degrees, the tilt 90) */
 static int read_probe(const char *text, double *degrees, double *tilt) {
@@ -96,7 +96,7 @@ static int probe_on(void) {
             degrees = tilt = 0.0;
         }
         if (degrees != 0.0 || tilt != 0.0) {
-            MouseTurn probe = {degrees * PI / 180.0, tilt * PI / 180.0};
+            MouseTurn probe = {degrees * PI / 180.0, -tilt * PI / 180.0};
 
             port_mouse_lead_moved(probe, port_wall_seconds());
             port_log("mouse lead probe: the hand %.1f degrees to the right, %.1f down\n", degrees, tilt);

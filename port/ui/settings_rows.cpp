@@ -1010,7 +1010,7 @@ const SettingRow controls_rows[] = {
      get_stick_turn_speed,
      set_stick_turn_speed},
     {"Trigger Press Point",
-     "How far the triggers are pulled before they press, when bound as buttons (L2 and R2). Lower presses sooner.",
+     "How far the triggers are pulled before they press, when bound as buttons. Lower presses sooner.",
      RowKind::number,
      {},
      {PORT_TRIGGER_PRESS_MIN, PORT_TRIGGER_PRESS_MAX, 5},
@@ -1067,20 +1067,50 @@ const SettingRow controls_rows[] = {
 // The play actions' preset, Reset to Defaults, then a row for each action (port/include/port/controls.h) under a
 // heading for each group: made from the action list, so a new action is a new row
 
-constexpr const char *BINDING_HELP =
-    "Each action has four slots: two keys, mouse buttons or wheel turns, then two controller buttons, triggers or "
-    "sticks. Left and Right choose the slot; Enter waits for the next key or button pressed (F1 or five seconds stop "
-    "the waiting); Delete or the controller's Square empties the slot.";
-constexpr const char *PLAY_BINDING_HELP =
-    "What you do in play. Each action has four slots: two keys, mouse buttons or wheel turns, then two controller "
-    "buttons, triggers or sticks (push a stick most of the way to bind it). Left and Right choose the slot; Enter "
-    "waits for the next key or button pressed (F1 or five seconds stop the waiting); Delete or the controller's "
-    "Square empties the slot.";
-constexpr const char *MENU_BINDING_HELP =
-    "The PlayStation 2 controller as the game's menus, messages and prompts read it. Each action has four slots: two "
-    "keys, mouse buttons or wheel turns, then two controller buttons. Left and Right choose the slot; Enter waits for "
-    "the next key or button pressed (F1 or five seconds stop the waiting); Delete or the controller's Square empties "
-    "the slot.";
+#define SLOTS_HELP                                                                                                     \
+    "\nEach action has four slots: two keys, mouse buttons or wheel turns, then two controller buttons, triggers or "   \
+    "sticks. Left and Right choose the slot; Enter waits for the next key or button pressed (a stick: pushed most of "  \
+    "the way; F1 or five seconds stop the waiting); Delete, or the button below, empties it."
+constexpr const char *BINDING_HELP = "Works anywhere, in play and in menus." SLOTS_HELP;
+constexpr const char *PLAY_BINDING_HELP = "Works in play only." SLOTS_HELP;
+#define SIDE_HELP " In menus: moves left, or to the page before." SLOTS_HELP
+#define OTHER_SIDE_HELP " In menus: moves right, or to the next page." SLOTS_HELP
+
+// What an action does, where its group's help does not say it
+constexpr struct {
+    int action;
+    const char *help;
+} action_helps[] = {
+    {ACTION_WALK_FORWARD, "In play: walk forward. In menus: moves up." SLOTS_HELP},
+    {ACTION_WALK_BACK, "In play: walk back. In menus: moves down." SLOTS_HELP},
+    {ACTION_AUTO_WALK, "In play: a press walks on by itself, the next one stops." SLOTS_HELP},
+    {ACTION_TURN_LEFT, "In play: turn left." SIDE_HELP},
+    {ACTION_TURN_RIGHT, "In play: turn right." OTHER_SIDE_HELP},
+    {ACTION_STRAFE_LEFT, "In play: step left." SIDE_HELP},
+    {ACTION_STRAFE_RIGHT, "In play: step right." OTHER_SIDE_HELP},
+    {ACTION_LEVEL_VIEW, "In play: bring the view back level." SLOTS_HELP},
+    {ACTION_FIRE, "In play: raise and fire a gun, draw and loose a bow." SLOTS_HELP},
+    {ACTION_LOWER_WEAPON, "In play: put the gun or bow away." SLOTS_HELP},
+    {ACTION_MAGIC, "In play: cast the magic you have set." SLOTS_HELP},
+    {ACTION_SWITCH_HANDS, "In play: change between the right and the left hand." SLOTS_HELP},
+    {ACTION_INTERACT, "In play: talk, open, climb, take. In menus and messages: confirm. Enter and the left mouse "
+                      "button always confirm there too." SLOTS_HELP},
+    {ACTION_STATUS_MENU, "In play: open the status menu, put an item back. In menus: go back. Escape and the right "
+                         "mouse button always go back there too." SLOTS_HELP},
+    {ACTION_USE_ITEM, "In play: use the shortcut item. At the title: start." SLOTS_HELP},
+    {ACTION_PAUSE_MENU, "In play: pause the game. On the pause screen: go on playing." SLOTS_HELP},
+    {ACTION_ITEM_GUIDE, "In the equipment and shop menus: read about the item, or go back to the list." SLOTS_HELP},
+    {ACTION_ITEM_DATA, "In the equipment and shop menus: show or hide the item's numbers." SLOTS_HELP},
+};
+
+const char *binding_help(int action, const char *group) {
+    for (const auto &h : action_helps) {
+        if (h.action == action) {
+            return h.help;
+        }
+    }
+    return group;
+}
 
 // The play actions' presets: the game's six Control Types; Custom once a slot is changed (shown, never chosen)
 bool never() { return false; }
@@ -1101,11 +1131,11 @@ void set_play_preset(int preset) {
 constexpr const char *PLAY_PRESET_HELP =
     "The game's own Control Types, as the play actions' keys and buttons below. Choosing one replaces them; change any "
     "of them after.\n"
-    "Type 1: turn with the d-pad and left stick, step aside with L1 and R1, look with L2 and R2, attack with the "
-    "right stick, fire with R3.\n"
-    "Type 2: as Type 1, with turning on L1 and R1 and stepping aside on the d-pad and left stick.\n"
-    "Type 3: turn with the left stick, step aside and look with the right, attack with L1, R1, L2 and R2, fire with "
-    "R1, lower with L1.\n"
+    "Type 1: turn with the d-pad and left stick, step aside with the shoulder buttons, look with the triggers, attack "
+    "with the right stick, fire by pressing it.\n"
+    "Type 2: as Type 1, with turning on the shoulder buttons and stepping aside on the d-pad and left stick.\n"
+    "Type 3: turn with the left stick, step aside and look with the right, attack with the shoulder buttons and the "
+    "triggers, fire with the right shoulder, lower with the left.\n"
     "Type 4: two sticks, move and step aside with the left, turn and look with the right; attack and fire as Type 3.\n"
     "Reverse: the right stick's looking up and down turned around.\n"
     "On the keyboard all are alike but for A and D, which turn in Types 1 and 3.";
@@ -1138,8 +1168,7 @@ constexpr struct {
     {"Movement", ACTION_WALK_FORWARD, ACTION_LEVEL_VIEW, PLAY_BINDING_HELP},
     {"Combat", ACTION_ATTACK_UP, ACTION_SWITCH_HANDS, PLAY_BINDING_HELP},
     {"Actions", ACTION_INTERACT, ACTION_PAUSE_MENU, PLAY_BINDING_HELP},
-    {"Menus: The Controller's Buttons", ACTION_UP, ACTION_SELECT, MENU_BINDING_HELP},
-    {"Menus: The Sticks", ACTION_LEFT_STICK_UP, ACTION_RIGHT_STICK_RIGHT, MENU_BINDING_HELP},
+    {"Menus", ACTION_ITEM_GUIDE, ACTION_ITEM_DATA, BINDING_HELP},
     {"The Port's Own", PORT_ACTION_HOST_FIRST, PORT_ACTION_PLAY_FIRST - 1, BINDING_HELP},
 };
 
@@ -1151,15 +1180,15 @@ std::array<SettingRow, BINDING_ROWS> make_binding_rows() noexcept {
     rows[n++] = {"Control Preset", PLAY_PRESET_HELP, RowKind::choice, play_preset_choices, {}, get_play_preset,
                  set_play_preset};
     rows[n] = {"Reset to Defaults",
-               "The play actions as their preset gives them, and the menus' buttons and the port's own keys as at the "
-               "first start.",
+               "What you do in play as the preset gives it, and the menus' and the port's own keys as at the first "
+               "start.",
                RowKind::action};
     rows[n++].act = reset_bindings;
     for (const auto &group : binding_groups) {
         rows[n++] = {group.heading, "", RowKind::heading};
         for (int action = group.first; action <= group.last; action++) {
             SettingRow &r = rows[n++];
-            r = {port_controls_action_label(action), group.help, RowKind::binding};
+            r = {port_controls_action_label(action), binding_help(action, group.help), RowKind::binding};
             r.note = listening_note;
             r.action = action;
         }

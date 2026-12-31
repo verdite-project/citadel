@@ -3,20 +3,26 @@
    menu. Each action has four slots: two for keys or mouse buttons, two for a controller's buttons, triggers, sticks
    or extra buttons (paddles, and buttons SDL's mapping does not name).
 
-   The actions come in three groups:
-   - the DualShock 2's buttons and sticks, as the menus, dialogs and map scripts read the pad;
+   Every action is something the game or the port does; none is a button of the DualShock 2's. They come in three
+   groups:
+   - the menus' own (the item guide, the item data), read only in the game's menus and messages;
    - the port's own (F5, F2, F11, ...);
    - the play actions (port/include/port/play_controls.h): what the player does in play (walk forward, turn left,
      attack up, fire), bound directly. They replace the game's Control Type: a preset (Type 1 to Type 4 Reverse)
-     fills their slots, and the player changes any of them from there.
+     fills their slots, and the player changes any of them from there. Some work in the menus too: Interact confirms,
+     Status menu goes back, the walking keys move the cursor.
+
+   The pad that the game's menus, messages, prompts and map scripts read (PortPadState) is made from these
+   (play_controls.h's play_pad_buttons).
 
    The table is a value (PortControls): read from settings.json at the start (port/include/port/settings.h) and set
    with port_controls_set before the window opens; changed by the player menu on the game's thread after that.
 
    settings.json: "controls": {"trigger_press": 50, "stick_turn_speed": 100, "invert_stick_x": false, "invert_stick_y": false,
-                               "mouse_look": true, "mouse_sensitivity": 1.0, "invert_y": false, "mouse_lead": false,
+                               "mouse_look": true, "mouse_sensitivity": 1.0, "mouse_invert_y": false,
+                               "mouse_lead": false,
                                "play_preset": "type_4",
-                               "bindings": {"cross": ["key:Backspace", "none", "pad:a", "none"], ...}}
+                               "bindings": {"interact": ["key:G", "none", "pad:b", "none"], ...}}
    "bindings" holds only the actions that differ from their defaults (a play action's: its preset's), each as its four
    slots.
 
@@ -34,30 +40,9 @@ extern "C" {
 #endif
 
 typedef enum {
-    ACTION_UP,
-    ACTION_DOWN,
-    ACTION_LEFT,
-    ACTION_RIGHT,
-    ACTION_CROSS,
-    ACTION_CIRCLE,
-    ACTION_SQUARE,
-    ACTION_TRIANGLE,
-    ACTION_L1,
-    ACTION_R1,
-    ACTION_L2,
-    ACTION_R2,
-    ACTION_L3,
-    ACTION_R3,
-    ACTION_START,
-    ACTION_SELECT,
-    ACTION_LEFT_STICK_UP,
-    ACTION_LEFT_STICK_DOWN,
-    ACTION_LEFT_STICK_LEFT,
-    ACTION_LEFT_STICK_RIGHT,
-    ACTION_RIGHT_STICK_UP,
-    ACTION_RIGHT_STICK_DOWN,
-    ACTION_RIGHT_STICK_LEFT,
-    ACTION_RIGHT_STICK_RIGHT,
+    /* the menus' own: read only while a menu or a message has the pad */
+    ACTION_ITEM_GUIDE,   /* the item lists' text about the item in place of the list (the equipment, the shops) */
+    ACTION_ITEM_DATA,    /* the item's numbers shown or not (the same) */
     /* the port's own (port_controls_host_action): pressed, not held */
     ACTION_STATE_SAVE,   /* save states (port/include/port/savestate.h): F5, F7 */
     ACTION_STATE_LOAD,
@@ -68,7 +53,7 @@ typedef enum {
     ACTION_STATS_PANEL,  /* extended stats' panel (port/include/port/stats.h): F6 */
     ACTION_AUTOMAP,      /* the automap's full map (port/include/port/automap.h): M */
     /* the play actions (port/include/port/play_controls.h): amounts from 0 to 1, read by the game's player code in
-       play in place of the pad; the menus never see them */
+       play in place of the pad */
     ACTION_WALK_FORWARD,
     ACTION_WALK_BACK,
     ACTION_AUTO_WALK,    /* a press walks on forward by itself, the next (or walking back) stops; no key at first */
@@ -87,9 +72,9 @@ typedef enum {
     ACTION_LOWER_WEAPON, /* put the gun or bow away */
     ACTION_MAGIC,
     ACTION_SWITCH_HANDS,
-    ACTION_INTERACT,     /* talk, open, climb, take an item */
-    ACTION_STATUS_MENU,  /* and put an item back */
-    ACTION_USE_ITEM,     /* the shortcut item */
+    ACTION_INTERACT,     /* talk, open, climb, take an item; in the menus confirm */
+    ACTION_STATUS_MENU,  /* and put an item back; in the menus go back */
+    ACTION_USE_ITEM,     /* the shortcut item; START at the title */
     ACTION_PAUSE_MENU,
     ACTION_COUNT
 } PortAction;
@@ -147,19 +132,18 @@ typedef struct {
     int invert_stick_y; /* up for down */
     int mouse_look;     /* port/include/port/mouse_look.h: 0 or 1 */
     double mouse_sensitivity; /* PORT_MOUSE_SENSITIVITY_MIN to _MAX: 1.0 is 0.15 degrees a pixel */
-    int invert_y;       /* the mouse's tilt turned around (0 or 1) */
+    int invert_y;       /* the mouse's tilt turned around: up looks down (0 or 1) */
     int mouse_lead;     /* instant mouse look (port/include/port/mouse_lead.h): 0 (the default) or 1 */
     int play_preset;    /* the PlayPreset the play actions' slots started from (port/include/port/play_controls.h) */
 } PortControls;
 
-/* The defaults: for the menus W A S D on the d-pad, the mouse's buttons and wheel on L1 to R2, no keys on the sticks,
-   and a controller's buttons as the DualShock's (south is cross); the play actions as Type 4 (PLAY_PRESET_DEFAULT) */
+/* The defaults: the play actions as Type 4 (PLAY_PRESET_DEFAULT) */
 PortControls port_controls_defaults(void);
 
-/* settings.json's name ("cross", "left_stick_up", "game_save") and back (-1: none of that name) */
+/* settings.json's name ("interact", "game_save") and back (-1: none of that name) */
 const char *port_controls_action_id(int action);
 int port_controls_action_from_id(const char *id);
-/* For people: "Cross", "Left stick up", "Quick save" */
+/* For people: "Interact / Confirm", "Quick save" */
 const char *port_controls_action_label(int action);
 
 /* A binding as settings.json writes it ("key:Space", "mouse:left", "pad:a", "trigger:lefttrigger", "joy:12",
@@ -170,7 +154,9 @@ int port_controls_binding_parse(const char *text, int *binding);
 void port_controls_binding_label(int binding, char *out, size_t size);
 
 /* settings.json's "controls" (port/platform/controls_json.c): each value there of its kind and range read over
-   `controls` (an unknown action or binding is logged and skipped); and the object to write (only the bindings that
+   `controls` (an unknown action or binding is logged and skipped; the controller's buttons, bound by name until
+   2026-12-30, are left out, but for "triangle" and "square", now item_guide and item_data); and the object to write
+   (only the bindings that
    differ from the defaults), the caller's to free with cJSON_Delete, NULL when out of memory */
 struct cJSON;
 void port_controls_from_json(const struct cJSON *object, PortControls *controls);
@@ -184,11 +170,12 @@ void port_controls_set(const PortControls *controls);
 const PortControls *port_controls(void);
 
 /* (port/platform/window_sdl.c) What the keyboard (when the window has it), the mouse's buttons and the controller
-   (an SDL_Gamepad, or NULL) hold now, as the pad. The port's own actions and the play actions are not in it. */
-PortPadState port_controls_read(int keyboard_focused, void *sdl_gamepad);
+   (an SDL_Gamepad, or NULL) hold now, as the pad the game reads: in its menus and messages, or in play
+   (port_play_in_menus). play_controls.h's play_pad_buttons says how; the controller's sticks are its own. */
+PortPadState port_controls_read(int keyboard_focused, void *sdl_gamepad, int in_menus);
 /* (port/platform/window_sdl.c) The same devices read through the play actions' slots: each one's amount, 0 to 1
    (out[action - PORT_ACTION_PLAY_FIRST]); returns the actions a stick gave the amount of, a bit each */
-uint32_t port_controls_read_play(int keyboard_focused, void *sdl_gamepad, float out[PLAY_ACTION_COUNT]);
+uint32_t port_controls_read_play(int keyboard_focused, void *sdl_gamepad, int in_menus, float out[PLAY_ACTION_COUNT]);
 /* (port/platform/window_sdl.c) The port's own action an SDL event presses (a key not repeated, a mouse button, a
    controller's button or trigger or extra button going down), or -1 */
 int port_controls_host_action(const void *sdl_event);
