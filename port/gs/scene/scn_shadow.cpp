@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 extern "C" {
 #include "gs_swizzle.h"
@@ -38,15 +39,30 @@ float texel(uint32_t uv, int shift) {
 } // namespace
 
 ShadowBox shadow_box(std::span<const Vertex> volumes, const int32_t scissor[4]) {
-    if (volumes.empty()) {
-        return ShadowBox{};
+    constexpr float nearest_w = 1.0f, far_off = 1e6f; // (far_off: any picture's pixels, whole in an int32_t)
+    float lx = far_off, hx = -far_off, ly = far_off, hy = -far_off;
+    auto take = [&](float x, float y, float w) {
+        x = std::clamp(x / w, -far_off, far_off);
+        y = std::clamp(y / w, -far_off, far_off);
+        lx = std::min(lx, x);
+        hx = std::max(hx, x);
+        ly = std::min(ly, y);
+        hy = std::max(hy, y);
+    };
+    for (size_t first = 0; first + 3 <= volumes.size(); first += 3) {
+        for (size_t k = 0; k < 3; k++) {
+            const Vertex &a = volumes[first + k], &b = volumes[first + (k + 1) % 3];
+            if (a.q >= nearest_w) {
+                take(a.x, a.y, a.q);
+            }
+            if ((a.q >= nearest_w) != (b.q >= nearest_w)) {
+                const float t = (nearest_w - a.q) / (b.q - a.q);
+                take(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, nearest_w);
+            }
+        }
     }
-    float lx = volumes[0].x, hx = lx, ly = volumes[0].y, hy = ly;
-    for (const Vertex &v : volumes) {
-        lx = std::min(lx, v.x);
-        hx = std::max(hx, v.x);
-        ly = std::min(ly, v.y);
-        hy = std::max(hy, v.y);
+    if (lx > hx) {
+        return ShadowBox{};
     }
     ShadowBox box;
     box.x0 = std::max({static_cast<int32_t>(std::floor(lx)) - 2, scissor[0], 0});
@@ -54,6 +70,38 @@ ShadowBox shadow_box(std::span<const Vertex> volumes, const int32_t scissor[4]) 
     box.x1 = std::min(static_cast<int32_t>(std::ceil(hx)) + 2, scissor[2]);
     box.y1 = std::min(static_cast<int32_t>(std::ceil(hy)) + 2, scissor[3]);
     return box;
+}
+
+float shadow_nearer_z(float z, float bias_z, float bias_ref) {
+    if (!(z > 0)) {
+        return 0;
+    }
+    if (bias_ref > 0) {
+        // Z is 2^20 / w: the bias a distance off w
+        const float rest = 1 - z * (bias_z / (bias_ref * bias_ref));
+        if (!(rest > 0)) {
+            return std::numeric_limits<float>::infinity();
+        }
+        if (z / rest > bias_ref) {
+            return z / rest;
+        }
+    }
+    return (z + std::sqrt(z * z + 4 * z * bias_z)) / 2; // about bias_z levels; the two meet at bias_ref
+}
+
+void write_prism(const ShadowPrism::Points &points, std::span<Vertex> out) {
+    // the cap, the far end, and each side's two; an edge two faces share is walked both ways
+    static constexpr uint8_t corner[ShadowPrism::vertices] = {0, 1, 2, 3, 5, 4, 0, 3, 4, 0, 4, 1,
+                                                              1, 4, 5, 1, 5, 2, 2, 5, 3, 2, 3, 0};
+    for (size_t i = 0; i < ShadowPrism::vertices; i++) {
+        const auto &p = points[corner[i]];
+        Vertex v{};
+        v.x = p[0];
+        v.y = p[1];
+        v.z = p[2];
+        v.q = p[3];
+        out[i] = v;
+    }
 }
 
 ShadowWatch::Part ShadowWatch::see(const GsPrim &p) {
@@ -150,35 +198,12 @@ bool away_from_light(const Point &a, const Point &b, const Point &c, const float
     return (y * w - z * v) * extrusion[0] + (z * u - x * w) * extrusion[1] + (x * v - y * u) * extrusion[2] < 0;
 }
 
-// Keep the game's rule that all three starting corners lie in view. End each edge at the first
-// clip plane it crosses, retaining the cap at those three endpoints to close the volume.
-bool clip_edge(const Point &a, Point &b) {
-    float end = 1.0f;
-    for (int i = 0; i < 3; ++i) {
-        for (float sign : {-1.0f, 1.0f}) {
-            float from = a[3] + sign * a[i], to = b[3] + sign * b[i];
-            if (from < 0) {
-                return false;
-            }
-            if (to < 0) {
-                end = std::min(end, from / (from - to));
-            }
-        }
-    }
-    for (int i = 0; i < 4; ++i) {
-        b[i] = a[i] + (b[i] - a[i]) * end;
-    }
-    return a[3] > 0 && b[3] > 0;
-}
-
-float winding(const Vertex &a, const Vertex &b, const Vertex &c) {
-    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0 ? -1.0f : 1.0f;
-}
 } // namespace
 
 // Model shadow records replace the volume triangles at the same point between the depth copy and stretch.
-// Each KAGG triangle forms a prism. Project its caps and sides directly into the frame in float, keeping
-// the sign of each face (the two GS blending contexts chosen by 0x678).
+// Each KAGG triangle turned from the light forms a prism, placed on the frame in float, homogeneous. The game's own
+// (VU1's 0x678) leaves out a triangle with a corner off the picture and ends each edge at the first clip plane it
+// crosses: at the picture's edge a body's shadow comes apart there, and a prism's ends move with the view.
 void ShadowWatch::volume(const PortGsShadow &shadow, const GsPrim &state) {
     if (!copy_.valid || field(state.ctx.zbuf, 0, 9) * 32 != copy_.target_base ||
         !is_16bit_colour(field(state.ctx.frame, 24, 6))) {
@@ -192,23 +217,14 @@ void ShadowWatch::volume(const PortGsShadow &shadow, const GsPrim &state) {
     }
     const float sx = (copy_.u1 - copy_.u0) / (copy_.x1 - copy_.x0);
     const float sy = (copy_.v1 - copy_.v0) / (copy_.y1 - copy_.y0);
-    auto project = [&](const Point &p, Vertex &result) {
-        Point s = transform(shadow.screen, p);
-        if (!(s[3] > 0)) {
-            return false;
-        }
-        const float x = (s[0] / s[3] - 1728) * shadow.scale[0] + 1728 - state.xyoffset[0] / 16.0f;
-        const float y = (s[1] / s[3] - 1824) * shadow.scale[1] + 1824 - state.xyoffset[1] / 16.0f;
-        result.x = copy_.u0 + (x - copy_.x0) * sx;
-        result.y = copy_.v0 + (y - copy_.y0) * sy;
-        result.z = s[2] / s[3];
-        return std::isfinite(result.x) && std::isfinite(result.y) && std::isfinite(result.z);
-    };
-    auto triangle = [&](Vertex a, Vertex b, Vertex c, float sign) {
-        a.s = b.s = c.s = sign;
-        volumes_.push_back(a);
-        volumes_.push_back(b);
-        volumes_.push_back(c);
+    // the sum's x and y as linear ones of the homogeneous point: ((x / w - 1728) * scale + 1728 - XYOFFSET - x0) * sx + u0
+    const float at_x = 1728 * (1 - shadow.scale[0]) - state.xyoffset[0] / 16.0f - copy_.x0;
+    const float at_y = 1824 * (1 - shadow.scale[1]) - state.xyoffset[1] / 16.0f - copy_.y0;
+    auto place = [&](const Point &p, std::array<float, 4> &out) {
+        const Point s = transform(shadow.screen, transform(shadow.clip, p));
+        out = {(s[0] * shadow.scale[0] + at_x * s[3]) * sx + copy_.u0 * s[3],
+               (s[1] * shadow.scale[1] + at_y * s[3]) * sy + copy_.v0 * s[3], s[2], s[3]};
+        return std::all_of(out.begin(), out.end(), [](float v) { return std::isfinite(v); });
     };
     for (uint32_t i = 0; i < shadow.count; ++i) {
         Point world[3];
@@ -216,37 +232,24 @@ void ShadowWatch::volume(const PortGsShadow &shadow, const GsPrim &state) {
             const auto &v = shadow.vertices[3 * i + j];
             world[j] = transform(shadow.bones[v.bone], {v.position[0], v.position[1], v.position[2], 1});
         }
-        if (!away_from_light(world[0], world[1], world[2], shadow.extrusion)) {
-            continue;
-        }
-        Vertex front[3]{}, back[3]{};
-        bool visible = true;
+        ShadowPrism prism{{shadow.identity, shadow.mesh, shadow.batch, i}, {}, ShadowPrism::faces_light};
+        bool placed = true;
         for (int j = 0; j < 3; ++j) {
-            Point endpoint = world[j];
+            Point carried = world[j];
             for (int axis = 0; axis < 3; ++axis) {
-                endpoint[axis] += shadow.extrusion[axis];
+                carried[axis] += shadow.extrusion[axis];
             }
-            Point p = transform(shadow.clip, world[j]), q = transform(shadow.clip, endpoint);
-            if (!clip_edge(p, q) || !project(p, front[j]) || !project(q, back[j])) {
-                visible = false;
-                break;
-            }
+            placed = place(world[j], prism.points[j]) && place(carried, prism.points[j + 3]) && placed;
         }
-        if (!visible) {
+        if (!placed) {
             continue;
         }
-        prisms_.push_back({{shadow.identity, shadow.mesh, shadow.batch, i}, static_cast<uint32_t>(volumes_.size())});
-        const auto &[a, b, c] = front;
-        const auto &[aa, bb, cc] = back;
-        // The strip B C A A' B B' C C' A' B'. The seam C-A spans both ends of the strip.
-        triangle(b, c, a, winding(a, b, c));
-        triangle(c, a, aa, winding(c, cc, a));
-        triangle(a, aa, b, winding(a, aa, b));
-        triangle(aa, b, bb, winding(a, aa, b));
-        triangle(b, bb, c, winding(b, bb, c));
-        triangle(bb, c, cc, winding(b, bb, c));
-        triangle(c, cc, aa, winding(c, cc, a));
-        triangle(cc, aa, bb, winding(cc, bb, aa));
+        if (away_from_light(world[0], world[1], world[2], shadow.extrusion)) {
+            prism.first = static_cast<uint32_t>(volumes_.size());
+            volumes_.resize(volumes_.size() + ShadowPrism::vertices);
+            write_prism(prism.points, std::span(volumes_).last(ShadowPrism::vertices));
+        }
+        prisms_.push_back(prism);
     }
 }
 
@@ -281,6 +284,7 @@ bool ShadowWatch::volume(const GsPrim &p) {
         v.y = copy_.v0 + (static_cast<float>(p.v[i].y) / 16.0f - copy_.y0) * sy;
         v.z = static_cast<float>(p.v[i].z);
         v.s = sign;
+        v.q = 1;
         volumes_.push_back(v);
     }
     return true;
@@ -342,13 +346,9 @@ void ShadowHistory::capture(const Scene &scene) {
             if (!prism.key[0]) {
                 continue;
             }
-            auto [entry, unique] = known_.try_emplace(prism.key);
-            if (unique) {
-                auto at = scene.vertices.begin() + pass.first_vertex + prism.first;
-                std::copy_n(at, ShadowPrism::vertices, entry->second.begin());
-            } else {
-                // More than one projection of the same face. Zero is never a face sign.
-                entry->second.front().s = 0;
+            auto [entry, unique] = known_.try_emplace(prism.key, Known{prism.points, 0});
+            if (!unique) {
+                entry->second.twice = 1;
             }
         }
     }
@@ -366,27 +366,18 @@ bool ShadowHistory::state(PortStateIo *io) {
             PORT_STATE(io, known_[key]);
         }
     } else {
-        for (auto &[id, vertices] : known_) {
+        for (auto &[id, known] : known_) {
             auto key = id;
             PORT_STATE(io, key);
-            PORT_STATE(io, vertices);
+            PORT_STATE(io, known);
         }
     }
     return true;
 }
 
-bool ShadowHistory::previous(const ShadowPass &pass, std::span<Vertex> vertices) const {
-    bool moved = false;
-    for (const auto &prism : pass.prisms) {
-        auto at = known_.find(prism.key);
-        if (at == known_.end() || at->second.front().s == 0) {
-            continue;
-        }
-        auto to = vertices.subspan(prism.first, ShadowPrism::vertices);
-        std::copy(at->second.begin(), at->second.end(), to.begin());
-        moved = true;
-    }
-    return moved;
+const ShadowPrism::Points *ShadowHistory::previous(const ShadowPrism &prism) const {
+    auto at = known_.find(prism.key);
+    return at == known_.end() || at->second.twice ? nullptr : &at->second.points;
 }
 
 } // namespace scn

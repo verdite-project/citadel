@@ -1,6 +1,6 @@
 #version 450
 // The frame darkened where the game's shadow volumes left a pixel in shadow (scn_shadow.h, Step::Kind::shadow): more
-// subtracting than adding in front of it. The edge softened by a tent over the pixels around (a GS pixel or so),
+// adding than subtracting behind it. The edge softened by a tent over the pixels around (a GS pixel or so),
 // read inside the box the count was made in. Blended as the game's stretch, (Cs - Cd) * As + Cd: the colour moved
 // toward the tint (the game's Cs: black in most areas) by alpha.
 layout(set = 0, binding = 6) uniform sampler2D count;
@@ -15,7 +15,7 @@ layout(push_constant) uniform ShadowApply {
 layout(location = 0) out vec4 out_colour;
 
 float in_shadow(ivec2 p) {
-    return texelFetch(count, clamp(p, sa.box.xy, sa.box.zw), 0).r < -0.5 ? 1.0 : 0.0;
+    return texelFetch(count, clamp(p, sa.box.xy, sa.box.zw), 0).r > 0.5 ? 1.0 : 0.0;
 }
 
 void main() {

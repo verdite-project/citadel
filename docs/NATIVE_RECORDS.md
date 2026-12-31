@@ -70,6 +70,8 @@ ends move along it.
 A shadow mesh uses the same setup MARK. Each KAGG packet contains one V4-16 block of triangle
 corners and bone indices. A complete frame uses explicit begin and end records, bypasses the
 depth copy and mask packets, and counts the extruded prisms against the native depth attachment.
+A triangle with a corner off the picture is kept and the prisms are not clipped on the CPU, where VU1 drops the one and
+cuts the other (`docs/SCENE_RENDERER.md`, "Shadows").
 The original boundaries remain available with `STA_SHADOW_PASS_FALLBACK=1`. Across areas 10, 11,
 41 and the area 61 menu, all 28 paired images were identical. `STA_SHADOW_RECORD_FALLBACK=1`
 restores VU1 extrusion and `STA_SHADOWS=ps2` also selects the original packet mask.
@@ -152,8 +154,9 @@ GS; here the object does.
 The picture between two game frames uses the stable instance lifetime, mesh and layer to pair poses.
 Camera motion also applies to newly visible objects. The view-relative layer keeps weapons attached
 to the camera. Duplicated or reused IDs do not borrow another pose. Native shadow prisms use the
-casting instance, mesh, batch and source triangle. A culled face cannot shift the pairing of all
-subsequent faces. The fallback path for old packets uses the previous pass-order rule.
+casting instance, mesh, batch and source triangle. Every triangle's place is kept, those facing the light too, so one
+that has only now turned from it moves with the rest. The fallback path for old packets uses the
+previous pass-order rule.
 
 ## UI and screen passes
 

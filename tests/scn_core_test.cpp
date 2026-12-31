@@ -1130,31 +1130,134 @@ static void test_shadow_watch() {
     w.volume(shadow, vol);
     CHECK(w.see(stretch) == ShadowWatch::Part::stretch);
     const auto &native = w.found().volumes;
-    CHECK(native.size() == 24);
-    CHECK(w.found().prisms.size() == 1 && w.found().prisms[0].key[0] == 342);
-    if (!w.found().prisms.empty() && native.size() == 24) {
+    // the two turned from the light, one of them with a corner off the picture (the game's own leaves that out), and
+    // the one facing it, known by its place alone
+    const auto &prisms = w.found().prisms;
+    CHECK(native.size() == 48 && prisms.size() == 3);
+    if (native.size() == 48 && prisms.size() == 3) {
+        CHECK(prisms[0].key[0] == 342 && prisms[0].first == 0 && prisms[1].first == ShadowPrism::faces_light &&
+              prisms[2].first == 24);
+        CHECK(native[0].s == 0 && native[0].q == 1); // (its sign by its facing)
+        CHECK(std::fabs(native[0].x - 320.125f) < 0.001f && native[0].z == 100);
+        CHECK(std::fabs(native[1].x - 370.125f) < 0.001f);
+        CHECK(native[3].z == 98); // (the far end whole, past the clip plane at 99)
         Scene scene;
         scene.vertices = native;
         ShadowPass pass;
-        pass.prisms = w.found().prisms;
+        pass.prisms = {prisms[0], prisms[1]};
+        pass.prisms[1].key[3] = 1;
         pass.vertex_count = 24;
         scene.shadows.push_back(pass);
         ShadowHistory history;
         history.capture(scene);
-        std::vector<Vertex> previous(48);
-        pass.prisms[0].first = 24;
-        CHECK(history.previous(pass, previous));
-        CHECK(previous[0].x == 0 && previous[24].x == native[0].x);
+        const auto *was = history.previous(pass.prisms[0]);
+        CHECK(was != nullptr && *was == pass.prisms[0].points);
+        CHECK(history.previous(pass.prisms[1]) != nullptr); // (one that faced the light, now turned from it)
         pass.prisms[0].key[0]++;
-        CHECK(!history.previous(pass, previous));
+        CHECK(history.previous(pass.prisms[0]) == nullptr);
         scene.shadows.push_back(scene.shadows.front());
         history.capture(scene);
-        CHECK(!history.previous(scene.shadows.front(), previous));
+        CHECK(history.previous(scene.shadows.front().prisms[0]) == nullptr); // (placed twice)
     }
-    if (native.size() == 24) {
-        CHECK(native[0].s == 1 && native[23].s == -1);
-        CHECK(std::fabs(native[2].x - 320.125f) < 0.001f);
-        CHECK(native[2].z == 100 && native[23].z == 99);
+}
+
+// The count as scn_shadow_depth.frag, scn_shadow_count.vert and .frag make it at one pixel: each triangle's homogeneous place, its facing in
+// the picture its sign, counted where it is behind the frame's Z, taken nearer
+static int shadow_count_at(std::span<const Vertex> volumes, double px, double py, float depth_z, float bias, float ref) {
+    int sum = 0;
+    for (size_t k = 0; k + 3 <= volumes.size(); k += 3) {
+        const Vertex *v = &volumes[k];
+        double e[3], det = 0, w = 0, z = 0;
+        for (int i = 0; i < 3; i++) {
+            const Vertex &a = v[(i + 1) % 3], &b = v[(i + 2) % 3];
+            // (px, py, 1) as a sum of the corners' (x, y, w): each one's share
+            e[i] = px * (double(a.y) * b.q - double(a.q) * b.y) + py * (double(a.q) * b.x - double(a.x) * b.q) +
+                   (double(a.x) * b.y - double(a.y) * b.x);
+            det += e[i] * v[i].q;
+        }
+        if (det == 0) {
+            continue;
+        }
+        const double area = double(v[0].x) * (double(v[1].y) * v[2].q - double(v[1].q) * v[2].y) +
+                            double(v[0].y) * (double(v[1].q) * v[2].x - double(v[1].x) * v[2].q) +
+                            double(v[0].q) * (double(v[1].x) * v[2].y - double(v[1].y) * v[2].x);
+        bool in = true;
+        for (int i = 0; i < 3; i++) {
+            const double share = e[i] / area; // times 1 / w at the pixel
+            in = in && share >= 0;
+            w += share * v[i].q;
+            z += share * v[i].z;
+        }
+        if (!in || !(w > 0)) {
+            continue; // (outside it, or behind the eye there)
+        }
+        if (z / w < shadow_nearer_z(depth_z, bias, ref)) {
+            sum += area > 0 ? 1 : -1; // (y down: area > 0 is Vulkan's back)
+        }
+    }
+    return sum;
+}
+
+// A box between a light and the eye, its shadow running to the eye and far past it: every point its shadow covers
+// counts 1 however near the eye the shadow's faces pass (the bias once threw those out of the depth's range: bodies
+// flipped between dark and light and sheets of shadow stood on the walls), and points beside it 0
+static void test_shadow_count() {
+    CHECK(shadow_nearer_z(0, 16, 2000) == 0 && shadow_nearer_z(300, 0, 2000) == 300);
+    float last = std::numeric_limits<float>::infinity();
+    for (float w = 2; w < 4000; w *= 1.25f) {
+        const float z = 1048576.0f / w, nearer = shadow_nearer_z(z, 16, 2000);
+        CHECK(nearer > z && nearer <= last);
+        last = nearer;
+        if (w < 4.19f) { // (nothing is as near as that)
+            CHECK(std::isinf(nearer));
+        } else if (nearer > 2000) { // the same distance everywhere: 4.19 units
+            CHECK(std::fabs(w - 1048576.0f / nearer - 4.194f) < 0.02f);
+        } else { // farther off 16 levels, less where there are hardly more
+            CHECK(nearer - z <= 16 && nearer - z > 14);
+        }
+    }
+    // the eye at the origin looking along +z, 500 pixels a unit at distance 1, (320, 224) the middle
+    auto place = [](float x, float y, float z) {
+        return std::array<float, 4>{x * 500 + 320 * z, y * 500 + 224 * z, 1048576.0f, z};
+    };
+    for (float sway = -6; sway <= 6; sway += 0.37f) {
+        const float x0 = -30 + sway, x1 = 30 + sway, y0 = -40, y1 = 40, z1 = 160;
+        const float carry[3] = {20, 5, -570};
+        std::vector<Vertex> volumes(48);
+        const float c[4][2] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+        const int tri[2][3] = {{0, 1, 2}, {0, 2, 3}}; // the side turned to the eye, away from the light
+        for (int t = 0; t < 2; t++) {
+            ShadowPrism::Points p;
+            for (int k = 0; k < 3; k++) {
+                const float *at = c[tri[t][k]];
+                p[k] = place(at[0], at[1], z1);
+                p[k + 3] = place(at[0] + carry[0], at[1] + carry[1], z1 + carry[2]);
+            }
+            write_prism(p, std::span(volumes).subspan(static_cast<size_t>(t) * 24, 24));
+        }
+        int sign = 0;
+        for (float w : {30.0f, 60.0f, 110.0f, 150.0f, 160.0f, 400.0f}) {
+            for (float px : {11.3f, 200.7f, 318.1f, 420.9f, 630.2f}) {
+                for (float py : {9.1f, 150.3f, 260.7f, 440.9f}) {
+                    // the frame's point there, carried back to the box's side
+                    const float x = (px - 320) / 500 * w, y = (py - 224) / 500 * w, back = (w - z1) / carry[2];
+                    const float bx = x - carry[0] * back, by = y - carry[1] * back;
+                    const float edge = std::min(std::min(std::fabs(bx - x0), std::fabs(bx - x1)),
+                                                std::min(std::fabs(by - y0), std::fabs(by - y1)));
+                    if (edge < 3) {
+                        continue; // (within the bias of a side, seen askew)
+                    }
+                    const bool dark = w <= z1 && bx > x0 && bx < x1 && by > y0 && by < y1;
+                    const int n = shadow_count_at(volumes, px, py, 1048576.0f / w, 16, 2000);
+                    CHECK(dark ? n != 0 : n == 0);
+                    if (dark) {
+                        CHECK(sign == 0 || n == sign);
+                        sign = n;
+                    }
+                }
+            }
+        }
+        CHECK(sign == 1);
     }
 }
 
@@ -1247,6 +1350,20 @@ static void test_turn_screen_points() {
         CHECK(std::fabs(textured[i].s * w_turned[i] - s_object[i]) < 1e-3f);
         CHECK(std::fabs(textured[i].t * w_turned[i] - t_object[i]) < 1e-3f);
     }
+    // a shadow prism's points, homogeneous: the same places, and one behind the eye turned as any other
+    std::vector<std::array<float, 4>> loose;
+    for (int i = 0; i < 3; i++) {
+        const float w = w_frame[i];
+        loose.push_back({placed[i].x * w, placed[i].y * w, placed[i].z * w, w});
+        loose.push_back({-placed[i].x * w, -placed[i].y * w, -placed[i].z * w, -w});
+    }
+    CHECK(turn_points(loose, frame, turn, offset));
+    for (size_t i = 0; i < loose.size(); i++) {
+        const auto &p = loose[i];
+        const Vertex &want = placed[3 + i / 2];
+        CHECK(std::fabs(p[0] / p[3] - want.x) < 0.05f && std::fabs(p[1] / p[3] - want.y) < 0.05f);
+        CHECK(std::fabs(p[3] - (i % 2 ? -1 : 1) * w_turned[i / 2]) < 0.01f);
+    }
     // turned half way round, the triangle goes behind the eye: left out, its corners one finite point
     std::vector<Vertex> behind(placed.begin(), placed.begin() + 3);
     CHECK(turn_screen_points(behind, frame, MouseTurn{3.0, 0.0}, offset, PointTexture::unchanged));
@@ -1264,6 +1381,7 @@ static void test_turn_screen_points() {
 static void test_shadow_box() {
     const int32_t scissor[4] = {0, 0, 639, 447};
     std::vector<Vertex> v(3);
+    v[0].q = v[1].q = v[2].q = 1;
     v[0].x = 10.5f, v[0].y = 100;
     v[1].x = 20, v[1].y = 100.2f;
     v[2].x = 10.5f, v[2].y = 120;
@@ -1278,6 +1396,16 @@ static void test_shadow_box() {
     }
     CHECK(shadow_box(v, scissor).empty());
     CHECK(shadow_box({}, scissor).empty());
+    // a corner behind the eye: the two edges to it followed to w = 1, here off the picture's right
+    v[0] = Vertex{100 * 50.0f, 100 * 50.0f, 0, 0, 0, 0, 50, 0};
+    v[1] = Vertex{100 * 50.0f, 120 * 50.0f, 0, 0, 0, 0, 50, 0};
+    v[2] = Vertex{5000, 110, 0, 0, 0, 0, -50, 0};
+    box = shadow_box(v, scissor);
+    CHECK(box.x0 == 98 && box.x1 == 639 && box.y0 == 98 && box.y1 == 447);
+    for (Vertex &c : v) {
+        c.q = -1; // (all of it behind)
+    }
+    CHECK(shadow_box(v, scissor).empty());
 }
 
 static void test_model_draws() {
@@ -1677,6 +1805,7 @@ int main() {
     test_turn_screen_points();
     test_shadow_box();
     test_shadow_watch();
+    test_shadow_count();
     test_upload();
     test_decode();
     test_rect_blocks();

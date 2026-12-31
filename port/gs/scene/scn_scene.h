@@ -192,25 +192,32 @@ struct Step {
 
 // The game's shadow drawn the PC's way (scn_shadow.h): its volumes counted at the frame's size against the frame's
 // depth, then the frame darkened where they leave a pixel in shadow, the edge softened
-// Each extruded KAGG triangle contributes two caps and six side triangles.
-// Its position in the stream changes whenever another face enters or leaves view.
+// A triangle of a body's shadow mesh and where the light carries its corners: a prism, closed by itself. Homogeneous on
+// the frame (x, y its GS pixels times w, z the GS's times w, w the distance before the eye, at or behind it 0 or less),
+// so that a corner anywhere, off the picture or behind the eye, moves and turns as any other; the GPU clips what is
+// drawn. Every triangle of the mesh is here, those facing the light with no vertices of their own: the picture
+// between knows where a triangle was that has only now turned away.
 struct ShadowPrism {
     static constexpr uint32_t vertices = 24;
+    static constexpr uint32_t faces_light = ~0u;
+    using Points = std::array<std::array<float, 4>, 6>; // the three corners, then the three carried ones
     std::array<uint64_t, 4> key; // instance lifetime, mesh, KAGG batch, source triangle
-    uint32_t first; // relative to this shadow's first vertex
+    Points points;
+    uint32_t first; // relative to this shadow's first vertex, or faces_light
+    uint32_t unused = 0; // (saved with a state: no bytes left unset)
 };
 
 struct ShadowPass {
     std::vector<ShadowPrism> prisms;
     uint32_t colour = no_surface, depth = no_surface; // the frame darkened, and its depth tested
-    uint32_t first_vertex = 0, vertex_count = 0;      // the volumes (Scene::vertices; s: +1 adds, -1 subtracts)
+    uint32_t first_vertex = 0, vertex_count = 0;      // the volumes (Scene::vertices: scn_shadow.h)
     int32_t scissor[4] = {}; // x0, y0, x1, y1 inclusive, GS pixels: the most it darkens (where: shadow_box)
     float offset[2] = {};    // the frame's XYOFFSET, pixels (ShadowFound::offset)
     float darken = 0;     // of the colour, what a pixel in shadow loses: 0 to 1
     float tint[3] = {};   // ... and the colour it is moved toward by as much: 0 to 1 (black in most areas)
-    float bias_z = 0;     // a volume counts only where it is this much (the GS's Z) in front of the frame's depth ...
+    float bias_z = 0;     // the frame's depth is taken as this much (the GS's Z) nearer than it is ...
     float bias_ref = 0;   // ... times (Z / bias_ref) squared where Z is above bias_ref (nearer): the same distance in the
-                          // world, Z being the GS's 1/w (0: the bias the same at every Z)
+                          // world, Z being the GS's 1/w (0: the bias the same at every Z; scn_shadow_depth.frag)
     float depth_scale = 0; // 1 / the depth format's largest Z
 };
 

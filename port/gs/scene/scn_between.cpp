@@ -320,6 +320,25 @@ LeadCount turn_ahead(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &
     return count;
 }
 
+bool turn_points(std::span<std::array<float, 4>> points, const MouseLeadFrame &frame, MouseTurn ahead,
+                 const float offset[2]) {
+    float c[4][4];
+    if (mouse_lead_clip_turn(frame.view_screen[0], frame.view, ahead, c) == 0) {
+        return false;
+    }
+    for (auto &p : points) {
+        const double from[4] = {p[0] + static_cast<double>(offset[0]) * p[3], p[1] + static_cast<double>(offset[1]) * p[3],
+                                p[2], p[3]};
+        double out[4];
+        for (int col = 0; col < 4; col++) {
+            out[col] = from[0] * c[0][col] + from[1] * c[1][col] + from[2] * c[2][col] + from[3] * c[3][col];
+        }
+        p = {static_cast<float>(out[0] - offset[0] * out[3]), static_cast<float>(out[1] - offset[1] * out[3]),
+             static_cast<float>(out[2]), static_cast<float>(out[3])};
+    }
+    return true;
+}
+
 bool turn_screen_points(std::span<Vertex> points, const MouseLeadFrame &frame, MouseTurn ahead, const float offset[2],
                         PointTexture texture) {
     float c[4][4];
