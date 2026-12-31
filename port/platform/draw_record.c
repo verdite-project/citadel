@@ -23,6 +23,9 @@
 #define MARK_BITS 0x7FFFu
 #define BILLBOARD_MARK (VIF_MARK | 0x10000u) /* MARK's unused NUM field distinguishes the effects */
 #define PARTICLES 8192u
+/* (NUM 2 and 4 to 8 are ui_record.h's, screen_pass.h's, draw_record.h's and shadow_pass.h's) */
+#define BEAM_MARK (VIF_MARK | 0x90000u)
+#define BEAMS 64u /* (a frame draws one) */
 #define SKELETONS 2048u /* (a frame draws a few hundred models at most) */
 #define JOINTS 32768u
 
@@ -33,6 +36,11 @@ typedef struct {
     const PortModelTexture *texture;
     PortDrawMaterial surface;
 } Billboard;
+
+typedef struct {
+    PortDrawBeam is;
+    uint64_t serial, frame;
+} Beam;
 
 typedef struct {
     const uint8_t *block;
@@ -47,6 +55,10 @@ static void (*draw_shadow)(const PortGsShadow *);
 static Billboard particles[PARTICLES];
 static uint64_t particle_serial, frames_sent;
 static void (*draw_particle)(const PortGsBillboard *);
+
+static Beam beams[BEAMS];
+static uint64_t beam_serial;
+static void (*render_beam)(const PortGsBeam *);
 
 static DrawRecordKept records[RECORDS];
 static DrawBatchKept batches[BATCHES];
@@ -79,7 +91,7 @@ static int reference_only;
 /* Positions immediately before the last send and at its end. A vblank
    can land with that DMA pending or the next layer chain already built. */
 typedef struct DrawCursor {
-    uint64_t records, batches, shadows, states, lights, particles;
+    uint64_t records, batches, shadows, states, lights, particles, beams;
 } DrawCursor;
 static DrawCursor previous, submitted;
 typedef struct DrawShadowPlan {
@@ -139,6 +151,23 @@ void port_draw_billboard_material(uint32_t mark, const PortDrawMaterial *surface
     if ((mark & 0xFFFF0000u) == BILLBOARD_MARK && (p->serial & 0xFFFFu) == (mark & 0xFFFFu)) {
         p->surface = *surface;
     }
+}
+
+void port_draw_set_beam_renderer(void (*draw)(const PortGsBeam *)) {
+    render_beam = draw;
+}
+
+int port_draw_beams_on(void) {
+    return render_beam != NULL;
+}
+
+uint32_t port_draw_beam(const PortDrawBeam *beam) {
+    if (!render_beam) {
+        return 0;
+    }
+    uint64_t serial = beam_serial++;
+    beams[serial % BEAMS] = (Beam){*beam, serial, frames_sent};
+    return BEAM_MARK | (uint32_t)(serial & 0xFFFFu);
 }
 
 /* STA_SAME_LIGHT, to compare whole pictures: the PS2's way of drawing gets the native fog, and native drawing the
@@ -458,7 +487,8 @@ void port_draw_frame_sent(void) {
     read_references();
     chain.effect_reset = 0;
     previous = submitted;
-    submitted = (DrawCursor){record_serial, batch_serial, shadow_serial, state_serial, point_light_serial, particle_serial};
+    submitted = (DrawCursor){record_serial,      batch_serial,    shadow_serial, state_serial,
+                             point_light_serial, particle_serial, beam_serial};
     frames_sent++;
     port_model_vertices_frame();
     port_model_texture_frame();
@@ -611,12 +641,34 @@ uint64_t draw_record_count(void) {
    the same draw as in the packet path. Only a complete record can replace its VU1 programs. */
 static int prepare(const DrawRecordKept *k);
 
+/* Its MARK is all there is of a beam in the chain: drawn here, unless the mark is a stale or restored chain's */
+static void draw_beam(uint32_t mark) {
+    const Beam *b = &beams[mark % BEAMS];
+    PortGsBeam draw = {0};
+
+    if (!render_beam || b->serial >= beam_serial || (b->serial & 0xFFFFu) != mark || frames_sent - b->frame != 1 ||
+        !chain.has_camera || !chain.has_view) {
+        return;
+    }
+    draw.beam = b->is;
+    memcpy(draw.camera, chain.camera, sizeof(draw.camera));
+    memcpy(draw.view, chain.view, sizeof(draw.view));
+    draw.prim = 4u | ((PORT_PRIM_GOURAUD | PORT_PRIM_BLEND) << 3); /* a strip, context 1 */
+    /* source alpha of its colour, added; nearer than or at what is there; no depth of its own */
+    draw.surface = (PortDrawMaterial){.valid = 1, .gouraud = 1, .blend = 1, .alpha_b = 2, .alpha_d = 1, .depth_test = 2};
+    render_beam(&draw);
+}
+
 void port_draw_mark(uint32_t code) {
     uint32_t mark = code & 0xFFFFu;
     if ((code & 0xFFFF0000u) == BILLBOARD_MARK) {
         const Billboard *p = &particles[mark % PARTICLES];
         chain.particle = draw_particle && p->sprite && (p->serial & 0xFFFFu) == mark && frames_sent - p->frame == 1 &&
                          chain.has_camera && chain.has_view ? p : NULL;
+        return;
+    }
+    if ((code & 0xFFFF0000u) == BEAM_MARK) {
+        draw_beam(mark);
         return;
     }
     if (port_draw_check_on()) {
@@ -1062,7 +1114,7 @@ void draw_record_reset(void) {
     memset(&chain, 0, sizeof(chain));
     building = sent = (TexturePlan){0};
     memset(particles, 0, sizeof(particles));
-    shadow_serial = particle_serial = frames_sent = 0;
+    shadow_serial = particle_serial = beam_serial = frames_sent = 0;
     reference_only = 0;
     before_shadow = sent_shadow = (DrawShadowPlan){0};
     shadow_pass_active = 0;
@@ -1120,6 +1172,7 @@ int port_draw_pending(PendingDrawState *s) {
     PORT_STATE(io, state_serial);
     PORT_STATE(io, point_light_serial);
     PORT_STATE(io, particle_serial);
+    PORT_STATE(io, beam_serial);
     PORT_STATE(io, states_read);
     PORT_STATE(io, point_light_sets_read);
     PORT_STATE(io, state);
@@ -1171,6 +1224,9 @@ int port_draw_pending(PendingDrawState *s) {
         PORT_STATE(io, p);
         if (io->loading) *item = p;
         if (!s->image(s, &item->texture)) return 0;
+    }
+    for (uint64_t i = kept_from(previous.beams, beam_serial, BEAMS); i < beam_serial; ++i) {
+        PORT_STATE(io, beams[i % BEAMS]);
     }
     if (io->loading) {
         building.active &= transfers_enabled();

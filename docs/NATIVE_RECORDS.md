@@ -61,6 +61,12 @@ Its 64-bit model handle now follows the sprite data. Putting it in the rotation 
 the remaining fields so VU1 read the wrong visibility bit. The full host record still occupies
 64 bytes on x64, and copying the last frame includes the model handle.
 
+A beam (`port_draw_beam`, the gun's laser: `docs/CHEATS.md`) is the port's own: its MARK (NUM 9) is all there is of it
+in the chain, with no packet or VU1 program behind it, so `--draw ps2` has none. It goes to the renderer as a billboard
+does: one bone, the aim's frame, and its ends, width and colour in the material's rows. `scn_model.vert`'s
+`beam_vertex` makes the beam (4 triangles) and its spot (16 slices). Between two game frames the frame turns and the
+ends move along it.
+
 A shadow mesh uses the same setup MARK. Each KAGG packet contains one V4-16 block of triangle
 corners and bone indices. A complete frame uses explicit begin and end records, bypasses the
 depth copy and mask packets, and counts the extruded prisms against the native depth attachment.

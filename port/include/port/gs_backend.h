@@ -139,6 +139,16 @@ typedef struct PortGsBillboard {
     PortDrawMaterial surface;
 } PortGsBillboard;
 
+/* A beam (port_draw_beam) with the cameras it is seen by. Draw in chain order. */
+typedef struct PortGsBeam {
+    PortDrawBeam beam;
+    PortDrawMatrix camera[4], view;
+    uint32_t prim;
+    int view_fixed;
+    uint32_t layer;
+    PortDrawMaterial surface;
+} PortGsBeam;
+
 /* A KAGG record, decoded and copied by value. count is the number of triangles. */
 #define PORT_SHADOW_TRIANGLES 64
 enum { PORT_GS_SHADOW_VOLUME, PORT_GS_SHADOW_BEGIN, PORT_GS_SHADOW_END };
@@ -278,6 +288,7 @@ typedef struct {
     /* A model from the game, once per pass in chain order. NULL for renderers taking only GS packets or meshes. */
     void (*model)(const PortGsModel *model);
     void (*billboard)(const PortGsBillboard *billboard);
+    void (*beam)(const PortGsBeam *beam);
     void (*shadow_volume)(const PortGsShadow *shadow);
     void (*ui)(const PortGsUi *ui);
     /* Headless diagnostics only. Render the requested phase of the last
