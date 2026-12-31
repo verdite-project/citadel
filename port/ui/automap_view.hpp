@@ -1,7 +1,8 @@
 // The automap over the game (port/include/port/automap.h, docs/AUTOMAP.md): in RmlUi, in the overlays' context
 // (overlay.cpp), its document port/ui/res/automap.rml (look: automap.rcss). While the automap is on and the player in
 // play: the minimap in a corner (port_automap's corner, size, zoom and opacity), and on M the full map, the game held
-// under it: every explored area the player's leads to, moved, zoomed and looked at floor by floor.
+// under it: one named place at a time (automap_places.hpp), moved, zoomed and looked at floor by floor, and from one
+// through its ways into the next.
 //
 // The map's triangles are made when what they show changes (automap_chart.hpp); between, each picture only moves them
 // and turns the arrow, the ones between the game's frames too (follow), so that the map runs at the screen's rate.

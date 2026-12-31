@@ -41,6 +41,16 @@ struct TextureUpload {
     std::vector<uint8_t> rgba;
 };
 
+// A texture made by drawing: triangles without a texture, in its own pixels, over nothing, or over what earlier frames
+// drew in it. (What has very many of them and stays as it is from picture to picture: the full map with every area
+// shown.)
+struct TextureDrawing {
+    TextureId id = 0; // 0: a new one
+    int32_t width, height;
+    std::vector<Vertex> vertices;
+    std::vector<uint32_t> indices;
+};
+
 struct Frame {
     int32_t width = 0, height = 0; // the window's pixels
     std::vector<Vertex> vertices;
@@ -48,6 +58,7 @@ struct Frame {
     std::vector<Draw> draws;
     // textures to make before this frame's draws, and those no longer used (after its draws)
     std::vector<TextureUpload> uploads;
+    std::vector<TextureDrawing> drawings;
     std::vector<TextureId> releases;
 };
 

@@ -9,7 +9,7 @@ map's rows, which are settings and are kept.
 | Enemies Ignore You | No creature notices the player. Traps, hazards and falls still hurt. | `--enemies-ignore` |
 | No Weight Limit | What is carried never slows or hurts (the game's own switch, `game_settings.no_overweight`). | `--no-weight-limit` |
 | Crosshair | Off, Laser With Guns Raised, Always: below. | `--crosshair off\|guns\|always` |
-| Map | What the automap shows beyond the walls (docs/AUTOMAP.md). | |
+| Map | What the automap shows beyond what the player has seen (docs/AUTOMAP.md): items, mechanisms and enemies where the player has been, and with Whole Map every area of the game, with those everywhere. The places to save, trade, heal and repair show unused with Whole Map or the mechanisms' row. | `--automap-cheats items,mechanisms,enemies,reveal` |
 | Teleport | To the start of any map, keeping the game's progress (docs/QUICK_SAVES.md). | `--teleport [VBLANK:]MAP` |
 | Give | One of each weapon and piece of armour, guns loaded; every item that is no key, to its limit; every stat 999 with HP and MP full. | `--cheats equipment,items,stats` or `all` |
 

@@ -74,6 +74,21 @@ static void do_map_next(void) {
 static void do_map_point(void) {
     port_overlay_automap_press("point");
 }
+static void do_map_way(void) {
+    port_overlay_automap_press("way");
+}
+static void do_map_go(void) {
+    port_overlay_automap_press("go");
+}
+static void do_map_back(void) {
+    port_overlay_automap_press("back");
+}
+static void do_map_home(void) {
+    port_overlay_automap_press("home");
+}
+static void do_map_reveal(void) {
+    port_automap.cheat_reveal = !port_automap.cheat_reveal;
+}
 
 static void do_stats(void) {
     port_stats_toggle_panel();
@@ -192,6 +207,12 @@ static const struct {
     {"map-fit", do_map_fit},
     {"map-next", do_map_next},
     {"map-point", do_map_point},
+    {"map-way", do_map_way},
+    {"map-go", do_map_go},
+    {"map-back", do_map_back},
+    {"map-home", do_map_home},
+    {"map-dump", port_automap_dump},
+    {"map-reveal", do_map_reveal},
     {"menu", do_menu},
     {"menu-down", do_menu_down},
     {"menu-right", do_menu_right},

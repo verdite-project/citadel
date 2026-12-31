@@ -9,7 +9,8 @@
    - port/platform/automap.c: the settings and the switch; the plan, built from the triangles (each area's kept
      while the game runs, with what of it was seen); whether the full map is open;
    - port/ui/automap_view.cpp: the drawing (an RmlUi element that makes its own rectangles).
-   Everything runs on the game's thread (the overlay draws at the vblank), so nothing is locked.
+   Everything runs on the game's thread (the overlay draws at the vblank), so nothing is locked. (A thread of its own
+   only reads files off the disc: port/platform/automap_disc.c.)
 
    STA streams its areas into one world, shifted as the player goes (recenter_offset); the plan and the player here
    are in the area's own frame (the world less MapObjArea.offset), which does not move. */
@@ -35,7 +36,7 @@ typedef struct {
     /* what the map gives away, each off by default */
     int cheat_items;      /* items lying in the area, remains to search, things that hold an item */
     int cheat_mechanisms; /* what is worked by hand, by coming near or by a blow: doors, levers, switches */
-    int cheat_reveal;     /* everything as if seen (what was seen is kept as it is) */
+    int cheat_reveal;     /* every area of the game as if seen, been there or not (what was seen is kept as it is) */
     int cheat_enemies;    /* the living enemies, where they are now, and where more may come */
 } PortAutomapSettings;
 extern PortAutomapSettings port_automap;
@@ -100,8 +101,12 @@ void port_automap_build_wall(const float corners[3][3], int type);
 void port_automap_build_breakable(const float corners[3][3]);
 void port_automap_build_link(int to, const float at[3]);
 void port_automap_build_end(void);
-/* ... ended without being shown: an area read back from its shape file (port_automap_shape_read) */
+/* ... ended without being shown: an area read back from its shape file (port_automap_shape_read) or off the disc */
 void port_automap_build_end_aside(void);
+/* Which of the area's parts it was built with, the game's side's number for them, never 0 (before the end). An area's
+   as last built: 0 when it is not, or from its file; with `live`, also when it was not built from the area loaded */
+void port_automap_build_parts(uint32_t parts);
+uint32_t port_automap_parts_of(int map, int live);
 /* 1: `map` was built and is now the shown plan; 0: not built yet */
 int port_automap_show(int map);
 /* An area's shape: the triangles its plan was built from, as they are (the view draws its floors and outlines from
@@ -137,7 +142,8 @@ int port_automap_shape_read(const uint8_t *data, size_t size);
 void port_automap_forget(void);
 
 /* ---- Markers (from the game's side, a few times a second) -----------------------------------------------------------
-   What the player's area holds, as Holyland's markers, in STA's kinds. Shown on the map where their cell was seen.
+   What an area holds, as Holyland's markers, in STA's kinds: the player's as it is now, the others as they would be
+   found (read off the disc and from the save: below). Shown on the map where their cell was seen.
    The ways out are apart (below): STA's area links (MapPart.area_link) are wide stretches of floor that stream the
    next area in, not doorways (docs/AUTOMAP.md). */
 enum {
@@ -146,6 +152,7 @@ enum {
     PORT_AUTOMAP_MARK_CONTAINER, /* something that breaks open with an item in it (MAP_OBJ_BREAKABLE, MAP_OBJ_CONTAINER) */
     PORT_AUTOMAP_MARK_MECHANISM, /* something worked by hand or with an item that moves something: a lever, a lift */
     PORT_AUTOMAP_MARK_DOOR,      /* a door the player opens: only one that is sure to be */
+    PORT_AUTOMAP_MARK_MESSAGE,   /* something there to be read, and that does nothing else */
     PORT_AUTOMAP_MARK_KINDS
 };
 #define PORT_AUTOMAP_MARK_DONE 1   /* searched, broken open */
@@ -160,10 +167,18 @@ typedef struct {
     float x, y, z; /* where, in the area's frame */
 } PortAutomapMarker;
 
-/* the markers of area `map` now (count at most PORT_AUTOMAP_MARKERS: the rest left out) */
+/* Whether what the player opens by hand is a door by its size as it stands closed: flat, and big enough to go through
+   where it stood. (Its script must be a door's too: src/game/ui/automap.c) */
+int port_automap_fills_passage(float wide, float deep, float high);
+
+/* What a map script's command (its place in map_cmd_table) with that first argument is to something that is there to be
+   read: 1 when it shows it, 0 when it only goes with that, -1 when it does something else, and so the thing is more */
+int port_automap_to_read(int command, int argument);
+
+/* the markers of area `map` now, once built (count at most PORT_AUTOMAP_MARKERS: the rest left out) */
 void port_automap_set_markers(int map, const PortAutomapMarker *list, int count);
-/* the shown plan's markers: their count (0 when the markers are another area's) */
-int port_automap_markers(const PortAutomapMarker **list);
+/* its markers: their count */
+int port_automap_markers_of(int map, const PortAutomapMarker **list);
 
 /* ---- Where enemies may still come -----------------------------------------------------------------------------------
    The spots an area's enemies come from, kept with its shape (and in its shape file); how many each has left, and
@@ -209,6 +224,39 @@ typedef struct {
 void port_automap_place_used(int kind);
 /* area `map`'s: their count */
 int port_automap_places_of(int map, const PortAutomapPlace **list);
+/* The places there are, used or not: the objects whose script asks for one of those menus, from the game's side as it
+   has the area read. For the cheats only, and never kept in a file. */
+void port_automap_set_found(int map, const PortAutomapPlace *list, int count);
+/* those of them that no place used is (PORT_AUTOMAP_PLACE_NEAR): their count, into list (PORT_AUTOMAP_PLACES of them) */
+int port_automap_found_of(int map, PortAutomapPlace *list);
+
+/* Everything known of each area, a line each, to stderr (--debug-at map-dump): an area's lines are the same whether it
+   was read off the disc or from the game (docs/AUTOMAP.md) */
+void port_automap_dump(void);
+
+/* ---- Areas read from the disc --------------------------------------------------------------------------------------
+   The cheats show areas the game has not loaded: src/game/ui/automap_disc.c has their files read off the player's own
+   disc and unpacked here, one at a time on a thread (port/platform/automap_disc.c), and takes the same from them as
+   from an area loaded. In memory only: nothing of it goes to a file. */
+/* area `map`'s file asked for: 0 while another is under way */
+int port_automap_disc_ask(int map);
+int port_automap_disc_busy(void);
+/* 1 once it is read: the file's bytes (aligned as the game's; freed with port_automap_disc_free), NULL when there is none */
+int port_automap_disc_take(int *map, uint8_t **file, size_t *size);
+void port_automap_disc_free(uint8_t *file);
+/* Whether an area of another named place (another tenth) that was seen leads to `map`: its shape is wanted, never shown,
+   to tell where the floor goes on into it (the full map's "???") */
+int port_automap_area_beside(int map);
+/* The game's side's own memory for it, outside what a save state keeps: block `which`, zeroed at first, always the same */
+#define PORT_AUTOMAP_DISC_KEPT 2
+void *port_automap_disc_kept(int which, size_t size);
+/* how often a save was loaded or a game begun: another number, and nothing known of the areas' state holds */
+unsigned port_automap_loads(void);
+void port_automap_loaded(void); /* (port/platform/automap_files.c) */
+/* The game's side's function that goes on with it, called while a menu or the full map holds the game in play (where
+   Automap_Poll does not run) */
+void port_automap_set_filler(void (*fill)(void));
+void port_automap_held_poll(void);
 
 /* ---- Ways between areas ---------------------------------------------------------------------------------------------
    Holyland marks its doorways from the map's data; STA has none to mark (its links are wide stretches of floor), so a

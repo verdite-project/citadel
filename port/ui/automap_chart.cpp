@@ -25,6 +25,7 @@ constexpr float STEP = 25.0f;        // an edge is looked at this often
 constexpr float PIECE = 200.0f;      // a line's pieces, at most: the fog is read at their ends
 constexpr float RIM = 120.0f;        // the light rim's width
 constexpr float RIM_SQUARES[] = {50.0f, 100.0f}; // its pieces, fine and coarse (SQUARE is made of whole ones)
+constexpr size_t FINE_MOST = 20000;              // ... unless the areas in view have more of them (every area shown)
 constexpr float FINE_FROM = 0.07f;               // pixels a world unit from which the fine ones are drawn
 constexpr float WALL_HIGH = 120.0f;  // a wall lower than this is a step
 
@@ -620,14 +621,25 @@ class Painter {
         return std::min(BUCKETS - 1, static_cast<int>(std::fabs(y - floor_y) / BUCKET));
     }
     bool near(float x0, float x1, float z0, float z1) const {
-        return x1 + area_.x >= look_.x - look_.reach_x && x0 + area_.x <= look_.x + look_.reach_x &&
+        return any_shows(x0, x1, z0, z1) && x1 + area_.x >= look_.x - look_.reach_x && x0 + area_.x <= look_.x + look_.reach_x &&
                z1 + area_.z >= look_.z - look_.reach_z && z0 + area_.z <= look_.z + look_.reach_z;
     }
     float seen(float x, float z, float y) const {
-        return look_.reveal ? 1.0f : chart_seen(*area_.plan, x, z, y, area_.chart->breakables);
+        return look_.reveal ? shows(x, z, y) : shows(x, z, y) * chart_seen(*area_.plan, x, z, y, area_.chart->breakables);
+    }
+    float shows(float x, float z, float y) const { return area_.whole >= 1 ? 1.0f : chart_shows(area_, x, z, y); }
+    // whether any of it can show: something this wide (its own frame)
+    bool any_shows(float x0, float x1, float z0, float z1) const {
+        return area_.whole > 0 || std::any_of(area_.openings.begin(), area_.openings.end(), [&](const ChartPoint &o) {
+                   return x1 > o.x - STRETCH_REACH && x0 < o.x + STRETCH_REACH && z1 > o.z - STRETCH_REACH &&
+                          z0 < o.z + STRETCH_REACH;
+               });
     }
     // ... at a corner of something whose middle is (mx, mz): a corner on a wall that breaks goes by its own side of it
     float seen_from(float mx, float mz, float x, float z, float y) const {
+        if (look_.reveal) {
+            return shows(x, z, y);
+        }
         const float d = std::hypot(mx - x, mz - z);
         const float k = area_.chart->breakables.empty() || d < 1e-3f ? 0.0f : std::min(4.0f / d, 0.5f);
         return seen(x + (mx - x) * k, z + (mz - z) * k, y);
@@ -655,7 +667,7 @@ class Painter {
         for (const float *p : {t.p[0], t.p[1], t.p[2]}) {
             shape_.push_back({p[0], p[2], p[1], 0});
         }
-        if ((all || look_.reveal) && y1 - y0 < 2 * BUCKET) {
+        if ((all || look_.reveal) && y1 - y0 < 2 * BUCKET && area_.whole >= 1) {
             fill(shape_);
             return;
         }
@@ -672,6 +684,11 @@ class Painter {
                 fill(piece_);
             }
         }
+    }
+
+    // a rim lights up only near the level looked at
+    bool lit(const ChartRim &rim) const {
+        return away(rim.p[0].y) < 1 || away(rim.p[1].y) < 1 || away(rim.p[2].y) < 1;
     }
 
     void rim(const ChartRim &rim) {
@@ -775,6 +792,16 @@ class Painter {
 
 } // namespace
 
+float chart_shows(const ChartArea &area, float x, float z, float y) {
+    float stretch = 0;
+    for (const ChartPoint &o : area.openings) {
+        if (std::fabs(y - o.y) < STRETCH_HEIGHT) {
+            stretch = std::max(stretch, 1 - smooth(STRETCH_REACH * 0.4f, STRETCH_REACH, std::hypot(x - o.x, z - o.z)));
+        }
+    }
+    return area.whole + (1 - area.whole) * stretch * STRETCH_STRENGTH;
+}
+
 void chart_mesh(std::span<const ChartArea> areas, const ChartLook &look, ChartMesh &mesh) {
     struct Item {
         uint32_t index;
@@ -784,10 +811,18 @@ void chart_mesh(std::span<const ChartArea> areas, const ChartLook &look, ChartMe
     std::array<std::vector<Item>, BUCKETS> items[3];
     std::vector<Painter> painters;
     painters.reserve(areas.size());
-    const bool fine = look.pixels_per_unit >= FINE_FROM;
+    bool fine = look.pixels_per_unit >= FINE_FROM;
     mesh.clear();
     for (const ChartArea &area : areas) {
         painters.emplace_back(area, areas, look, mesh);
+    }
+    if (look.reveal) { // (the whole game in one view)
+        size_t rims = 0;
+        for (size_t n = 0; n < areas.size(); n++) {
+            const AreaChart &chart = *areas[n].chart;
+            rims += painters[n].near(chart.x_min, chart.x_max, chart.z_min, chart.z_max) ? chart.rims.size() : 0;
+        }
+        fine = fine && rims <= FINE_MOST;
     }
     for (size_t n = std::min<size_t>(areas.size(), 255); n-- > 0;) { // (the first area last: on top)
         const ChartArea &area = areas[n];
@@ -800,6 +835,11 @@ void chart_mesh(std::span<const ChartArea> areas, const ChartLook &look, ChartMe
         // A floor goes by its farthest corner, a rim or a line by its nearest and one step nearer still, so that no
         // floor it stands on is drawn after it
         const auto add = [&](size_t index, int kind, std::initializer_list<float> heights) {
+            if (look.levels_apart > 0 && n != 0 && std::all_of(heights.begin(), heights.end(), [&](float y) {
+                    return std::fabs(y + area.y - look.floor_y) > look.levels_apart;
+                })) {
+                return;
+            }
             int step = kind == 0 ? 0 : BUCKETS;
             for (float y : heights) {
                 const int at = Painter::bucket(y + area.y, look.floor_y);
@@ -821,7 +861,8 @@ void chart_mesh(std::span<const ChartArea> areas, const ChartLook &look, ChartMe
         const std::vector<ChartRim> &rims = fine ? chart.rims : chart.coarse_rims;
         for (size_t i = 0; i < rims.size(); i++) {
             const ChartRim &r = rims[i];
-            if (painter.near(std::min({r.p[0].x, r.p[1].x, r.p[2].x}), std::max({r.p[0].x, r.p[1].x, r.p[2].x}),
+            if (painter.lit(r) &&
+                painter.near(std::min({r.p[0].x, r.p[1].x, r.p[2].x}), std::max({r.p[0].x, r.p[1].x, r.p[2].x}),
                              std::min({r.p[0].z, r.p[1].z, r.p[2].z}), std::max({r.p[0].z, r.p[1].z, r.p[2].z}))) {
                 add(i, 1, {r.p[0].y, r.p[1].y, r.p[2].y});
             }

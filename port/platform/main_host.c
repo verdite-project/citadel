@@ -31,6 +31,7 @@
 #include "port/key_script.h"
 #include "port/log_ring.h"
 #include "port/pacing.h"
+#include "port/pickup_card.h"
 #include "port/platform.h"
 #include "port/play_priority.h"
 #include "port/profile_run.h"
@@ -159,7 +160,7 @@ static void usage(void) {
         "  --automap          a map of the area that fills in as you explore: M for the whole map, a minimap in\n"
         "                     a corner (docs/AUTOMAP.md)\n"
         "  --automap-cheats WHAT[,WHAT] the map also gives away: items, mechanisms, enemies,\n"
-        "                     reveal (each area whole)\n"
+        "                     reveal (every area, whole)\n"
         "  --extended-stats   what the game keeps and never shows: F6's panel, the hit log, the health bar of the\n"
         "                     creature last hit (docs/EXTENDED_STATS.md)\n"
         "  --event V:ID       (developers) ask for the game's menu ID at vblank V, as a map script does\n"
@@ -179,6 +180,9 @@ static void usage(void) {
         "                     700:E, 800:mouse.left, 900:pad.b:30 (repeatable; docs/CONTROLS.md)\n"
         "                     or the mouse in the menus: 700:move 320 200, 710:click, 720:wheel down 3\n"
         "  --menu-mouse on|off (developers) Mouse in Menus (on)\n"
+        "  --stat-tooltips on|off (developers) Stat Tooltips (on)\n"
+        "  --pickup-card on|off (developers) Pick-Up Card (on; with --press only when asked for)\n"
+        "  --hold-item V:ITEM (developers) hold that item up from vblank V, as when picking it up (repeatable)\n"
         "  --bind ACTION:INPUT (developers) bind an action's first key or controller slot, by settings.json's name and\n"
         "                     --key's, e.g. interact:Left Shift (repeatable)\n"
         "  --key-hints symbols|keys|xbox|playstation|nintendo (developers) the names the game's help lines give its\n"
@@ -280,6 +284,7 @@ static void set_defaults(void) {
     port_options.frame_rate = 60;
     port_options.game_speed_q = PORT_GAME_SPEED_LEAST_Q;
     port_options.hud_fade = PORT_HUD_FADE_OFF;
+    port_options.pickup_card = 1;
     port_options.crosshair = PORT_CROSSHAIR_OFF;
     port_options.difficulty = PORT_DIFFICULTY_ORIGINAL;
     port_options.pause_when_open = 1;
@@ -509,6 +514,14 @@ static void parse_options(int argc, char **argv) {
             port_automap.cheat_enemies = strstr(what, "enemies") != NULL;
         } else if (strcmp(arg, "--extended-stats") == 0) {
             port_options.extended_stats = 1;
+        } else if (strcmp(arg, "--pickup-card") == 0 && i + 1 < argc) {
+            port_options.pickup_card = strcmp(argv[++i], "off") != 0;
+            port_options.pickup_card_asked = 1;
+        } else if (strcmp(arg, "--hold-item") == 0 && i + 1 < argc) {
+            if (!port_pickup_card_add_test(argv[++i])) {
+                fprintf(stderr, "--hold-item %s: not VBLANK:ITEM\n", argv[i]);
+                exit(2);
+            }
         } else if (strcmp(arg, "--vsync") == 0) {
             port_options.vsync = 1;
         } else if (strcmp(arg, "--adaptive-sync") == 0) {
@@ -561,6 +574,11 @@ static void parse_options(int argc, char **argv) {
             PortControls controls = *port_controls();
 
             controls.menu_mouse = strcmp(argv[++i], "off") != 0;
+            port_controls_set(&controls);
+        } else if (strcmp(arg, "--stat-tooltips") == 0 && i + 1 < argc) {
+            PortControls controls = *port_controls();
+
+            controls.stat_tips = strcmp(argv[++i], "off") != 0;
             port_controls_set(&controls);
         } else if (strcmp(arg, "--bind") == 0 && i + 1 < argc) {
             if (!bind_action(argv[++i])) {

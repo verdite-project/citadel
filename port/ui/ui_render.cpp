@@ -32,6 +32,7 @@ void Recorder::begin_frame(int width, int height) {
     frame_.vertices.clear();
     frame_.indices.clear();
     frame_.draws.clear();
+    frame_.drawings.clear();
     frame_.uploads = std::move(held_uploads_);
     frame_.releases = std::move(held_releases_);
     held_uploads_.clear();
@@ -49,6 +50,12 @@ TextureId Recorder::add_upload(TextureUpload upload) {
     std::vector<TextureUpload> &to = recording_ ? frame_.uploads : held_uploads_;
     to.push_back(std::move(upload));
     return to.back().id;
+}
+
+TextureId Recorder::draw_texture(TextureDrawing what) {
+    what.id = what.id != 0 ? what.id : next_texture_++;
+    frame_.drawings.push_back(std::move(what));
+    return frame_.drawings.back().id;
 }
 
 Rml::CompiledGeometryHandle Recorder::CompileGeometry(Rml::Span<const Rml::Vertex> vertices,

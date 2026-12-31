@@ -830,6 +830,7 @@ static void hold_game(void) {
             mixed_s = now_s;
             se_player_menu_mix(); /* (the menu's sounds play on: AUDIO_LINE_MENU) */
         }
+        port_automap_held_poll(); /* (the areas the map's cheats show go on being read) */
         show();
         left_s = 1.0 / (hz >= 60.0 ? hz : 60.0) - (hz > 60.0 ? port_wall_seconds() - now_s : 0.0);
         if (left_s > 0.0) {

@@ -132,6 +132,22 @@ Each entry gives its place as it is drawn (`Ui_MouseEntry`), in the part of the 
 picture. What the mouse does goes in as the menu's own input: its cursor, or a button. `STA_MENU_MOUSE_LOG=1`
 (developers) writes the places whenever they change.
 
+**Stat tooltips**: the pointer held on a stat for a quarter of a second shows what the stat does, in every menu that
+has it: HP, MP, Total weight, the eight attributes, the six attack values, Durability and Weight (the status menu, the
+equipment, the shops and repairs, the merchant, the items and the Soul Pot, the databook's items). Controls > Stat
+Tooltips, `stat_tooltips`, on by default; it needs Mouse in Menus.
+
+- The next stat's shows at once. It goes when the pointer leaves, with a press of a key or the controller (until the
+  pointer moves), while the menu slides, and under a message box.
+- A stat is no entry: passing over it moves no cursor and makes no sound, a click on it does nothing, and an entry or a
+  button on it goes first. The Soul Pot's rows are both.
+- The menus say where they draw their stats (`StatTip_Row` and the others in `src/game/ui/stat_tips.c`, `ui.patch`), as
+  they do their entries. `port/platform/stat_tips.c` has when one shows, where (beside the stat, off the other stats
+  if it can, whole in the picture) and how its text is broken; `port/platform/stat_tips_text.c` the texts, English and
+  Japanese. The plate (`src/game/ui/tip_panel.c`) is the game's own art: the message box's stone in the equipment
+  slots' beaded frame, with the menus' font.
+- What each text rests on: docs/PLAYER_MENU.md, "What the stat tooltips say".
+
 ## The port's own
 
 | Action | Keys | Controller |
@@ -218,13 +234,13 @@ bindings, window or no window (`port/include/port/key_script.h`): `--key 900:Tab
 1100:pad.b:30`, a binding's name with a full stop for its colon. `--press` gives the pad's buttons as the game reads
 them, past the bindings, and leaves the mouse out of the menus. `--key` moves it there too: `--key "900:move 450 390"`
 (640 across the picture, 448 down), `--key 910:click`, `--key "920:wheel down 3"`; `--menu-mouse off` is Mouse in
-Menus off. `--bind ACTION:INPUT` changes a binding for the run (`--bind "interact:Left Shift"`).
+Menus off, `--stat-tooltips off` Stat Tooltips. `--bind ACTION:INPUT` changes a binding for the run (`--bind "interact:Left Shift"`).
 
 The player menu's Key Bindings section (docs/PLAYER_MENU.md) chooses the preset and rebinds every action:
 `port_controls_set_binding`, and `port_controls_listen` for the next key, button or stick pushed most of the way,
 which `port_controls_event` takes in the window's event loop before the menus see it. Its Controls section sets the
 table's other settings (the right stick's inversion, the triggers' press point, mouse look, its sensitivity, invert
-Y, the mouse in the menus) by setting a changed copy of the table. `settings.json` keeps the table as the menu leaves it.
+Y, the mouse in the menus, the stat tooltips) by setting a changed copy of the table. `settings.json` keeps the table as the menu leaves it.
 
 ## Low-Latency Mouse Look
 

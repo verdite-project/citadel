@@ -72,7 +72,7 @@
 #endif
 
 #define STATE_MAGIC "STASTATE"
-#define STATE_VERSION 3 /* the draw records' skeletons, and the native frame's */
+#define STATE_VERSION 4 /* the native frame's shadow prisms by their points */
 #define BLOCK_SIZE 0x400000u
 #define MAX_SAVE_AT 64
 #define PATH_BYTES 1100

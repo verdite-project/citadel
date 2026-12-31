@@ -76,4 +76,10 @@ int port_menu_mouse_takes_left(void);
 /* A menu part's x in the picture, `section` a PORT_WIDESCREEN_* (widescreen.h's port_menu_place) */
 float port_menu_mouse_picture_x(int across, int down, int section, float x);
 
+/* ---- The tooltips' (port/include/port/stat_tips.h) -------------------------------------------------------------- */
+/* Where the pointer is in the picture: 0 when it is away */
+int port_menu_mouse_at(float *x, float *y);
+/* 1 when something else than the attributes' rows can be picked there, in the last picture done */
+int port_menu_mouse_covers(float x, float y);
+
 #endif

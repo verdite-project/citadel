@@ -857,6 +857,8 @@ int get_hud_fade() { return port_options.hud_fade; }
 void set_hud_fade(int fade) { port_hud_fade_set(fade); }
 int get_extended_stats() { return port_options.extended_stats; }
 void set_extended_stats(int on) { port_stats_set_on(on); }
+int get_pickup_card() { return port_options.pickup_card; }
+void set_pickup_card(int on) { port_options.pickup_card = on; }
 int get_automap() { return port_automap.enabled; }
 void set_automap(int on) { port_automap_set_on(on); }
 bool automap_on() { return port_automap.enabled != 0; }
@@ -886,11 +888,16 @@ const SettingRow interface_rows[] = {
      "values, the ailments' time left and resistance, and the equipment's wear.\nThe hits dealt and taken show low "
      "on the left, and the health of the creature last hit at the top.",
      RowKind::toggle, off_on, {}, get_extended_stats, set_extended_stats},
+    {"Pick-Up Card",
+     "An item you hold up to take or put back shows its name, its description and its figures, as the game's menus "
+     "show them once you carry it.",
+     RowKind::toggle, off_on, {}, get_pickup_card, set_pickup_card},
     {"Automap",
      "A map drawn from the world's own floors and walls, that fills in with what you see as you explore. M shows "
-     "all of it, the game held under it: drag or arrows to move, the wheel to zoom, Page Up and Down for the levels "
-     "above and below. A minimap shows the part about you.\nPlaces you have saved, traded, healed or repaired at "
-     "are marked.",
+     "the whole of the place you are in, the game held under it: drag or arrows to move, the wheel to zoom, Page Up and "
+     "Down for the levels above and below. Click a way into another place to see its map: Backspace goes back, Home to "
+     "yours, Tab through them all. A minimap shows the part about you.\nPlaces you have saved, traded, healed or repaired at "
+     "are marked, and messages to read where you have been.",
      RowKind::toggle, off_on, {}, get_automap, set_automap},
     {"Minimap", "The part of the map about you, in a corner, while you play.", RowKind::toggle, off_on, {},
      get_minimap, set_minimap, nullptr, nullptr, nullptr, automap_on},
@@ -1002,6 +1009,13 @@ void set_mouse_lead(int on) {
     port_controls_set(&c);
 }
 
+bool mouse_in_menus_on() { return port_controls()->menu_mouse != 0; }
+int get_stat_tips() { return port_controls()->stat_tips; }
+void set_stat_tips(int on) {
+    PortControls c = controls_now();
+    c.stat_tips = on;
+    port_controls_set(&c);
+}
 int get_menu_mouse() { return port_controls()->menu_mouse; }
 void set_menu_mouse(int on) {
     PortControls c = controls_now();
@@ -1110,6 +1124,17 @@ const SettingRow controls_rows[] = {
      {},
      get_menu_mouse,
      set_menu_mouse},
+    {"Stat Tooltips",
+     "In the game's menus, the pointer held on a stat shows what the stat does. Needs Mouse in Menus.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_stat_tips,
+     set_stat_tips,
+     nullptr,
+     nullptr,
+     nullptr,
+     mouse_in_menus_on},
 };
 
 // ---- Key Bindings ---------------------------------------------------------------------------------------------------
@@ -1311,21 +1336,22 @@ const SettingRow cheats_rows[] = {
      RowKind::choice, crosshairs, {}, get_crosshair, set_crosshair},
     {"Map", "", RowKind::heading},
     {"Items on Map",
-     "The map also shows, where you have been, what lies there to take: items, remains to search and things that "
-     "hold an item.\nNeeds Interface's Automap.",
+     "The map also shows, where you have been (with Whole Map, everywhere), what lies there to take: items, remains "
+     "to search and things that hold an item.\nNeeds Interface's Automap.",
      RowKind::toggle, off_on, {}, get_map_items, set_map_items, nullptr, nullptr, nullptr, automap_on},
     {"Mechanisms on Map",
-     "The map also shows, where you have been, what can be worked: doors, levers, switches and the like.\nNeeds "
+     "The map also shows, where you have been (with Whole Map, everywhere), what can be worked: doors, levers, "
+     "switches and the like, and the places to save, trade, heal and repair that you have not used yet.\nNeeds "
      "Interface's Automap.",
      RowKind::toggle, off_on, {}, get_map_mechanisms, set_map_mechanisms, nullptr, nullptr, nullptr, automap_on},
     {"Enemies on Map",
-     "The map also shows, where you have been, the enemies that live there, where they are as they move, and a faint "
-     "ring where more may still appear, until those are killed too. (People who mean you no harm are on the map "
+     "The map also shows, where you have been (with Whole Map, everywhere), the enemies that live there, where they "
+     "are as they move, and a faint ring where more may still appear, until those are killed too. (People who mean you no harm are on the map "
      "without this.)\nNeeds Interface's Automap.",
      RowKind::toggle, off_on, {}, get_map_enemies, set_map_enemies, nullptr, nullptr, nullptr, automap_on},
     {"Whole Map",
-     "The areas you have been in are drawn whole, seen or not. What you have really seen is kept, and is shown "
-     "again once this is off.\nNeeds Interface's Automap.",
+     "Every place of the game has its map from the start, whole, been there or not, with the spots to save, trade, "
+     "heal and repair. What you have really seen is kept, and is all that shows again once this is off.\nNeeds Interface's Automap.",
      RowKind::toggle, off_on, {}, get_map_reveal, set_map_reveal, nullptr, nullptr, nullptr, automap_on},
     {"Teleport", "", RowKind::heading},
     {"Map Number", "The map to go to. Several maps can share a place's name.", RowKind::number, {}, {0, 0, 1},

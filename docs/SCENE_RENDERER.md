@@ -286,19 +286,35 @@ decided by a level of the copied depth). The scene renderer draws them the PC's 
   sampled onto the frame with `(Cs - Cd) * As + Cd`, TEXA's TA0 0; the vertex black: Enemies_DrawAll sets only its alpha, `patches/game/enemy.patch` the rest to 0).
   The volumes are placed on the frame by the copy's sprite.
 - At the stretch, in its place: the volumes counted into an R16 float image at the frame's own size, against the
-  frame's own depth, Z moved back by a bias (16 levels: a volume counts only where it is clearly in front, so
-  near-ties no longer blotch the bodies; 64 began to take real shadows; nearer than Z 2000 the bias grows with Z
-  squared, Z being the GS's 1/w, so that it stays about the same distance in the world: 225 levels at Z 7500, a
-  corpse at the player's feet, whose own volume otherwise flickered over its face and chest as it breathes); then
-  the frame moved by As (TA1 times the vertex's alpha) toward the game's Cs (the vertex's colour times the mask's
-  white texel, 248: black) where more subtract than add, the edge softened by a 3x3 tent of about a GS pixel.
-- In a picture between (`--frame-rate` 60 and up) the volumes move with the meshes: each vertex t of the way from the
-  frame before's (the same pass, as many vertices). Left where the frame had them, the shadows jumped at each game
-  frame while the bodies and the view moved smoothly under them. With instant mouse look the volumes are turned as
-  the batches are (`turn_screen_points`: each corner, a point on the frame through its main projection, turned by
-  the picture's turn about the eye; the frame before's first seen from the frame's view), and where the frame is
-  darkened is found from where the volumes are in that picture (`shadow_box`). Until 2026-12-12 they stayed where the
-  game's frame had them while the world under them turned to the hand: shadows dragged behind a turn and caught up.
+  frame's own depth; then the frame darkened (toward the stretch's colour, its vertex's times the mask's white texel,
+  248: black) where the count says shadow, the edge softened by a 3x3 tent of about a GS pixel.
+- The count is of the faces **behind** the frame's depth, not of those in front as the game's is. A closed volume's
+  faces add up to 0 along any line of sight, so the two say the same, but the faces behind are never near the eye.
+  Where the light is behind a body its shadow runs toward the player and past them: counted in front, everything
+  hung on the volume being closed right at the eye.
+- The frame's depth is first taken a little nearer than it is, so that a face lying about on a body's skin counts as
+  behind it: 16 levels of Z, and nearer than Z 2000 the same distance in the world, 4.2 units (without it near-ties
+  blotch the bodies; 64 levels far off began to take real shadows; a corpse at the player's feet flickered under its own
+  volume as it breathed). Seen from the dark side a body is therefore steadily in its own shadow, as in paraLLEl-GS. The
+  sum is made pixel by pixel, a distance off w, into a depth image of its own (`scn_shadow_depth.frag`,
+  `shadow_nearer_z`), so that the count keeps its early depth test (written from the count's own shader it cost 0.8 ms
+  at 2560x1440).
+  - Until 2026-12-30 it was subtracted from the volumes' Z at each vertex, as a multiple of Z squared: past Z 250,000 (4
+    units from the eye) more than Z itself. The volume's end at the eye fell out of the depth's range, behind
+    everything, and was not counted: a person swaying a step away, the light behind them, flipped between dark and lit
+    as their volume's corners passed the eye, and what lay outside the volume but behind its near faces was darkened:
+    sheets of shadow with straight edges over walls far from the body, for a picture or two.
+- The native prisms (`docs/NATIVE_RECORDS.md`) are placed homogeneous and whole: the GPU clips them. The game leaves
+  out a triangle with a corner off the picture and ends each edge at the first clip plane it crosses; a body's shadow
+  came apart as it went over the picture's edge. A face adds or subtracts by the way it is turned in the picture drawn.
+- In a picture between (`--frame-rate` 60 and up) the prisms move with the meshes: each corner t of the way from where
+  the frame before had it, before anything is clipped or divided by w, whichever way its triangle faced the light then.
+  With instant mouse look they are turned as the batches are (`turn_points`: each corner turned by the picture's turn
+  about the eye; the frame before's first seen from the frame's view). The volumes from the game's packets
+  (`STA_SHADOW_RECORD_FALLBACK=1`) are already divided and clipped: paired by the pass and its number of vertices,
+  turned by `turn_screen_points`. Where the frame is darkened is found from where the volumes are in that picture
+  (`shadow_box`). Until 2026-12-12 they stayed where the game's frame had them while the world under them turned to
+  the hand: shadows dragged behind a turn and caught up.
 - The shadow's colour was the PC's stack (Enemies_DrawAll's `Vec v` had only its alpha set): a dark blue on Windows,
   black on the PS2, where those stack words hold a return address and GsPkt_Flush's saved 0xE, denormals that come out
   0. Taken only when black, the blue one was left to the game's own stretch, drawn by the scene renderer as a long
@@ -307,7 +323,9 @@ decided by a level of the copied depth). The scene renderer draws them the PC's 
   level under in every 5-bit channel, by the blend's half-level move above; with the source made whole the mask is
   paraLLEl-GS's to 12 pixels of 65,536 and `STA_SHADOWS=ps2` draws the game's shadow as paraLLEl-GS does).
 - The game's own copy and volumes still draw (256x256: small); only its stretch is replaced. The step costs about 26 us
-  of GPU at 1x and 47 at 3x (RX 9070 XT), less than the stretch it replaces.
+  of GPU at 1x and 47 at 3x (RX 9070 XT), less than the stretch it replaces. The depth image and the volumes past the
+  picture's edges (2026-12-30) add about 0.1 ms at 2560x1440 with a body filling a third of the view and its shadow
+  all of it (1.2 ms the whole picture, RTX 5080).
 - `STA_SHADOWS=ps2`: the game's way, byte for byte as before. `STA_SHADOW_BIAS=Z`: another bias; `STA_SHADOW_BIAS_REF=Z`: another Z where it begins to grow (0: never).
 - The log at the end says how many shadows were drawn so.
 

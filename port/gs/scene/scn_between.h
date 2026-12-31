@@ -71,7 +71,13 @@ struct LeadCount {
 // left where they are on the screen, as a turn of the view leaves them
 LeadCount turn_ahead(std::vector<MeshMatrices> &matrices, const MouseLeadFrame &frame, MouseTurn ahead);
 
-// Triangles placed on the frame (the game's shadow volumes, the world's triangles VU1 kicked: ScreenPoints; three
+// The turn of points placed on the frame, homogeneous (ShadowPrism::Points), as turn_ahead turns the batches: seen
+// through the frame's main projection, the view turned on by `ahead` about the eye. Any point can be turned, one behind
+// the eye too. False when that projection cannot be turned.
+bool turn_points(std::span<std::array<float, 4>> points, const MouseLeadFrame &frame, MouseTurn ahead,
+                 const float offset[2]);
+
+// Triangles placed on the frame (the game's shadow volumes from its packets, the world's triangles VU1 kicked: ScreenPoints; three
 // points each: x, y the frame's GS pixels, less `offset`, its XYOFFSET; z the GS's), as turn_ahead turns the
 // batches: seen through the frame's main projection, the view turned on by `ahead` about the eye; with
 // PointTexture::perspective their S T Q too (divided by the turned point's w, not the frame's). A triangle with a

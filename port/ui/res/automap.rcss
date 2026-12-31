@@ -16,7 +16,7 @@ body {
 	height: 100%;
 }
 
-automap-plan, automap-sign, place {
+automap-plan, automap-sign {
 	display: block;
 }
 
@@ -91,7 +91,7 @@ automap-plan, automap-sign, place {
 	display: block;
 }
 
-#full-plan, #names {
+#full-plan {
 	position: absolute;
 	top: 0;
 	left: 0;
@@ -174,21 +174,67 @@ automap-sign {
 	color: #8790a0;
 }
 
-/* a place's name, in the middle of what was explored of it */
-place {
+/* another place than the player's is shown: the way back */
+#browse {
 	display: none;
 	position: absolute;
-	width: 240dp;
-	margin-left: -120dp;
-	margin-top: -10dp;
-	text-align: center;
-	font-size: 15dp;
-	color: #dde3ec;
-	font-effect: outline(2dp #0b0d10);
+	top: 56dp;
+	right: 24dp;
 }
 
-place.shown {
+#browse.shown {
 	display: block;
+}
+
+#back, #home {
+	display: inline-block;
+	margin-left: 8dp;
+	padding: 5dp 12dp 6dp 8dp;
+	background-color: #0b0d10f0;
+	border: 1dp #2f3540;
+	border-radius: 4dp;
+	font-size: 15dp;
+	color: #dde3ec;
+}
+
+#back.over, #home.over {
+	border-color: #a8c4e8;
+	color: #ffffff;
+	background-color: #1c2533f0;
+}
+
+#browse span.key {
+	display: inline;
+	margin-right: 8dp;
+	padding: 1dp 6dp 1dp 6dp;
+	border: 1dp #4a5464;
+	border-radius: 3dp;
+	font-size: 13dp;
+	color: #a8c4e8;
+}
+
+/* the way under the mouse, or just come in by */
+#lit {
+	display: none;
+	position: absolute;
+	width: 28dp;
+	height: 28dp;
+	border: 2dp #a8c4e8;
+	border-radius: 16dp;
+	background-color: #1c2533c0;
+}
+
+#lit.shown {
+	display: block;
+}
+
+#lit automap-sign {
+	position: absolute;
+	top: 4dp;
+	left: 4dp;
+	width: 20dp;
+	height: 20dp;
+	margin-right: 0;
 }
 
 /* the signs under the mouse, named */

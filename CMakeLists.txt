@@ -258,6 +258,8 @@ add_library(sta_port STATIC
     port/platform/stats.c
     port/platform/automap.c
     port/platform/automap_files.c
+    port/platform/automap_disc.c
+    port/platform/arc_file.c
     port/platform/adaptive_sync.c
     port/platform/refresh_clock.c
     port/platform/vertex_slots.c
@@ -281,6 +283,9 @@ add_library(sta_port STATIC
     port/platform/key_script.c
     port/platform/key_hints.c
     port/platform/menu_mouse.c
+    port/platform/stat_tips.c
+    port/platform/stat_tips_text.c
+    port/platform/pickup_card.c
     port/platform/dev_events.c
     port/platform/log_ring.c
     port/platform/captures.c
@@ -394,7 +399,7 @@ target_link_libraries(sta_native PRIVATE granite-volk granite-volk-headers sta_p
 # uses the native renderer's front end, memory layout, GPU timing and its upload and copy shaders.
 set(scene_shader_dir ${CMAKE_SOURCE_DIR}/port/gs/scene/shaders)
 set(scene_shader_headers)
-foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_shadow_count.vert scn_shadow_count.frag scn_shadow_apply.frag scn_spill.comp scn_decode.comp scn_scan.comp scn_fxaa.comp
+foreach(shader scn_draw.vert scn_mesh.vert scn_draw.frag scn_fill.vert scn_fill.frag scn_shadow_depth.frag scn_shadow_count.vert scn_shadow_count.frag scn_shadow_apply.frag scn_spill.comp scn_decode.comp scn_scan.comp scn_fxaa.comp
                scn_smaa_edges.comp scn_smaa_weights.comp scn_smaa_blend.comp scn_levels.comp scn_filter_check.comp
                scn_screen_scanlines.comp scn_screen_crt.comp scn_screen_crt_curved.comp scn_screen_hyllian_lines.comp
                scn_screen_hyllian.comp scn_screen_retro.comp scn_model.vert scn_model.geom scn_model.frag scn_model_check.comp)
@@ -526,7 +531,7 @@ if(SDL3_FOUND)
         port/ui/player_menu.cpp port/ui/menu_model.cpp port/ui/settings_rows.cpp port/ui/setting_row.cpp
         port/ui/setup_model.cpp port/ui/setup_pages.cpp port/ui/setup_view.cpp
         port/ui/rows_rml.cpp port/ui/stats_overlay.cpp port/ui/stats_text.cpp
-        port/ui/automap_view.cpp port/ui/automap_draw.cpp port/ui/automap_chart.cpp port/ui/pad_glyphs.cpp port/ui/menu_hint.cpp port/ui/overlay_check.cpp)
+        port/ui/automap_view.cpp port/ui/automap_draw.cpp port/ui/automap_chart.cpp port/ui/automap_places.cpp port/ui/pad_glyphs.cpp port/ui/menu_hint.cpp port/ui/overlay_check.cpp)
     target_include_directories(sta_overlay PRIVATE port/include port/ui)
     # (it calls back into the port: the host's load, the profile run, the log; CMake repeats the two static libraries)
     target_link_libraries(sta_overlay PRIVATE sta_subtitles sta_rmlui SDL3::SDL3 sta_zone_record sta_sampler sta_port sta_key_pictures)
@@ -624,6 +629,10 @@ add_executable(automap_test tests/automap_test.c port/platform/automap.c)
 target_include_directories(automap_test PRIVATE port/include)
 target_link_libraries(automap_test PRIVATE m)
 add_test(NAME automap COMMAND automap_test)
+add_executable(arc_file_test tests/arc_file_test.c port/platform/arc_file.c)
+target_include_directories(arc_file_test PRIVATE port/include)
+target_compile_options(arc_file_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME arc_file COMMAND arc_file_test)
 add_executable(teleport_test tests/teleport_test.c port/platform/teleport.c)
 target_include_directories(teleport_test PRIVATE port/include)
 target_compile_options(teleport_test PRIVATE -Wall -Wextra -Wshadow)
@@ -723,7 +732,8 @@ target_include_directories(ui_stats_test PRIVATE port/ui port/include)
 set_target_properties(ui_stats_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(ui_stats_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME ui_stats COMMAND ui_stats_test)
-add_executable(ui_automap_test tests/ui_automap_test.cpp port/ui/automap_draw.cpp port/ui/automap_chart.cpp)
+add_executable(ui_automap_test tests/ui_automap_test.cpp port/ui/automap_draw.cpp port/ui/automap_chart.cpp
+    port/ui/automap_places.cpp)
 target_include_directories(ui_automap_test PRIVATE port/ui port/include)
 set_target_properties(ui_automap_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_compile_options(ui_automap_test PRIVATE -Wall -Wextra -Wshadow)
@@ -868,6 +878,16 @@ add_executable(menu_mouse_test tests/menu_mouse_test.c port/platform/menu_mouse.
 target_include_directories(menu_mouse_test PRIVATE port/include)
 target_compile_options(menu_mouse_test PRIVATE -Wall -Wextra -Wshadow)
 add_test(NAME menu_mouse COMMAND menu_mouse_test)
+# the tooltips over its stats (port/include/port/stat_tips.h)
+add_executable(stat_tips_test tests/stat_tips_test.c port/platform/stat_tips.c port/platform/menu_mouse.c)
+target_include_directories(stat_tips_test PRIVATE port/include)
+target_compile_options(stat_tips_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME stat_tips COMMAND stat_tips_test)
+# the pick-up card (port/include/port/pickup_card.h)
+add_executable(pickup_card_test tests/pickup_card_test.c port/platform/pickup_card.c port/platform/stat_tips_text.c)
+target_include_directories(pickup_card_test PRIVATE port/include)
+target_compile_options(pickup_card_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME pickup_card COMMAND pickup_card_test)
 if(SDL3_FOUND) # the play actions' presets (port/include/port/play_controls.h): each plays as the game's Control Type
     add_executable(play_controls_test tests/play_controls_test.c port/platform/play_controls.c
                    port/platform/controls_sdl.c port/platform/key_script.c port/platform/key_hints.c
@@ -884,6 +904,9 @@ if(SDL3_FOUND) # the play actions' presets (port/include/port/play_controls.h): 
     target_compile_options(key_hints_test PRIVATE -Wall -Wextra -Wshadow)
     add_test(NAME key_hints COMMAND key_hints_test)
 endif()
+add_executable(libc_ps2_test tests/libc_ps2_test.c port/sdk/libc_ps2.c)
+target_include_directories(libc_ps2_test PRIVATE port/include)
+add_test(NAME libc_ps2 COMMAND libc_ps2_test)
 add_executable(vu1_programs_test tests/vu1_programs_test.c ${vu1_sources} port/platform/vif1.c port/platform/draw_census.c
     port/platform/draw_record.c port/platform/world_move.c port/platform/draw_record_check.c port/platform/ui_record.c)
 target_include_directories(vu1_programs_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)

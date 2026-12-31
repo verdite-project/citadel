@@ -1,17 +1,19 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f89cbc430
+index 0000000000000000000000000000000000000000..ff8b89abcad18c2ea90cb76f08a4e09abd63bc31
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,1071 @@
+@@ -0,0 +1,1328 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
-+   game's state; it changes nothing. */
++   game's state; it changes nothing. The areas not loaded: automap_disc.c, which has the same read from them. */
 +#include "actor.h"
++#include "automap_area.h"
 +#include "game/collision_mesh.h"
 +#include "game/enemy.h"
 +#include "game/gfx.h"
++#include "game/model.h"
 +#include "game/map.h"
 +#include "game/save.h"
 +#include "game/mdl.h"
@@ -26,6 +28,10 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +#define COLL_GROUPS 8
 +
 +typedef void (*Automap_TriangleFn)(const float corners[3][3], s32 floor, s32 type);
++
++/* what is known of the area looked at: the player's, but while automap_disc.c has its own read */
++static AutomapArea automap_players = { { { 0 } }, 0, -1, -1, -1 };
++AutomapArea *automap_of = &automap_players;
 +
 +/* The area's hit groups: where Coll_QueryMapCells finds them (PC: after the meshes, motions and tracks) */
 +static MdlHitGroup *Automap_HitGroups(MdlRes *model) {
@@ -171,26 +177,18 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +#define BREAKABLE_HIGH 340.0f
 +#define BREAKABLE_WIDE 390.0f
 +#define BREAKABLE_FLAT 0.65f /* as deep as this much of its width, at most */
-+#define BREAKABLE_WALLS 32
 +#define ANGLES 36 /* it may stand at any: looked at from each 5 degrees */
 +
 +/* it is a little narrower than its passage: drawn this much wider at each end, so that no floor shows beside it (past
 +   the passage's own walls there is none to show) */
 +#define BREAKABLE_MORE 120.0f
 +
-+typedef struct {
-+    s16 object;
-+    float along[2]; /* its width's direction, x and z */
-+    float middle, wide; /* along it */
-+} Automap_Breakable;
-+static Automap_Breakable automap_breakables[BREAKABLE_WALLS];
 +static const Automap_Breakable *automap_adding;
-+static s32 automap_breakable_count;
-+static s32 automap_breakable_area = -1; /* the area they are of */
 +
 +static struct {
 +    float low[ANGLES + 1], high[ANGLES + 1]; /* by angle, then its height */
 +    s32 walls, floors;
++    float deep; /* the least it measures any way (Automap_Side) */
 +} automap_size;
 +
 +static void Automap_Measure(const float corners[3][3], s32 floor, s32 type) {
@@ -218,29 +216,34 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +    }
 +}
 +
-+/* 1 when what was measured is as wide and high as a passage and flat, and has walls */
-+static s32 Automap_IsFlat(Automap_Breakable *out) {
-+    float deep = 0, wide = 0;
-+    s32 k;
++/* the way what was measured is widest across its flat side: its angle, and how it lies; -1 when it has no walls */
++static s32 Automap_Side(Automap_Breakable *out) {
++    s32 found = -1, k;
 +
-+    if (automap_size.walls == 0 || automap_size.high[ANGLES] - automap_size.low[ANGLES] < BREAKABLE_HIGH) {
-+        return 0;
++    if (automap_size.walls == 0) {
++        return -1;
 +    }
 +    for (k = 0; k < ANGLES; k++) {
 +        const float across = automap_size.high[k] - automap_size.low[k];
 +
-+        if (k == 0 || across < deep) {
++        if (k == 0 || across < automap_size.deep) {
 +            const s32 side = (k + ANGLES / 2) % ANGLES;
 +
-+            deep = across;
-+            wide = automap_size.high[side] - automap_size.low[side];
++            automap_size.deep = across;
++            found = side;
 +            out->along[0] = cosf((float)side * (3.14159265f / ANGLES));
 +            out->along[1] = sinf((float)side * (3.14159265f / ANGLES));
 +            out->middle = (automap_size.high[side] + automap_size.low[side]) * 0.5f;
-+            out->wide = wide;
++            out->wide = automap_size.high[side] - automap_size.low[side];
 +        }
 +    }
-+    return wide >= BREAKABLE_WIDE && deep <= wide * BREAKABLE_FLAT;
++    return found;
++}
++
++/* 1 when what was measured is as wide and high as a passage and flat, and has walls */
++static s32 Automap_IsFlat(Automap_Breakable *out) {
++    return Automap_Side(out) >= 0 && automap_size.high[ANGLES] - automap_size.low[ANGLES] >= BREAKABLE_HIGH &&
++           out->wide >= BREAKABLE_WIDE && automap_size.deep <= out->wide * BREAKABLE_FLAT;
 +}
 +
 +static s32 Automap_IsWall(Automap_Breakable *out) {
@@ -267,23 +270,23 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +static void Automap_FindBreakables(MapObjArea *area) {
 +    s32 i;
 +
-+    if (automap_breakable_area == area->id) {
++    if (automap_of->breakable_area == area->id) {
 +        return;
 +    }
-+    automap_breakable_area = area->id;
-+    automap_breakable_count = 0;
++    automap_of->breakable_area = area->id;
++    automap_of->breakable_count = 0;
 +    for (i = 0; area->entries != NULL && area->states != NULL && i < area->entry_count; i++) {
 +        MdlInst *inst;
 +
-+        if (automap_breakable_count == BREAKABLE_WALLS ||
++        if (automap_of->breakable_count == BREAKABLE_WALLS ||
 +                area->nodes[area->entries[i].node_index].type != MAP_OBJ_BREAKABLE ||
 +                (inst = Automap_SolidModel(area, i)) == NULL) {
 +            continue;
 +        }
 +        automap_size.walls = automap_size.floors = 0;
 +        Automap_ObjectTriangles(area, i, inst, Automap_Measure);
-+        if (Automap_IsWall(&automap_breakables[automap_breakable_count])) {
-+            automap_breakables[automap_breakable_count++].object = (s16)i;
++        if (Automap_IsWall(&automap_of->breakables[automap_of->breakable_count])) {
++            automap_of->breakables[automap_of->breakable_count++].object = (s16)i;
 +        }
 +    }
 +}
@@ -314,11 +317,9 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +}
 +
 +/* Which of the area's parts are there to stand on and be stopped by (scripts take them away and put them back:
-+   MapCmd_SetPartFlag) and which of its walls that break still stand, as a number never 0; the one each area was last
-+   built with */
-+static u32 automap_built_parts[256];
-+
-+static u32 Automap_Parts(MapObjArea *area) {
++   MapCmd_SetPartFlag) and which of its walls that break still stand, as a number never 0
++   (port_automap_build_parts) */
++u32 Automap_Parts(MapObjArea *area) {
 +    MdlInst *inst = *area->part_states->model;
 +    u32 hash = 2166136261u;
 +    s32 i;
@@ -329,8 +330,8 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +        hash = (hash ^ (state->flags.f.collidable && !state->flags.f.no_collision)) * 16777619u;
 +    }
 +    Automap_FindBreakables(area);
-+    for (i = 0; i < automap_breakable_count; i++) {
-+        hash = (hash ^ (u32)(Automap_Stands(area, automap_breakables[i].object) != 0)) * 16777619u;
++    for (i = 0; i < automap_of->breakable_count; i++) {
++        hash = (hash ^ (u32)(Automap_Stands(area, automap_of->breakables[i].object) != 0)) * 16777619u;
 +    }
 +    return hash | 1u;
 +}
@@ -369,7 +370,7 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +   read too. One that only went out of reach is not counted. Left out: people (one who is not there yet would be given
 +   away), and a spot for more than the 15 the save's four bits can count, which never runs out */
 +#define SPAWN_COUNT_MOST 15
-+static void Automap_Spawns(MapObjArea *area) {
++void Automap_Spawns(MapObjArea *area) {
 +    PortAutomapSpawn list[PORT_AUTOMAP_SPAWNS];
 +    s32 count = 0, i;
 +
@@ -407,34 +408,38 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +    return 0;
 +}
 +
-+/* how many each spot of every area known has left now */
-+static void Automap_SpawnsNow(void) {
-+    s32 i, k, n;
++/* how many each spot of area `map` has left now */
++void Automap_SpawnsLeft(s32 map) {
++    const PortAutomapSpawn *list = NULL;
++    const s32 count = port_automap_spawns_of(map, &list);
++    MapObjArea *area = NULL;
++    s32 k, n;
 +
-+    for (i = 0; i < port_automap_area_count(); i++) {
-+        const s32 map = port_automap_area_at(i);
-+        const PortAutomapSpawn *list = NULL;
-+        const s32 count = port_automap_spawns_of(map, &list);
-+        MapObjArea *area = NULL;
-+
-+        for (k = 0; k < 2; k++) {
-+            if (map_areas[k] != NULL && *map_areas[k] != NULL && (*map_areas[k])->id == map &&
-+                    (*map_areas[k])->flags.f.active) {
-+                area = *map_areas[k];
-+            }
++    for (k = 0; k < 2; k++) {
++        if (map_areas[k] != NULL && *map_areas[k] != NULL && (*map_areas[k])->id == map &&
++                (*map_areas[k])->flags.f.active) {
++            area = *map_areas[k];
 +        }
-+        for (n = 0; n < count; n++) {
-+            const s32 left = list[n].most - (s32)MapState_GetCounter(map, (s16)list[n].id);
++    }
++    for (n = 0; n < count; n++) {
++        const s32 left = list[n].most - (s32)MapState_GetCounter(map, (s16)list[n].id);
 +
-+            port_automap_spawn_now(map, n, left > 0 ? left : 0, area != NULL && Automap_SpawnIsOut(area, list[n].id));
-+        }
++        port_automap_spawn_now(map, n, left > 0 ? left : 0, area != NULL && Automap_SpawnIsOut(area, list[n].id));
 +    }
 +}
 +
-+static void Automap_Build(MapObjArea *area) {
++static void Automap_SpawnsNow(void) {
 +    s32 i;
 +
-+    automap_built_parts[area->id & 0xFF] = Automap_Parts(area);
++    for (i = 0; i < port_automap_area_count(); i++) {
++        Automap_SpawnsLeft(port_automap_area_at(i));
++    }
++}
++
++void Automap_Build(MapObjArea *area, s32 aside) {
++    const u32 parts = Automap_Parts(area);
++    s32 i;
++
 +    automap_extent.floors = 0;
 +    Automap_EachTriangle(area, Automap_Extend);
 +    if (automap_extent.floors == 0) {
@@ -442,16 +447,21 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +    }
 +    port_automap_build_begin(area->id, automap_extent.x_min, automap_extent.z_min, automap_extent.x_max,
 +            automap_extent.z_max);
++    port_automap_build_parts(parts);
 +    Automap_EachTriangle(area, Automap_Add);
-+    for (i = 0; i < automap_breakable_count; i++) {
-+        MdlInst *inst = Automap_SolidModel(area, automap_breakables[i].object);
++    for (i = 0; i < automap_of->breakable_count; i++) {
++        MdlInst *inst = Automap_SolidModel(area, automap_of->breakables[i].object);
 +
-+        if (inst != NULL && Automap_Stands(area, automap_breakables[i].object)) {
-+            automap_adding = &automap_breakables[i];
-+            Automap_ObjectTriangles(area, automap_breakables[i].object, inst, Automap_AddBreakable);
++        if (inst != NULL && Automap_Stands(area, automap_of->breakables[i].object)) {
++            automap_adding = &automap_of->breakables[i];
++            Automap_ObjectTriangles(area, automap_of->breakables[i].object, inst, Automap_AddBreakable);
 +        }
 +    }
 +    Automap_Links(area);
++    if (aside) {
++        port_automap_build_end_aside();
++        return;
++    }
 +    port_automap_build_end();
 +    port_log("[automap] area %d: %d floor corners, x %.0f to %.0f, z %.0f to %.0f", area->id,
 +            automap_extent.floors, automap_extent.x_min, automap_extent.x_max, automap_extent.z_min,
@@ -465,20 +475,6 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +
 +static PortAutomapMarker automap_markers[PORT_AUTOMAP_MARKERS];
 +static s32 automap_marker_polls; /* polls since the markers were last looked at */
-+static s32 automap_marker_area = -1; /* the area they were last looked at in */
-+static u8 automap_mechanisms[1024]; /* by object: Automap_IsMechanism, for that area */
-+
-+/* The area's doors among those (Automap_IsDoorScript), by their number in automap_doors + 1 */
-+#define DOORS 64
-+typedef struct {
-+    s16 object;
-+    u8 measured; /* its shape as it stands closed is known: it is a door */
-+    Automap_Breakable shape;
-+    float across, y; /* its middle the other way than its width, and half way up */
-+} Automap_Door;
-+static u8 automap_door_of[1024];
-+static Automap_Door automap_doors[DOORS];
-+static s32 automap_door_count;
 +
 +/* What an object does when it is worked is in the area's script: for an object with a script id, the label
 +   id % 100 + 100 * the event, for each event of id / 100 (Event_CheckTrigger). Read here only, never run, and without
@@ -625,8 +621,8 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +    if (node->type == MAP_OBJ_TRIGGER && entry->flags.trigger_kind != MAP_OBJ_TRIGGER_NONE && node->flags.f.collidable) {
 +        return 1;
 +    }
-+    for (k = 0; k < automap_breakable_count; k++) {
-+        if (automap_breakables[k].object == i) {
++    for (k = 0; k < automap_of->breakable_count; k++) {
++        if (automap_of->breakables[k].object == i) {
 +            return 0; /* (a wall that breaks: nothing says that it is not one like any other) */
 +        }
 +    }
@@ -638,68 +634,192 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +           ((events & EVENT_USE) != 0 && Automap_ScriptMoves(*area->script, entry->id % 100 + EVENT_USE * 100));
 +}
 +
++/* ---- Messages ---- */
++/* A script that shows a line of its area's own or a picture (what each command counts as: port_automap_to_read), and
++   does nothing else at all but wait. One that does anything besides, whatever it is, ends the look */
++static s32 Automap_CommandSays(const u32 *command, void *with) {
++    const u32 op = *command >> 16;
++    s32 read;
++
++    switch (op) {
++    case SCR_OP_WAIT:
++    case SCR_OP_CALL:
++    case SCR_OP_RETURN:
++    case SCR_OP_IF:
++    case SCR_OP_194:
++    case SCR_OP_YIELD:
++    case SCR_OP_ARITH:
++    case SCR_OP_JUMP:
++        return 0;
++    }
++    if (op < SCR_CMD_BASE_MAP) {
++        return 1;
++    }
++    read = port_automap_to_read((s32)op - SCR_CMD_BASE_MAP, Automap_ScriptNumber(command, 0));
++    *(s32 *)with |= read > 0;
++    return read < 0;
++}
++
++/* Something there to be read: an object that stays as it is, with a script for the use button only, which only shows the
++   line or the picture. (Not a door that says that it is locked, nor what is opened, worked or given something and also says so.) */
++static s32 Automap_IsMessage(MapObjArea *area, s32 i) {
++    MapObjEntry *entry = &area->entries[i];
++    s32 says = 0;
++
++    return area->nodes[entry->node_index].type == MAP_OBJ_STATIC && entry->id % 100 != 0 && entry->item_id <= 0 &&
++           entry->id / 100 == EVENT_USE && area->script != NULL && *area->script != NULL &&
++           (*area->script)->file != NULL &&
++           Automap_ScriptEach(*area->script, entry->id % 100 + EVENT_USE * 100, Automap_CommandSays, &says) == 0 && says;
++}
++
++/* ... that the player can see and read now (MapObj_CheckFacing) */
++static s32 Automap_MessageStands(const MapObjState *state) {
++    return state->visible && !state->status && !state->finished && !state->no_interact && state->alpha > 0.0f &&
++           state->model != NULL && *state->model != NULL;
++}
++
 +/* ---- Doors ---- */
 +/* What a door's script does and a lever's does not: it plays its own object's motions, and moves no other but by an
-+   event of that one's own (MapCmd_TriggerObject). A lever plays its own too, then moves the thing it works */
++   event of that one's own (MapCmd_TriggerObject). A lever plays its own too, then moves the thing it works. The leaves
++   of a wide gate each play the motions of all of them: those others are told apart below */
 +typedef struct {
 +    s32 area, id, own;
++    s32 leaves[DOOR_LEAVES], leaf_count; /* the others it plays motions of, by the number in their ids */
++    s32 shown; /* it shows or hides something: only a gate's may */
 +} Automap_Own;
++
++static s32 Automap_AddLeaf(Automap_Own *own, s32 id) {
++    s32 k;
++
++    for (k = 0; k < own->leaf_count; k++) {
++        if (own->leaves[k] == id) {
++            return 0;
++        }
++    }
++    if (own->leaf_count == DOOR_LEAVES) {
++        return 1;
++    }
++    own->leaves[own->leaf_count++] = id;
++    return 0;
++}
 +
 +static s32 Automap_CommandOwn(const u32 *command, void *with) {
 +    Automap_Own *own = with;
 +    const u32 op = *command >> 16;
 +
-+    if (op == SCR_CMD_BASE_MAP + 14 && Automap_ScriptNumber(command, 0) == own->area &&
-+            Automap_ScriptNumber(command, 1) == own->id) { /* MapCmd_SetObjectAnimFrame: area, id, motion */
++    if (op == SCR_CMD_BASE_MAP + 14 && Automap_ScriptNumber(command, 0) == own->area) {
++        /* MapCmd_SetObjectAnimFrame: area, id, motion */
++        if (Automap_ScriptNumber(command, 1) != own->id) {
++            return Automap_AddLeaf(own, Automap_ScriptNumber(command, 1));
++        }
 +        own->own = 1;
++        return 0;
++    }
++    if (op == SCR_CMD_BASE_MAP + 28 && Automap_ScriptNumber(command, 0) == own->area) {
++        own->shown = 1;
 +        return 0;
 +    }
 +    return op != SCR_CMD_BASE_MAP + 13 && Automap_CommandMoves(command);
 +}
 +
-+static s32 Automap_IsDoorScript(MapObjArea *area, s32 i) {
-+    MapObjEntry *entry = &area->entries[i];
++/* the object whose number in its id that is, when it is one the player works by hand itself, else -1 (a script's id is
++   the first object's that has it) */
++static s32 Automap_WorkedObject(MapObjArea *area, s32 id) {
++    s32 k;
++
++    for (k = 0; k < area->entry_count; k++) {
++        const MapObjEntry *entry = &area->entries[k];
++
++        if (entry->id % 100 == id) {
++            return area->nodes[entry->node_index].type == MAP_OBJ_STATIC && (entry->id / 100 & EVENT_USE) != 0 ? k : -1;
++        }
++    }
++    return -1;
++}
++
++/* 1 when it has a door's script: the door's object and its other leaves' */
++static s32 Automap_IsDoorScript(MapObjArea *area, s32 i, Automap_Door *door) {
 +    Automap_Own own;
 +    s32 k;
 +
++    memset(door, 0, sizeof(*door));
++    memset(&own, 0, sizeof(own));
 +    own.area = area->id;
-+    own.id = entry->id % 100;
-+    own.own = 0;
-+    if (area->nodes[entry->node_index].type != MAP_OBJ_STATIC || (entry->id / 100 & EVENT_USE) == 0) {
++    own.id = area->entries[i].id % 100;
++    if (Automap_WorkedObject(area, own.id) != i ||
++            Automap_ScriptEach(*area->script, (u32)own.id + EVENT_USE * 100, Automap_CommandOwn, &own) != 0 || !own.own ||
++            (own.shown && own.leaf_count == 0)) {
 +        return 0;
 +    }
-+    for (k = 0; k < i; k++) { /* (a script's id is the first object's that has it) */
-+        if (area->entries[k].id % 100 == own.id) {
++    door->object = (s16)i;
++    for (k = 0; k < own.leaf_count; k++) { /* (a lever's other is not worked by hand: a door, a lift, what it holds) */
++        const s32 leaf = Automap_WorkedObject(area, own.leaves[k]);
++
++        if (leaf < 0) {
 +            return 0;
 +        }
++        door->leaves[door->leaf_count++] = (s16)leaf;
 +    }
-+    return Automap_ScriptEach(*area->script, (u32)own.id + EVENT_USE * 100, Automap_CommandOwn, &own) == 0 && own.own;
++    return 1;
 +}
 +
-+/* 1 while the last motion its script had it play is the one that opens it (every door's in the game: 10 opens it, 11
-+   closes it) */
++/* The object's model as its door stands closed, however it stands now: a copy of it at the beginning of the motion that
++   opens it (every door's in the game: 10 opens it, 11 closes it). The game's own is only read */
 +#define DOOR_OPENS 10
-+static s32 Automap_DoorOpened(MapObjArea *area, s32 i, const MdlInst *inst) {
++#define DOOR_MODEL 0x8000
++static MdlInst *Automap_ClosedModel(MapObjArea *area, s32 i) {
++    static __attribute__((aligned(64))) u8 copy[DOOR_MODEL];
++    MdlInst *inst = Automap_SolidModel(area, i), *closed = (MdlInst *)copy;
 +    const MapObjAnimationMap *map = area->animations != NULL ? &area->animations[area->entries[i].node_index] : NULL;
++    size_t size;
 +
-+    return map != NULL && map->motion_ids != NULL && (u32)DOOR_OPENS < map->count &&
-+           map->motion_ids[DOOR_OPENS] == inst->motion && inst->frame != 0.0f; /* (0: it has not begun) */
++    if (inst == NULL || (*inst->res)->motion_count < 2 || !area->states[i].visible || map == NULL ||
++            map->motion_ids == NULL || (u32)DOOR_OPENS >= map->count) {
++        return NULL;
++    }
++    size = sizeof(MdlInst) + 2 * MDL_FRAME_SIZE(inst->bone_count);
++    if (size > sizeof(copy)) {
++        return NULL;
++    }
++    memcpy(copy, inst, size);
++    Mdl_AnimateAll(closed, map->motion_ids[DOOR_OPENS], 0.0f);
++    Mdl_UpdateBoneMatricesCur(closed, &area->states[i].transform);
++    return closed;
 +}
 +
-+/* It is a door when it also fills a passage as it stands closed: flat, and as wide and high. One that stands open as
-+   the area is come into is measured once it has closed (until then it is a mechanism) */
-+static void Automap_MeasureDoor(MapObjArea *area, Automap_Door *door) {
-+    MdlInst *inst = Automap_SolidModel(area, door->object);
-+    s32 k;
++static s32 Automap_MeasureClosed(MapObjArea *area, s32 i) {
++    MdlInst *closed = Automap_ClosedModel(area, i);
 +
-+    if (inst == NULL || (*inst->res)->motion_count < 2 || !Automap_Stands(area, door->object) ||
-+            Automap_DoorOpened(area, door->object, inst)) {
++    if (closed != NULL) {
++        Automap_ObjectTriangles(area, i, closed, Automap_Measure);
++    }
++    return closed != NULL;
++}
++
++/* It is a door when it also fills a passage as it stands closed, with its other leaves when it has some: flat, and as
++   wide and high as one that is gone through (port_automap_fills_passage: less than a wall that breaks) */
++static void Automap_MeasureDoor(MapObjArea *area, Automap_Door *door) {
++    s32 k, side;
++
++    automap_size.walls = automap_size.floors = 0;
++    if (!Automap_MeasureClosed(area, door->object)) {
 +        return;
 +    }
-+    automap_size.walls = automap_size.floors = 0;
-+    Automap_ObjectTriangles(area, door->object, inst, Automap_Measure);
-+    if (!Automap_IsFlat(&door->shape)) {
++    for (k = 0; k < door->leaf_count; k++) {
++        if (!Automap_MeasureClosed(area, door->leaves[k])) {
++            return;
++        }
++    }
++    side = Automap_Side(&door->shape);
++    if (side < 0 || !port_automap_fills_passage(door->shape.wide, automap_size.deep,
++                            automap_size.high[ANGLES] - automap_size.low[ANGLES])) {
 +        return;
++    }
++    if (door->leaf_count != 0) { /* (each leaf opens for itself) */
++        automap_size.walls = automap_size.floors = 0;
++        Automap_MeasureClosed(area, door->object);
++        door->shape.middle = (automap_size.high[side] + automap_size.low[side]) * 0.5f;
++        door->shape.wide = automap_size.high[side] - automap_size.low[side];
 +    }
 +    /* its middle a quarter turn on from its width */
 +    for (k = 0; k < ANGLES; k++) {
@@ -756,6 +876,9 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +    if (inst == NULL) {
 +        return 0;
 +    }
++    if (!Automap_Stands(area, door->object)) {
++        return 1; /* (a gate that was opened for good: nothing of it is met any more) */
++    }
 +    automap_looking = door;
 +    automap_door_met = 0;
 +    Automap_ObjectTriangles(area, door->object, inst, Automap_MeetDoor);
@@ -763,56 +886,174 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +}
 +
 +/* A door an item opens is locked while none of the saved flags its script asks after is set (when one says something
-+   else than that it was unlocked, "locked" is only left unsaid) */
++   else than that it was unlocked, "locked" is only left unsaid). Several doors may have their locks in one byte, a bit
++   each: which is this one's is what the item's script sets, and what the door's asks for is what it takes the byte
++   with. Of a gate's leaf only its own lock counts: the rest say whether the whole of it opens */
++#define ARITH_AND 0x704
++#define ARITH_OR 0x804
++#define ARITH_NUMBER 0x40000 /* an operand that is a number in the script itself */
 +typedef struct {
++    s32 map, byte, bits; /* its lock: 0 bits when not known */
++    u32 var, with;       /* the last variable a number was put to, and the number */
++    s32 only;            /* only that is asked after */
 +    s32 asked, set;
++    s32 pending;         /* a flag byte was read into var, its bits not yet judged */
++    s32 value;
 +} Automap_Flags;
 +
-+static s32 Automap_CommandFlags(const u32 *command, void *with) {
++/* that variable <op> a number: the number, else 0 */
++static s32 Automap_ArithNumber(const u32 *command, u32 what, u32 var) {
++    return *command >> 16 == SCR_OP_ARITH && (*command & 0xFFFF) >= 7 && command[5] == what && command[4] == var &&
++                           command[6] == ARITH_NUMBER
++                   ? (s32)(command[7] & 0xFF)
++                   : 0;
++}
++
++/* the item's script: the byte and bits it sets */
++static s32 Automap_CommandLock(const u32 *command, void *with) {
 +    Automap_Flags *flags = with;
++    const u32 op = *command >> 16;
 +
-+    if (*command >> 16 == SCR_CMD_BASE_MAP + 95) { /* MapCmd_GetFlagByte: map, byte */
-+        const s32 map = Automap_ScriptNumber(command, 0), byte = Automap_ScriptNumber(command, 1);
++    if (op == SCR_OP_ARITH && (*command & 0xFFFF) >= 7) {
++        const s32 bits = Automap_ArithNumber(command, ARITH_OR, command[2]);
 +
-+        flags->asked = 1;
-+        if (map < 0 || map > 200 || byte < 0 || byte > 32 ||
-+                ((u32)MapState_GetWord(map, (s16)(byte / 4)) >> (byte % 4 * 8) & 0xFF) != 0) {
-+            flags->set = 1;
++        if (bits != 0) {
++            flags->var = command[2];
++            flags->with = (u32)bits;
++        }
++    } else if (op == SCR_CMD_BASE_MAP + 94) { /* MapCmd_SetFlagByte: map, byte, value */
++        const s32 value = Automap_ScriptNumber(command, 2);
++        const s32 bits = value > 0 ? value & 0xFF : value < 0 && flags->with != 0 && command[6] == flags->var
++                                                                       ? (s32)flags->with
++                                                                       : 0;
++
++        if (bits != 0) {
++            flags->map = Automap_ScriptNumber(command, 0);
++            flags->byte = Automap_ScriptNumber(command, 1);
++            flags->bits = bits;
++            return 1;
 +        }
 +    }
 +    return 0;
 +}
 +
-+static s32 Automap_DoorIsLocked(MapObjArea *area, s32 i) {
-+    MapObjEntry *entry = &area->entries[i];
-+    Automap_Flags flags = { 0, 0 };
++static void Automap_JudgeFlag(Automap_Flags *flags, s32 bits) {
++    flags->set |= flags->pending && (flags->value & bits) != 0;
++    flags->pending = 0;
++}
 +
-+    if ((entry->id / 100 & EVENT_ITEM) == 0) {
++static s32 Automap_CommandFlags(const u32 *command, void *with) {
++    Automap_Flags *flags = with;
++    const s32 bits = flags->pending ? Automap_ArithNumber(command, ARITH_AND, flags->var) : 0;
++
++    Automap_JudgeFlag(flags, bits != 0 ? bits : 0xFF);
++    if (*command >> 16 == SCR_CMD_BASE_MAP + 95) { /* MapCmd_GetFlagByte: map, byte */
++        const s32 map = Automap_ScriptNumber(command, 0), byte = Automap_ScriptNumber(command, 1);
++        const s32 own = flags->bits != 0 && map == flags->map && byte == flags->byte;
++
++        flags->asked = 1;
++        Automap_FlagAsked(map, byte);
++        if (map < 0 || map > 200 || byte < 0 || byte > 32) {
++            flags->set |= !flags->only;
++            return 0;
++        }
++        flags->value = (s32)(((u32)MapState_GetWord(map, (s16)(byte / 4)) >> (byte % 4 * 8)) & 0xFF);
++        flags->var = command[6];
++        flags->pending = !flags->only;
++        if (own) {
++            flags->set |= (flags->value & flags->bits) != 0;
++            flags->pending = 0;
++        }
++    }
++    return 0;
++}
++
++static s32 Automap_DoorIsLocked(MapObjArea *area, const Automap_Door *door) {
++    const s32 id = area->entries[door->object].id;
++    Automap_Flags flags;
++
++    if ((id / 100 & EVENT_ITEM) == 0) {
 +        return 0;
 +    }
-+    Automap_ScriptEach(*area->script, entry->id % 100 + EVENT_USE * 100, Automap_CommandFlags, &flags);
++    memset(&flags, 0, sizeof(flags));
++    Automap_ScriptEach(*area->script, id % 100 + EVENT_ITEM * 100, Automap_CommandLock, &flags);
++    flags.only = door->leaf_count != 0 && flags.bits != 0;
++    Automap_ScriptEach(*area->script, id % 100 + EVENT_USE * 100, Automap_CommandFlags, &flags);
++    Automap_JudgeFlag(&flags, 0xFF);
 +    return flags.asked && !flags.set;
 +}
 +
-+/* The area's objects gone over once, as it is come into: which are mechanisms (their count), and which of those have a
-+   door's script */
++/* The area's objects gone over once, as it is come into: which are mechanisms (their count), which of those have a
++   door's script, and which are there to be read */
 +static s32 Automap_FindMechanisms(MapObjArea *area) {
 +    s32 count = 0, i;
 +
-+    automap_door_count = 0;
-+    for (i = 0; i < (s32)sizeof(automap_mechanisms); i++) {
-+        automap_mechanisms[i] = area->entries != NULL && i < area->entry_count && Automap_IsMechanism(area, i);
-+        automap_door_of[i] = 0;
-+        count += automap_mechanisms[i];
-+        if (automap_mechanisms[i] && automap_door_count < DOORS && Automap_IsDoorScript(area, i)) {
-+            Automap_Door *door = &automap_doors[automap_door_count++];
-+
-+            memset(door, 0, sizeof(*door));
-+            door->object = (s16)i;
-+            automap_door_of[i] = (u8)automap_door_count;
++    automap_of->door_count = 0;
++    for (i = 0; i < OBJECTS; i++) {
++        automap_of->mechanisms[i] = area->entries != NULL && i < area->entry_count && Automap_IsMechanism(area, i);
++        automap_of->messages[i] = area->entries != NULL && i < area->entry_count && !automap_of->mechanisms[i] &&
++                                  Automap_IsMessage(area, i);
++        automap_of->door_of[i] = 0;
++        count += automap_of->mechanisms[i];
++        if (automap_of->mechanisms[i] && automap_of->door_count < DOORS &&
++                Automap_IsDoorScript(area, i, &automap_of->doors[automap_of->door_count])) {
++            automap_of->door_of[i] = (u8)++automap_of->door_count;
 +        }
 +    }
 +    return count;
++}
++
++/* ---- Places to save, trade, heal and repair at ---- */
++/* The objects whose script, by any of their events, asks for one of those menus (MapCmd_RequestEvent): where
++   port_automap_place_used would mark them once used */
++static s32 Automap_CommandAsks(const u32 *command, void *with) {
++    if (*command >> 16 == SCR_CMD_BASE_MAP + 58) { /* MapCmd_RequestEvent */
++        const s32 asked = Automap_ScriptNumber(command, 0);
++
++        if (asked >= SCR_REQ_SAVE && asked <= SCR_REQ_REPAIR) {
++            *(s32 *)with |= 1 << asked;
++        }
++    }
++    return 0;
++}
++
++static void Automap_FindPlaces(MapObjArea *area) {
++    static const u8 kinds[] = { 0, PORT_AUTOMAP_PLACE_SAVE, PORT_AUTOMAP_PLACE_MERCHANT, PORT_AUTOMAP_PLACE_HEAL,
++        PORT_AUTOMAP_PLACE_REPAIR }; /* by ScrRequest */
++    PortAutomapPlace list[PORT_AUTOMAP_PLACES];
++    s32 count = 0, i, k, n, event;
++
++    for (i = 0; area->entries != NULL && area->script != NULL && *area->script != NULL &&
++            (*area->script)->file != NULL && i < area->entry_count; i++) {
++        const MapObjEntry *entry = &area->entries[i];
++        const MapTransform *place = (const MapTransform *)entry;
++        s32 asked = 0;
++
++        for (event = 1; entry->id % 100 != 0 && event <= EVENT_ITEM; event <<= 1) {
++            if ((entry->id / 100 & event) != 0) {
++                Automap_ScriptEach(*area->script, entry->id % 100 + event * 100, Automap_CommandAsks, &asked);
++            }
++        }
++        for (k = SCR_REQ_SAVE; k <= SCR_REQ_REPAIR; k++) {
++            if ((asked & 1 << k) == 0 || count == PORT_AUTOMAP_PLACES) {
++                continue;
++            }
++            for (n = 0; n < count; n++) { /* (one place may be made of several objects) */
++                if (list[n].kind == kinds[k] && fabsf(list[n].y - place->pos[1]) < PORT_AUTOMAP_PLACE_NEAR &&
++                        hypotf(list[n].x - place->pos[0], list[n].z - place->pos[2]) < PORT_AUTOMAP_PLACE_NEAR) {
++                    break;
++                }
++            }
++            if (n == count) {
++                list[count].kind = kinds[k];
++                list[count].x = place->pos[0];
++                list[count].y = place->pos[1];
++                list[count].z = place->pos[2];
++                count++;
++            }
++        }
++    }
++    port_automap_set_found(area->id, list, count);
 +}
 +
 +/* a placed object as a marker: what it is and whether it is done, or 0 when it is none of the kinds shown */
@@ -831,18 +1072,20 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +        m->item = entry->item_id;
 +        m->flags = state->opened || state->finished || state->status != MAP_OBJ_STATUS_IDLE ? PORT_AUTOMAP_MARK_DONE
 +                                                                                          : 0;
-+    } else if (i < (s32)sizeof(automap_mechanisms) && automap_mechanisms[i] && state->visible) {
-+        const Automap_Door *door = automap_door_of[i] != 0 ? &automap_doors[automap_door_of[i] - 1] : NULL;
++    } else if (i < OBJECTS && automap_of->mechanisms[i] && state->visible) {
++        const Automap_Door *door = automap_of->door_of[i] != 0 ? &automap_of->doors[automap_of->door_of[i] - 1] : NULL;
 +
 +        if (door != NULL && door->measured) {
 +            m->kind = PORT_AUTOMAP_MARK_DOOR;
 +            m->flags = Automap_DoorIsOpen(area, door)  ? PORT_AUTOMAP_MARK_OPEN
-+                       : Automap_DoorIsLocked(area, i) ? PORT_AUTOMAP_MARK_LOCKED
++                       : Automap_DoorIsLocked(area, door) ? PORT_AUTOMAP_MARK_LOCKED
 +                                                       : 0;
 +        } else {
 +            m->kind = PORT_AUTOMAP_MARK_MECHANISM;
 +            m->flags = state->triggered || state->finished ? PORT_AUTOMAP_MARK_DONE : 0;
 +        }
++    } else if (i < OBJECTS && automap_of->messages[i] && Automap_MessageStands(state)) {
++        m->kind = PORT_AUTOMAP_MARK_MESSAGE;
 +    } else {
 +        return 0;
 +    }
@@ -852,24 +1095,28 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +    return 1;
 +}
 +
-+static void Automap_Markers(MapObjArea *area) {
-+    const s32 came = automap_marker_area != area->id;
++void Automap_Markers(MapObjArea *area) {
++    const s32 came = automap_of->marker_area != area->id;
 +    s32 count = 0, mechanisms = 0, doors = 0, i;
 +
 +    if (came) {
 +        mechanisms = Automap_FindMechanisms(area);
 +    }
-+    for (i = 0; i < automap_door_count; i++) {
-+        if (!automap_doors[i].measured) {
-+            Automap_MeasureDoor(area, &automap_doors[i]);
++    for (i = 0; i < automap_of->door_count; i++) {
++        if (!automap_of->doors[i].measured) {
++            Automap_MeasureDoor(area, &automap_of->doors[i]);
 +        }
-+        doors += automap_doors[i].measured;
++        doors += automap_of->doors[i].measured;
 +    }
-+    if (came) {
++    if (came && automap_of == &automap_players) {
 +        port_log("[automap] area %d: %d mechanisms, %d of them doors, %d walls that break", area->id, mechanisms, doors,
-+                automap_breakable_count);
++                automap_of->breakable_count);
 +    }
-+    automap_marker_area = area->id;
++    automap_of->marker_area = area->id;
++    if (automap_of->places_area != area->id) {
++        automap_of->places_area = area->id;
++        Automap_FindPlaces(area);
++    }
 +    for (i = 0; area->items != NULL && area->item_states != NULL && i < area->ite_count; i++) {
 +        PortAutomapMarker *m = &automap_markers[count];
 +
@@ -1038,6 +1285,13 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +    }
 +}
 +
++/* while a menu holds the game (port_automap_held_poll) */
++static void Automap_Held(void) {
++    if (Player_Exists() && player_map_area != NULL && *player_map_area != NULL && (*player_map_area)->flags.f.active) {
++        Automap_DiscPoll(*player_map_area);
++    }
++}
++
 +void Automap_Poll(void) {
 +    PortAutomapPlayer player;
 +    MapObjArea *area;
@@ -1054,11 +1308,12 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +    if (!area->flags.f.active || area->moved_frames != 0 || area->part_states == NULL) {
 +        return; /* (not placed yet, or moving: the next frame) */
 +    }
-+    if (!port_automap_show(area->id) || automap_built_parts[area->id & 0xFF] != Automap_Parts(area)) {
-+        Automap_Build(area);
++    if (!port_automap_show(area->id) || port_automap_parts_of(area->id, 1) != Automap_Parts(area)) {
++        Automap_Build(area, 0);
++        automap_of->places_area = -1; /* (its markers and places are the plan's) */
 +    }
 +    ctl = &player_actor->body->ctl;
-+    if (automap_marker_area != area->id || ++automap_marker_polls >= MARKERS_EVERY) {
++    if (automap_of->marker_area != area->id || ++automap_marker_polls >= MARKERS_EVERY) {
 +        automap_marker_polls = 0;
 +        Automap_Markers(area);
 +        Automap_SpawnsNow();
@@ -1074,6 +1329,881 @@ index 0000000000000000000000000000000000000000..844ab7f2b26fea7d3f9836cddfd4c63f
 +    player.map = area->id;
 +    player.in_play = 1;
 +    port_automap_set_player(&player);
++    port_automap_set_filler(Automap_Held);
++    Automap_DiscPoll(area);
++}
+diff --git a/src/game/ui/automap_area.h b/src/game/ui/automap_area.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c7ef6771637a6ded2e6a8e96cb45613177c3c760
+--- /dev/null
++++ b/src/game/ui/automap_area.h
+@@ -0,0 +1,56 @@
++/* automap_area.h: PC-only. What automap.c takes from an area, and what automap_disc.c needs of it to have the same
++   taken from an area it read off the disc itself. */
++#ifndef GAME_UI_AUTOMAP_AREA_H
++#define GAME_UI_AUTOMAP_AREA_H
++
++#include "common.h"
++#include "game/map.h"
++
++#define BREAKABLE_WALLS 32
++#define DOORS 64
++#define DOOR_LEAVES 8 /* a gate's other leaves, at most */
++#define OBJECTS 1024
++
++typedef struct {
++    s16 object;
++    float along[2]; /* its width's direction, x and z */
++    float middle, wide; /* along it */
++} Automap_Breakable;
++
++typedef struct {
++    s16 object;
++    u8 measured; /* its shape as it stands closed is known: it is a door */
++    Automap_Breakable shape;
++    float across, y; /* its middle the other way than its width, and half way up */
++    s16 leaves[DOOR_LEAVES]; /* the gate's others, that it opens with */
++    s32 leaf_count;
++} Automap_Door;
++
++/* What is found out once about an area's objects, as it is come into */
++typedef struct {
++    Automap_Breakable breakables[BREAKABLE_WALLS]; /* its walls that break */
++    s32 breakable_count;
++    s32 breakable_area; /* the area they are of, -1 none */
++    s32 marker_area; /* the area the rest is of: its markers were last looked at there */
++    s32 places_area; /* the area whose places were found */
++    u8 mechanisms[OBJECTS]; /* by object: Automap_IsMechanism */
++    u8 messages[OBJECTS]; /* ... Automap_IsMessage */
++    u8 door_of[OBJECTS]; /* its number in doors + 1: Automap_IsDoorScript */
++    Automap_Door doors[DOORS];
++    s32 door_count;
++} AutomapArea;
++extern AutomapArea *automap_of;
++
++/* the area's floors, walls and links; `aside`: not the one the player is in, and nothing goes to a file */
++void Automap_Build(MapObjArea *area, s32 aside);
++u32 Automap_Parts(MapObjArea *area);
++void Automap_Spawns(MapObjArea *area);
++void Automap_SpawnsLeft(s32 map);
++void Automap_Markers(MapObjArea *area);
++
++/* once a game frame, `area` the player's: the areas not loaded that a cheat shows, read a step at a time */
++void Automap_DiscPoll(MapObjArea *area);
++/* a script asks after a saved flag: what was read of its area holds while that stays */
++void Automap_FlagAsked(s32 map, s32 byte);
++
++#endif
+diff --git a/src/game/ui/automap_disc.c b/src/game/ui/automap_disc.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..b2919ebb67a151b4182b6e244cccced3ee9ca22b
+--- /dev/null
++++ b/src/game/ui/automap_disc.c
+@@ -0,0 +1,805 @@
++/* automap_disc.c: PC-only. The areas the automap's cheats show without the player having been there: each one's file is
++   read off the disc apart from the game (port/platform/automap_disc.c), made into an area by the game's own functions
++   in memory of its own, set as the game would set it now (Map_OnAreaLoaded, MapObj_RestoreState, its script's first
++   event), and then automap.c takes from it what it takes from the area the player is in.
++
++   The game must not know. All of it is in the host's memory, outside the game's pools and what a save state keeps; the
++   few things of the game's that its functions touch on the way (KeptGame) are put back before each step ends, and of
++   the script's commands only those that move the area's own things are run. A step is short, a few a game frame. */
++#include "actor.h"
++#include "automap_area.h"
++#include "game/core.h"
++#include "game/gfx.h"
++#include "game/item.h"
++#include "game/map.h"
++#include "game/map_object.h"
++#include "game/mdl.h"
++#include "game/model.h"
++#include "game/save.h"
++#include "game/script.h"
++#include "game/ui.h"
++#include "sdk/math.h"
++#include "sdk/string.h"
++#include "port/automap.h"
++#include "port/platform.h"
++
++#define STEP_SECONDS 0.0015 /* a game frame's steps end once they took this long */
++#define CHECK_EVERY 10 /* game frames between looks at whether what was read still holds */
++#define AGAIN_SECONDS 3.0 /* one is read again this often at most: scripts elsewhere may count in its flags all the time */
++#define POOL_SIZE (24 << 20) /* (only what an area uses of it is ever touched) */
++#define POOL_BLOCKS 0x1000
++#define ASKED 48
++
++void Script_OpCompare(ScriptMgr *mgr, ScriptSlot *slot);
++
++/* The maps on the disc (their files, map/mNNNNm.stm): those the save keeps the state of */
++extern s16 map_state_ids[];
++#define MAPS 42
++
++typedef enum {
++    KNOWN_NOT = 0,
++    KNOWN_READ, /* its markers and places are as `state` tells */
++    KNOWN_LIVE, /* the area the player is in: automap.c looks at it itself */
++    KNOWN_NEVER /* its file is not there, or no use */
++} DiscKnown;
++
++typedef struct {
++    s32 known;
++    u32 state; /* Disc_State as it was read */
++    f64 read_at;
++    s32 plain; /* read with no cheat on: for its messages, its shape left as it was */
++    s32 asked_count;
++    struct {
++        u8 map, byte;
++    } asked[ASKED]; /* the saved flags its scripts asked after */
++    s32 item_count;
++    s16 items[64]; /* what lies there: a thing the player can carry no more of is not placed */
++} DiscArea;
++
++typedef enum {
++    STEP_FILE = 0, /* its file is being read */
++    STEP_MAKE,
++    STEP_SET,
++    STEP_SHAPE,
++    STEP_MARK
++} DiscStep;
++
++typedef struct {
++    s32 begun;
++    unsigned loads;
++    s32 polls;
++    DiscArea areas[MAPS];
++    /* what it took, told once all that is wanted is read */
++    f64 since, longest;
++    s32 read;
++    /* the one being read */
++    s32 at; /* in map_state_ids, -1 none */
++    s32 step;
++    u8 *file;
++    MemPoolBlock file_block;
++    MemPool pool;
++    MdlPool models;
++    MapObjArea area;
++    MapObjArea *handle;
++    ScriptMgr *script;
++    AutomapArea of;
++} Disc;
++
++static Disc *Disc_Get(void) {
++    Disc *disc = port_automap_disc_kept(0, sizeof(Disc));
++
++    if (disc != NULL && !disc->begun) {
++        disc->begun = 1;
++        disc->at = -1;
++        disc->loads = port_automap_loads();
++    }
++    return disc;
++}
++
++/* ---- What of the save it depends on ---- */
++static u32 Disc_Mix(u32 hash, const void *data, s32 size) {
++    const u8 *p = data;
++    s32 i;
++
++    for (i = 0; i < size; i++) {
++        hash = (hash ^ p[i]) * 16777619u;
++    }
++    return hash;
++}
++
++static s32 Disc_Slot(s32 map) {
++    s32 i;
++
++    for (i = 0; i < MAPS; i++) {
++        if (map_state_ids[i] == map) {
++            return i;
++        }
++    }
++    return -1;
++}
++
++static u32 Disc_State(const DiscArea *known, s32 map) {
++    const s32 slot = Disc_Slot(map), again = Save_GetNewGamePlus();
++    u32 hash = Disc_Mix(2166136261u, &again, sizeof(again));
++    s32 i;
++
++    if (slot >= 0) {
++        hash = Disc_Mix(hash, save_map->states[slot].bits, sizeof(save_map->states[slot].bits));
++        hash = Disc_Mix(hash, save_map->states[slot].fields, sizeof(save_map->states[slot].fields));
++    }
++    for (i = 0; i < known->asked_count; i++) {
++        const u8 value = (u8)((u32)MapState_GetWord(known->asked[i].map, (s16)(known->asked[i].byte / 4)) >>
++                              (known->asked[i].byte % 4 * 8));
++
++        hash = Disc_Mix(hash, &value, 1);
++    }
++    for (i = 0; i < known->item_count; i++) {
++        const u8 can = Inventory_CanObtain(known->items[i], 0) != 0;
++
++        hash = Disc_Mix(hash, &can, 1);
++    }
++    return hash;
++}
++
++void Automap_FlagAsked(s32 map, s32 byte) {
++    Disc *disc;
++    DiscArea *known;
++    s32 i;
++
++    disc = Disc_Get();
++    if (disc == NULL || automap_of != &disc->of || disc->at < 0 || map < 0 || map > 200 || byte < 0 || byte >= 32) {
++        return; /* (the player's own area is looked at again all the time) */
++    }
++    known = &disc->areas[disc->at];
++    for (i = 0; i < known->asked_count; i++) {
++        if (known->asked[i].map == map && known->asked[i].byte == byte) {
++            return;
++        }
++    }
++    if (known->asked_count < ASKED) {
++        known->asked[known->asked_count].map = (u8)map;
++        known->asked[known->asked_count].byte = (u8)byte;
++        known->asked_count++;
++    }
++}
++
++/* ---- The game's own, as it was ---- */
++typedef struct {
++    s32 buffer, stamps;
++    MapObjArea **areas[2];
++    ScriptMgr *mgr;
++    ScriptSlot *slot;
++    AutomapArea *of;
++    u8 vars_a[64], vars_b[64];
++    u8 scratchpad[0x4000];
++} KeptGame;
++
++static void Disc_Enter(Disc *disc, KeptGame *kept) {
++    kept->buffer = gs_dbuff_index;
++    kept->stamps = frame_inc_counter;
++    kept->areas[0] = map_areas[0];
++    kept->areas[1] = map_areas[1];
++    kept->mgr = script_cur_mgr;
++    kept->slot = script_cur_slot;
++    kept->of = automap_of;
++    memcpy(kept->vars_a, script_map_vars_a, sizeof(kept->vars_a));
++    memcpy(kept->vars_b, script_map_vars_b, sizeof(kept->vars_b));
++    memcpy(kept->scratchpad, ee_scratchpad, sizeof(kept->scratchpad));
++    gs_dbuff_index = 0;
++    map_areas[0] = &disc->handle; /* (the script's commands find the area by its number) */
++    map_areas[1] = NULL;
++    automap_of = &disc->of;
++}
++
++static void Disc_Leave(const KeptGame *kept) {
++    gs_dbuff_index = kept->buffer;
++    frame_inc_counter = kept->stamps;
++    map_areas[0] = kept->areas[0];
++    map_areas[1] = kept->areas[1];
++    script_cur_mgr = kept->mgr;
++    script_cur_slot = kept->slot;
++    automap_of = kept->of;
++    memcpy(script_map_vars_a, kept->vars_a, sizeof(kept->vars_a));
++    memcpy(script_map_vars_b, kept->vars_b, sizeof(kept->vars_b));
++    memcpy(ee_scratchpad, kept->scratchpad, sizeof(kept->scratchpad));
++}
++
++/* ---- Made (as Map_LoadTextures and Map_OnAreaLoaded, less what is drawn, heard or alive) ---- */
++static void Disc_PlaceParts(MapObjArea *area) {
++    MdlInst *inst = *area->part_states[0].model;
++    MdlFrame *frame = MDL_FRAME(inst, 0);
++    s32 i, k;
++
++    sceVu0CopyMatrix(&frame->bones[0].base, &mtx_identity);
++    sceVu0CopyMatrix(&frame->bones[0].m, &mtx_identity);
++    frame->bones[0].index = 0xFF;
++    frame->kind = (*area->res)->kind;
++    for (i = 0; i < area->part_count; i++) {
++        const MapPart *part = &area->parts[i];
++        MdlBone *bone = &frame->bones[i + 1];
++        f32 pos[4], rot[4], scale[4];
++
++        for (k = 0; k < 3; k++) {
++            pos[k] = part->pos[k];
++            rot[k] = FIX12_SCALE * part->rot[k];
++            scale[k] = FIX12_SCALE * u2f(part->scale[k]);
++        }
++        pos[3] = scale[3] = 1.0f;
++        rot[3] = 0.0f;
++        Mtx_Compose(&bone->base, (Vec *)pos, (Vec *)rot, (Vec *)scale);
++        sceVu0CopyMatrix(&bone->m, &bone->base);
++        bone->index = part->mesh_index == -1 ? 0xFF : part->mesh_index;
++        bone->coll_mesh = part->coll_mesh == -1 ? 0xFF : part->coll_mesh;
++        bone->parent = 0;
++        area->part_states[i].flags.f.collidable = 1;
++        area->part_states[i].flags.f.no_collision = 0;
++    }
++    Mdl_UpdateBoneMatricesCur(inst, &mtx_identity);
++}
++
++static s32 Disc_Make(Disc *disc) {
++    MapObjArea *area = &disc->area;
++    u8 *memory = port_automap_disc_kept(1, POOL_SIZE);
++    sptr objects;
++    s32 size;
++
++    if (memory == NULL) {
++        return 0;
++    }
++    Pool_Init(&disc->pool, memory, POOL_SIZE, POOL_BLOCKS);
++    disc->models.pool = &disc->pool;
++    Pool_InitList(&disc->pool, &disc->models.models);
++    Pool_InitList(&disc->pool, &disc->models.instances);
++    memset(&disc->file_block, 0, sizeof(disc->file_block));
++    disc->file_block.addr = disc->file_block.dest = disc->file;
++    memset(area, 0, sizeof(*area));
++    disc->handle = area;
++    area->id = map_state_ids[disc->at];
++    area->file = &disc->file_block;
++    if ((area->res = Mdl_Load(&disc->models, area->file)) == NULL) {
++        return 0;
++    }
++    objects = (sptr)Map_FindChunk(area, (sptr)disc->file, (sptr)disc->file);
++    if (area->part_count == 0 || area->sys_offset == 0) {
++        return 0;
++    }
++    /* (Map_ResetArea lays it out) */
++    size = area->part_count * sizeof(MapPartState) + area->spawn_count * sizeof(MapSpawnState) +
++           area->ite_count * sizeof(MapItemState) + area->entry_count * sizeof(MapObjState) +
++           area->ltd_count * sizeof(MdlLights) + area->animation_count * sizeof(MapObjAnimationMap) +
++           area->ltp_count * 4 + area->sfx_count * sizeof(MapSfxSlot) + 64;
++    if ((area->work = Pool_Alloc(&disc->pool, size)) == NULL) {
++        return 0;
++    }
++    Map_ResetArea(area);
++    area->part_states[0].model = Mdl_CreateInstance(&disc->models, area->res, -1, area->part_count);
++    if (area->part_states[0].model == NULL) {
++        return 0;
++    }
++    Disc_PlaceParts(area);
++    Map_InitObjects(area);
++    MapObj_Create(&disc->models, area, objects);
++    gs_dbuff_index = 0; /* (it goes through both) */
++    Map_ResetArea(area); /* (each model's motions, known now) */
++    if (area->scr_offset != 0) {
++        MemPoolBlock *block = Pool_Alloc(&disc->pool, SCRIPT_MGR_SIZE(SCRIPT_SLOTS_MAP));
++
++        if (block == NULL) {
++            return 0;
++        }
++        disc->script = (ScriptMgr *)block->addr;
++        area->script = &disc->script;
++        Script_InitContext(area->script, area->file, area->scr_offset, SCRIPT_SLOTS_MAP);
++    }
++    area->flags.f.active = 1;
++    return 1;
++}
++
++/* ---- Set as the save has it ---- */
++/* the model an object shows now, and its node (as MapObj_RestoreState finds them) */
++static MdlInst *Disc_Model(MapObjArea *area, s32 i, MapObjNode **node) {
++    MapObjState *state = &area->states[i];
++    MdlInst **handle = state->model;
++
++    *node = &area->nodes[area->entries[i].node_index];
++    if (state->status && (*node)->flags.f.has_alternate_model) {
++        *node = &area->nodes[(*node)->alternate_node_index];
++        handle = state->alternate_model;
++    }
++    return handle != NULL ? *handle : NULL;
++}
++
++/* MapObj_RestoreState, less the things that would lie about */
++static void Disc_RestoreObject(MapObjArea *area, s32 i) {
++    MapObjEntry *entry = &area->entries[i];
++    MapObjState *state = &area->states[i];
++    MapObjNode *node;
++    MdlInst *inst = Disc_Model(area, i, &node);
++    const s32 done = MapState_GetField(area->id, (u16)i) & 1;
++
++    if (inst != NULL && node->flags.f.idle_motion && (*inst->res)->motion_count != 0) {
++        if (entry->flags.mode == MAP_OBJ_ANIM_MODE_TRIGGER) {
++            MapObj_SetAnimFrame(area, i, 0, 0x80, 0.0f, 1.0f);
++        } else if (entry->flags.mode == MAP_OBJ_ANIM_MODE_IDLE) {
++            MapObj_SetAnimFrame(area, i, 0, 0, 0.0f, 1.0f);
++            state->idle_anim = 1;
++        }
++    }
++    if (!done) {
++        return;
++    }
++    switch (node->type) {
++    case MAP_OBJ_TRIGGER:
++        MapObj_SetAnimFrame(area, i, 0xB, 1, 0.0f, 1.0f);
++        state->triggered = 1;
++        break;
++    case MAP_OBJ_BREAKABLE:
++        state->status = MAP_OBJ_STATUS_FINISHED;
++        state->finished = 1;
++        (void)Disc_Model(area, i, &node);
++        if (state->model != NULL && (!node->flags.f.has_alternate_model || state->alternate_model != NULL)) {
++            MapObj_SetAnimFrame(area, i, 1, 1, 0.0f, 1.0f);
++        }
++        if (node->flags.f.fade_on_break) {
++            state->visible = 0;
++        }
++        break;
++    case MAP_OBJ_CONTAINER:
++        MapObj_SetAnimFrame(area, i, 0xA, 1, 0.0f, 1.0f);
++        state->opened = 1;
++        break;
++    case MAP_OBJ_CORPSE:
++        MapObj_SetAnimFrame(area, i, 0xA, 1, 0.0f, 1.0f);
++        state->searched = 1;
++        break;
++    }
++}
++
++/* Each object as it stands: a motion that plays once is over by the time anyone comes near */
++static void Disc_Pose(MapObjArea *area) {
++    s32 i;
++
++    for (i = 0; i < area->entry_count; i++) {
++        MapObjState *state = &area->states[i];
++        MapObjNode *node;
++        MdlInst *inst = Disc_Model(area, i, &node);
++
++        if (inst == NULL || inst->res == NULL || *inst->res == NULL) {
++            continue;
++        }
++        if (state->anim_playing && (*inst->res)->motion_count > 0) {
++            if (!state->anim_loop && !state->idle_anim) {
++                inst->frame = state->anim_reverse ? 0.0f : Mdl_GetMotionLength(*inst->res, inst->motion);
++            }
++            Mdl_AnimateAll(inst, inst->motion, inst->frame);
++        }
++        Mdl_UpdateBoneMatricesCur(inst, &state->transform);
++    }
++}
++
++static void Disc_PlaceItems(Disc *disc) {
++    MapObjArea *area = &disc->area;
++    DiscArea *known = &disc->areas[disc->at];
++    s32 i;
++
++    known->item_count = 0;
++    for (i = 0; i < area->ite_count; i++) {
++        const MapItem *item = &area->items[i];
++
++        if (known->item_count < (s32)(sizeof(known->items) / sizeof(known->items[0]))) {
++            known->items[known->item_count++] = (s16)item->item_id;
++        }
++        if ((!item->new_game_plus_only || Save_GetNewGamePlus()) && MapState_TestBit(area->id, (s16)i) == 0 &&
++                Inventory_CanObtain((s16)item->item_id, 0) != 0) {
++            area->item_states[i].object = (Obj3D *)area; /* (only that there is one is asked) */
++        }
++    }
++}
++
++/* ---- Its script's first event ---- */
++/* The area's script sets its doors and lifts by the saved flags as it is loaded. Run here as Script_RunAll and Script_Exec
++   run it, for its first frames; of the commands, those that move the area's own things or ask how things are. */
++#define FRAMES 90 /* (some go on for as long as the area is there) */
++#define COMMANDS 40000 /* at most */
++
++static void Disc_Command(MapObjArea *area, ScriptCmd *cmd) {
++    MapObjState *state;
++    s32 *out;
++    s32 i;
++
++    switch (cmd->op) {
++    case 8: /* ScrCmd_SetVar */
++    case 9: /* ScrCmd_GetVar */
++        if (cmd->args[0].v.uc < 15) {
++            scr_cmd_table[cmd->op](cmd);
++        }
++        return;
++    case SCR_CMD_BASE_MAP + 24: /* MapCmd_GetNewGamePlus */
++    case SCR_CMD_BASE_MAP + 33: /* MapCmd_ConvertIntFloat */
++    case SCR_CMD_BASE_MAP + 55: /* MapCmd_Sqrt */
++    case SCR_CMD_BASE_MAP + 76: /* MapCmd_SetPartFlag */
++        map_cmd_table[cmd->op - SCR_CMD_BASE_MAP](cmd);
++        return;
++    case SCR_CMD_BASE_MAP + 95: /* MapCmd_GetFlagByte */
++        Automap_FlagAsked(cmd->args[0].v.uc, cmd->args[1].v.uc);
++        map_cmd_table[cmd->op - SCR_CMD_BASE_MAP](cmd);
++        return;
++    case SCR_CMD_BASE_MAP + 17: /* MapCmd_GetFloorEntry */
++    case SCR_CMD_BASE_MAP + 18: /* MapCmd_GetFloorPart: as for a player who stands on none of its */
++    case SCR_CMD_BASE_MAP + 79: /* MapCmd_GetPlayerAreaId: as for one who has just come: some areas are laid only then */
++        if ((out = Script_GetArgPtr(cmd, 0)) != NULL) {
++            *out = cmd->op == SCR_CMD_BASE_MAP + 79 ? area->id : -1;
++        }
++        return;
++    }
++    /* the rest are of one object of the area */
++    if (cmd->op < SCR_CMD_BASE_MAP || (cmd->args[0].v.i & 0xFFFF) != area->id ||
++            (i = MapObj_FindEntryIndex(area->id, cmd->args[1].v.i & 0xFFFF)) < 0) {
++        return;
++    }
++    state = &area->states[i];
++    switch (cmd->op) {
++    case SCR_CMD_BASE_MAP + 11: /* MapCmd_GetObjectAnimLength */
++    case SCR_CMD_BASE_MAP + 14: /* MapCmd_SetObjectAnimFrame */
++    case SCR_CMD_BASE_MAP + 22: /* MapCmd_GetObjectPos */
++    case SCR_CMD_BASE_MAP + 23: /* MapCmd_SetObjectPos */
++    case SCR_CMD_BASE_MAP + 25: /* MapCmd_MoveObject */
++    case SCR_CMD_BASE_MAP + 26: /* MapCmd_RotateObjectRel */
++    case SCR_CMD_BASE_MAP + 27: /* MapCmd_RotateObject */
++    case SCR_CMD_BASE_MAP + 28: /* MapCmd_SetObjectsAlpha */
++    case SCR_CMD_BASE_MAP + 77: /* MapCmd_SetObjectIdleAnim */
++    case SCR_CMD_BASE_MAP + 78: /* MapCmd_SetObjectAnimLoop */
++        map_cmd_table[cmd->op - SCR_CMD_BASE_MAP](cmd);
++        break;
++    case SCR_CMD_BASE_MAP + 12: /* MapCmd_ResetObject, which writes in the save */
++        if (area->nodes[area->entries[i].node_index].type == MAP_OBJ_BREAKABLE) {
++            state->status = MAP_OBJ_STATUS_IDLE;
++            state->visible = 1;
++            state->finished = 0;
++        }
++        break;
++    case SCR_CMD_BASE_MAP + 13: /* MapCmd_TriggerObject, which does too */
++        if (area->nodes[area->entries[i].node_index].type == MAP_OBJ_BREAKABLE) {
++            state->status = MAP_OBJ_STATUS_FINISHED;
++            state->finished = 1;
++        }
++        break;
++    }
++}
++
++static s32 Disc_Pop(ScriptMgr *mgr, ScriptSlot *slot) {
++    ScriptFrame *frame;
++
++    if (slot->depth == 0) {
++        return 0;
++    }
++    frame = &slot->frames[--slot->depth];
++    slot->pc = (sptr)mgr->file->addr + frame->pc;
++    slot->label = frame->label;
++    slot->stack_base = frame->stack_base;
++    slot->stack_top = frame->stack_top;
++    return 1;
++}
++
++static s32 Disc_Push(ScriptMgr *mgr, ScriptSlot *slot) {
++    ScriptFrame *frame = &slot->frames[slot->depth];
++
++    if (slot->depth == 16) {
++        return 0;
++    }
++    frame->pc = (s32)(slot->pc - (sptr)mgr->file->addr);
++    frame->label = slot->label;
++    frame->stack_base = slot->stack_base;
++    frame->stack_top = slot->stack_top;
++    slot->depth++;
++    return 1;
++}
++
++static void Disc_Send(ScriptMgr *mgr, s32 event) {
++    u32 i;
++
++    if (Script_FindLabel(mgr, event & 0xFFFF) == -1) {
++        return;
++    }
++    for (i = 0; i < mgr->count; i++) {
++        if (mgr->slots[i].event == 0) {
++            Script_SendEvent(mgr, event, NULL);
++            return;
++        }
++    }
++}
++
++/* Script_Exec: until it waits (1) or ends (0) */
++static s32 Disc_RunSlot(MapObjArea *area, ScriptMgr *mgr, ScriptSlot *slot, s32 *commands) {
++    s32 i;
++
++    if (!Disc_Pop(mgr, slot)) {
++        return 0;
++    }
++    while (++*commands < COMMANDS) {
++        const u32 word = *slot->pcp, op = word >> 16, arg = word & 0xFFFF;
++        ScriptCmd cmd;
++
++        switch (op) {
++        case SCR_OP_LABEL:
++        case SCR_OP_194:
++            slot->pcp++;
++            continue;
++        case SCR_OP_YIELD:
++            slot->pcp++;
++            slot->wait = 0;
++            return Disc_Push(mgr, slot);
++        case SCR_OP_RETURN:
++            if (!Disc_Pop(mgr, slot)) {
++                return 0;
++            }
++            continue;
++        case SCR_OP_IF:
++            Script_OpCompare(mgr, slot);
++            continue;
++        case SCR_OP_JUMP:
++            slot->pcp += 1 + (s16)arg;
++            continue;
++        case SCR_OP_ARITH:
++            Script_OpArith(mgr, slot);
++            continue;
++        case SCR_OP_DATA:
++            slot->pcp += 2 + arg;
++            continue;
++        case SCR_OP_END:
++            return 0;
++        }
++        if (arg > 16) {
++            return 0; /* (none has as many) */
++        }
++        memset(&cmd, 0, sizeof(cmd));
++        cmd.op = (s32)op;
++        slot->pcp++;
++        for (i = 0; i < (s32)arg; i++, slot->pcp += 2) {
++            Script_FetchOperand(mgr, slot, slot->pcp, &cmd.args[i]);
++        }
++        if (op == SCR_OP_WAIT) {
++            slot->wait = cmd.args[0].v.i;
++            return Disc_Push(mgr, slot);
++        }
++        if (op == SCR_OP_CALL) {
++            const s32 label = Script_FindLabel(mgr, cmd.args[0].v.us);
++
++            if (label == -1 || !Disc_Push(mgr, slot)) {
++                return 0;
++            }
++            slot->label = label;
++            slot->pc = (sptr)mgr->file->addr + label;
++            slot->stack_base += slot->stack_top;
++            slot->stack_top = 0;
++        } else if (op == 6) { /* ScrCmd_SendEvent */
++            Disc_Send(mgr, cmd.args[0].v.i);
++        } else {
++            Disc_Command(area, &cmd);
++        }
++    }
++    return 0;
++}
++
++static void Disc_RunScript(MapObjArea *area) {
++    ScriptMgr *mgr = area->script != NULL ? *area->script : NULL;
++    s32 frame, commands = 0;
++    u32 i;
++
++    if (mgr == NULL) {
++        return;
++    }
++    script_cur_mgr = mgr;
++    Disc_Send(mgr, SCRIPT_EVENT_INIT);
++    for (frame = 0; frame < FRAMES && commands < COMMANDS; frame++) {
++        for (i = 0; i < mgr->count; i++) {
++            ScriptSlot *slot = &mgr->slots[i];
++
++            if (slot->event == 0) {
++                continue;
++            }
++            script_cur_slot = slot;
++            if (slot->wait > 0) {
++                slot->wait--;
++            } else if (!Disc_RunSlot(area, mgr, slot, &commands)) {
++                slot->event = 0;
++            }
++        }
++    }
++}
++
++/* ---- A step at a time ---- */
++static s32 Disc_Cheats(void) {
++    return port_automap.cheat_reveal || port_automap.cheat_items || port_automap.cheat_mechanisms;
++}
++
++static void Disc_Drop(Disc *disc) {
++    port_automap_disc_free(disc->file);
++    disc->file = NULL;
++    disc->at = -1;
++}
++
++/* its next step; 1 while there is one */
++static s32 Disc_Step(Disc *disc) {
++    MapObjArea *area = &disc->area;
++    DiscArea *known = &disc->areas[disc->at];
++    KeptGame kept;
++    s32 i, more = 1;
++
++    Disc_Enter(disc, &kept);
++    switch (disc->step) {
++    case STEP_MAKE:
++        if (!Disc_Make(disc)) {
++            port_log("[automap] area %d's file on the disc is no use", map_state_ids[disc->at]);
++            known->known = KNOWN_NEVER;
++            more = 0;
++        }
++        break;
++    case STEP_SET:
++        known->asked_count = 0;
++        for (i = 0; i < area->entry_count; i++) {
++            Disc_RestoreObject(area, i);
++        }
++        Disc_PlaceItems(disc);
++        Disc_RunScript(area);
++        Disc_Pose(area);
++        memset(&disc->of, 0, sizeof(disc->of));
++        disc->of.breakable_area = disc->of.marker_area = disc->of.places_area = -1;
++        break;
++    case STEP_SHAPE: {
++        const u32 parts = port_automap_parts_of(area->id, 0);
++
++        known->plain = !Disc_Cheats();
++        /* (one from its file only is as the player last saw it, and stays) */
++        if (known->plain && port_automap_area_seen(area->id)) {
++            break;
++        }
++        if (port_automap_plan_of(area->id) == NULL || (parts != 0 && parts != Automap_Parts(area))) {
++            Automap_Build(area, 1);
++        }
++        break;
++    }
++    case STEP_MARK: {
++        const PortAutomapSpawn *spawns;
++
++        if (port_automap_spawns_of(area->id, &spawns) == 0) { /* (they never change) */
++            Automap_Spawns(area);
++            Automap_SpawnsLeft(area->id);
++        }
++        Automap_Parts(area); /* (its walls that break are told apart from its mechanisms) */
++        Automap_Markers(area);
++        known->state = Disc_State(known, area->id);
++        known->known = KNOWN_READ;
++        known->read_at = port_wall_seconds();
++        more = 0;
++        break;
++    }
++    }
++    Disc_Leave(&kept);
++    disc->step++;
++    if (!more) {
++        Disc_Drop(disc);
++    }
++    return more;
++}
++
++/* ---- Which ---- */
++/* (with no cheat only what the map draws already, for the messages there, and what a place seen leads on into, for where
++   that is) */
++static s32 Disc_Wanted(s32 map) {
++    return port_automap.cheat_reveal ||
++           (port_automap_area_seen(map) ? Disc_Cheats() || port_automap_plan_of(map) != NULL
++                                        : port_automap_area_beside(map));
++}
++
++/* the next to read: those the player's area leads to first */
++static s32 Disc_Next(const Disc *disc, const MapObjArea *area) {
++    s32 best = -1, i, k;
++
++    for (i = 0; i < MAPS; i++) {
++        if (disc->areas[i].known != KNOWN_NOT || !Disc_Wanted(map_state_ids[i])) {
++            continue;
++        }
++        for (k = 0; area->sys != NULL && k < 16; k++) {
++            if (area->sys->links[k].id == map_state_ids[i]) {
++                return i;
++            }
++        }
++        if (best < 0) {
++            best = i;
++        }
++    }
++    return best;
++}
++
++/* What is known gone over: an area whose saved state is another now is read again; after a load,
++   what it had is not shown until it is */
++static void Disc_Check(Disc *disc, const MapObjArea *area) {
++    const s32 loaded = disc->loads != port_automap_loads();
++    const f64 now = port_wall_seconds();
++    s32 i;
++
++    disc->loads = port_automap_loads();
++    if (loaded && disc->at >= 0 && disc->step != STEP_FILE) {
++        Disc_Drop(disc);
++    }
++    for (i = 0; i < MAPS; i++) {
++        DiscArea *known = &disc->areas[i];
++        const s32 map = map_state_ids[i];
++
++        if (map == area->id) {
++            known->known = KNOWN_LIVE;
++        } else if (known->known == KNOWN_LIVE) {
++            known->known = KNOWN_NOT; /* (left: its signs stay until it is read) */
++        } else if (known->known == KNOWN_READ &&
++                   (port_automap_plan_of(map) == NULL || (known->plain && Disc_Cheats()) ||
++                           ((loaded || now - known->read_at > AGAIN_SECONDS) && known->state != Disc_State(known, map)))) {
++            known->known = KNOWN_NOT;
++            if (loaded) {
++                port_automap_set_markers(map, NULL, 0);
++            }
++        }
++    }
++}
++
++void Automap_DiscPoll(MapObjArea *area) {
++    const f64 from = port_wall_seconds();
++    Disc *disc;
++    s32 map;
++    size_t size;
++
++    if (area->sys == NULL || (disc = Disc_Get()) == NULL) {
++        return;
++    }
++    if (++disc->polls >= CHECK_EVERY || disc->loads != port_automap_loads() || disc->at < 0) {
++        disc->polls = 0;
++        Disc_Check(disc, area);
++    }
++    if (disc->at < 0) {
++        if ((disc->at = Disc_Next(disc, area)) < 0) {
++            if (disc->read > 8) { /* (not the few read again as their state changes) */
++                port_log("[automap] %d areas read off the disc in %.1f s, the longest step %.1f ms", disc->read,
++                        from - disc->since, disc->longest * 1000.0);
++            }
++            disc->read = 0;
++            return;
++        }
++        if (disc->read == 0) {
++            disc->since = from;
++            disc->longest = 0;
++        }
++        disc->read++;
++        disc->step = STEP_FILE;
++        if (!port_automap_disc_ask(map_state_ids[disc->at])) {
++            disc->at = -1;
++        }
++        return;
++    }
++    if (disc->step == STEP_FILE) {
++        if (!port_automap_disc_take(&map, &disc->file, &size)) {
++            return;
++        }
++        if (disc->file == NULL) {
++            port_log("[automap] area %d's file could not be read off the disc", map);
++            disc->areas[disc->at].known = KNOWN_NEVER;
++            disc->at = -1;
++            return;
++        }
++        disc->step = STEP_MAKE;
++    }
++    for (;;) {
++        const f64 began = port_wall_seconds();
++        const s32 step = disc->step, at = disc->at, more = Disc_Step(disc);
++        const f64 now = port_wall_seconds();
++
++        if (now - began > disc->longest) {
++            disc->longest = now - began;
++        }
++        if (now - began > 0.008) {
++            port_log("[automap] area %d step %d: %.1f ms", map_state_ids[at], step, (now - began) * 1000.0);
++        }
++        if (!more || now - from >= STEP_SECONDS) {
++            break;
++        }
++    }
 +}
 diff --git a/src/game/ui/databook.c b/src/game/ui/databook.c
 index 6a2e5aa63b88ed548abf1b06b7f6331a1a8e39aa..8e72258f7e27d1c165d5c7cdff58323b7165b408 100644
@@ -1311,18 +2441,19 @@ index 613363733a5f27d9024e25c180241108bfc40e3f..016fa2ea8e435c56f97314f54f502f02
              Snd_PlaySe(SE_MENU_SWITCH, ev->se_volume);
              ev->menu = MENU_DATABOOK;
 diff --git a/src/game/ui/databook_item_draw.c b/src/game/ui/databook_item_draw.c
-index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde89fc3628 100644
+index 95c8db47ea3016e62f75019da2e900028d9d15a5..f4fecd08b56ba414d6af799cf82f858db567ff7a 100644
 --- a/src/game/ui/databook_item_draw.c
 +++ b/src/game/ui/databook_item_draw.c
-@@ -11,6 +11,7 @@
+@@ -11,6 +11,8 @@
  #include "game/save.h"
  #include "game/sound.h"
  #include "game/input_port.h"
++#include "port/stat_tips.h"
 +#include "port/widescreen.h"
  
  DbItemPage dbitem_page;
  UiElem dbitem_window;
-@@ -77,6 +78,7 @@ void DbItem_Draw(MenuEvent *ev) {
+@@ -77,6 +79,7 @@ void DbItem_Draw(MenuEvent *ev) {
      text = DbItem_GetText(dbitem_ids[dbitem_page.cursor]);
      color.w = 0x80FFFFFF;
      color.b[3] = dbitem_page.alpha;
@@ -1330,7 +2461,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
      Text_Draw(622.0f, 17.0f, text, TEXT_ALIGN_RIGHT, color, 1.0f);
      UiAnim_UpdateAll();
      if (!(dbitem_angle <= -2.99f)) {
-@@ -85,7 +87,7 @@ void DbItem_Draw(MenuEvent *ev) {
+@@ -85,7 +88,7 @@ void DbItem_Draw(MenuEvent *ev) {
      }
  }
  
@@ -1339,7 +2470,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
  
  void DbItem_DrawStats(f32 angle) {
      u16 stats[8];
-@@ -146,6 +148,7 @@ void DbItem_DrawRing(s32 item, f32 angle) {
+@@ -146,6 +149,7 @@ void DbItem_DrawRing(s32 item, f32 angle) {
          {
              Vec2 center = { 0 };
  
@@ -1347,7 +2478,14 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
              if (elem.id == 100) {
                  center.x = -70.0f;
                  center.y = 276.0f;
-@@ -176,7 +179,7 @@ void DbItem_DrawRing(s32 item, f32 angle) {
+@@ -173,10 +177,14 @@ void DbItem_DrawRing(s32 item, f32 angle) {
+             }
+         }
+         Ui_DrawList(&elem, &groups[list->elems[i].group], DbItemProc_DrawInfo, item);
++        if (elem.id == 1 || elem.id == 2) { /* PC */
++            StatTip_Plate(elem.id == 1 ? STAT_TIP_DURABILITY : STAT_TIP_WEIGHT, &elem,
++                    &groups[list->elems[i].group]);
++        }
      }
  }
  
@@ -1356,7 +2494,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
      s32 item = (s16)arg;
      Mtx2 xform = dbitem_info_identity;
      char buf[256] = { 0 };
-@@ -204,7 +207,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
+@@ -204,7 +212,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
          color.w = 0x30808080;
          xform.x = spr->left;
          xform.y = spr->top;
@@ -1365,7 +2503,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
      }
  
      if (mode == 0x1F5) {
-@@ -219,7 +222,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
+@@ -219,7 +227,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
          color.w = 0x30808080;
          xform.x = spr->left;
          xform.y = spr->top;
@@ -1374,7 +2512,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
          break;
      case 0x12D:
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[11].sprites[pane + 15];
-@@ -228,7 +231,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
+@@ -228,7 +236,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
          xform.m[3] = 1.0f;
          xform.x = spr->left - 5.0f;
          xform.y = spr->top - 4.0f;
@@ -1383,7 +2521,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
          break;
      }
  
-@@ -298,6 +301,13 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
+@@ -298,6 +306,13 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
      }
  }
  
@@ -1397,7 +2535,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
  static void DbItem_UpdateList(MenuEvent *ev);
  
  void DbItem_Update(MenuEvent *ev) {
-@@ -314,7 +324,11 @@ void DbItem_Update(MenuEvent *ev) {
+@@ -314,7 +329,11 @@ void DbItem_Update(MenuEvent *ev) {
              dbitem_category = dbitem_page.next_list;
              DbItem_BuildList(dbitem_category);
              draw = dbitem_list_draw;
@@ -1409,7 +2547,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
              list.pos = -3.0f;
              list.place = DbItemProc_Place;
              list.elem_of = 0;
-@@ -352,7 +366,7 @@ static void DbItem_UpdateList(MenuEvent *ev) {
+@@ -352,7 +371,7 @@ static void DbItem_UpdateList(MenuEvent *ev) {
          DbItem_SetupList();
          break;
      case MENU_EV_IDLE:
@@ -1766,7 +2904,7 @@ index e24369c00ad5d04512db55fcb49c9e10f3303ad4..fa455c6b8f219c16097a9cbc2c2880bd
              if (buttons & PAD_UP) {
                  game_over_cursor_alpha = 0.0f;
 diff --git a/src/game/ui/hud_draw.c b/src/game/ui/hud_draw.c
-index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..abf870b43b955663b23bce28af6c65ad7479950f 100644
+index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..e5e98824f4329ba04dc299d2ffbfcb252bebfb90 100644
 --- a/src/game/ui/hud_draw.c
 +++ b/src/game/ui/hud_draw.c
 @@ -9,6 +9,9 @@
@@ -1779,7 +2917,7 @@ index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..abf870b43b955663b23bce28af6c65ad
  /* Layout element ids of the HUD's equipment slots (frontend.mnu, list 0; Hud_DrawEquipSlot
     matches them against the elements it draws). Each is one sprite of the HUD texture; the
     two-letter suffixes are the hand a sprite belongs to, the plain names the weapon slot's
-@@ -106,15 +109,42 @@ void Hud_ClearPipFades(void) {
+@@ -106,15 +109,43 @@ void Hud_ClearPipFades(void) {
      }
  }
  
@@ -1819,6 +2957,7 @@ index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..abf870b43b955663b23bce28af6c65ad
 +        Ui_SetAlphaClamped(0x80);
 +    }
 +    Hud_MarkWidescreen(PORT_WIDESCREEN_2D);
++    PickupCard_Draw(); /* PC: the item held up (pickup_card.c) */
  }
  
  static void Hud_DrawStatus(UiList *list, UiSpriteGroup *groups) {
@@ -1919,19 +3058,20 @@ index 8bfe1d769a4eb0d7723dab7a9ad33ab1da28577f..6b8090635860e4d58ab9cf90a7cc1e2c
 +    Draw_FileSprite(&rect, tex);
  }
 diff --git a/src/game/ui/item_menu_draw.c b/src/game/ui/item_menu_draw.c
-index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca9d800c3d 100644
+index ae19c918ca14806f15b82d5b33756035bf8f9905..cd9f5412a86bfa2f570f6075436e48fbcd8393f6 100644
 --- a/src/game/ui/item_menu_draw.c
 +++ b/src/game/ui/item_menu_draw.c
-@@ -11,6 +11,8 @@
+@@ -11,6 +11,9 @@
  #include "game/mdl.h"
  #include "game/ui_types.h"
  #include "game/input_port.h"
 +#include "port/menu_mouse.h"
++#include "port/stat_tips.h"
 +#include "port/widescreen.h"
  
  /* Not in item.h: its callers disagree on the id's type (s16 in two units, s32 elsewhere). */
  void Inventory_ChangeCount(s16 id, s32 n, s32 durability);
-@@ -21,7 +23,7 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev);
+@@ -21,7 +24,7 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev);
  static void ItemMenu_UpdateList(MenuEvent *ev);
  static void ItemMenu_BuildList(void);
  static void ItemMenuProc_Place(s32 row, UiAnimDraw *draw, UiAnimList *list);
@@ -1940,7 +3080,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
  /* Not in player.h: player.c calls it through an s32 prototype. */
  s16 Player_UseItem(s16);
  
-@@ -73,6 +75,7 @@ void ItemMenu_Draw(MenuEvent *ev) {
+@@ -73,6 +76,7 @@ void ItemMenu_Draw(MenuEvent *ev) {
          item = item_menu_items[item_menu.cursor];
          if (item > 0) {
              color.w = 0x80808080;
@@ -1948,7 +3088,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
              Text_Draw(622.0f, 17.0f, DbItem_GetTextInline(item), TEXT_ALIGN_RIGHT, color, 1.1f);
          }
      } else {
-@@ -83,10 +86,7 @@ void ItemMenu_Draw(MenuEvent *ev) {
+@@ -83,10 +87,7 @@ void ItemMenu_Draw(MenuEvent *ev) {
          UiAnim_UpdateAll();
          item_menu_draw_flag = 0;
          angle = -item_menu_angle / 1.5f;
@@ -1960,7 +3100,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
  
          ItemMenu_DrawRing(angle, item_shown);
          Menu_DrawFrame(-angle, 1, item_menu_count - 1, item_menu.cursor);
-@@ -104,10 +104,28 @@ void ItemMenu_Draw(MenuEvent *ev) {
+@@ -104,10 +105,28 @@ void ItemMenu_Draw(MenuEvent *ev) {
  
      dim_color.w = 0;
      dim_color.b[3] = item_menu_dim_alpha;
@@ -1989,7 +3129,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
  static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
      UiElem gauge_elem;
      UiElem value_elem;
-@@ -118,14 +136,20 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
+@@ -118,14 +137,20 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
      PlayerData *player;
      UiSpriteGroup *gauge_groups;
  
@@ -2010,7 +3150,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
      }
  
      value_list = MenuLayout_Get(LAYOUT_RES)->lists[11];
-@@ -135,10 +159,17 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
+@@ -135,10 +160,18 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
      for (i = 0; i < value_list->count; i++) {
          value_elem = value_list->elems[i];
          value_elem.ofs_x = x;
@@ -2025,10 +3165,11 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
 +                (s32)Menu_PackStatValue(
 +                        value_elem.id, player->stats, (u16 *)(0), soul_pot_points, (u16 *)(0)));
 +#endif
++        StatTip_Row(&value_elem, &value_groups[value_list->elems[i].group]); /* PC */
      }
  }
  
-@@ -155,6 +186,16 @@ static void ItemMenuProc_DrawSoulPot(UiSpriteDraw *spr, s32 elem_id, u32 mode) {
+@@ -155,6 +188,16 @@ static void ItemMenuProc_DrawSoulPot(UiSpriteDraw *spr, s32 elem_id, u32 mode) {
          return;
      }
  
@@ -2045,7 +3186,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
      if (item_menu.flags.f.b0 && soul_pot_cursor + 300 == mode) {
          Ui_DrawSideArrows(
                  spr->left - 6.0f, spr->top, 171.0f + spr->left, spr->top, 0.0f, 0.0f, 128.0f);
-@@ -175,6 +216,7 @@ static void ItemMenu_DrawRing(f32 angle, s32 item) {
+@@ -175,6 +218,7 @@ static void ItemMenu_DrawRing(f32 angle, s32 item) {
      Vec2 pos;
      f32 dist, rot, dir, dx, dy;
  
@@ -2053,7 +3194,17 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[0];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -207,7 +249,7 @@ static inline s32 ItemMenu_IsAmmoInline(ItemDefinition *def) {
+@@ -196,6 +240,9 @@ static void ItemMenu_DrawRing(f32 angle, s32 item) {
+             elem.y = 276.0f + dist * cosf(rot);
+         }
+         Ui_DrawList(&elem, &groups[list->elems[i].group], ItemMenuProc_DrawInfo, item);
++        if (i == 1) {
++            StatTip_Plate(STAT_TIP_WEIGHT, &elem, &groups[list->elems[i].group]); /* PC */
++        }
+     }
+ }
+ 
+@@ -207,7 +254,7 @@ static inline s32 ItemMenu_IsAmmoInline(ItemDefinition *def) {
      return 0;
  }
  
@@ -2062,7 +3213,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
      Mtx2 xform;
      UiColor count_color;
      UiColor weight_color;
-@@ -270,11 +312,18 @@ static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -270,11 +317,18 @@ static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[17];
          xform.x = spr->left;
          xform.y = spr->top;
@@ -2082,7 +3233,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
  void ItemMenu_Update(MenuEvent *ev) {
      UiAnimDraw draw;
      UiAnimList list;
-@@ -283,7 +332,11 @@ void ItemMenu_Update(MenuEvent *ev) {
+@@ -283,7 +337,11 @@ void ItemMenu_Update(MenuEvent *ev) {
          item_menu.cursor = 0;
          ItemMenu_BuildList();
          draw = item_menu_list_draw;
@@ -2094,7 +3245,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
          list.pos = -3.0f;
          list.place = ItemMenuProc_Place;
          list.elem_of = 0;
-@@ -374,6 +427,14 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev) {
+@@ -374,6 +432,14 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev) {
      s32 left;
  
      PlayerData_Get();
@@ -2109,7 +3260,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
      if (ev->buttons & PAD_UP) {
          soul_pot_cursor--;
          soul_pot_scroll = 0;
-@@ -523,6 +584,7 @@ static void ItemMenu_UpdateList(MenuEvent *ev) {
+@@ -523,6 +589,7 @@ static void ItemMenu_UpdateList(MenuEvent *ev) {
          return;
      }
  
@@ -2320,7 +3471,7 @@ index f7c2fe29aaed39cba3ce1fa3d15ad74203cdfdb4..2cdc3d159dded8c865f0f49c0778ad7a
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
 diff --git a/src/game/ui/menu.c b/src/game/ui/menu.c
-index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..9d9baf263f2259564761b8ff9606d254db74558f 100644
+index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..f5750ac6badca4b48bc586ddf667c232b3cb715d 100644
 --- a/src/game/ui/menu.c
 +++ b/src/game/ui/menu.c
 @@ -5,6 +5,10 @@
@@ -2417,7 +3568,7 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..9d9baf263f2259564761b8ff9606d254
  
      GsPkt_SetLayer(5, 0);
      GsPkt_BeginAD();
-@@ -505,11 +526,16 @@ void Menu_Draw(void) {
+@@ -505,11 +526,17 @@ void Menu_Draw(void) {
      Menu_UpdateSwingLists();
      Menu_DrawHelpText(menu_current, menu_event.help);
      Ui_FlushSprites();
@@ -2431,10 +3582,11 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..9d9baf263f2259564761b8ff9606d254
          Ui_FlushSprites();
 +        port_ui_set_clamp(clamp);
 +        Ui_SetSection(PORT_WIDESCREEN_2D); /* PC */
++        StatTip_Draw(); /* PC */
      }
  
      if (!menu_event.flags.f.skip_overlays) {
-@@ -536,6 +562,8 @@ void Menu_Draw(void) {
+@@ -536,6 +563,8 @@ void Menu_Draw(void) {
          menu_event.flags.f.skip_overlays = 0;
      }
  
@@ -2443,7 +3595,7 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..9d9baf263f2259564761b8ff9606d254
      GsPkt_EndLayer();
  }
  
-@@ -777,6 +805,7 @@ static void Menu_ReadInput(MenuEvent *ev) {
+@@ -777,6 +806,7 @@ static void Menu_ReadInput(MenuEvent *ev) {
  
      if (ev->event == MENU_EV_SWITCH) {
          if (Ui_IsImageLoading() != 0) {
@@ -2451,7 +3603,7 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..9d9baf263f2259564761b8ff9606d254
              return;
          }
  
-@@ -823,6 +852,8 @@ f:
+@@ -823,6 +853,8 @@ f:
      } else {
          menu_stick_dirs = dirs;
      }
@@ -2807,10 +3959,10 @@ index 0000000000000000000000000000000000000000..ad2ba215a73cd967a605d9c8f4fd12d7
 +}
 diff --git a/src/game/ui/menu_mouse.c b/src/game/ui/menu_mouse.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d5deb83e91bb1bcae3f583c7de7129a040f0a21
+index 0000000000000000000000000000000000000000..bea9bba8c20ef5adebfeafe096f6836e75af8a1e
 --- /dev/null
 +++ b/src/game/ui/menu_mouse.c
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,335 @@
 +/* menu_mouse.c: PC-only. The mouse in the menus, the game's side (port/include/port/menu_mouse.h): the menus say here
 +   what they draw that can be picked, and ask what the pointer did. A row it picks goes where a press up or down would
 +   put the cursor, and a click is a ○, so the menus' own code moves, checks and sounds. */
@@ -2820,6 +3972,7 @@ index 0000000000000000000000000000000000000000..4d5deb83e91bb1bcae3f583c7de7129a
 +#include "game/input_port.h"
 +#include "sdk/math.h"
 +#include "port/menu_mouse.h"
++#include "port/stat_tips.h"
 +#include "port/widescreen.h"
 +
 +#define PAD_DIRECTIONS (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT)
@@ -2866,6 +4019,7 @@ index 0000000000000000000000000000000000000000..4d5deb83e91bb1bcae3f583c7de7129a
 +    s32 settled = ev->event == MENU_EV_IDLE && ev->dialog != MENU_DIALOG_CLOSING;
 +    s32 screen = menu_current | (ev->dialog != MENU_DIALOG_NONE) << 8;
 +
++    port_stat_tips_read(menu_current, settled, ev->dialog != MENU_DIALOG_NONE, ev->buttons != 0);
 +    ev->buttons |= port_menu_mouse_frame(screen, settled, Ui_MousePicks(ev), settled && ev->buttons != 0);
 +}
 +
@@ -2873,6 +4027,7 @@ index 0000000000000000000000000000000000000000..4d5deb83e91bb1bcae3f583c7de7129a
 +    PortShape shape = port_picture_shape();
 +
 +    port_menu_mouse_draw_begin(shape.across, shape.down);
++    port_stat_tips_draw_begin(shape.across, shape.down);
 +}
 +
 +void Ui_MouseEndDraw(void) {
@@ -3142,6 +4297,459 @@ index 0000000000000000000000000000000000000000..4d5deb83e91bb1bcae3f583c7de7129a
 +/* Whether the list's menu takes the mouse now: only then are its rows entries */
 +s32 Ui_MouseAsked(s32 anim) {
 +    return (ui_mouse_asked >> anim) & 1;
++}
+diff --git a/src/game/ui/stat_tips.c b/src/game/ui/stat_tips.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..79c490bb0b82ca0f539e4594ed5f79d0f818344a
+--- /dev/null
++++ b/src/game/ui/stat_tips.c
+@@ -0,0 +1,109 @@
++/* stat_tips.c: PC-only. What a stat does, shown while the mouse's pointer rests on it in a menu
++   (port/include/port/stat_tips.h): the menus say here where they draw their stats. The texts are the port's
++   (port/platform/stat_tips_text.c). */
++#include "game/ee.h"
++#include "game/ui.h"
++#include "port/stat_tips.h"
++#include "port/ui_record.h"
++#include "port/widescreen.h"
++
++#define ROOM 300.0f /* a line's, at the most */
++#define TITLE_SCALE 0.9f
++#define TEXT_SCALE 0.72f
++#define LINE 24.0f /* a line at scale 1 */
++#define PAD_X 12.0f
++#define PAD_Y 9.0f
++#define TIP_ELEMENTS 0x54495053u /* "TIPS": the pictures between the game's tell one tooltip from another by it */
++
++/* ---- Where the stats are -------------------------------------------------------------------------------------- */
++static void StatTip_Area(s32 stat, f32 left, f32 top, f32 right, f32 bottom) {
++    f32 rect[4];
++
++    rect[0] = left;
++    rect[1] = top;
++    rect[2] = right;
++    rect[3] = bottom;
++    port_stat_tips_area(stat, Ui_GetSection(), rect);
++}
++
++/* An attribute's or an attack value's row (RES lists 4 and 11: their ids) */
++void StatTip_Row(UiElem *elem, UiSpriteGroup *group) {
++    f32 rect[4];
++    s32 stat;
++
++    if (menu_current == MENU_DB_CHAR) {
++        return; /* (a creature's) */
++    }
++
++    if (elem->id >= 3001 && elem->id <= 3008) {
++        stat = STAT_TIP_STAMINA + elem->id - 3001;
++    } else if (elem->id >= 3011 && elem->id <= 3016) {
++        stat = STAT_TIP_SLASH + elem->id - 3011;
++    } else {
++        return;
++    }
++
++    Ui_MouseBounds(rect, elem, group);
++    StatTip_Area(stat, rect[0], rect[1], rect[2], rect[3]);
++}
++
++/* HP's and MP's plate, one over the other */
++void StatTip_HpMp(UiElem *elem, UiSpriteGroup *group) {
++    f32 rect[4];
++    f32 middle;
++
++    Ui_MouseBounds(rect, elem, group);
++    middle = 0.5f * (rect[1] + rect[3]);
++    StatTip_Area(STAT_TIP_HP, rect[0], rect[1], rect[2], middle);
++    StatTip_Area(STAT_TIP_MP, rect[0], middle, rect[2], rect[3]);
++}
++
++/* A plate with one stat */
++void StatTip_Plate(s32 stat, UiElem *elem, UiSpriteGroup *group) {
++    f32 rect[4];
++
++    Ui_MouseBounds(rect, elem, group);
++    StatTip_Area(stat, rect[0], rect[1], rect[2], rect[3]);
++}
++
++/* The item's picture with its durability and weight below, on one stone (MAIN list 5, SHOP list 1) */
++void StatTip_ItemStone(UiElem *elem) {
++    StatTip_Area(STAT_TIP_DURABILITY, elem->x - 10.0f, elem->y - 12.0f, elem->x + 122.0f, elem->y + 34.0f);
++    StatTip_Area(STAT_TIP_WEIGHT, elem->x - 2.0f, elem->y + 34.0f, elem->x + 122.0f, elem->y + 76.0f);
++}
++
++/* ---- The tooltip ---------------------------------------------------------------------------------------------- */
++/* After the menu's own drawing, over it */
++void StatTip_Draw(void) {
++    PortStatTipShown tip;
++    u16 name[64];
++    u16 text[512];
++    u16 lines[512];
++    s32 count;
++    f32 widest, title, width, height;
++    f32 rect[4];
++
++    if (!port_stat_tips_show(&tip)) {
++        return;
++    }
++
++    port_stat_tips_wide(name, 64, port_stat_tips_name(tip.stat));
++    port_stat_tips_wide(text, 512, port_stat_tips_text(tip.stat));
++    count = TipPanel_Wrap(lines, 512, text, TEXT_SCALE, ROOM, &widest);
++    title = TipPanel_Width(name, TITLE_SCALE);
++    width = (title > widest ? title : widest) + 2.0f * PAD_X;
++    height = LINE * TITLE_SCALE + 2.0f + LINE * TEXT_SCALE * count + 2.0f * PAD_Y;
++    port_stat_tips_place(width, height, &rect[0], &rect[1]);
++    rect[2] = rect[0] + width;
++    rect[3] = rect[1] + height;
++    Ui_SetSection(tip.section);
++    port_ui_element(TIP_ELEMENTS, tip.stat, 0);
++    TipPanel_Draw(rect, tip.alpha);
++    TipPanel_Text(rect[0] + PAD_X, rect[1] + PAD_Y, name, TEXT_ALIGN_LEFT, TIP_TITLE, tip.alpha, TITLE_SCALE);
++    TipPanel_Text(rect[0] + PAD_X, rect[1] + PAD_Y + LINE * TITLE_SCALE + 2.0f, lines, TEXT_ALIGN_LEFT, TIP_TEXT,
++            tip.alpha, TEXT_SCALE);
++    Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
++    Ui_FlushSprites();
++    port_ui_element_end();
++    Ui_SetSection(PORT_WIDESCREEN_2D);
++}
+diff --git a/src/game/ui/tip_panel.c b/src/game/ui/tip_panel.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..f5171b23e10a96a83316f747d2159f3fbafb3413
+--- /dev/null
++++ b/src/game/ui/tip_panel.c
+@@ -0,0 +1,100 @@
++/* tip_panel.c: PC-only. A small plate of the menus' own art with text on it: the stats' tooltips (stat_tips.c). The
++   message box's stone, inside the beaded frame of the equipment's slots, which is cut into corners and lengths so that its
++   beads keep their size. */
++#include "game/ee.h"
++#include "game/ui.h"
++#include "port/stat_tips.h"
++#include "port/ui_record.h"
++
++#define FRAME_GROUP 2 /* MAIN: the body figure's slots */
++#define FRAME_SPRITE 1
++#define STONE_GROUP 23 /* RES: the message box */
++#define CORNER 8.0f    /* of the frame's 54 by 54 */
++#define LENGTH 38.0f   /* between two corners */
++#define BEADS 3.5f     /* from the frame's outside to the middle of its beads */
++#define INSIDE 2.5f    /* from there to the stone */
++
++static f32 tip_scale; /* of the text being measured */
++
++static f32 TipPanel_Measure(const uint16_t *line) {
++    return Text_MeasureWidth(line, 0, tip_scale, 1.0f);
++}
++
++/* `text` broken into lines of `room`: the lines' number */
++s32 TipPanel_Wrap(u16 *out, s32 size, const u16 *text, f32 scale, f32 room, f32 *widest) {
++    tip_scale = scale;
++
++    return port_stat_tips_wrap(out, size, text, room, TipPanel_Measure, widest);
++}
++
++f32 TipPanel_Width(const u16 *line, f32 scale) {
++    return Text_MeasureWidth(line, 0, scale, 1.0f);
++}
++
++void TipPanel_Text(f32 x, f32 y, const u16 *text, s32 align, u32 rgb, f32 alpha, f32 scale) {
++    TextParam t;
++    UiColor color;
++
++    TextParam_Init(&t, text, 1);
++    t.wide = 1;
++    t.x = x - 4.0f; /* (Text_Render begins 4 in) */
++    t.y = y;
++    t.align = align;
++    t.scale = scale;
++    t.fade_time = 4096.0f; /* (not typed out) */
++    color.w = rgb;
++    color.b[3] = (s32)(128.0f * alpha);
++    Text_Render(&t, color);
++}
++
++static void TipPanel_Piece(UiSprite *s, f32 u, f32 v, f32 w, f32 h, f32 x0, f32 y0, f32 x1, f32 y1, UiColor *color) {
++    static const Mtx2 as_is = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
++    f32 rect[4];
++    f32 uv[4];
++
++    rect[0] = x0;
++    rect[1] = y0;
++    rect[2] = x1;
++    rect[3] = y1;
++    uv[0] = s->uv.v[0] + u;
++    uv[1] = s->uv.v[1] + v;
++    uv[2] = w;
++    uv[3] = h;
++    Ui_DrawSprite(EE_PTR(Texture *, s->tex), rect, uv, color, &as_is, 0);
++}
++
++/* The plate, its beads along rect's edges */
++void TipPanel_Draw(const f32 *rect, f32 alpha) {
++    UiSprite *frame = &MenuLayout_GetGroups(LAYOUT_MAIN)[FRAME_GROUP].sprites[FRAME_SPRITE];
++    UiSprite *stone = &MenuLayout_GetGroups(LAYOUT_RES)[STONE_GROUP].sprites[0];
++    f32 left = rect[0] - BEADS, top = rect[1] - BEADS, right = rect[2] + BEADS, bottom = rect[3] + BEADS;
++    f32 across = right - left - 2.0f * CORNER, down = bottom - top - 2.0f * CORNER;
++    s32 columns = across < 1.5f * LENGTH ? 1 : (s32)(across / LENGTH + 0.5f);
++    s32 rows = down < 1.5f * LENGTH ? 1 : (s32)(down / LENGTH + 0.5f);
++    f32 far = CORNER + LENGTH;
++    UiColor color;
++    s32 i;
++
++    color.w = 0x5C5C5C;
++    color.b[3] = (s32)(128.0f * alpha);
++    for (i = 0; i < columns; i++) {
++        f32 x0 = left + CORNER + across * i / columns, x1 = left + CORNER + across * (i + 1) / columns;
++
++        TipPanel_Piece(frame, CORNER, 0.0f, LENGTH, CORNER, x0, top, x1, top + CORNER, &color);
++        TipPanel_Piece(frame, CORNER, far, LENGTH, CORNER, x0, bottom - CORNER, x1, bottom, &color);
++    }
++    for (i = 0; i < rows; i++) {
++        f32 y0 = top + CORNER + down * i / rows, y1 = top + CORNER + down * (i + 1) / rows;
++
++        TipPanel_Piece(frame, 0.0f, CORNER, CORNER, LENGTH, left, y0, left + CORNER, y1, &color);
++        TipPanel_Piece(frame, far, CORNER, CORNER, LENGTH, right - CORNER, y0, right, y1, &color);
++    }
++    TipPanel_Piece(frame, 0.0f, 0.0f, CORNER, CORNER, left, top, left + CORNER, top + CORNER, &color);
++    TipPanel_Piece(frame, far, 0.0f, CORNER, CORNER, right - CORNER, top, right, top + CORNER, &color);
++    TipPanel_Piece(frame, 0.0f, far, CORNER, CORNER, left, bottom - CORNER, left + CORNER, bottom, &color);
++    TipPanel_Piece(frame, far, far, CORNER, CORNER, right - CORNER, bottom - CORNER, right, bottom, &color);
++    color.w = 0x2C2C2C;
++    color.b[3] = (s32)(128.0f * alpha);
++    TipPanel_Piece(stone, 50.0f, 40.0f, 150.0f, 90.0f, rect[0] + INSIDE, rect[1] + INSIDE, rect[2] - INSIDE,
++            rect[3] - INSIDE, &color);
++}
+diff --git a/src/game/ui/pickup_card.c b/src/game/ui/pickup_card.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d3fda01995d245d14da09967010c8576e56321d2
+--- /dev/null
++++ b/src/game/ui/pickup_card.c
+@@ -0,0 +1,226 @@
++/* pickup_card.c: PC-only. The card of an item the player holds up to take or put back (port/include/port/pickup_card.h):
++   its name, the game's description and its figures, on the tooltips' plate (tip_panel.c), at the picture's left, under
++   the HUD's bars and clear of the item. It reads what the menus read: Equip_CalcStatBars' figures and the item table's. */
++#include "game/ee.h"
++#include "game/item.h"
++#include "game/player.h"
++#include "game/save.h"
++#include "game/ui.h"
++#include "actor.h"
++#include "obj3d.h"
++#include "sdk/stdio.h"
++#include "sdk/string.h"
++#include "port/language.h"
++#include "port/pickup_card.h"
++#include "port/ui_record.h"
++#include "port/widescreen.h"
++
++#define LEFT 14.0f /* its place: the item is held up in the middle */
++#define TOP 86.0f  /* under the HUD's bars */
++#define BOTTOM 312.0f /* over the messages, where it can be */
++#define ROOM 216.0f
++#define ONE_COLUMN 4  /* so many attributes and values stand under each other, more in two columns */
++#define VALUE_GAP 10.0f  /* between a figure's name and its value, at the least */
++#define COLUMN_GAP 16.0f
++#define TITLE_SCALE 0.85f
++#define TEXT_SCALE 0.7f
++#define LINE 24.0f
++#define GAP 5.0f
++#define PAD_X 11.0f
++#define PAD_Y 8.0f
++#define CARD_ELEMENTS 0x43415244u /* "CARD": as stat_tips.c's */
++
++static void PickupCard_ReadItem(PortCardItem *out, s32 id) {
++    ItemDefinition *item = &Item_GetTable()[id];
++    InventoryEntry *entry = Inventory_GetEntry(id);
++    u16 bonus[8], values[8], unused_bonus[8], unused_values[8];
++    s32 i;
++
++    Equip_CalcStatBars(bonus, values, unused_bonus, unused_values, id);
++    for (i = 0; i < 8; i++) {
++        out->stats[i] = (s16)bonus[i];
++    }
++    for (i = 0; i < 6; i++) {
++        out->values[i] = (s16)values[i];
++    }
++    sprintf(out->weight, "%3.1f", item->weight / 10.0f); /* (as the menus do) */
++    out->max_durability = 0;
++    out->carried = 0;
++    out->rounds = -1;
++    if (item->category == ITEM_CATEGORY_CONSUMABLE) {
++        out->carried = entry->count;
++        if (item->use.use_type == ITEM_USE_AMMO) {
++            out->rounds = entry->rounds;
++        }
++    } else if (item->category != ITEM_CATEGORY_ARMOUR ||
++               (item->type != ARMOUR_BRACELET && item->type != ARMOUR_AMULET)) { /* (theirs is "---") */
++        out->max_durability = item->max_durability;
++    }
++}
++
++/* The text, the English without its own line breaks, which are for the item menu's place (the Japanese has no stop
++   there) */
++static void PickupCard_Describe(u16 *out, s32 size, const char *text) {
++    s32 i, to = 0;
++
++    out[0] = 0;
++    if (text == NULL) {
++        return;
++    }
++    Sjis_ToWide(out, size, (const u8 *)text, (s32)strlen(text));
++    for (i = 0; out[i] != 0; i++) {
++        if (out[i] != '\n' || !port_english()) {
++            out[to++] = out[i];
++        } else if (to > 0 && out[to - 1] != ' ') {
++            out[to++] = ' ';
++        }
++    }
++    while (to > 0 && (out[to - 1] == ' ' || out[to - 1] == '\n')) {
++        to--;
++    }
++    out[to] = 0;
++}
++
++/* A figure's place: the attributes and values in one column or two, then the durability, weight and count one a line */
++typedef struct {
++    s32 column, line;
++} CardPlace;
++
++static s32 PickupCard_Arrange(CardPlace *places, const PortCardRow *rows, s32 count, s32 *columns) {
++    s32 figures = 0, i, line = 0;
++
++    while (figures < count && rows[figures].name < STAT_TIP_DURABILITY) {
++        figures++;
++    }
++    *columns = figures > ONE_COLUMN ? 2 : 1;
++    for (i = 0; i < count; i++) {
++        places[i].column = i < figures ? i % *columns : 0;
++        places[i].line = line;
++        if (i >= figures - 1 || places[i].column == *columns - 1) {
++            line++;
++        }
++    }
++
++    return line;
++}
++
++static void PickupCard_DrawItem(s32 id, f32 alpha) {
++    PortCardItem item;
++    PortCardRow rows[PICKUP_CARD_ROWS];
++    CardPlace places[PICKUP_CARD_ROWS];
++    u16 name[128], text[512], lines[512], label[64], value[PICKUP_CARD_VALUE];
++    f32 names[2] = { 0.0f, 0.0f }, values[2] = { 0.0f, 0.0f }; /* the columns' widest */
++    f32 widest = 0.0f, title, figures, width, height, wide, y, rect[4];
++    f32 step = LINE * TEXT_SCALE;
++    f32 title_scale = TITLE_SCALE;
++    s32 count, columns, figure_lines, line_count = 0, i;
++
++    PickupCard_ReadItem(&item, id);
++    count = port_pickup_card_rows(&item, rows);
++    figure_lines = PickupCard_Arrange(places, rows, count, &columns);
++    PickupCard_Describe(name, 128, DbItem_GetName(id));
++    PickupCard_Describe(text, 512, DbItem_GetText(id));
++    if (name[0] == 0) {
++        return;
++    }
++
++    title = TipPanel_Width(name, title_scale);
++    if (title > ROOM) {
++        title_scale *= ROOM / title;
++        title = ROOM;
++    }
++    if (text[0] != 0) {
++        line_count = TipPanel_Wrap(lines, 512, text, TEXT_SCALE, ROOM, &widest);
++    }
++    for (i = 0; i < count; i++) {
++        port_stat_tips_wide(label, 64, port_pickup_card_name(rows[i].name));
++        port_stat_tips_wide(value, PICKUP_CARD_VALUE, rows[i].value);
++        wide = TipPanel_Width(label, TEXT_SCALE);
++        names[places[i].column] = wide > names[places[i].column] ? wide : names[places[i].column];
++        wide = TipPanel_Width(value, TEXT_SCALE);
++        if (columns == 2 && rows[i].name >= STAT_TIP_DURABILITY) {
++            continue; /* (its value goes on into the other column's place) */
++        }
++        values[places[i].column] = wide > values[places[i].column] ? wide : values[places[i].column];
++    }
++    figures = count == 0 ? 0.0f : names[0] + VALUE_GAP + values[0];
++    figures += columns == 2 ? COLUMN_GAP + names[1] + VALUE_GAP + values[1] : 0.0f;
++    width = title > widest ? title : widest;
++    width = (figures > width ? figures : width) + 2.0f * PAD_X;
++    height = LINE * TITLE_SCALE + 2.0f + step * (line_count + figure_lines) + 2.0f * PAD_Y;
++    height += figure_lines > 0 ? GAP : 0.0f;
++
++    rect[0] = LEFT;
++    rect[1] = TOP + 0.5f * (BOTTOM - TOP - height);
++    rect[1] = rect[1] < TOP ? TOP : rect[1];
++    rect[2] = rect[0] + width;
++    rect[3] = rect[1] + height;
++    Ui_SetSection(PORT_WIDESCREEN_MENU_LEFT);
++    port_ui_element(CARD_ELEMENTS, id, 0);
++    TipPanel_Draw(rect, alpha);
++    y = rect[1] + PAD_Y;
++    TipPanel_Text(rect[0] + PAD_X, y, name, TEXT_ALIGN_LEFT, TIP_TITLE, alpha, title_scale);
++    y += LINE * TITLE_SCALE + 2.0f;
++    if (line_count > 0) {
++        TipPanel_Text(rect[0] + PAD_X, y, lines, TEXT_ALIGN_LEFT, TIP_TEXT, alpha, TEXT_SCALE);
++        y += step * line_count;
++    }
++    y += GAP;
++    for (i = 0; i < count; i++) {
++        s32 column = places[i].column;
++        f32 x = rect[0] + PAD_X + (column == 0 ? 0.0f : names[0] + VALUE_GAP + values[0] + COLUMN_GAP);
++        f32 end = x + names[column] + VALUE_GAP;
++        s32 on = columns == 2 && rows[i].name >= STAT_TIP_DURABILITY; /* (from the values' left) */
++
++        port_stat_tips_wide(label, 64, port_pickup_card_name(rows[i].name));
++        port_stat_tips_wide(value, PICKUP_CARD_VALUE, rows[i].value);
++        TipPanel_Text(x, y + step * places[i].line, label, TEXT_ALIGN_LEFT, TIP_LABEL, alpha, TEXT_SCALE);
++        TipPanel_Text(on ? end : end + values[column], y + step * places[i].line, value,
++                on ? TEXT_ALIGN_LEFT : TEXT_ALIGN_RIGHT, TIP_TEXT, alpha, TEXT_SCALE);
++    }
++    Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
++    Ui_FlushSprites();
++    port_ui_element_end();
++    Ui_SetSection(PORT_WIDESCREEN_2D);
++}
++
++/* (developers) --hold-item: the item in the player's hand, as Player_TryPickup has one of the floor's */
++static void PickupCard_Test(ActorCtl *ctl) {
++    s32 id;
++    Obj3D *item;
++
++    if (ctl->pickup_target != NULL || (id = port_pickup_card_test()) == 0 || id >= ITEM_MAX) {
++        return;
++    }
++    item = ItemObj_SpawnAt(id, &ctl->body->pos, &ctl->body->rot);
++    if (item != NULL) {
++        ctl->pickup_reach = 1;
++        ctl->pickup_return = 0;
++        ctl->pickup_target = item;
++    }
++}
++
++/* Over the HUD, each game frame of play */
++void PickupCard_Draw(void) {
++    ActorCtl *ctl = Player_Exists() ? Player_GetCtl() : NULL;
++    Obj3D *item;
++    f32 alpha;
++
++    if (ctl == NULL) {
++        port_pickup_card_alpha(0, 0);
++        return;
++    }
++
++    PickupCard_Test(ctl);
++    item = ctl->pickup_target;
++    if (item == NULL || !port_pickup_card_on() || item->item_id <= 0 || item->item_id >= ITEM_MAX ||
++            PlayerData_Get()->summary.hp <= 0) {
++        port_pickup_card_alpha(0, 0);
++        return;
++    }
++
++    alpha = port_pickup_card_alpha(ctl->pickup_reach, ctl->pickup_return);
++    if (alpha > 0.0f) {
++        PickupCard_DrawItem(item->item_id, alpha);
++    }
 +}
 diff --git a/src/game/ui/shop.c b/src/game/ui/shop.c
 index 2d5d6ba208482f19462dbf687c9800abc4b2ad1f..102f7d3e821c1bc84b52085a98c7d94d00cefb4d 100644
@@ -4413,14 +6021,15 @@ index 3bf6fb37a258b429b3b927418cd08bce52b2d6b5..f25454fc52f7daa2f45a544786c30a2f
      if (buttons & PAD_UP) {
          cursor--;
 diff --git a/src/game/ui/shop_menu.c b/src/game/ui/shop_menu.c
-index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd715336fd1c16 100644
+index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc690daf962b 100644
 --- a/src/game/ui/shop_menu.c
 +++ b/src/game/ui/shop_menu.c
-@@ -7,13 +7,15 @@
+@@ -7,13 +7,16 @@
  #include "sdk/math.h"
  #include "game/math.h"
  #include "game/gfx.h"
 +#include "port/key_hints.h"
++#include "port/stat_tips.h"
 +#include "port/widescreen.h"
  
  /* s32 ids passed without the s16 conversion of player.h's prototypes; player.h is not included. */
@@ -4434,7 +6043,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32 category);
  
  /* What Menu_DrawSlotLabel hands its label proc, by value: the equipment slot. */
-@@ -38,6 +40,9 @@ f32 help_text_time;
+@@ -38,6 +41,9 @@ f32 help_text_time;
  f32 shop_cursor_phase;
  s32 item_desc_alpha;
  
@@ -4444,7 +6053,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  void Menu_DrawHelpText(s32 menu, s32 help) {
      UiColor color;
      TextParam text;
-@@ -55,6 +60,10 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
+@@ -55,6 +61,10 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
          return;
      }
  
@@ -4455,7 +6064,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      TextParam_Init(&text, str, strlen(str));
      text.x = 622.0f;
      text.y = 415.0f;
-@@ -62,7 +71,14 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
+@@ -62,7 +72,14 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
      text.width_scale = 1.0f;
      text.scale = 0.7f;
      text.fade_time = 3.0f * (ui_clock - help_text_time);
@@ -4470,7 +6079,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      Text_DrawGlyphs(TEXT_GLYPHS_TRAIL);
  }
  
-@@ -74,6 +90,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
+@@ -74,6 +91,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
      Vec2 pos;
      f32 dist, rot, dir, dx, dy;
  
@@ -4478,7 +6087,16 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[10];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -106,7 +123,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
+@@ -101,12 +119,16 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
+             elem.y = 129.0f + dist * cosf(rot);
+         }
+         Ui_DrawList(&elem, &groups[list->elems[i].group], ShopProc_DrawItemInfo, item);
++        if (elem.id == 1 || elem.id == 2) { /* PC */
++            StatTip_Plate(elem.id == 1 ? STAT_TIP_DURABILITY : STAT_TIP_WEIGHT, &elem,
++                    &groups[list->elems[i].group]);
++        }
+     }
+ }
  
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
  
@@ -4487,7 +6105,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      char buf[256];
      Mtx2 xform;
      UiColor color;
-@@ -140,7 +157,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
+@@ -140,7 +162,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
          color.w = 0x30808080;
          xform2.x = spr->left;
          xform2.y = spr->top;
@@ -4496,7 +6114,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
          break;
      }
      case 301:
-@@ -150,7 +167,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
+@@ -150,7 +172,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
          xform.m[3] = 1.0f;
          xform.x = spr->left - 5.0f;
          xform.y = spr->top - 4.0f;
@@ -4505,7 +6123,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
          break;
      }
  
-@@ -294,6 +311,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
+@@ -294,6 +316,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
      Vec2 pos;
      f32 dist, rot, dir, dx, dy;
  
@@ -4513,7 +6131,13 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      list = MenuLayout_Get(LAYOUT_SHOP)->lists[1];
      groups = MenuLayout_GetGroups(LAYOUT_SHOP);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -318,7 +336,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
+@@ -315,10 +338,13 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
+             elem.y = 129.0f + dist * cosf(rot);
+         }
+         Ui_DrawList(&elem, &groups[list->elems[i].group], ShopProc_DrawItemStats, item);
++        if (i == 0) {
++            StatTip_ItemStone(&elem); /* PC */
++        }
      }
  }
  
@@ -4522,7 +6146,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      Mtx2 xform;
      UiColor color;
      UiColor price_color;
-@@ -367,7 +385,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -367,7 +393,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[16];
@@ -4531,7 +6155,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  
          return;
      }
-@@ -378,7 +396,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -378,7 +404,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[16];
@@ -4540,7 +6164,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  
          return;
      }
-@@ -387,7 +405,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -387,7 +413,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
              f32 durability;
              s32 in_stock;
  
@@ -4549,7 +6173,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
              in_stock = 0;
              switch (shop_menu_page) {
              case SHOP_PAGE_BUY:
-@@ -406,16 +424,16 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -406,16 +432,16 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
                  break;
              }
  
@@ -4569,7 +6193,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
                  ItemDefinition *def = &Item_GetTable()[item];
  
                  switch (def->type) {
-@@ -472,7 +490,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -472,7 +498,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[17];
@@ -4578,7 +6202,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  
          return;
      }
-@@ -483,7 +501,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -483,7 +509,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[17];
@@ -4587,7 +6211,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  
          return;
      }
-@@ -543,6 +561,14 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -543,6 +569,14 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
      }
  }
  
@@ -4602,7 +6226,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
      u32 i;
      UiList *list;
-@@ -552,6 +578,7 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
+@@ -552,6 +586,7 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
      f32 dist, rot, dir, dx, dy;
      s32 alpha;
  
@@ -4610,7 +6234,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      list = MenuLayout_Get(LAYOUT_SHOP)->lists[0];
      groups = MenuLayout_GetGroups(LAYOUT_SHOP);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -584,8 +611,13 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
+@@ -584,8 +619,13 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
              elem.x = 108.0f + dist * sinf(rot);
              elem.y = 72.0f + dist * cosf(rot);
          }
@@ -4624,7 +6248,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      }
  }
  
-@@ -662,6 +694,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -662,6 +702,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          Ui_DrawSprite(spr->tex, spr->rect.f, spr->uv.v, &spr->color, &xform, mode);
      }
  
@@ -4632,7 +6256,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      if (category == mode - 1500) {
          shop_orbit_x = 32.0f + spr->left + 75.0f * sinf(0.1f * shop_cursor_phase);
          shop_orbit_y = 32.0f + spr->top + 75.0f * cosf(0.1f * shop_cursor_phase);
-@@ -671,7 +704,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -671,7 +712,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          xform.m[3] = 1.0f;
          xform.m[0] = 1.0f;
          Color_Pulse(ui_clock, spr->color.b);
@@ -4641,7 +6265,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      }
  
      if (category == mode - 500) {
-@@ -706,7 +739,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -706,7 +747,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          xform.m[3] = 1.0f;
          xform.m[0] = 1.0f;
          Color_Pulse(ui_clock, spr->color.b);
@@ -4650,7 +6274,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      }
  
      if (mode == 5000) {
-@@ -780,6 +813,7 @@ void Menu_DrawItemDesc(s32 shown, s32 item) {
+@@ -780,6 +821,7 @@ void Menu_DrawItemDesc(s32 shown, s32 item) {
      }
  
      color.c.a = item_desc_alpha;
@@ -4658,7 +6282,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      Text_Render(&text, color);
  }
  
-@@ -787,18 +821,33 @@ void Menu_ResetItemDescFade(void) {
+@@ -787,18 +829,33 @@ void Menu_ResetItemDescFade(void) {
      item_desc_alpha = 0;
  }
  
@@ -5412,7 +7036,7 @@ index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..8acf208851286d6417a94fd73b646bda
  }
  
 diff --git a/src/game/ui/ui_gauge.c b/src/game/ui/ui_gauge.c
-index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e3205e2f32f 100644
+index c360f09d2d53af23dbea585c8a730637a6eb5061..083969db6e70009787d510b4992cbc7dce3131dc 100644
 --- a/src/game/ui/ui_gauge.c
 +++ b/src/game/ui/ui_gauge.c
 @@ -1,4 +1,5 @@
@@ -5421,16 +7045,17 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  #include "game/mdl.h"
  #include "game/ui_types.h"
  #include "game/ui.h"
-@@ -9,6 +10,8 @@
+@@ -9,6 +10,9 @@
  #include "sdk/math.h"
  #include "game/item.h"
  #include "game/player.h"
 +#include "port/ui_record.h"
++#include "port/stat_tips.h"
 +#include "port/widescreen.h"
  
  #ifdef __clang__
  /* Retail passes arguments its format strings do not use. */
-@@ -100,15 +103,20 @@ void Ui_DrawElem(UiElem *elem, UiSpriteGroup *group) {
+@@ -100,15 +104,20 @@ void Ui_DrawElem(UiElem *elem, UiSpriteGroup *group) {
          Mtx2_Mul(&transform, &identity, &rotation);
          transform.x = elem->x;
          transform.y = elem->y;
@@ -5453,7 +7078,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl *ctl);
  
  Mtx2 stat_value_mtx_a = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
-@@ -133,12 +141,20 @@ void Ui_DrawSideArrows(s32 x0, s32 y0, s32 x1, s32 y1, f32 u0, f32 u1, f32 alpha
+@@ -133,12 +142,20 @@ void Ui_DrawSideArrows(s32 x0, s32 y0, s32 x1, s32 y1, f32 u0, f32 u1, f32 alpha
      col.c.b = 0x80;
      ui_side_arrow_phase += 0.1f;
      col.c.a = alpha / 2.0f;
@@ -5476,7 +7101,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  }
  
  static void Ui_DrawScrollBarB(f32 *track, s32 first, s32 last, s32 row) {
-@@ -189,7 +205,7 @@ static void Ui_DrawScrollBarB(f32 *track, s32 first, s32 last, s32 row) {
+@@ -189,7 +206,7 @@ static void Ui_DrawScrollBarB(f32 *track, s32 first, s32 last, s32 row) {
          bottom[2] = track[2];
          bottom[3] = thumb_h + (4.0f + (ui_scroll_bar_pos_b + track[1]));
          Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
@@ -5485,7 +7110,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
          Ui_DrawSpriteRotated(tex, top, groups[13].sprites[0].uv.v, &col, 0.0f, 0);
          Ui_DrawSpriteRotated(tex, body, groups[13].sprites[1].uv.v, &col, 0.0f, 0);
          Ui_DrawSpriteRotated(tex, bottom, groups[13].sprites[2].uv.v, &col, 0.0f, 0);
-@@ -242,7 +258,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
+@@ -242,7 +259,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
          loader_p = Ui_ItemImageSmallSlot(slot);
          if (*loader_p != NULL && (*loader_p)->used) {
              if (sprite->tex != 0) {
@@ -5494,7 +7119,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
                  sprite->tex = 0;
                  item_image_small_ids[slot] = -1;
                  *loader_p = NULL;
-@@ -263,7 +279,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
+@@ -263,7 +280,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
          *cur_id = id;
          if (loader != NULL && loader->used) {
              if (sprite->tex != 0) {
@@ -5503,7 +7128,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
                  sprite->tex = 0;
              }
          }
-@@ -291,8 +307,8 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
+@@ -291,8 +308,8 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
  
          sprintf(name, ("imgs%04d"), *cur_id);
          if ((image = (*loader_p)->image) != 0) {
@@ -5514,7 +7139,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
          }
      }
  }
-@@ -332,7 +348,7 @@ void Ui_LoadMapSheet(s32 sheet) {
+@@ -332,7 +349,7 @@ void Ui_LoadMapSheet(s32 sheet) {
  
      if (sheet <= 0) {
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -5523,7 +7148,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
              ui_map_sheet_id = -1;
          }
-@@ -346,7 +362,7 @@ void Ui_LoadMapSheet(s32 sheet) {
+@@ -346,7 +363,7 @@ void Ui_LoadMapSheet(s32 sheet) {
          }
  
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -5532,7 +7157,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
          }
  
-@@ -379,7 +395,7 @@ void Ui_LoadMapSheet(s32 sheet) {
+@@ -379,7 +396,7 @@ void Ui_LoadMapSheet(s32 sheet) {
                  sprintf(name, "ms%04d", ui_map_sheet_id);
                  image = ui_image_slot->image;
                  if (image != 0) {
@@ -5541,7 +7166,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
                      ui_image_slot->used = 1;
                  }
              }
-@@ -392,7 +408,7 @@ void Ui_LoadAreaImage(s32 area) {
+@@ -392,7 +409,7 @@ void Ui_LoadAreaImage(s32 area) {
  
      if (area <= 0) {
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -5550,7 +7175,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
              ui_area_image_id = -1;
          }
-@@ -406,7 +422,7 @@ void Ui_LoadAreaImage(s32 area) {
+@@ -406,7 +423,7 @@ void Ui_LoadAreaImage(s32 area) {
          }
  
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -5559,7 +7184,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
          }
  
-@@ -439,7 +455,7 @@ void Ui_LoadAreaImage(s32 area) {
+@@ -439,7 +456,7 @@ void Ui_LoadAreaImage(s32 area) {
                  sprintf(name, "m%04d", ui_area_image_id);
                  image = ui_image_slot->image;
                  if (image != 0) {
@@ -5568,7 +7193,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
                      ui_image_slot->used = 1;
                  }
              }
-@@ -452,7 +468,7 @@ void Ui_LoadCharImage(s32 id) {
+@@ -452,7 +469,7 @@ void Ui_LoadCharImage(s32 id) {
  
      if (id == -1 || id == 0) {
          if (ui_image_slot && ui_image_slot->used && ui_image_sprite.tex) {
@@ -5577,7 +7202,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
              ui_char_image_id = -1;
          }
-@@ -466,7 +482,7 @@ void Ui_LoadCharImage(s32 id) {
+@@ -466,7 +483,7 @@ void Ui_LoadCharImage(s32 id) {
          }
  
          if (ui_image_slot && ui_image_slot->used && ui_image_sprite.tex) {
@@ -5586,7 +7211,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
          }
  
-@@ -497,7 +513,7 @@ void Ui_LoadCharImage(s32 id) {
+@@ -497,7 +514,7 @@ void Ui_LoadCharImage(s32 id) {
          sprintf(name, ("cimg%04d"), ui_char_image_id);
          image = ui_image_slot->image;
          if (image) {
@@ -5595,7 +7220,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_slot->used = 1;
          }
      }
-@@ -508,7 +524,7 @@ void Ui_LoadItemImage(s32 id) {
+@@ -508,7 +525,7 @@ void Ui_LoadItemImage(s32 id) {
  
      if (id == -1 || id == 0) {
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -5604,7 +7229,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
              ui_item_image_id = -1;
          }
-@@ -522,7 +538,7 @@ void Ui_LoadItemImage(s32 id) {
+@@ -522,7 +539,7 @@ void Ui_LoadItemImage(s32 id) {
          }
  
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -5613,7 +7238,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
          }
  
-@@ -555,7 +571,7 @@ void Ui_LoadItemImage(s32 id) {
+@@ -555,7 +572,7 @@ void Ui_LoadItemImage(s32 id) {
                  sprintf(name, "img%04d", ui_item_image_id);
                  image = ui_image_slot->image;
                  if (image != 0) {
@@ -5622,7 +7247,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
                      ui_image_slot->used = 1;
                  }
              }
-@@ -591,6 +607,7 @@ void Menu_DrawItemStatsRing(s32 item_id, f32 angle) {
+@@ -591,6 +608,7 @@ void Menu_DrawItemStatsRing(s32 item_id, f32 angle) {
      UiSpriteGroup *groups;
      UiElem elem;
  
@@ -5630,7 +7255,15 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[5];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -645,7 +662,7 @@ static inline void MenuProc_DrawStatText(
+@@ -626,6 +644,7 @@ void Menu_DrawItemStatsRing(s32 item_id, f32 angle) {
+             elem.y = 129.0f + dist * cosf(turned);
+         }
+         Ui_DrawList(&elem, &groups[list->elems[i].group], MenuProc_DrawItemStats, item_id);
++        StatTip_ItemStone(&elem); /* PC */
+     }
+ }
+ 
+@@ -645,7 +664,7 @@ static inline void MenuProc_DrawStatText(
      Text_Render(param, *col);
  }
  
@@ -5639,7 +7272,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      Mtx2 m;
      TextParam dur_param;
      TextParam max_param;
-@@ -681,19 +698,19 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+@@ -681,19 +700,19 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[16];
          m.x = s->left;
          m.y = s->top;
@@ -5663,7 +7296,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
                  dur_col.w = 0x80404080;
              } else {
                  dur_col.w = 0x80808080;
-@@ -717,7 +734,7 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+@@ -717,7 +736,7 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
          break;
      case 0x25E:
          if (id > 0) {
@@ -5672,7 +7305,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              max_col.w = 0x80808080;
              if (k == 0) {
                  strcpy(menu_text_buf, ("/---"));
-@@ -733,13 +750,13 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+@@ -733,13 +752,13 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[17];
          m.x = s->left;
          m.y = s->top;
@@ -5688,7 +7321,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
          break;
      case 0x261:
          if (id > 0) {
-@@ -787,14 +804,24 @@ s32 Item_GetMaxDurability(s32 id) {
+@@ -787,14 +806,24 @@ s32 Item_GetMaxDurability(s32 id) {
      return max;
  }
  
@@ -5714,7 +7347,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[4];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -829,13 +856,19 @@ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
+@@ -829,13 +858,19 @@ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
              elem.x = 108.0f + dist * sinf(turned);
              elem.y = 72.0f + dist * cosf(turned);
          }
@@ -5734,7 +7367,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      GsPkt_Flush();
      MenuLayout_GetGroups(LAYOUT_RES);
      speed = menu_cursor_spin_speed;
-@@ -856,6 +889,7 @@ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
+@@ -856,6 +891,7 @@ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
      Ui_FlushSprites();
      GsPkt_BeginAD();
      GsPkt_SetReg(0x42, 0x44);
@@ -5742,7 +7375,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      GsPkt_Flush();
  }
  
-@@ -891,12 +925,21 @@ static void MenuProc_DrawItemImage(UiSpriteDraw *s, s32 id, u32 mode) {
+@@ -891,12 +927,21 @@ static void MenuProc_DrawItemImage(UiSpriteDraw *s, s32 id, u32 mode) {
      }
  }
  
@@ -5764,7 +7397,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[4];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -931,8 +974,13 @@ void Menu_DrawSlotCursorRing(s32 slot, f32 angle) {
+@@ -931,8 +976,13 @@ void Menu_DrawSlotCursorRing(s32 slot, f32 angle) {
              elem.x = 108.0f + dist * sinf(turned);
              elem.y = 72.0f + dist * cosf(turned);
          }
@@ -5778,7 +7411,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      }
  }
  
-@@ -947,7 +995,7 @@ static inline void MenuProc_DrawPulse(UiSpriteDraw *s, UiSprite *sprite, Mtx2 *m
+@@ -947,7 +997,7 @@ static inline void MenuProc_DrawPulse(UiSpriteDraw *s, UiSprite *sprite, Mtx2 *m
      s->color.b[0] = s->color.b[0] * level / 128;
      s->color.b[1] = s->color.b[1] * level / 128;
      s->color.b[2] = s->color.b[2] * level / 128;
@@ -5787,7 +7420,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  }
  
  static void MenuProc_DrawSlotCursor(UiSpriteDraw *s, s32 elem_id, u32 mode, u32 slot) {
-@@ -969,6 +1017,7 @@ static void MenuProc_DrawSlotCursor(UiSpriteDraw *s, s32 elem_id, u32 mode, u32
+@@ -969,6 +1019,7 @@ static void MenuProc_DrawSlotCursor(UiSpriteDraw *s, s32 elem_id, u32 mode, u32
          Ui_DrawSprite(s->tex, s->rect.f, s->uv.v, &s->color, &m, mode);
      }
  
@@ -5795,7 +7428,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      if (slot == mode - 1500) {
          menu_cursor2_target_x = s->left;
          menu_cursor2_target_y = s->top;
-@@ -1017,6 +1066,7 @@ void Menu_DrawFrame(f32 slide, s32 first, s32 last, s32 row) {
+@@ -1017,6 +1068,7 @@ void Menu_DrawFrame(f32 slide, s32 first, s32 last, s32 row) {
      UiList *list;
      UiSpriteGroup *groups;
  
@@ -5803,7 +7436,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_RES)->lists[7];
      groups = MenuLayout_GetGroups(LAYOUT_RES);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -1039,6 +1089,14 @@ static inline f32 Menu_Distance(f32 x, f32 y, f32 cx, f32 cy) {
+@@ -1039,6 +1091,14 @@ static inline f32 Menu_Distance(f32 x, f32 y, f32 cx, f32 cy) {
      return sqrtf(dx * dx + dy * dy);
  }
  
@@ -5818,7 +7451,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
      UiElem elem;
      u32 i;
-@@ -1051,6 +1109,7 @@ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
+@@ -1051,6 +1111,7 @@ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
      f32 px;
      f32 py;
  
@@ -5826,7 +7459,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_RES)->lists[6];
      groups = MenuLayout_GetGroups(LAYOUT_RES);
      for (i = 0; i < list->count; i++) {
-@@ -1079,8 +1138,13 @@ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
+@@ -1079,8 +1140,14 @@ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
              elem.x = -70.0f + dist * sinf(dy);
              elem.y = 276.0f + dist * cosf(dy);
          }
@@ -5837,10 +7470,11 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
 +        Ui_DrawList(
 +                &elem, &groups[list->elems[i].group], MenuProc_DrawHpMp_Proc, (sptr)hp_mp);
 +#endif
++        StatTip_HpMp(&elem, &groups[list->elems[i].group]); /* PC */
      }
  }
  
-@@ -1175,6 +1239,14 @@ void Menu_SetHpMpDiff(s32 hp_diff, s32 mp_diff) {
+@@ -1175,6 +1242,14 @@ void Menu_SetHpMpDiff(s32 hp_diff, s32 mp_diff) {
      menu_mp_diff = mp_diff;
  }
  
@@ -5855,7 +7489,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
      UiElem elem;
      u32 i;
-@@ -1187,6 +1259,7 @@ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
+@@ -1187,6 +1262,7 @@ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
      f32 px;
      f32 py;
  
@@ -5863,7 +7497,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_RES)->lists[8];
      groups = MenuLayout_GetGroups(LAYOUT_RES);
      for (i = 0; i < list->count; i++) {
-@@ -1215,8 +1288,13 @@ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
+@@ -1215,8 +1291,14 @@ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
              elem.x = -70.0f + dist * sinf(dy);
              elem.y = 276.0f + dist * cosf(dy);
          }
@@ -5874,10 +7508,11 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
 +        Ui_DrawList(
 +                &elem, &groups[list->elems[i].group], MenuProc_DrawWeight_Proc, (sptr)ctl);
 +#endif
++        StatTip_Plate(STAT_TIP_TOTAL_WEIGHT, &elem, &groups[list->elems[i].group]); /* PC */
      }
  }
  
-@@ -1303,7 +1381,7 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
+@@ -1303,7 +1385,7 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
          col.w = 0x30808080;
          m.x = s->left;
          m.y = s->top;
@@ -5886,7 +7521,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
          break;
      case 302:
          if ((s16)ctl->weight < 0) {
-@@ -1360,11 +1438,19 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
+@@ -1360,11 +1442,19 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
          m.m[3] = 1.0f;
          m.x = 30.0f + s->left;
          m.y = s->top;
@@ -5907,7 +7542,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16 *damage_diff) {
      UiElem elem;
      u32 i;
-@@ -1377,6 +1463,7 @@ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16
+@@ -1377,6 +1467,7 @@ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16
      f32 px;
      f32 py;
  
@@ -5915,7 +7550,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_RES)->lists[4];
      groups = MenuLayout_GetGroups(LAYOUT_RES);
      for (i = 0; i < list->count; i++) {
-@@ -1405,8 +1492,13 @@ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16
+@@ -1405,8 +1496,14 @@ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16
              elem.x = -70.0f + dist * sinf(dy);
              elem.y = 276.0f + dist * cosf(dy);
          }
@@ -5926,10 +7561,11 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
 +        Ui_DrawList(&elem, &groups[list->elems[i].group], MenuProc_DrawStatValue_Proc,
 +                Menu_PackStatValue(elem.id, stats, damage, stats_diff, damage_diff));
 +#endif
++        StatTip_Row(&elem, &groups[list->elems[i].group]); /* PC */
      }
  }
  
-@@ -1507,7 +1599,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
+@@ -1507,7 +1604,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
          col.w = (0x30808080);
          m3.x = s->left;
          m3.y = s->top;
@@ -5938,7 +7574,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
          break;
      }
      case 101: {
-@@ -1519,7 +1611,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
+@@ -1519,7 +1616,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
          m.m[3] = 1.0f;
          m.x = s->left - 5.0f;
          m.y = s->top - 4.0f;

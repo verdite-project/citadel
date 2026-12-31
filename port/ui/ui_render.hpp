@@ -39,6 +39,9 @@ public:
     const Frame &frame() const {
         return frame_;
     }
+    // A texture made by drawing `what`, or more drawn in the one it names, for this frame on: while one is recorded. Its
+    // id; ReleaseTexture lets it go.
+    TextureId draw_texture(TextureDrawing what);
     // ... to move what was recorded between two pictures (the automap, automap_view.hpp)
     Frame &frame_to_move() {
         return frame_;

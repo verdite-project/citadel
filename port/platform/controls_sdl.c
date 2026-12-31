@@ -242,6 +242,7 @@ PortControls port_controls_defaults(void) {
     controls.invert_y = 0;
     controls.mouse_lead = 0;
     controls.menu_mouse = 1;
+    controls.stat_tips = 1;
     controls.confirm_button = PORT_CONFIRM_CIRCLE;
     port_controls_apply_preset(&controls, PLAY_PRESET_DEFAULT);
     return controls;
@@ -272,6 +273,7 @@ void port_controls_set(const PortControls *controls) {
     table.invert_y = table.invert_y != 0;
     table.mouse_lead = table.mouse_lead != 0;
     table.menu_mouse = table.menu_mouse != 0;
+    table.stat_tips = table.stat_tips != 0;
     if (table.confirm_button < 0 || table.confirm_button >= PORT_CONFIRM_COUNT) {
         table.confirm_button = PORT_CONFIRM_CIRCLE;
     }

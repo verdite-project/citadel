@@ -5,8 +5,11 @@
    - _ctype_: newlib's character classes, which the SDK's ctype.h macros index;
    - dpadd: libgcc's soft-float double add, which the game calls by name;
    - abs_call: libc's abs, under the name CodeWarrior's calls use (config/linker_syms.txt).
+   - sprintf: the host's, its numbers rounded as newlib's were.
    From Holyland's port/sdk/libc_ps2.c for rand and mktime. */
+#include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #include "port/host.h"
@@ -147,4 +150,18 @@ void text_start(void) {
 void port_libc_state(PortStateIo *io) {
     PORT_STATE(io, rand_next);
     PORT_STATE(io, _gp);
+}
+
+/* The game's sprintf. The EE's float unit rounds toward zero, but the PS2's library made text of a
+   number without it: 1.3 is "1.3", which the C library here gives as "1.2" in the EE's mode. */
+int ps2_sprintf(char *str, const char *fmt, ...) {
+    uint32_t saved = port_host_float_begin();
+    va_list ap;
+    int length;
+
+    va_start(ap, fmt);
+    length = vsprintf(str, fmt, ap);
+    va_end(ap);
+    port_host_float_end(saved);
+    return length;
 }

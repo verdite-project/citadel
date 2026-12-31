@@ -40,6 +40,8 @@ typedef struct {
     int adaptive_sync;       /* --adaptive-sync: VSync, the rate under the top of a VRR screen's range */
     int extended_stats;      /* --extended-stats: the panel (F6), the hit log, the creature's bar
                                 (port/include/port/stats.h) */
+    int pickup_card;         /* --pickup-card: an item's card while it is held up (port/include/port/pickup_card.h): 1 */
+    int pickup_card_asked;   /* the command line said: under --press too */
     int hud_fade;            /* --hud-fade: the HUD's fade when idle, PORT_HUD_FADE_* (port/include/port/hud_fade.h) */
     int difficulty;          /* --difficulty: PORT_DIFFICULTY_* (port/include/port/difficulty.h); 0 the PS2's */
     int crosshair;           /* --crosshair: PORT_CROSSHAIR_* (port/include/port/crosshair.h); 0 off */
@@ -131,6 +133,8 @@ void port_int_divide_init(void);
 #define PORT_MXCSR_EE 0xFFC0u   /* exceptions masked, round toward zero, FTZ, DAZ */
 #define PORT_MXCSR_HOST 0x1F80u /* exceptions masked, round to nearest */
 #define PORT_MXCSR_FLAGS 0x003Fu /* the sticky exception flags (a save state keeps them, not the mode) */
+/* While the host calls the game's code outside its own turn: its float mode, ended with port_host_float_end. */
+static inline uint32_t port_ee_float_begin(void);
 /* The MXCSR an EE thread's fiber starts with. */
 uint32_t port_ee_mxcsr(void);
 #if (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__)
@@ -139,6 +143,12 @@ static inline uint32_t port_host_float_begin(void) {
     uint32_t saved = __builtin_ia32_stmxcsr();
 
     __builtin_ia32_ldmxcsr(PORT_MXCSR_HOST);
+    return saved;
+}
+static inline uint32_t port_ee_float_begin(void) {
+    uint32_t saved = __builtin_ia32_stmxcsr();
+
+    __builtin_ia32_ldmxcsr(PORT_MXCSR_EE);
     return saved;
 }
 static inline void port_host_float_end(uint32_t saved) {
@@ -152,11 +162,20 @@ static inline uint32_t port_host_float_begin(void) {
     _mm_setcsr(PORT_MXCSR_HOST);
     return saved;
 }
+static inline uint32_t port_ee_float_begin(void) {
+    uint32_t saved = _mm_getcsr();
+
+    _mm_setcsr(PORT_MXCSR_EE);
+    return saved;
+}
 static inline void port_host_float_end(uint32_t saved) {
     _mm_setcsr(saved);
 }
 #else
 static inline uint32_t port_host_float_begin(void) {
+    return 0;
+}
+static inline uint32_t port_ee_float_begin(void) {
     return 0;
 }
 static inline void port_host_float_end(uint32_t saved) {
@@ -332,6 +351,8 @@ void port_disc_open(const char *path);
 int port_disc_find(const char *name, uint32_t *lsn, uint32_t *size);
 /* Reads whole sectors; 0 when any is past the disc's end or cannot be read. */
 int port_disc_read(uint32_t lsn, uint32_t sectors, void *buffer);
+/* The image opened once more (port/include/port/disc_image.h), for a thread of its own to read; NULL when it cannot be */
+struct DiscImage *port_disc_open_again(void);
 
 /* ---- Logging --------------------------------------------------------------------------------- */
 /* One line to stderr with a "[port] " prefix, formatted in the host's float mode. */
