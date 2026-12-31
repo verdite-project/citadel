@@ -25,6 +25,7 @@
 #include "port/cheats.h"
 #include "port/crosshair.h"
 #include "port/difficulty.h"
+#include "port/even_diagonals.h"
 #include "port/hud_fade.h"
 #include "port/input.h"
 #include "port/key_hints.h"
@@ -63,6 +64,7 @@ PortOptions port_options;
 
 int port_crosshair(void) { return port_options.crosshair; }
 int port_difficulty(void) { return port_options.difficulty; }
+int port_even_diagonals(void) { return port_options.even_diagonals; }
 
 /* (the developer menu's Log tab keeps the line too: port/include/port/log_ring.h) */
 void port_log(const char *fmt, ...) {

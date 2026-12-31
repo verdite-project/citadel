@@ -170,6 +170,15 @@ stay. A pad script (`--press circle`) means the game's own buttons, whatever the
 F1 and L3 + R3 (the player menu, docs/PLAYER_MENU.md), Shift+F1 (the developer menu), Pause and Shift+P (the
 profiler) are not rebound.
 
+## Even diagonals
+
+**Even Diagonal Movement** (the player menu's Gameplay; settings.json's top-level `"even_diagonals"`, off by default).
+The game pushes the player 250 a frame forward but 100 sideways, under one speed limit for every direction, so forward
+and sideways together go about 22 degrees off straight ahead. King's Field IV gives both ways one speed and splits it
+by the angle between them (`cosf`/`sinf` of `atan2f` in its `player_update.c`). On, the game's push is turned to where
+the keys (45 degrees) or the stick point, as strong as before. The speed limit and moves along one axis are the game's.
+Code: `port/include/port/even_diagonals.h`, `Player_EvenPush` in `work/src/game/player/player.c`.
+
 ## Mouse look
 
 In play the window holds the mouse, and moving it turns and tilts the view, on top of the play actions' turning

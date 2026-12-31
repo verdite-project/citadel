@@ -784,6 +784,9 @@ void open_saves_folder() {
 int get_difficulty() { return port_options.difficulty; }
 void set_difficulty(int difficulty) { port_options.difficulty = difficulty; }
 
+int get_even_diagonals() { return port_options.even_diagonals; }
+void set_even_diagonals(int on) { port_options.even_diagonals = on; }
+
 const Choice languages[] = {{"Japanese", 0}, {"English", 1}};
 const SettingRow gameplay_rows[] = {
     {"Game Language",
@@ -816,6 +819,14 @@ const SettingRow gameplay_rows[] = {
      {},
      get_difficulty,
      set_difficulty},
+    {"Even Diagonal Movement",
+     "Moving forward and sideways at once goes evenly both ways, as in King's Field IV. Off: mostly forward, as on the "
+     "PS2.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_even_diagonals,
+     set_even_diagonals},
     {"Game Speed",
      "The game's clock while you are in control: everything moves that much faster.\nPauses, menus and "
      "movies, the music and the sounds keep their own speed.",
