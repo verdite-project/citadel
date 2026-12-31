@@ -1311,18 +1311,19 @@ index 613363733a5f27d9024e25c180241108bfc40e3f..016fa2ea8e435c56f97314f54f502f02
              Snd_PlaySe(SE_MENU_SWITCH, ev->se_volume);
              ev->menu = MENU_DATABOOK;
 diff --git a/src/game/ui/databook_item_draw.c b/src/game/ui/databook_item_draw.c
-index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde89fc3628 100644
+index 95c8db47ea3016e62f75019da2e900028d9d15a5..f4fecd08b56ba414d6af799cf82f858db567ff7a 100644
 --- a/src/game/ui/databook_item_draw.c
 +++ b/src/game/ui/databook_item_draw.c
-@@ -11,6 +11,7 @@
+@@ -11,6 +11,8 @@
  #include "game/save.h"
  #include "game/sound.h"
  #include "game/input_port.h"
++#include "port/stat_tips.h"
 +#include "port/widescreen.h"
  
  DbItemPage dbitem_page;
  UiElem dbitem_window;
-@@ -77,6 +78,7 @@ void DbItem_Draw(MenuEvent *ev) {
+@@ -77,6 +79,7 @@ void DbItem_Draw(MenuEvent *ev) {
      text = DbItem_GetText(dbitem_ids[dbitem_page.cursor]);
      color.w = 0x80FFFFFF;
      color.b[3] = dbitem_page.alpha;
@@ -1330,7 +1331,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
      Text_Draw(622.0f, 17.0f, text, TEXT_ALIGN_RIGHT, color, 1.0f);
      UiAnim_UpdateAll();
      if (!(dbitem_angle <= -2.99f)) {
-@@ -85,7 +87,7 @@ void DbItem_Draw(MenuEvent *ev) {
+@@ -85,7 +88,7 @@ void DbItem_Draw(MenuEvent *ev) {
      }
  }
  
@@ -1339,7 +1340,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
  
  void DbItem_DrawStats(f32 angle) {
      u16 stats[8];
-@@ -146,6 +148,7 @@ void DbItem_DrawRing(s32 item, f32 angle) {
+@@ -146,6 +149,7 @@ void DbItem_DrawRing(s32 item, f32 angle) {
          {
              Vec2 center = { 0 };
  
@@ -1347,7 +1348,14 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
              if (elem.id == 100) {
                  center.x = -70.0f;
                  center.y = 276.0f;
-@@ -176,7 +179,7 @@ void DbItem_DrawRing(s32 item, f32 angle) {
+@@ -173,10 +177,14 @@ void DbItem_DrawRing(s32 item, f32 angle) {
+             }
+         }
+         Ui_DrawList(&elem, &groups[list->elems[i].group], DbItemProc_DrawInfo, item);
++        if (elem.id == 1 || elem.id == 2) { /* PC */
++            StatTip_Plate(elem.id == 1 ? STAT_TIP_DURABILITY : STAT_TIP_WEIGHT, &elem,
++                    &groups[list->elems[i].group]);
++        }
      }
  }
  
@@ -1356,7 +1364,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
      s32 item = (s16)arg;
      Mtx2 xform = dbitem_info_identity;
      char buf[256] = { 0 };
-@@ -204,7 +207,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
+@@ -204,7 +212,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
          color.w = 0x30808080;
          xform.x = spr->left;
          xform.y = spr->top;
@@ -1365,7 +1373,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
      }
  
      if (mode == 0x1F5) {
-@@ -219,7 +222,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
+@@ -219,7 +227,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
          color.w = 0x30808080;
          xform.x = spr->left;
          xform.y = spr->top;
@@ -1374,7 +1382,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
          break;
      case 0x12D:
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[11].sprites[pane + 15];
-@@ -228,7 +231,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
+@@ -228,7 +236,7 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
          xform.m[3] = 1.0f;
          xform.x = spr->left - 5.0f;
          xform.y = spr->top - 4.0f;
@@ -1383,7 +1391,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
          break;
      }
  
-@@ -298,6 +301,13 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
+@@ -298,6 +306,13 @@ static void DbItemProc_DrawInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg)
      }
  }
  
@@ -1397,7 +1405,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
  static void DbItem_UpdateList(MenuEvent *ev);
  
  void DbItem_Update(MenuEvent *ev) {
-@@ -314,7 +324,11 @@ void DbItem_Update(MenuEvent *ev) {
+@@ -314,7 +329,11 @@ void DbItem_Update(MenuEvent *ev) {
              dbitem_category = dbitem_page.next_list;
              DbItem_BuildList(dbitem_category);
              draw = dbitem_list_draw;
@@ -1409,7 +1417,7 @@ index 95c8db47ea3016e62f75019da2e900028d9d15a5..c72852591df9bba5de5e62ed5f235cde
              list.pos = -3.0f;
              list.place = DbItemProc_Place;
              list.elem_of = 0;
-@@ -352,7 +366,7 @@ static void DbItem_UpdateList(MenuEvent *ev) {
+@@ -352,7 +371,7 @@ static void DbItem_UpdateList(MenuEvent *ev) {
          DbItem_SetupList();
          break;
      case MENU_EV_IDLE:
@@ -1766,7 +1774,7 @@ index e24369c00ad5d04512db55fcb49c9e10f3303ad4..fa455c6b8f219c16097a9cbc2c2880bd
              if (buttons & PAD_UP) {
                  game_over_cursor_alpha = 0.0f;
 diff --git a/src/game/ui/hud_draw.c b/src/game/ui/hud_draw.c
-index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..abf870b43b955663b23bce28af6c65ad7479950f 100644
+index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..e5e98824f4329ba04dc299d2ffbfcb252bebfb90 100644
 --- a/src/game/ui/hud_draw.c
 +++ b/src/game/ui/hud_draw.c
 @@ -9,6 +9,9 @@
@@ -1779,7 +1787,7 @@ index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..abf870b43b955663b23bce28af6c65ad
  /* Layout element ids of the HUD's equipment slots (frontend.mnu, list 0; Hud_DrawEquipSlot
     matches them against the elements it draws). Each is one sprite of the HUD texture; the
     two-letter suffixes are the hand a sprite belongs to, the plain names the weapon slot's
-@@ -106,15 +109,42 @@ void Hud_ClearPipFades(void) {
+@@ -106,15 +109,43 @@ void Hud_ClearPipFades(void) {
      }
  }
  
@@ -1819,6 +1827,7 @@ index 7f3c2a326cc80b22bcd026bafe3d38e330dc1f3f..abf870b43b955663b23bce28af6c65ad
 +        Ui_SetAlphaClamped(0x80);
 +    }
 +    Hud_MarkWidescreen(PORT_WIDESCREEN_2D);
++    PickupCard_Draw(); /* PC: the item held up (pickup_card.c) */
  }
  
  static void Hud_DrawStatus(UiList *list, UiSpriteGroup *groups) {
@@ -1919,19 +1928,20 @@ index 8bfe1d769a4eb0d7723dab7a9ad33ab1da28577f..6b8090635860e4d58ab9cf90a7cc1e2c
 +    Draw_FileSprite(&rect, tex);
  }
 diff --git a/src/game/ui/item_menu_draw.c b/src/game/ui/item_menu_draw.c
-index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca9d800c3d 100644
+index ae19c918ca14806f15b82d5b33756035bf8f9905..cd9f5412a86bfa2f570f6075436e48fbcd8393f6 100644
 --- a/src/game/ui/item_menu_draw.c
 +++ b/src/game/ui/item_menu_draw.c
-@@ -11,6 +11,8 @@
+@@ -11,6 +11,9 @@
  #include "game/mdl.h"
  #include "game/ui_types.h"
  #include "game/input_port.h"
 +#include "port/menu_mouse.h"
++#include "port/stat_tips.h"
 +#include "port/widescreen.h"
  
  /* Not in item.h: its callers disagree on the id's type (s16 in two units, s32 elsewhere). */
  void Inventory_ChangeCount(s16 id, s32 n, s32 durability);
-@@ -21,7 +23,7 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev);
+@@ -21,7 +24,7 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev);
  static void ItemMenu_UpdateList(MenuEvent *ev);
  static void ItemMenu_BuildList(void);
  static void ItemMenuProc_Place(s32 row, UiAnimDraw *draw, UiAnimList *list);
@@ -1940,7 +1950,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
  /* Not in player.h: player.c calls it through an s32 prototype. */
  s16 Player_UseItem(s16);
  
-@@ -73,6 +75,7 @@ void ItemMenu_Draw(MenuEvent *ev) {
+@@ -73,6 +76,7 @@ void ItemMenu_Draw(MenuEvent *ev) {
          item = item_menu_items[item_menu.cursor];
          if (item > 0) {
              color.w = 0x80808080;
@@ -1948,7 +1958,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
              Text_Draw(622.0f, 17.0f, DbItem_GetTextInline(item), TEXT_ALIGN_RIGHT, color, 1.1f);
          }
      } else {
-@@ -83,10 +86,7 @@ void ItemMenu_Draw(MenuEvent *ev) {
+@@ -83,10 +87,7 @@ void ItemMenu_Draw(MenuEvent *ev) {
          UiAnim_UpdateAll();
          item_menu_draw_flag = 0;
          angle = -item_menu_angle / 1.5f;
@@ -1960,7 +1970,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
  
          ItemMenu_DrawRing(angle, item_shown);
          Menu_DrawFrame(-angle, 1, item_menu_count - 1, item_menu.cursor);
-@@ -104,10 +104,28 @@ void ItemMenu_Draw(MenuEvent *ev) {
+@@ -104,10 +105,28 @@ void ItemMenu_Draw(MenuEvent *ev) {
  
      dim_color.w = 0;
      dim_color.b[3] = item_menu_dim_alpha;
@@ -1989,7 +1999,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
  static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
      UiElem gauge_elem;
      UiElem value_elem;
-@@ -118,14 +136,20 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
+@@ -118,14 +137,20 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
      PlayerData *player;
      UiSpriteGroup *gauge_groups;
  
@@ -2010,7 +2020,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
      }
  
      value_list = MenuLayout_Get(LAYOUT_RES)->lists[11];
-@@ -135,10 +159,17 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
+@@ -135,10 +160,18 @@ static void ItemMenu_DrawSoulPot(MenuEvent *ev, f32 x) {
      for (i = 0; i < value_list->count; i++) {
          value_elem = value_list->elems[i];
          value_elem.ofs_x = x;
@@ -2025,10 +2035,11 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
 +                (s32)Menu_PackStatValue(
 +                        value_elem.id, player->stats, (u16 *)(0), soul_pot_points, (u16 *)(0)));
 +#endif
++        StatTip_Row(&value_elem, &value_groups[value_list->elems[i].group]); /* PC */
      }
  }
  
-@@ -155,6 +186,16 @@ static void ItemMenuProc_DrawSoulPot(UiSpriteDraw *spr, s32 elem_id, u32 mode) {
+@@ -155,6 +188,16 @@ static void ItemMenuProc_DrawSoulPot(UiSpriteDraw *spr, s32 elem_id, u32 mode) {
          return;
      }
  
@@ -2045,7 +2056,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
      if (item_menu.flags.f.b0 && soul_pot_cursor + 300 == mode) {
          Ui_DrawSideArrows(
                  spr->left - 6.0f, spr->top, 171.0f + spr->left, spr->top, 0.0f, 0.0f, 128.0f);
-@@ -175,6 +216,7 @@ static void ItemMenu_DrawRing(f32 angle, s32 item) {
+@@ -175,6 +218,7 @@ static void ItemMenu_DrawRing(f32 angle, s32 item) {
      Vec2 pos;
      f32 dist, rot, dir, dx, dy;
  
@@ -2053,7 +2064,17 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[0];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -207,7 +249,7 @@ static inline s32 ItemMenu_IsAmmoInline(ItemDefinition *def) {
+@@ -196,6 +240,9 @@ static void ItemMenu_DrawRing(f32 angle, s32 item) {
+             elem.y = 276.0f + dist * cosf(rot);
+         }
+         Ui_DrawList(&elem, &groups[list->elems[i].group], ItemMenuProc_DrawInfo, item);
++        if (i == 1) {
++            StatTip_Plate(STAT_TIP_WEIGHT, &elem, &groups[list->elems[i].group]); /* PC */
++        }
+     }
+ }
+ 
+@@ -207,7 +254,7 @@ static inline s32 ItemMenu_IsAmmoInline(ItemDefinition *def) {
      return 0;
  }
  
@@ -2062,7 +2083,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
      Mtx2 xform;
      UiColor count_color;
      UiColor weight_color;
-@@ -270,11 +312,18 @@ static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -270,11 +317,18 @@ static void ItemMenuProc_DrawInfo(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[17];
          xform.x = spr->left;
          xform.y = spr->top;
@@ -2082,7 +2103,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
  void ItemMenu_Update(MenuEvent *ev) {
      UiAnimDraw draw;
      UiAnimList list;
-@@ -283,7 +332,11 @@ void ItemMenu_Update(MenuEvent *ev) {
+@@ -283,7 +337,11 @@ void ItemMenu_Update(MenuEvent *ev) {
          item_menu.cursor = 0;
          ItemMenu_BuildList();
          draw = item_menu_list_draw;
@@ -2094,7 +2115,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
          list.pos = -3.0f;
          list.place = ItemMenuProc_Place;
          list.elem_of = 0;
-@@ -374,6 +427,14 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev) {
+@@ -374,6 +432,14 @@ static void ItemMenu_UpdateSoulPot(MenuEvent *ev) {
      s32 left;
  
      PlayerData_Get();
@@ -2109,7 +2130,7 @@ index ae19c918ca14806f15b82d5b33756035bf8f9905..0569b439a1db81ffd3abced64339b3ca
      if (ev->buttons & PAD_UP) {
          soul_pot_cursor--;
          soul_pot_scroll = 0;
-@@ -523,6 +584,7 @@ static void ItemMenu_UpdateList(MenuEvent *ev) {
+@@ -523,6 +589,7 @@ static void ItemMenu_UpdateList(MenuEvent *ev) {
          return;
      }
  
@@ -2320,7 +2341,7 @@ index f7c2fe29aaed39cba3ce1fa3d15ad74203cdfdb4..2cdc3d159dded8c865f0f49c0778ad7a
  
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
 diff --git a/src/game/ui/menu.c b/src/game/ui/menu.c
-index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..9d9baf263f2259564761b8ff9606d254db74558f 100644
+index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..f5750ac6badca4b48bc586ddf667c232b3cb715d 100644
 --- a/src/game/ui/menu.c
 +++ b/src/game/ui/menu.c
 @@ -5,6 +5,10 @@
@@ -2417,7 +2438,7 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..9d9baf263f2259564761b8ff9606d254
  
      GsPkt_SetLayer(5, 0);
      GsPkt_BeginAD();
-@@ -505,11 +526,16 @@ void Menu_Draw(void) {
+@@ -505,11 +526,17 @@ void Menu_Draw(void) {
      Menu_UpdateSwingLists();
      Menu_DrawHelpText(menu_current, menu_event.help);
      Ui_FlushSprites();
@@ -2431,10 +2452,11 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..9d9baf263f2259564761b8ff9606d254
          Ui_FlushSprites();
 +        port_ui_set_clamp(clamp);
 +        Ui_SetSection(PORT_WIDESCREEN_2D); /* PC */
++        StatTip_Draw(); /* PC */
      }
  
      if (!menu_event.flags.f.skip_overlays) {
-@@ -536,6 +562,8 @@ void Menu_Draw(void) {
+@@ -536,6 +563,8 @@ void Menu_Draw(void) {
          menu_event.flags.f.skip_overlays = 0;
      }
  
@@ -2443,7 +2465,7 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..9d9baf263f2259564761b8ff9606d254
      GsPkt_EndLayer();
  }
  
-@@ -777,6 +805,7 @@ static void Menu_ReadInput(MenuEvent *ev) {
+@@ -777,6 +806,7 @@ static void Menu_ReadInput(MenuEvent *ev) {
  
      if (ev->event == MENU_EV_SWITCH) {
          if (Ui_IsImageLoading() != 0) {
@@ -2451,7 +2473,7 @@ index 85be9cd0dfa6c60a509e01b5279a2bcbe829e3a4..9d9baf263f2259564761b8ff9606d254
              return;
          }
  
-@@ -823,6 +852,8 @@ f:
+@@ -823,6 +853,8 @@ f:
      } else {
          menu_stick_dirs = dirs;
      }
@@ -2807,10 +2829,10 @@ index 0000000000000000000000000000000000000000..ad2ba215a73cd967a605d9c8f4fd12d7
 +}
 diff --git a/src/game/ui/menu_mouse.c b/src/game/ui/menu_mouse.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d5deb83e91bb1bcae3f583c7de7129a040f0a21
+index 0000000000000000000000000000000000000000..bea9bba8c20ef5adebfeafe096f6836e75af8a1e
 --- /dev/null
 +++ b/src/game/ui/menu_mouse.c
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,335 @@
 +/* menu_mouse.c: PC-only. The mouse in the menus, the game's side (port/include/port/menu_mouse.h): the menus say here
 +   what they draw that can be picked, and ask what the pointer did. A row it picks goes where a press up or down would
 +   put the cursor, and a click is a ○, so the menus' own code moves, checks and sounds. */
@@ -2820,6 +2842,7 @@ index 0000000000000000000000000000000000000000..4d5deb83e91bb1bcae3f583c7de7129a
 +#include "game/input_port.h"
 +#include "sdk/math.h"
 +#include "port/menu_mouse.h"
++#include "port/stat_tips.h"
 +#include "port/widescreen.h"
 +
 +#define PAD_DIRECTIONS (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT)
@@ -2866,6 +2889,7 @@ index 0000000000000000000000000000000000000000..4d5deb83e91bb1bcae3f583c7de7129a
 +    s32 settled = ev->event == MENU_EV_IDLE && ev->dialog != MENU_DIALOG_CLOSING;
 +    s32 screen = menu_current | (ev->dialog != MENU_DIALOG_NONE) << 8;
 +
++    port_stat_tips_read(menu_current, settled, ev->dialog != MENU_DIALOG_NONE, ev->buttons != 0);
 +    ev->buttons |= port_menu_mouse_frame(screen, settled, Ui_MousePicks(ev), settled && ev->buttons != 0);
 +}
 +
@@ -2873,6 +2897,7 @@ index 0000000000000000000000000000000000000000..4d5deb83e91bb1bcae3f583c7de7129a
 +    PortShape shape = port_picture_shape();
 +
 +    port_menu_mouse_draw_begin(shape.across, shape.down);
++    port_stat_tips_draw_begin(shape.across, shape.down);
 +}
 +
 +void Ui_MouseEndDraw(void) {
@@ -3142,6 +3167,459 @@ index 0000000000000000000000000000000000000000..4d5deb83e91bb1bcae3f583c7de7129a
 +/* Whether the list's menu takes the mouse now: only then are its rows entries */
 +s32 Ui_MouseAsked(s32 anim) {
 +    return (ui_mouse_asked >> anim) & 1;
++}
+diff --git a/src/game/ui/stat_tips.c b/src/game/ui/stat_tips.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..79c490bb0b82ca0f539e4594ed5f79d0f818344a
+--- /dev/null
++++ b/src/game/ui/stat_tips.c
+@@ -0,0 +1,109 @@
++/* stat_tips.c: PC-only. What a stat does, shown while the mouse's pointer rests on it in a menu
++   (port/include/port/stat_tips.h): the menus say here where they draw their stats. The texts are the port's
++   (port/platform/stat_tips_text.c). */
++#include "game/ee.h"
++#include "game/ui.h"
++#include "port/stat_tips.h"
++#include "port/ui_record.h"
++#include "port/widescreen.h"
++
++#define ROOM 300.0f /* a line's, at the most */
++#define TITLE_SCALE 0.9f
++#define TEXT_SCALE 0.72f
++#define LINE 24.0f /* a line at scale 1 */
++#define PAD_X 12.0f
++#define PAD_Y 9.0f
++#define TIP_ELEMENTS 0x54495053u /* "TIPS": the pictures between the game's tell one tooltip from another by it */
++
++/* ---- Where the stats are -------------------------------------------------------------------------------------- */
++static void StatTip_Area(s32 stat, f32 left, f32 top, f32 right, f32 bottom) {
++    f32 rect[4];
++
++    rect[0] = left;
++    rect[1] = top;
++    rect[2] = right;
++    rect[3] = bottom;
++    port_stat_tips_area(stat, Ui_GetSection(), rect);
++}
++
++/* An attribute's or an attack value's row (RES lists 4 and 11: their ids) */
++void StatTip_Row(UiElem *elem, UiSpriteGroup *group) {
++    f32 rect[4];
++    s32 stat;
++
++    if (menu_current == MENU_DB_CHAR) {
++        return; /* (a creature's) */
++    }
++
++    if (elem->id >= 3001 && elem->id <= 3008) {
++        stat = STAT_TIP_STAMINA + elem->id - 3001;
++    } else if (elem->id >= 3011 && elem->id <= 3016) {
++        stat = STAT_TIP_SLASH + elem->id - 3011;
++    } else {
++        return;
++    }
++
++    Ui_MouseBounds(rect, elem, group);
++    StatTip_Area(stat, rect[0], rect[1], rect[2], rect[3]);
++}
++
++/* HP's and MP's plate, one over the other */
++void StatTip_HpMp(UiElem *elem, UiSpriteGroup *group) {
++    f32 rect[4];
++    f32 middle;
++
++    Ui_MouseBounds(rect, elem, group);
++    middle = 0.5f * (rect[1] + rect[3]);
++    StatTip_Area(STAT_TIP_HP, rect[0], rect[1], rect[2], middle);
++    StatTip_Area(STAT_TIP_MP, rect[0], middle, rect[2], rect[3]);
++}
++
++/* A plate with one stat */
++void StatTip_Plate(s32 stat, UiElem *elem, UiSpriteGroup *group) {
++    f32 rect[4];
++
++    Ui_MouseBounds(rect, elem, group);
++    StatTip_Area(stat, rect[0], rect[1], rect[2], rect[3]);
++}
++
++/* The item's picture with its durability and weight below, on one stone (MAIN list 5, SHOP list 1) */
++void StatTip_ItemStone(UiElem *elem) {
++    StatTip_Area(STAT_TIP_DURABILITY, elem->x - 10.0f, elem->y - 12.0f, elem->x + 122.0f, elem->y + 34.0f);
++    StatTip_Area(STAT_TIP_WEIGHT, elem->x - 2.0f, elem->y + 34.0f, elem->x + 122.0f, elem->y + 76.0f);
++}
++
++/* ---- The tooltip ---------------------------------------------------------------------------------------------- */
++/* After the menu's own drawing, over it */
++void StatTip_Draw(void) {
++    PortStatTipShown tip;
++    u16 name[64];
++    u16 text[512];
++    u16 lines[512];
++    s32 count;
++    f32 widest, title, width, height;
++    f32 rect[4];
++
++    if (!port_stat_tips_show(&tip)) {
++        return;
++    }
++
++    port_stat_tips_wide(name, 64, port_stat_tips_name(tip.stat));
++    port_stat_tips_wide(text, 512, port_stat_tips_text(tip.stat));
++    count = TipPanel_Wrap(lines, 512, text, TEXT_SCALE, ROOM, &widest);
++    title = TipPanel_Width(name, TITLE_SCALE);
++    width = (title > widest ? title : widest) + 2.0f * PAD_X;
++    height = LINE * TITLE_SCALE + 2.0f + LINE * TEXT_SCALE * count + 2.0f * PAD_Y;
++    port_stat_tips_place(width, height, &rect[0], &rect[1]);
++    rect[2] = rect[0] + width;
++    rect[3] = rect[1] + height;
++    Ui_SetSection(tip.section);
++    port_ui_element(TIP_ELEMENTS, tip.stat, 0);
++    TipPanel_Draw(rect, tip.alpha);
++    TipPanel_Text(rect[0] + PAD_X, rect[1] + PAD_Y, name, TEXT_ALIGN_LEFT, TIP_TITLE, tip.alpha, TITLE_SCALE);
++    TipPanel_Text(rect[0] + PAD_X, rect[1] + PAD_Y + LINE * TITLE_SCALE + 2.0f, lines, TEXT_ALIGN_LEFT, TIP_TEXT,
++            tip.alpha, TEXT_SCALE);
++    Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
++    Ui_FlushSprites();
++    port_ui_element_end();
++    Ui_SetSection(PORT_WIDESCREEN_2D);
++}
+diff --git a/src/game/ui/tip_panel.c b/src/game/ui/tip_panel.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..f5171b23e10a96a83316f747d2159f3fbafb3413
+--- /dev/null
++++ b/src/game/ui/tip_panel.c
+@@ -0,0 +1,100 @@
++/* tip_panel.c: PC-only. A small plate of the menus' own art with text on it: the stats' tooltips (stat_tips.c). The
++   message box's stone, inside the beaded frame of the equipment's slots, which is cut into corners and lengths so that its
++   beads keep their size. */
++#include "game/ee.h"
++#include "game/ui.h"
++#include "port/stat_tips.h"
++#include "port/ui_record.h"
++
++#define FRAME_GROUP 2 /* MAIN: the body figure's slots */
++#define FRAME_SPRITE 1
++#define STONE_GROUP 23 /* RES: the message box */
++#define CORNER 8.0f    /* of the frame's 54 by 54 */
++#define LENGTH 38.0f   /* between two corners */
++#define BEADS 3.5f     /* from the frame's outside to the middle of its beads */
++#define INSIDE 2.5f    /* from there to the stone */
++
++static f32 tip_scale; /* of the text being measured */
++
++static f32 TipPanel_Measure(const uint16_t *line) {
++    return Text_MeasureWidth(line, 0, tip_scale, 1.0f);
++}
++
++/* `text` broken into lines of `room`: the lines' number */
++s32 TipPanel_Wrap(u16 *out, s32 size, const u16 *text, f32 scale, f32 room, f32 *widest) {
++    tip_scale = scale;
++
++    return port_stat_tips_wrap(out, size, text, room, TipPanel_Measure, widest);
++}
++
++f32 TipPanel_Width(const u16 *line, f32 scale) {
++    return Text_MeasureWidth(line, 0, scale, 1.0f);
++}
++
++void TipPanel_Text(f32 x, f32 y, const u16 *text, s32 align, u32 rgb, f32 alpha, f32 scale) {
++    TextParam t;
++    UiColor color;
++
++    TextParam_Init(&t, text, 1);
++    t.wide = 1;
++    t.x = x - 4.0f; /* (Text_Render begins 4 in) */
++    t.y = y;
++    t.align = align;
++    t.scale = scale;
++    t.fade_time = 4096.0f; /* (not typed out) */
++    color.w = rgb;
++    color.b[3] = (s32)(128.0f * alpha);
++    Text_Render(&t, color);
++}
++
++static void TipPanel_Piece(UiSprite *s, f32 u, f32 v, f32 w, f32 h, f32 x0, f32 y0, f32 x1, f32 y1, UiColor *color) {
++    static const Mtx2 as_is = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
++    f32 rect[4];
++    f32 uv[4];
++
++    rect[0] = x0;
++    rect[1] = y0;
++    rect[2] = x1;
++    rect[3] = y1;
++    uv[0] = s->uv.v[0] + u;
++    uv[1] = s->uv.v[1] + v;
++    uv[2] = w;
++    uv[3] = h;
++    Ui_DrawSprite(EE_PTR(Texture *, s->tex), rect, uv, color, &as_is, 0);
++}
++
++/* The plate, its beads along rect's edges */
++void TipPanel_Draw(const f32 *rect, f32 alpha) {
++    UiSprite *frame = &MenuLayout_GetGroups(LAYOUT_MAIN)[FRAME_GROUP].sprites[FRAME_SPRITE];
++    UiSprite *stone = &MenuLayout_GetGroups(LAYOUT_RES)[STONE_GROUP].sprites[0];
++    f32 left = rect[0] - BEADS, top = rect[1] - BEADS, right = rect[2] + BEADS, bottom = rect[3] + BEADS;
++    f32 across = right - left - 2.0f * CORNER, down = bottom - top - 2.0f * CORNER;
++    s32 columns = across < 1.5f * LENGTH ? 1 : (s32)(across / LENGTH + 0.5f);
++    s32 rows = down < 1.5f * LENGTH ? 1 : (s32)(down / LENGTH + 0.5f);
++    f32 far = CORNER + LENGTH;
++    UiColor color;
++    s32 i;
++
++    color.w = 0x5C5C5C;
++    color.b[3] = (s32)(128.0f * alpha);
++    for (i = 0; i < columns; i++) {
++        f32 x0 = left + CORNER + across * i / columns, x1 = left + CORNER + across * (i + 1) / columns;
++
++        TipPanel_Piece(frame, CORNER, 0.0f, LENGTH, CORNER, x0, top, x1, top + CORNER, &color);
++        TipPanel_Piece(frame, CORNER, far, LENGTH, CORNER, x0, bottom - CORNER, x1, bottom, &color);
++    }
++    for (i = 0; i < rows; i++) {
++        f32 y0 = top + CORNER + down * i / rows, y1 = top + CORNER + down * (i + 1) / rows;
++
++        TipPanel_Piece(frame, 0.0f, CORNER, CORNER, LENGTH, left, y0, left + CORNER, y1, &color);
++        TipPanel_Piece(frame, far, CORNER, CORNER, LENGTH, right - CORNER, y0, right, y1, &color);
++    }
++    TipPanel_Piece(frame, 0.0f, 0.0f, CORNER, CORNER, left, top, left + CORNER, top + CORNER, &color);
++    TipPanel_Piece(frame, far, 0.0f, CORNER, CORNER, right - CORNER, top, right, top + CORNER, &color);
++    TipPanel_Piece(frame, 0.0f, far, CORNER, CORNER, left, bottom - CORNER, left + CORNER, bottom, &color);
++    TipPanel_Piece(frame, far, far, CORNER, CORNER, right - CORNER, bottom - CORNER, right, bottom, &color);
++    color.w = 0x2C2C2C;
++    color.b[3] = (s32)(128.0f * alpha);
++    TipPanel_Piece(stone, 50.0f, 40.0f, 150.0f, 90.0f, rect[0] + INSIDE, rect[1] + INSIDE, rect[2] - INSIDE,
++            rect[3] - INSIDE, &color);
++}
+diff --git a/src/game/ui/pickup_card.c b/src/game/ui/pickup_card.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d3fda01995d245d14da09967010c8576e56321d2
+--- /dev/null
++++ b/src/game/ui/pickup_card.c
+@@ -0,0 +1,226 @@
++/* pickup_card.c: PC-only. The card of an item the player holds up to take or put back (port/include/port/pickup_card.h):
++   its name, the game's description and its figures, on the tooltips' plate (tip_panel.c), at the picture's left, under
++   the HUD's bars and clear of the item. It reads what the menus read: Equip_CalcStatBars' figures and the item table's. */
++#include "game/ee.h"
++#include "game/item.h"
++#include "game/player.h"
++#include "game/save.h"
++#include "game/ui.h"
++#include "actor.h"
++#include "obj3d.h"
++#include "sdk/stdio.h"
++#include "sdk/string.h"
++#include "port/language.h"
++#include "port/pickup_card.h"
++#include "port/ui_record.h"
++#include "port/widescreen.h"
++
++#define LEFT 14.0f /* its place: the item is held up in the middle */
++#define TOP 86.0f  /* under the HUD's bars */
++#define BOTTOM 312.0f /* over the messages, where it can be */
++#define ROOM 216.0f
++#define ONE_COLUMN 4  /* so many attributes and values stand under each other, more in two columns */
++#define VALUE_GAP 10.0f  /* between a figure's name and its value, at the least */
++#define COLUMN_GAP 16.0f
++#define TITLE_SCALE 0.85f
++#define TEXT_SCALE 0.7f
++#define LINE 24.0f
++#define GAP 5.0f
++#define PAD_X 11.0f
++#define PAD_Y 8.0f
++#define CARD_ELEMENTS 0x43415244u /* "CARD": as stat_tips.c's */
++
++static void PickupCard_ReadItem(PortCardItem *out, s32 id) {
++    ItemDefinition *item = &Item_GetTable()[id];
++    InventoryEntry *entry = Inventory_GetEntry(id);
++    u16 bonus[8], values[8], unused_bonus[8], unused_values[8];
++    s32 i;
++
++    Equip_CalcStatBars(bonus, values, unused_bonus, unused_values, id);
++    for (i = 0; i < 8; i++) {
++        out->stats[i] = (s16)bonus[i];
++    }
++    for (i = 0; i < 6; i++) {
++        out->values[i] = (s16)values[i];
++    }
++    sprintf(out->weight, "%3.1f", item->weight / 10.0f); /* (as the menus do) */
++    out->max_durability = 0;
++    out->carried = 0;
++    out->rounds = -1;
++    if (item->category == ITEM_CATEGORY_CONSUMABLE) {
++        out->carried = entry->count;
++        if (item->use.use_type == ITEM_USE_AMMO) {
++            out->rounds = entry->rounds;
++        }
++    } else if (item->category != ITEM_CATEGORY_ARMOUR ||
++               (item->type != ARMOUR_BRACELET && item->type != ARMOUR_AMULET)) { /* (theirs is "---") */
++        out->max_durability = item->max_durability;
++    }
++}
++
++/* The text, the English without its own line breaks, which are for the item menu's place (the Japanese has no stop
++   there) */
++static void PickupCard_Describe(u16 *out, s32 size, const char *text) {
++    s32 i, to = 0;
++
++    out[0] = 0;
++    if (text == NULL) {
++        return;
++    }
++    Sjis_ToWide(out, size, (const u8 *)text, (s32)strlen(text));
++    for (i = 0; out[i] != 0; i++) {
++        if (out[i] != '\n' || !port_english()) {
++            out[to++] = out[i];
++        } else if (to > 0 && out[to - 1] != ' ') {
++            out[to++] = ' ';
++        }
++    }
++    while (to > 0 && (out[to - 1] == ' ' || out[to - 1] == '\n')) {
++        to--;
++    }
++    out[to] = 0;
++}
++
++/* A figure's place: the attributes and values in one column or two, then the durability, weight and count one a line */
++typedef struct {
++    s32 column, line;
++} CardPlace;
++
++static s32 PickupCard_Arrange(CardPlace *places, const PortCardRow *rows, s32 count, s32 *columns) {
++    s32 figures = 0, i, line = 0;
++
++    while (figures < count && rows[figures].name < STAT_TIP_DURABILITY) {
++        figures++;
++    }
++    *columns = figures > ONE_COLUMN ? 2 : 1;
++    for (i = 0; i < count; i++) {
++        places[i].column = i < figures ? i % *columns : 0;
++        places[i].line = line;
++        if (i >= figures - 1 || places[i].column == *columns - 1) {
++            line++;
++        }
++    }
++
++    return line;
++}
++
++static void PickupCard_DrawItem(s32 id, f32 alpha) {
++    PortCardItem item;
++    PortCardRow rows[PICKUP_CARD_ROWS];
++    CardPlace places[PICKUP_CARD_ROWS];
++    u16 name[128], text[512], lines[512], label[64], value[PICKUP_CARD_VALUE];
++    f32 names[2] = { 0.0f, 0.0f }, values[2] = { 0.0f, 0.0f }; /* the columns' widest */
++    f32 widest = 0.0f, title, figures, width, height, wide, y, rect[4];
++    f32 step = LINE * TEXT_SCALE;
++    f32 title_scale = TITLE_SCALE;
++    s32 count, columns, figure_lines, line_count = 0, i;
++
++    PickupCard_ReadItem(&item, id);
++    count = port_pickup_card_rows(&item, rows);
++    figure_lines = PickupCard_Arrange(places, rows, count, &columns);
++    PickupCard_Describe(name, 128, DbItem_GetName(id));
++    PickupCard_Describe(text, 512, DbItem_GetText(id));
++    if (name[0] == 0) {
++        return;
++    }
++
++    title = TipPanel_Width(name, title_scale);
++    if (title > ROOM) {
++        title_scale *= ROOM / title;
++        title = ROOM;
++    }
++    if (text[0] != 0) {
++        line_count = TipPanel_Wrap(lines, 512, text, TEXT_SCALE, ROOM, &widest);
++    }
++    for (i = 0; i < count; i++) {
++        port_stat_tips_wide(label, 64, port_pickup_card_name(rows[i].name));
++        port_stat_tips_wide(value, PICKUP_CARD_VALUE, rows[i].value);
++        wide = TipPanel_Width(label, TEXT_SCALE);
++        names[places[i].column] = wide > names[places[i].column] ? wide : names[places[i].column];
++        wide = TipPanel_Width(value, TEXT_SCALE);
++        if (columns == 2 && rows[i].name >= STAT_TIP_DURABILITY) {
++            continue; /* (its value goes on into the other column's place) */
++        }
++        values[places[i].column] = wide > values[places[i].column] ? wide : values[places[i].column];
++    }
++    figures = count == 0 ? 0.0f : names[0] + VALUE_GAP + values[0];
++    figures += columns == 2 ? COLUMN_GAP + names[1] + VALUE_GAP + values[1] : 0.0f;
++    width = title > widest ? title : widest;
++    width = (figures > width ? figures : width) + 2.0f * PAD_X;
++    height = LINE * TITLE_SCALE + 2.0f + step * (line_count + figure_lines) + 2.0f * PAD_Y;
++    height += figure_lines > 0 ? GAP : 0.0f;
++
++    rect[0] = LEFT;
++    rect[1] = TOP + 0.5f * (BOTTOM - TOP - height);
++    rect[1] = rect[1] < TOP ? TOP : rect[1];
++    rect[2] = rect[0] + width;
++    rect[3] = rect[1] + height;
++    Ui_SetSection(PORT_WIDESCREEN_MENU_LEFT);
++    port_ui_element(CARD_ELEMENTS, id, 0);
++    TipPanel_Draw(rect, alpha);
++    y = rect[1] + PAD_Y;
++    TipPanel_Text(rect[0] + PAD_X, y, name, TEXT_ALIGN_LEFT, TIP_TITLE, alpha, title_scale);
++    y += LINE * TITLE_SCALE + 2.0f;
++    if (line_count > 0) {
++        TipPanel_Text(rect[0] + PAD_X, y, lines, TEXT_ALIGN_LEFT, TIP_TEXT, alpha, TEXT_SCALE);
++        y += step * line_count;
++    }
++    y += GAP;
++    for (i = 0; i < count; i++) {
++        s32 column = places[i].column;
++        f32 x = rect[0] + PAD_X + (column == 0 ? 0.0f : names[0] + VALUE_GAP + values[0] + COLUMN_GAP);
++        f32 end = x + names[column] + VALUE_GAP;
++        s32 on = columns == 2 && rows[i].name >= STAT_TIP_DURABILITY; /* (from the values' left) */
++
++        port_stat_tips_wide(label, 64, port_pickup_card_name(rows[i].name));
++        port_stat_tips_wide(value, PICKUP_CARD_VALUE, rows[i].value);
++        TipPanel_Text(x, y + step * places[i].line, label, TEXT_ALIGN_LEFT, TIP_LABEL, alpha, TEXT_SCALE);
++        TipPanel_Text(on ? end : end + values[column], y + step * places[i].line, value,
++                on ? TEXT_ALIGN_LEFT : TEXT_ALIGN_RIGHT, TIP_TEXT, alpha, TEXT_SCALE);
++    }
++    Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
++    Ui_FlushSprites();
++    port_ui_element_end();
++    Ui_SetSection(PORT_WIDESCREEN_2D);
++}
++
++/* (developers) --hold-item: the item in the player's hand, as Player_TryPickup has one of the floor's */
++static void PickupCard_Test(ActorCtl *ctl) {
++    s32 id;
++    Obj3D *item;
++
++    if (ctl->pickup_target != NULL || (id = port_pickup_card_test()) == 0 || id >= ITEM_MAX) {
++        return;
++    }
++    item = ItemObj_SpawnAt(id, &ctl->body->pos, &ctl->body->rot);
++    if (item != NULL) {
++        ctl->pickup_reach = 1;
++        ctl->pickup_return = 0;
++        ctl->pickup_target = item;
++    }
++}
++
++/* Over the HUD, each game frame of play */
++void PickupCard_Draw(void) {
++    ActorCtl *ctl = Player_Exists() ? Player_GetCtl() : NULL;
++    Obj3D *item;
++    f32 alpha;
++
++    if (ctl == NULL) {
++        port_pickup_card_alpha(0, 0);
++        return;
++    }
++
++    PickupCard_Test(ctl);
++    item = ctl->pickup_target;
++    if (item == NULL || !port_pickup_card_on() || item->item_id <= 0 || item->item_id >= ITEM_MAX ||
++            PlayerData_Get()->summary.hp <= 0) {
++        port_pickup_card_alpha(0, 0);
++        return;
++    }
++
++    alpha = port_pickup_card_alpha(ctl->pickup_reach, ctl->pickup_return);
++    if (alpha > 0.0f) {
++        PickupCard_DrawItem(item->item_id, alpha);
++    }
 +}
 diff --git a/src/game/ui/shop.c b/src/game/ui/shop.c
 index 2d5d6ba208482f19462dbf687c9800abc4b2ad1f..102f7d3e821c1bc84b52085a98c7d94d00cefb4d 100644
@@ -4413,14 +4891,15 @@ index 3bf6fb37a258b429b3b927418cd08bce52b2d6b5..f25454fc52f7daa2f45a544786c30a2f
      if (buttons & PAD_UP) {
          cursor--;
 diff --git a/src/game/ui/shop_menu.c b/src/game/ui/shop_menu.c
-index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd715336fd1c16 100644
+index 785516a452e39ad0cddae8ea96996191234001f4..3564c573d2aa454e0670f79cd201dc690daf962b 100644
 --- a/src/game/ui/shop_menu.c
 +++ b/src/game/ui/shop_menu.c
-@@ -7,13 +7,15 @@
+@@ -7,13 +7,16 @@
  #include "sdk/math.h"
  #include "game/math.h"
  #include "game/gfx.h"
 +#include "port/key_hints.h"
++#include "port/stat_tips.h"
 +#include "port/widescreen.h"
  
  /* s32 ids passed without the s16 conversion of player.h's prototypes; player.h is not included. */
@@ -4434,7 +4913,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32 category);
  
  /* What Menu_DrawSlotLabel hands its label proc, by value: the equipment slot. */
-@@ -38,6 +40,9 @@ f32 help_text_time;
+@@ -38,6 +41,9 @@ f32 help_text_time;
  f32 shop_cursor_phase;
  s32 item_desc_alpha;
  
@@ -4444,7 +4923,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  void Menu_DrawHelpText(s32 menu, s32 help) {
      UiColor color;
      TextParam text;
-@@ -55,6 +60,10 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
+@@ -55,6 +61,10 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
          return;
      }
  
@@ -4455,7 +4934,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      TextParam_Init(&text, str, strlen(str));
      text.x = 622.0f;
      text.y = 415.0f;
-@@ -62,7 +71,14 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
+@@ -62,7 +72,14 @@ void Menu_DrawHelpText(s32 menu, s32 help) {
      text.width_scale = 1.0f;
      text.scale = 0.7f;
      text.fade_time = 3.0f * (ui_clock - help_text_time);
@@ -4470,7 +4949,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      Text_DrawGlyphs(TEXT_GLYPHS_TRAIL);
  }
  
-@@ -74,6 +90,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
+@@ -74,6 +91,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
      Vec2 pos;
      f32 dist, rot, dir, dx, dy;
  
@@ -4478,7 +4957,16 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[10];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -106,7 +123,7 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
+@@ -101,12 +119,16 @@ void ShopMenu_DrawItemInfoRing(s32 item, s32 page, f32 ang) {
+             elem.y = 129.0f + dist * cosf(rot);
+         }
+         Ui_DrawList(&elem, &groups[list->elems[i].group], ShopProc_DrawItemInfo, item);
++        if (elem.id == 1 || elem.id == 2) { /* PC */
++            StatTip_Plate(elem.id == 1 ? STAT_TIP_DURABILITY : STAT_TIP_WEIGHT, &elem,
++                    &groups[list->elems[i].group]);
++        }
+     }
+ }
  
  /* Needs mwcps2-3.0b38 (config/game_cflags.txt): b52 emits addiu at the switch range check. */
  
@@ -4487,7 +4975,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      char buf[256];
      Mtx2 xform;
      UiColor color;
-@@ -140,7 +157,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
+@@ -140,7 +162,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
          color.w = 0x30808080;
          xform2.x = spr->left;
          xform2.y = spr->top;
@@ -4496,7 +4984,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
          break;
      }
      case 301:
-@@ -150,7 +167,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
+@@ -150,7 +172,7 @@ static void ShopProc_DrawItemInfo(UiSpriteDraw *spr, s32 pane, u32 mode, s32 arg
          xform.m[3] = 1.0f;
          xform.x = spr->left - 5.0f;
          xform.y = spr->top - 4.0f;
@@ -4505,7 +4993,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
          break;
      }
  
-@@ -294,6 +311,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
+@@ -294,6 +316,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
      Vec2 pos;
      f32 dist, rot, dir, dx, dy;
  
@@ -4513,7 +5001,13 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      list = MenuLayout_Get(LAYOUT_SHOP)->lists[1];
      groups = MenuLayout_GetGroups(LAYOUT_SHOP);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -318,7 +336,7 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
+@@ -315,10 +338,13 @@ void ShopMenu_DrawItemStatsRing(s32 item, f32 ang) {
+             elem.y = 129.0f + dist * cosf(rot);
+         }
+         Ui_DrawList(&elem, &groups[list->elems[i].group], ShopProc_DrawItemStats, item);
++        if (i == 0) {
++            StatTip_ItemStone(&elem); /* PC */
++        }
      }
  }
  
@@ -4522,7 +5016,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      Mtx2 xform;
      UiColor color;
      UiColor price_color;
-@@ -367,7 +385,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -367,7 +393,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[16];
@@ -4531,7 +5025,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  
          return;
      }
-@@ -378,7 +396,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -378,7 +404,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[16];
@@ -4540,7 +5034,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  
          return;
      }
-@@ -387,7 +405,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -387,7 +413,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
              f32 durability;
              s32 in_stock;
  
@@ -4549,7 +5043,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
              in_stock = 0;
              switch (shop_menu_page) {
              case SHOP_PAGE_BUY:
-@@ -406,16 +424,16 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -406,16 +432,16 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
                  break;
              }
  
@@ -4569,7 +5063,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
                  ItemDefinition *def = &Item_GetTable()[item];
  
                  switch (def->type) {
-@@ -472,7 +490,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -472,7 +498,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[17];
@@ -4578,7 +5072,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  
          return;
      }
-@@ -483,7 +501,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -483,7 +509,7 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
          xform.x = spr->left;
          xform.y = spr->top;
          r = &q[17];
@@ -4587,7 +5081,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  
          return;
      }
-@@ -543,6 +561,14 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
+@@ -543,6 +569,14 @@ static void ShopProc_DrawItemStats(UiSpriteDraw *spr, s32 elem_id, u32 mode, s32
      }
  }
  
@@ -4602,7 +5096,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
  void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
      u32 i;
      UiList *list;
-@@ -552,6 +578,7 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
+@@ -552,6 +586,7 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
      f32 dist, rot, dir, dx, dy;
      s32 alpha;
  
@@ -4610,7 +5104,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      list = MenuLayout_Get(LAYOUT_SHOP)->lists[0];
      groups = MenuLayout_GetGroups(LAYOUT_SHOP);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -584,8 +611,13 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
+@@ -584,8 +619,13 @@ void ShopMenu_DrawCategoryRing(s32 category, s32 page, f32 ang) {
              elem.x = 108.0f + dist * sinf(rot);
              elem.y = 72.0f + dist * cosf(rot);
          }
@@ -4624,7 +5118,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      }
  }
  
-@@ -662,6 +694,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -662,6 +702,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          Ui_DrawSprite(spr->tex, spr->rect.f, spr->uv.v, &spr->color, &xform, mode);
      }
  
@@ -4632,7 +5126,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      if (category == mode - 1500) {
          shop_orbit_x = 32.0f + spr->left + 75.0f * sinf(0.1f * shop_cursor_phase);
          shop_orbit_y = 32.0f + spr->top + 75.0f * cosf(0.1f * shop_cursor_phase);
-@@ -671,7 +704,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -671,7 +712,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          xform.m[3] = 1.0f;
          xform.m[0] = 1.0f;
          Color_Pulse(ui_clock, spr->color.b);
@@ -4641,7 +5135,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      }
  
      if (category == mode - 500) {
-@@ -706,7 +739,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
+@@ -706,7 +747,7 @@ static void ShopProc_DrawCategory(UiSpriteDraw *spr, s32 elem_id, u32 mode, u32
          xform.m[3] = 1.0f;
          xform.m[0] = 1.0f;
          Color_Pulse(ui_clock, spr->color.b);
@@ -4650,7 +5144,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      }
  
      if (mode == 5000) {
-@@ -780,6 +813,7 @@ void Menu_DrawItemDesc(s32 shown, s32 item) {
+@@ -780,6 +821,7 @@ void Menu_DrawItemDesc(s32 shown, s32 item) {
      }
  
      color.c.a = item_desc_alpha;
@@ -4658,7 +5152,7 @@ index 785516a452e39ad0cddae8ea96996191234001f4..1eecf03321b573710275133e0afd7153
      Text_Render(&text, color);
  }
  
-@@ -787,18 +821,33 @@ void Menu_ResetItemDescFade(void) {
+@@ -787,18 +829,33 @@ void Menu_ResetItemDescFade(void) {
      item_desc_alpha = 0;
  }
  
@@ -5412,7 +5906,7 @@ index bd7c9dd831d19fcf42d91b7f8af0e80ee2d9dcee..8acf208851286d6417a94fd73b646bda
  }
  
 diff --git a/src/game/ui/ui_gauge.c b/src/game/ui/ui_gauge.c
-index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e3205e2f32f 100644
+index c360f09d2d53af23dbea585c8a730637a6eb5061..083969db6e70009787d510b4992cbc7dce3131dc 100644
 --- a/src/game/ui/ui_gauge.c
 +++ b/src/game/ui/ui_gauge.c
 @@ -1,4 +1,5 @@
@@ -5421,16 +5915,17 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  #include "game/mdl.h"
  #include "game/ui_types.h"
  #include "game/ui.h"
-@@ -9,6 +10,8 @@
+@@ -9,6 +10,9 @@
  #include "sdk/math.h"
  #include "game/item.h"
  #include "game/player.h"
 +#include "port/ui_record.h"
++#include "port/stat_tips.h"
 +#include "port/widescreen.h"
  
  #ifdef __clang__
  /* Retail passes arguments its format strings do not use. */
-@@ -100,15 +103,20 @@ void Ui_DrawElem(UiElem *elem, UiSpriteGroup *group) {
+@@ -100,15 +104,20 @@ void Ui_DrawElem(UiElem *elem, UiSpriteGroup *group) {
          Mtx2_Mul(&transform, &identity, &rotation);
          transform.x = elem->x;
          transform.y = elem->y;
@@ -5453,7 +5948,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl *ctl);
  
  Mtx2 stat_value_mtx_a = { { 1.0f, 0.0f, 0.0f, 1.0f }, 0.0f, 0.0f };
-@@ -133,12 +141,20 @@ void Ui_DrawSideArrows(s32 x0, s32 y0, s32 x1, s32 y1, f32 u0, f32 u1, f32 alpha
+@@ -133,12 +142,20 @@ void Ui_DrawSideArrows(s32 x0, s32 y0, s32 x1, s32 y1, f32 u0, f32 u1, f32 alpha
      col.c.b = 0x80;
      ui_side_arrow_phase += 0.1f;
      col.c.a = alpha / 2.0f;
@@ -5476,7 +5971,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  }
  
  static void Ui_DrawScrollBarB(f32 *track, s32 first, s32 last, s32 row) {
-@@ -189,7 +205,7 @@ static void Ui_DrawScrollBarB(f32 *track, s32 first, s32 last, s32 row) {
+@@ -189,7 +206,7 @@ static void Ui_DrawScrollBarB(f32 *track, s32 first, s32 last, s32 row) {
          bottom[2] = track[2];
          bottom[3] = thumb_h + (4.0f + (ui_scroll_bar_pos_b + track[1]));
          Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
@@ -5485,7 +5980,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
          Ui_DrawSpriteRotated(tex, top, groups[13].sprites[0].uv.v, &col, 0.0f, 0);
          Ui_DrawSpriteRotated(tex, body, groups[13].sprites[1].uv.v, &col, 0.0f, 0);
          Ui_DrawSpriteRotated(tex, bottom, groups[13].sprites[2].uv.v, &col, 0.0f, 0);
-@@ -242,7 +258,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
+@@ -242,7 +259,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
          loader_p = Ui_ItemImageSmallSlot(slot);
          if (*loader_p != NULL && (*loader_p)->used) {
              if (sprite->tex != 0) {
@@ -5494,7 +5989,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
                  sprite->tex = 0;
                  item_image_small_ids[slot] = -1;
                  *loader_p = NULL;
-@@ -263,7 +279,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
+@@ -263,7 +280,7 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
          *cur_id = id;
          if (loader != NULL && loader->used) {
              if (sprite->tex != 0) {
@@ -5503,7 +5998,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
                  sprite->tex = 0;
              }
          }
-@@ -291,8 +307,8 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
+@@ -291,8 +308,8 @@ void Ui_LoadItemImageSmall(s32 id, s32 slot) {
  
          sprintf(name, ("imgs%04d"), *cur_id);
          if ((image = (*loader_p)->image) != 0) {
@@ -5514,7 +6009,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
          }
      }
  }
-@@ -332,7 +348,7 @@ void Ui_LoadMapSheet(s32 sheet) {
+@@ -332,7 +349,7 @@ void Ui_LoadMapSheet(s32 sheet) {
  
      if (sheet <= 0) {
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -5523,7 +6018,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
              ui_map_sheet_id = -1;
          }
-@@ -346,7 +362,7 @@ void Ui_LoadMapSheet(s32 sheet) {
+@@ -346,7 +363,7 @@ void Ui_LoadMapSheet(s32 sheet) {
          }
  
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -5532,7 +6027,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
          }
  
-@@ -379,7 +395,7 @@ void Ui_LoadMapSheet(s32 sheet) {
+@@ -379,7 +396,7 @@ void Ui_LoadMapSheet(s32 sheet) {
                  sprintf(name, "ms%04d", ui_map_sheet_id);
                  image = ui_image_slot->image;
                  if (image != 0) {
@@ -5541,7 +6036,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
                      ui_image_slot->used = 1;
                  }
              }
-@@ -392,7 +408,7 @@ void Ui_LoadAreaImage(s32 area) {
+@@ -392,7 +409,7 @@ void Ui_LoadAreaImage(s32 area) {
  
      if (area <= 0) {
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -5550,7 +6045,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
              ui_area_image_id = -1;
          }
-@@ -406,7 +422,7 @@ void Ui_LoadAreaImage(s32 area) {
+@@ -406,7 +423,7 @@ void Ui_LoadAreaImage(s32 area) {
          }
  
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -5559,7 +6054,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
          }
  
-@@ -439,7 +455,7 @@ void Ui_LoadAreaImage(s32 area) {
+@@ -439,7 +456,7 @@ void Ui_LoadAreaImage(s32 area) {
                  sprintf(name, "m%04d", ui_area_image_id);
                  image = ui_image_slot->image;
                  if (image != 0) {
@@ -5568,7 +6063,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
                      ui_image_slot->used = 1;
                  }
              }
-@@ -452,7 +468,7 @@ void Ui_LoadCharImage(s32 id) {
+@@ -452,7 +469,7 @@ void Ui_LoadCharImage(s32 id) {
  
      if (id == -1 || id == 0) {
          if (ui_image_slot && ui_image_slot->used && ui_image_sprite.tex) {
@@ -5577,7 +6072,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
              ui_char_image_id = -1;
          }
-@@ -466,7 +482,7 @@ void Ui_LoadCharImage(s32 id) {
+@@ -466,7 +483,7 @@ void Ui_LoadCharImage(s32 id) {
          }
  
          if (ui_image_slot && ui_image_slot->used && ui_image_sprite.tex) {
@@ -5586,7 +6081,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
          }
  
-@@ -497,7 +513,7 @@ void Ui_LoadCharImage(s32 id) {
+@@ -497,7 +514,7 @@ void Ui_LoadCharImage(s32 id) {
          sprintf(name, ("cimg%04d"), ui_char_image_id);
          image = ui_image_slot->image;
          if (image) {
@@ -5595,7 +6090,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_slot->used = 1;
          }
      }
-@@ -508,7 +524,7 @@ void Ui_LoadItemImage(s32 id) {
+@@ -508,7 +525,7 @@ void Ui_LoadItemImage(s32 id) {
  
      if (id == -1 || id == 0) {
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -5604,7 +6099,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
              ui_item_image_id = -1;
          }
-@@ -522,7 +538,7 @@ void Ui_LoadItemImage(s32 id) {
+@@ -522,7 +539,7 @@ void Ui_LoadItemImage(s32 id) {
          }
  
          if ((ui_image_slot != NULL) && ui_image_slot->used && (ui_image_sprite.tex != 0)) {
@@ -5613,7 +6108,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              ui_image_sprite.tex = 0;
          }
  
-@@ -555,7 +571,7 @@ void Ui_LoadItemImage(s32 id) {
+@@ -555,7 +572,7 @@ void Ui_LoadItemImage(s32 id) {
                  sprintf(name, "img%04d", ui_item_image_id);
                  image = ui_image_slot->image;
                  if (image != 0) {
@@ -5622,7 +6117,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
                      ui_image_slot->used = 1;
                  }
              }
-@@ -591,6 +607,7 @@ void Menu_DrawItemStatsRing(s32 item_id, f32 angle) {
+@@ -591,6 +608,7 @@ void Menu_DrawItemStatsRing(s32 item_id, f32 angle) {
      UiSpriteGroup *groups;
      UiElem elem;
  
@@ -5630,7 +6125,15 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[5];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -645,7 +662,7 @@ static inline void MenuProc_DrawStatText(
+@@ -626,6 +644,7 @@ void Menu_DrawItemStatsRing(s32 item_id, f32 angle) {
+             elem.y = 129.0f + dist * cosf(turned);
+         }
+         Ui_DrawList(&elem, &groups[list->elems[i].group], MenuProc_DrawItemStats, item_id);
++        StatTip_ItemStone(&elem); /* PC */
+     }
+ }
+ 
+@@ -645,7 +664,7 @@ static inline void MenuProc_DrawStatText(
      Text_Render(param, *col);
  }
  
@@ -5639,7 +6142,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      Mtx2 m;
      TextParam dur_param;
      TextParam max_param;
-@@ -681,19 +698,19 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+@@ -681,19 +700,19 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[16];
          m.x = s->left;
          m.y = s->top;
@@ -5663,7 +6166,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
                  dur_col.w = 0x80404080;
              } else {
                  dur_col.w = 0x80808080;
-@@ -717,7 +734,7 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+@@ -717,7 +736,7 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
          break;
      case 0x25E:
          if (id > 0) {
@@ -5672,7 +6175,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
              max_col.w = 0x80808080;
              if (k == 0) {
                  strcpy(menu_text_buf, ("/---"));
-@@ -733,13 +750,13 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
+@@ -733,13 +752,13 @@ static void MenuProc_DrawItemStats(UiSpriteDraw *s, s32 elem_id, u32 mode, s32 i
          sprite = &MenuLayout_GetGroups(LAYOUT_RES)[10].sprites[17];
          m.x = s->left;
          m.y = s->top;
@@ -5688,7 +6191,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
          break;
      case 0x261:
          if (id > 0) {
-@@ -787,14 +804,24 @@ s32 Item_GetMaxDurability(s32 id) {
+@@ -787,14 +806,24 @@ s32 Item_GetMaxDurability(s32 id) {
      return max;
  }
  
@@ -5714,7 +6217,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[4];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -829,13 +856,19 @@ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
+@@ -829,13 +858,19 @@ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
              elem.x = 108.0f + dist * sinf(turned);
              elem.y = 72.0f + dist * cosf(turned);
          }
@@ -5734,7 +6237,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      GsPkt_Flush();
      MenuLayout_GetGroups(LAYOUT_RES);
      speed = menu_cursor_spin_speed;
-@@ -856,6 +889,7 @@ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
+@@ -856,6 +891,7 @@ void Menu_DrawItemImageRing(s8 *arg_in, f32 angle) {
      Ui_FlushSprites();
      GsPkt_BeginAD();
      GsPkt_SetReg(0x42, 0x44);
@@ -5742,7 +6245,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      GsPkt_Flush();
  }
  
-@@ -891,12 +925,21 @@ static void MenuProc_DrawItemImage(UiSpriteDraw *s, s32 id, u32 mode) {
+@@ -891,12 +927,21 @@ static void MenuProc_DrawItemImage(UiSpriteDraw *s, s32 id, u32 mode) {
      }
  }
  
@@ -5764,7 +6267,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_MAIN)->lists[4];
      groups = MenuLayout_GetGroups(LAYOUT_MAIN);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -931,8 +974,13 @@ void Menu_DrawSlotCursorRing(s32 slot, f32 angle) {
+@@ -931,8 +976,13 @@ void Menu_DrawSlotCursorRing(s32 slot, f32 angle) {
              elem.x = 108.0f + dist * sinf(turned);
              elem.y = 72.0f + dist * cosf(turned);
          }
@@ -5778,7 +6281,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      }
  }
  
-@@ -947,7 +995,7 @@ static inline void MenuProc_DrawPulse(UiSpriteDraw *s, UiSprite *sprite, Mtx2 *m
+@@ -947,7 +997,7 @@ static inline void MenuProc_DrawPulse(UiSpriteDraw *s, UiSprite *sprite, Mtx2 *m
      s->color.b[0] = s->color.b[0] * level / 128;
      s->color.b[1] = s->color.b[1] * level / 128;
      s->color.b[2] = s->color.b[2] * level / 128;
@@ -5787,7 +6290,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  }
  
  static void MenuProc_DrawSlotCursor(UiSpriteDraw *s, s32 elem_id, u32 mode, u32 slot) {
-@@ -969,6 +1017,7 @@ static void MenuProc_DrawSlotCursor(UiSpriteDraw *s, s32 elem_id, u32 mode, u32
+@@ -969,6 +1019,7 @@ static void MenuProc_DrawSlotCursor(UiSpriteDraw *s, s32 elem_id, u32 mode, u32
          Ui_DrawSprite(s->tex, s->rect.f, s->uv.v, &s->color, &m, mode);
      }
  
@@ -5795,7 +6298,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      if (slot == mode - 1500) {
          menu_cursor2_target_x = s->left;
          menu_cursor2_target_y = s->top;
-@@ -1017,6 +1066,7 @@ void Menu_DrawFrame(f32 slide, s32 first, s32 last, s32 row) {
+@@ -1017,6 +1068,7 @@ void Menu_DrawFrame(f32 slide, s32 first, s32 last, s32 row) {
      UiList *list;
      UiSpriteGroup *groups;
  
@@ -5803,7 +6306,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_RES)->lists[7];
      groups = MenuLayout_GetGroups(LAYOUT_RES);
      Text_DrawGlyphs(TEXT_GLYPHS_PLAIN);
-@@ -1039,6 +1089,14 @@ static inline f32 Menu_Distance(f32 x, f32 y, f32 cx, f32 cy) {
+@@ -1039,6 +1091,14 @@ static inline f32 Menu_Distance(f32 x, f32 y, f32 cx, f32 cy) {
      return sqrtf(dx * dx + dy * dy);
  }
  
@@ -5818,7 +6321,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
      UiElem elem;
      u32 i;
-@@ -1051,6 +1109,7 @@ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
+@@ -1051,6 +1111,7 @@ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
      f32 px;
      f32 py;
  
@@ -5826,7 +6329,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_RES)->lists[6];
      groups = MenuLayout_GetGroups(LAYOUT_RES);
      for (i = 0; i < list->count; i++) {
-@@ -1079,8 +1138,13 @@ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
+@@ -1079,8 +1140,14 @@ void Menu_DrawHpMpRing(f32 angle, s16 *hp_mp) {
              elem.x = -70.0f + dist * sinf(dy);
              elem.y = 276.0f + dist * cosf(dy);
          }
@@ -5837,10 +6340,11 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
 +        Ui_DrawList(
 +                &elem, &groups[list->elems[i].group], MenuProc_DrawHpMp_Proc, (sptr)hp_mp);
 +#endif
++        StatTip_HpMp(&elem, &groups[list->elems[i].group]); /* PC */
      }
  }
  
-@@ -1175,6 +1239,14 @@ void Menu_SetHpMpDiff(s32 hp_diff, s32 mp_diff) {
+@@ -1175,6 +1242,14 @@ void Menu_SetHpMpDiff(s32 hp_diff, s32 mp_diff) {
      menu_mp_diff = mp_diff;
  }
  
@@ -5855,7 +6359,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
      UiElem elem;
      u32 i;
-@@ -1187,6 +1259,7 @@ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
+@@ -1187,6 +1262,7 @@ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
      f32 px;
      f32 py;
  
@@ -5863,7 +6367,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_RES)->lists[8];
      groups = MenuLayout_GetGroups(LAYOUT_RES);
      for (i = 0; i < list->count; i++) {
-@@ -1215,8 +1288,13 @@ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
+@@ -1215,8 +1291,14 @@ void Menu_DrawWeightRing(f32 angle, ActorCtl *ctl) {
              elem.x = -70.0f + dist * sinf(dy);
              elem.y = 276.0f + dist * cosf(dy);
          }
@@ -5874,10 +6378,11 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
 +        Ui_DrawList(
 +                &elem, &groups[list->elems[i].group], MenuProc_DrawWeight_Proc, (sptr)ctl);
 +#endif
++        StatTip_Plate(STAT_TIP_TOTAL_WEIGHT, &elem, &groups[list->elems[i].group]); /* PC */
      }
  }
  
-@@ -1303,7 +1381,7 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
+@@ -1303,7 +1385,7 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
          col.w = 0x30808080;
          m.x = s->left;
          m.y = s->top;
@@ -5886,7 +6391,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
          break;
      case 302:
          if ((s16)ctl->weight < 0) {
-@@ -1360,11 +1438,19 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
+@@ -1360,11 +1442,19 @@ static void MenuProc_DrawWeight(UiSpriteDraw *s, s32 elem_id, u32 mode, ActorCtl
          m.m[3] = 1.0f;
          m.x = 30.0f + s->left;
          m.y = s->top;
@@ -5907,7 +6412,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
  void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16 *damage_diff) {
      UiElem elem;
      u32 i;
-@@ -1377,6 +1463,7 @@ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16
+@@ -1377,6 +1467,7 @@ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16
      f32 px;
      f32 py;
  
@@ -5915,7 +6420,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
      list = MenuLayout_Get(LAYOUT_RES)->lists[4];
      groups = MenuLayout_GetGroups(LAYOUT_RES);
      for (i = 0; i < list->count; i++) {
-@@ -1405,8 +1492,13 @@ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16
+@@ -1405,8 +1496,14 @@ void Menu_DrawStatRing(f32 angle, u16 *stats, u16 *damage, u16 *stats_diff, u16
              elem.x = -70.0f + dist * sinf(dy);
              elem.y = 276.0f + dist * cosf(dy);
          }
@@ -5926,10 +6431,11 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
 +        Ui_DrawList(&elem, &groups[list->elems[i].group], MenuProc_DrawStatValue_Proc,
 +                Menu_PackStatValue(elem.id, stats, damage, stats_diff, damage_diff));
 +#endif
++        StatTip_Row(&elem, &groups[list->elems[i].group]); /* PC */
      }
  }
  
-@@ -1507,7 +1599,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
+@@ -1507,7 +1604,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
          col.w = (0x30808080);
          m3.x = s->left;
          m3.y = s->top;
@@ -5938,7 +6444,7 @@ index c360f09d2d53af23dbea585c8a730637a6eb5061..263e30c69c9e51930ad21cbfe0a22e32
          break;
      }
      case 101: {
-@@ -1519,7 +1611,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
+@@ -1519,7 +1616,7 @@ void MenuProc_DrawStatValue(UiSpriteDraw *s, s32 id, u32 mode, u32 pair) {
          m.m[3] = 1.0f;
          m.x = s->left - 5.0f;
          m.y = s->top - 4.0f;

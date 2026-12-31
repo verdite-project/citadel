@@ -12,6 +12,7 @@
 #include "port/platform.h"
 #include "port/play_controls.h"
 #include "port/savestate.h"
+#include "port/stat_tips.h"
 #include "sdk/libpad.h"
 
 #define PAD_STATE_STABLE 6
@@ -30,6 +31,7 @@ void port_pad_poll(long long vblank) {
         port_key_script_mouse(port_play_in_menus());
     }
     port_menu_mouse_enable(port_controls()->menu_mouse && !port_input_scripted());
+    port_stat_tips_enable(port_controls()->stat_tips && port_controls()->menu_mouse && !port_input_scripted());
     port_pad_report(port_input_state(vblank), pad_mode, held);
     port_play_capture(); /* (the play actions with the pad: port/include/port/play_controls.h) */
 }

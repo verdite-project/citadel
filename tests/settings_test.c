@@ -32,7 +32,8 @@ static int same(PortSettings a, PortSettings b) {
     return a.renderer == b.renderer && a.scale == b.scale && a.frame_rate == b.frame_rate && a.vsync == b.vsync &&
            a.adaptive_sync == b.adaptive_sync && a.game_speed_q == b.game_speed_q && a.hud_fade == b.hud_fade &&
            a.crosshair == b.crosshair &&
-           a.extended_stats == b.extended_stats && a.pause_when_open == b.pause_when_open &&
+           a.extended_stats == b.extended_stats && a.pickup_card == b.pickup_card &&
+           a.pause_when_open == b.pause_when_open &&
            a.quick_slot == b.quick_slot && a.setup_version == b.setup_version &&
            memcmp(&a.automap, &b.automap, sizeof(a.automap)) == 0 && a.native_draw == b.native_draw &&
            a.draw_native == b.draw_native && a.english == b.english &&
@@ -88,6 +89,7 @@ static void controls(void) {
     chosen.controls.invert_stick_y = 1;
     chosen.controls.mouse_look = 0;
     chosen.controls.menu_mouse = 0;
+    chosen.controls.stat_tips = 0;
     chosen.controls.mouse_sensitivity = 2.5;
     chosen.controls.invert_y = 1;
     char *text = port_settings_text(&chosen);
@@ -118,8 +120,11 @@ static void controls(void) {
     s = port_settings_parse("{\"controls\": {\"mouse_sensitivity\": 0.5, \"mouse_look\": false}}", defaults);
     CHECK(s.controls.mouse_sensitivity == 0.5 && s.controls.mouse_look == 0);
     CHECK(s.controls.menu_mouse == 1); /* (on, unless it says not) */
+    CHECK(s.controls.stat_tips == 1);
     s = port_settings_parse("{\"controls\": {\"menu_mouse\": false}}", defaults);
     CHECK(s.controls.menu_mouse == 0);
+    s = port_settings_parse("{\"controls\": {\"stat_tooltips\": false}}", defaults);
+    CHECK(s.controls.stat_tips == 0 && s.controls.menu_mouse == 1);
     s = port_settings_parse("{\"controls\": {\"invert_y\": true}}", defaults); /* (the old name: left out) */
     CHECK(s.controls.invert_y == 0);
     s = port_settings_parse("{\"controls\": {\"invert_y\": false, \"mouse_invert_y\": true}}", defaults);
@@ -335,6 +340,7 @@ int main(void) {
                               0,
                               0,
                               0,
+                              1,
                               PORT_HUD_FADE_OFF,
                               PORT_CROSSHAIR_OFF,
                               4,
@@ -360,6 +366,7 @@ int main(void) {
                            1,
                            1,
                            1,
+                           0,
                            PORT_HUD_FADE_HIDE,
                            PORT_CROSSHAIR_ALWAYS,
                            6,
@@ -372,6 +379,8 @@ int main(void) {
     CHECK(port_settings_parse("{\"language\":\"bogus\"}", chosen).english == 1);
     CHECK(port_settings_parse("{\"language\":true}", defaults).english == 0);
     CHECK(port_settings_parse("{}", chosen).english == 1);
+    CHECK(port_settings_parse("{}", defaults).pickup_card == 1);
+    CHECK(port_settings_parse("{\"pickup_card\":false}", defaults).pickup_card == 0);
     chosen.draw_native = 1;
     CHECK(port_settings_parse("{\"draw_path\":\"ps2\"}", chosen).draw_native == 0);
     CHECK(port_settings_parse("{\"draw_path\":\"native\"}", defaults).draw_native == 1);

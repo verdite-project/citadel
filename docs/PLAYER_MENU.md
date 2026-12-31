@@ -77,9 +77,9 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | --- | --- | --- |
 | Display | Fullscreen, Widescreen, HUD Placement, Field of View, Sharp Pixels | `docs/WIDESCREEN.md`, `docs/FIELD_OF_VIEW.md` |
 | Graphics | Resolution (Automatic, or 1x to 6x; live), Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, PS2 Scanout, Screen Shader; with Hyllian CRT its CRT rows, with Retro its Retro and VHS rows | `docs/PACING.md`, `docs/SCENE_RENDERER.md` |
-| Interface | HUD Fade, Extended Stats, Automap and the minimap's rows | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md`, `docs/AUTOMAP.md` |
+| Interface | HUD Fade, Extended Stats, Pick-Up Card, Automap and the minimap's rows | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md`, `docs/AUTOMAP.md` |
 | Sound | Master Volume, Mute; Volumes: Music and Movies, Area Music, Sound Effects, Menu Sounds | below, "Sound" |
-| Controls | Controller: Confirm Button, Invert Right Stick X / Y, Stick Turn Speed, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis, Low-Latency Mouse Look, Mouse in Menus | `docs/CONTROLS.md` |
+| Controls | Controller: Confirm Button, Invert Right Stick X / Y, Stick Turn Speed, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis, Low-Latency Mouse Look, Mouse in Menus, Stat Tooltips | `docs/CONTROLS.md` |
 | Key Bindings | Control Preset, Reset to Defaults; each action's four slots, under Movement, Combat, Actions, Menus, The Port's Own | `docs/CONTROLS.md` |
 | Cheats | Invincible, Enemies Ignore You, No Weight Limit, Crosshair; Map: Items, Mechanisms and Enemies on Map, Whole Map; Teleport: Map Number, Go There; Give: All Weapons and Armour, All Items, Max Stats, Everything | `docs/CHEATS.md` |
 | Gameplay | Game Language, Game Speed, Quick Save Slot, Quick Save, Quick Load, Earlier Save, Load Earlier Save, Pause While Open | `docs/PACING.md` |
@@ -101,6 +101,26 @@ Every row changes the game at once and sets what the command line and the develo
 window's and the renderer's setters), so `settings.json` keeps it as it keeps theirs. A row that cannot apply is
 dimmed, a note in its help saying so: HUD Placement without Widescreen; Frame Rate without the scene renderer's pictures
 between (native draws); Resolution and the picture's filters without the scene renderer.
+
+## What the stat tooltips say
+
+The tooltips over the stats in the game's menus (docs/CONTROLS.md, "The mouse in the menus") say what the game's code
+does, checked there:
+
+| What they say | Where |
+| --- | --- |
+| The maximum HP and MP a point gives | `Stats_CalcMaxHp`, `Stats_CalcMaxMp` (`player/stats.c`) |
+| Which attributes raise an attack value | `Stats_AddWeighted` (`player/stats.c`) |
+| Which attribute lowers a kind of damage taken | the player's hit in `player/player.c`, `Combat_SumDamage` (`entity/combat_damage.c`) |
+| 30% of the physical values in spells, of the magic ones in weapon hits | `Combat_CalcDamage` |
+| The lights over the HP bar and under the MP bar: attacks and spells in a row, how many, how fast they return | `Player_SetupAttackGauge`, `Player_FillAttackGauge`, `Player_SetupMagicGauge`, `Player_FillMagicGauge` (`player/player.c`) |
+| Rings wear less | `Equip_WearRing` (`player/equip_wear.c`) |
+| Ailments from hits: how often, how long | `Player_RollStatusEffect` (`player/player.c`) |
+| The weight carried and its limit; slower over it, and losing HP | `player/player_stats.c`; `Player_CalcMoveSpeed`, `Player_UpdateStatusDamage` (`player/player.c`) |
+| A worn piece is weaker; at 0 it comes off | `Item_ScaleStat` (`item/item_stat_block.c`), `Equip_WearArmor`, `Equip_WearWeaponOnHit` |
+| Repairs cost HP, twice as much once it is broken | `Shop_RepairCost` (`item/shop_transaction.c`) |
+
+The databook's creature pages have none: their numbers are the creature's.
 
 ## Sound
 

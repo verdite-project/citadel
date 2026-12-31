@@ -841,6 +841,8 @@ int get_hud_fade() { return port_options.hud_fade; }
 void set_hud_fade(int fade) { port_hud_fade_set(fade); }
 int get_extended_stats() { return port_options.extended_stats; }
 void set_extended_stats(int on) { port_stats_set_on(on); }
+int get_pickup_card() { return port_options.pickup_card; }
+void set_pickup_card(int on) { port_options.pickup_card = on; }
 int get_automap() { return port_automap.enabled; }
 void set_automap(int on) { port_automap_set_on(on); }
 bool automap_on() { return port_automap.enabled != 0; }
@@ -870,6 +872,10 @@ const SettingRow interface_rows[] = {
      "values, the ailments' time left and resistance, and the equipment's wear.\nThe hits dealt and taken show low "
      "on the left, and the health of the creature last hit at the top.",
      RowKind::toggle, off_on, {}, get_extended_stats, set_extended_stats},
+    {"Pick-Up Card",
+     "An item you hold up to take or put back shows its name, its description and its figures, as the game's menus "
+     "show them once you carry it.",
+     RowKind::toggle, off_on, {}, get_pickup_card, set_pickup_card},
     {"Automap",
      "A map drawn from the world's own floors and walls, that fills in with what you see as you explore. M shows "
      "all of it, the game held under it: drag or arrows to move, the wheel to zoom, Page Up and Down for the levels "
@@ -986,6 +992,13 @@ void set_mouse_lead(int on) {
     port_controls_set(&c);
 }
 
+bool mouse_in_menus_on() { return port_controls()->menu_mouse != 0; }
+int get_stat_tips() { return port_controls()->stat_tips; }
+void set_stat_tips(int on) {
+    PortControls c = controls_now();
+    c.stat_tips = on;
+    port_controls_set(&c);
+}
 int get_menu_mouse() { return port_controls()->menu_mouse; }
 void set_menu_mouse(int on) {
     PortControls c = controls_now();
@@ -1094,6 +1107,17 @@ const SettingRow controls_rows[] = {
      {},
      get_menu_mouse,
      set_menu_mouse},
+    {"Stat Tooltips",
+     "In the game's menus, the pointer held on a stat shows what the stat does. Needs Mouse in Menus.",
+     RowKind::toggle,
+     off_on,
+     {},
+     get_stat_tips,
+     set_stat_tips,
+     nullptr,
+     nullptr,
+     nullptr,
+     mouse_in_menus_on},
 };
 
 // ---- Key Bindings ---------------------------------------------------------------------------------------------------

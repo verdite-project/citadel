@@ -26,6 +26,27 @@ on or off, the game plays the same.
   ten times a second.
 - `--debug-at stats@V` presses F6.
 
+## The pick-up card
+
+The player menu's Interface > Pick-Up Card (settings.json `"pickup_card"`, on by default; a switch of its own, not
+Extended Stats'): while the player holds an item up to take or put back, its name, the game's own description of it and
+its figures stand at the left, on the stat tooltips' plate and in the game's font. Only what the game's menus show of
+the item once it is carried, in either language:
+
+- a weapon: its attack values; armour, a shield, a ring: what it adds to the attributes, and its own six values. Those
+  of 0 are left out. Then the durability (whole: `Inventory_Give` makes it so) and the weight;
+- anything else: the weight, and how many are carried already (ammunition with its loose rounds, as in the item menu).
+
+The figures are `Equip_CalcStatBars`', which the equipment screen's DATA page shows, and the weight is printed by the
+menus' own expression. The weight is written as the menus write it, and left out when it is 0.
+
+- `work/src/game/ui/pickup_card.c` (PC-only, in ui.patch), from the end of `Hud_DrawMain`: the item is
+  `ActorCtl.pickup_target`, one of the floor's or a body's. `tip_panel.c` draws the plate.
+- `port/platform/pickup_card.c`: the rows, and the fade: in as the hand comes up (`pickup_reach` 6 to 13), out in 5
+  game frames from the answer (`pickup_return`), at once when nothing is held (a quick load, a death).
+- Under a pad script (`--press`) it is off unless `--pickup-card on` asks for it. `--hold-item V:ITEM` (developers)
+  puts an item in the player's hand at vblank V. Unit test: `pickup_card`.
+
 ## Where it differs from Holyland's
 
 - STA's numbers, not King's Field's: no level, experience, spells or regeneration periods in STA; its stats grow

@@ -276,6 +276,18 @@ int port_menu_mouse_click(int group) {
     return clicked.index;
 }
 
+int port_menu_mouse_at(float *x, float *y) {
+    *x = at_x;
+    *y = at_y;
+    return enabled && at_x >= 0.0f;
+}
+
+int port_menu_mouse_covers(float x, float y) {
+    Target at = target_at(x, y, 0);
+
+    return at.kind != TARGET_NONE && !(at.kind == TARGET_ENTRY && at.group == MENU_MOUSE_POINTS);
+}
+
 int port_menu_mouse_drag(float *along) {
     float part;
 

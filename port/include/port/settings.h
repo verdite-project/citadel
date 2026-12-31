@@ -37,6 +37,7 @@ typedef struct {
     int vsync;          /* the window waits for the screen's refresh */
     int adaptive_sync;  /* VSync for a VRR screen, the rate under its top */
     int extended_stats; /* "extended_stats": the panel (F6), the hit log, the creature's bar (port/include/port/stats.h) */
+    int pickup_card;    /* "pickup_card": an item's card while it is held up (port/include/port/pickup_card.h): 1 */
     int hud_fade;       /* PORT_HUD_FADE_* (port/include/port/hud_fade.h): "hud_fade" "off", "dim", "hide" */
     int crosshair;      /* PORT_CROSSHAIR_* (port/include/port/crosshair.h): "crosshair" "off", "guns", "always" */
     int game_speed_q;   /* the game's clock in play, in quarters: "game_speed" 1 to 2 (port/include/port/game_speed.h) */

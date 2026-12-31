@@ -11,6 +11,7 @@
 #define free ee_free
 #define rand ps2_rand
 #define srand ps2_srand
+#define sprintf ps2_sprintf
 /* the SDK's struct tm is 9 ints (sdk/time.h), the host's larger */
 #define mktime(tm) ps2_mktime((int *)(tm))
 
