@@ -874,7 +874,7 @@ const SettingRow interface_rows[] = {
      "A map drawn from the world's own floors and walls, that fills in with what you see as you explore. M shows "
      "all of it, the game held under it: drag or arrows to move, the wheel to zoom, Page Up and Down for the levels "
      "above and below. A minimap shows the part about you.\nPlaces you have saved, traded, healed or repaired at "
-     "are marked.",
+     "are marked, and messages to read where you have been.",
      RowKind::toggle, off_on, {}, get_automap, set_automap},
     {"Minimap", "The part of the map about you, in a corner, while you play.", RowKind::toggle, off_on, {},
      get_minimap, set_minimap, nullptr, nullptr, nullptr, automap_on},

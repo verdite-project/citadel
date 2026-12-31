@@ -40,8 +40,8 @@ float automap_next_floor(std::span<const ChartArea> areas, float y, bool up, boo
 
 // What stands on the map
 enum class MapIcon { item, remains, container, mechanism, way, save, merchant, heal, repair, door, door_open, door_locked,
-                     enemy, talker, person, spawn };
-constexpr int MAP_ICONS = 16;
+                     enemy, talker, person, spawn, message };
+constexpr int MAP_ICONS = 17;
 MapIcon automap_marker_icon(int kind, int flags); // PORT_AUTOMAP_MARK_..., a door's as it stands
 MapIcon automap_place_icon(int kind);  // PORT_AUTOMAP_PLACE_...
 MapIcon automap_actor_icon(int kind);  // PORT_AUTOMAP_ACTOR_...
@@ -52,6 +52,9 @@ void automap_icon(ChartMesh &mesh, MapIcon icon, float x, float y, float size, f
 bool automap_seen_at(const PortAutomapPlan &plan, float x, float z);
 // ... or, where the cell has no floor (over a pit, over water), of a cell within `cells` of it
 bool automap_seen_about(const PortAutomapPlan &plan, float x, float z, int cells);
+// Whether the floor something at (x, y, z) is read from was seen: that very one, not one far above or below it; where
+// the cell has none at that height, the nearest that has, within `cells`
+bool automap_seen_before(const PortAutomapPlan &plan, float x, float y, float z, int cells);
 
 // The player's arrow about (0, 0), `size` pixels from tip to back, pointing the way it faces (heading: radians, the
 // game's yaw). Always as many vertices, so that a later one can be written over it.

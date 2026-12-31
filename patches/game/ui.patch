@@ -1,9 +1,9 @@
 diff --git a/src/game/ui/automap.c b/src/game/ui/automap.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..9f1680597c137831a3a8ff0419106c8e6e196389
+index 0000000000000000000000000000000000000000..2b58c8ca3f7c63694e6fe36382a8c97473971986
 --- /dev/null
 +++ b/src/game/ui/automap.c
-@@ -0,0 +1,1128 @@
+@@ -0,0 +1,1177 @@
 +/* automap.c: PC-only. The automap's game side (port/include/port/automap.h), as Holyland's game/automap.c: the
 +   player's area's floors and walls read from its own collision mesh (the part Coll_QueryMapCells walks for it) as
 +   the player comes into an area not built yet, and the player handed over once a game frame. It only reads the
@@ -627,6 +627,51 @@ index 0000000000000000000000000000000000000000..9f1680597c137831a3a8ff0419106c8e
 +           ((events & EVENT_USE) != 0 && Automap_ScriptMoves(*area->script, entry->id % 100 + EVENT_USE * 100));
 +}
 +
++/* ---- Messages ---- */
++/* A script that shows a line of its area's own and does nothing else at all: it closes the box shown before, waits and
++   keeps count of those waiting. One that does anything besides, whatever it is, ends the look */
++static s32 Automap_CommandSays(const u32 *command, void *with) {
++    const u32 op = *command >> 16;
++
++    switch (op) {
++    case SCR_CMD_BASE_MAP: /* MapCmd_ShowMapMessage: area * 1000 + line; under 1000 it is one said all over the game */
++        *(s32 *)with |= Automap_ScriptNumber(command, 0) >= 1000;
++        return 0;
++    case SCR_CMD_BASE_MAP + 1: /* MapCmd_ShowMessage: the same line, when the area has none of that number */
++    case SCR_CMD_BASE_MAP + 65: /* MapCmd_AdjustBusy */
++    case SCR_OP_WAIT:
++    case SCR_OP_CALL:
++    case SCR_OP_RETURN:
++    case SCR_OP_IF:
++    case SCR_OP_194:
++    case SCR_OP_YIELD:
++    case SCR_OP_ARITH:
++    case SCR_OP_JUMP:
++        return 0;
++    case SCR_CMD_BASE_MAP + 10: /* MapCmd_RunAction: 5 closes the box */
++        return Automap_ScriptNumber(command, 0) != 5;
++    }
++    return 1;
++}
++
++/* Something there to be read: an object that stays as it is, with a script for the use button only, which only shows the
++   line. (Not a door that says that it is locked, nor what is opened, worked or given something and also says so.) */
++static s32 Automap_IsMessage(MapObjArea *area, s32 i) {
++    MapObjEntry *entry = &area->entries[i];
++    s32 says = 0;
++
++    return area->nodes[entry->node_index].type == MAP_OBJ_STATIC && entry->id % 100 != 0 && entry->item_id <= 0 &&
++           entry->id / 100 == EVENT_USE && area->script != NULL && *area->script != NULL &&
++           (*area->script)->file != NULL &&
++           Automap_ScriptEach(*area->script, entry->id % 100 + EVENT_USE * 100, Automap_CommandSays, &says) == 0 && says;
++}
++
++/* ... that the player can see and read now (MapObj_CheckFacing) */
++static s32 Automap_MessageStands(const MapObjState *state) {
++    return state->visible && !state->status && !state->finished && !state->no_interact && state->alpha > 0.0f &&
++           state->model != NULL && *state->model != NULL;
++}
++
 +/* ---- Doors ---- */
 +/* What a door's script does and a lever's does not: it plays its own object's motions, and moves no other but by an
 +   event of that one's own (MapCmd_TriggerObject). A lever plays its own too, then moves the thing it works */
@@ -784,14 +829,16 @@ index 0000000000000000000000000000000000000000..9f1680597c137831a3a8ff0419106c8e
 +    return flags.asked && !flags.set;
 +}
 +
-+/* The area's objects gone over once, as it is come into: which are mechanisms (their count), and which of those have a
-+   door's script */
++/* The area's objects gone over once, as it is come into: which are mechanisms (their count), which of those have a
++   door's script, and which are there to be read */
 +static s32 Automap_FindMechanisms(MapObjArea *area) {
 +    s32 count = 0, i;
 +
 +    automap_of->door_count = 0;
 +    for (i = 0; i < OBJECTS; i++) {
 +        automap_of->mechanisms[i] = area->entries != NULL && i < area->entry_count && Automap_IsMechanism(area, i);
++        automap_of->messages[i] = area->entries != NULL && i < area->entry_count && !automap_of->mechanisms[i] &&
++                                  Automap_IsMessage(area, i);
 +        automap_of->door_of[i] = 0;
 +        count += automap_of->mechanisms[i];
 +        if (automap_of->mechanisms[i] && automap_of->door_count < DOORS && Automap_IsDoorScript(area, i)) {
@@ -886,6 +933,8 @@ index 0000000000000000000000000000000000000000..9f1680597c137831a3a8ff0419106c8e
 +            m->kind = PORT_AUTOMAP_MARK_MECHANISM;
 +            m->flags = state->triggered || state->finished ? PORT_AUTOMAP_MARK_DONE : 0;
 +        }
++    } else if (i < OBJECTS && automap_of->messages[i] && Automap_MessageStands(state)) {
++        m->kind = PORT_AUTOMAP_MARK_MESSAGE;
 +    } else {
 +        return 0;
 +    }
@@ -1134,10 +1183,10 @@ index 0000000000000000000000000000000000000000..9f1680597c137831a3a8ff0419106c8e
 +}
 diff --git a/src/game/ui/automap_area.h b/src/game/ui/automap_area.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3eec7d49d7fe7697735440cd53f2a1216bdcbba3
+index 0000000000000000000000000000000000000000..ad3d81ac1014f291206c0212be58f671dffd7c10
 --- /dev/null
 +++ b/src/game/ui/automap_area.h
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,53 @@
 +/* automap_area.h: PC-only. What automap.c takes from an area, and what automap_disc.c needs of it to have the same
 +   taken from an area it read off the disc itself. */
 +#ifndef GAME_UI_AUTOMAP_AREA_H
@@ -1171,6 +1220,7 @@ index 0000000000000000000000000000000000000000..3eec7d49d7fe7697735440cd53f2a121
 +    s32 marker_area; /* the area the rest is of: its markers were last looked at there */
 +    s32 places_area; /* the area whose places were found */
 +    u8 mechanisms[OBJECTS]; /* by object: Automap_IsMechanism */
++    u8 messages[OBJECTS]; /* ... Automap_IsMessage */
 +    u8 door_of[OBJECTS]; /* its number in doors + 1: Automap_IsDoorScript */
 +    Automap_Door doors[DOORS];
 +    s32 door_count;
@@ -1192,10 +1242,10 @@ index 0000000000000000000000000000000000000000..3eec7d49d7fe7697735440cd53f2a121
 +#endif
 diff --git a/src/game/ui/automap_disc.c b/src/game/ui/automap_disc.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..a2dc6382576f6ea91280bf4742289959b13a3aee
+index 0000000000000000000000000000000000000000..9e54280cd3a231113891b8e83e926f9aa2ee443a
 --- /dev/null
 +++ b/src/game/ui/automap_disc.c
-@@ -0,0 +1,796 @@
+@@ -0,0 +1,803 @@
 +/* automap_disc.c: PC-only. The areas the automap's cheats show without the player having been there: each one's file is
 +   read off the disc apart from the game (port/platform/automap_disc.c), made into an area by the game's own functions
 +   in memory of its own, set as the game would set it now (Map_OnAreaLoaded, MapObj_RestoreState, its script's first
@@ -1245,6 +1295,7 @@ index 0000000000000000000000000000000000000000..a2dc6382576f6ea91280bf4742289959
 +    s32 known;
 +    u32 state; /* Disc_State as it was read */
 +    f64 read_at;
++    s32 plain; /* read with no cheat on: for its messages, its shape left as it was */
 +    s32 asked_count;
 +    struct {
 +        u8 map, byte;
@@ -1806,6 +1857,10 @@ index 0000000000000000000000000000000000000000..a2dc6382576f6ea91280bf4742289959
 +}
 +
 +/* ---- A step at a time ---- */
++static s32 Disc_Cheats(void) {
++    return port_automap.cheat_reveal || port_automap.cheat_items || port_automap.cheat_mechanisms;
++}
++
 +static void Disc_Drop(Disc *disc) {
 +    port_automap_disc_free(disc->file);
 +    disc->file = NULL;
@@ -1842,7 +1897,11 @@ index 0000000000000000000000000000000000000000..a2dc6382576f6ea91280bf4742289959
 +    case STEP_SHAPE: {
 +        const u32 parts = port_automap_parts_of(area->id, 0);
 +
++        known->plain = !Disc_Cheats();
 +        /* (one from its file only is as the player last saw it, and stays) */
++        if (known->plain) {
++            break;
++        }
 +        if (port_automap_plan_of(area->id) == NULL || (parts != 0 && parts != Automap_Parts(area))) {
 +            Automap_Build(area, 1);
 +        }
@@ -1873,9 +1932,10 @@ index 0000000000000000000000000000000000000000..a2dc6382576f6ea91280bf4742289959
 +}
 +
 +/* ---- Which ---- */
++/* (with no cheat only what the map draws already: the messages there) */
 +static s32 Disc_Wanted(s32 map) {
 +    return port_automap.cheat_reveal ||
-+           ((port_automap.cheat_items || port_automap.cheat_mechanisms) && port_automap_area_seen(map));
++           (port_automap_area_seen(map) && (Disc_Cheats() || port_automap_plan_of(map) != NULL));
 +}
 +
 +/* the next to read: those the player's area leads to first */
@@ -1918,7 +1978,7 @@ index 0000000000000000000000000000000000000000..a2dc6382576f6ea91280bf4742289959
 +        } else if (known->known == KNOWN_LIVE) {
 +            known->known = KNOWN_NOT; /* (left: its signs stay until it is read) */
 +        } else if (known->known == KNOWN_READ &&
-+                   (port_automap_plan_of(map) == NULL ||
++                   (port_automap_plan_of(map) == NULL || (known->plain && Disc_Cheats()) ||
 +                           ((loaded || now - known->read_at > AGAIN_SECONDS) && known->state != Disc_State(known, map)))) {
 +            known->known = KNOWN_NOT;
 +            if (loaded) {
@@ -1934,9 +1994,6 @@ index 0000000000000000000000000000000000000000..a2dc6382576f6ea91280bf4742289959
 +    s32 map;
 +    size_t size;
 +
-+    if (!port_automap.cheat_reveal && !port_automap.cheat_items && !port_automap.cheat_mechanisms) {
-+        return;
-+    }
 +    if (area->sys == NULL || (disc = Disc_Get()) == NULL) {
 +        return;
 +    }

@@ -152,6 +152,7 @@ enum {
     PORT_AUTOMAP_MARK_CONTAINER, /* something that breaks open with an item in it (MAP_OBJ_BREAKABLE, MAP_OBJ_CONTAINER) */
     PORT_AUTOMAP_MARK_MECHANISM, /* something worked by hand or with an item that moves something: a lever, a lift */
     PORT_AUTOMAP_MARK_DOOR,      /* a door the player opens: only one that is sure to be */
+    PORT_AUTOMAP_MARK_MESSAGE,   /* something there to be read, and that does nothing else */
     PORT_AUTOMAP_MARK_KINDS
 };
 #define PORT_AUTOMAP_MARK_DONE 1   /* searched, broken open */

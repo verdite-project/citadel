@@ -292,6 +292,30 @@ void borders() {
     CHECK(!line_there() && look_at_world(mesh, 300, 50).a > 0.99f);
 }
 
+// Something to read, in a wall or on it: by the floor it is read from
+void read_from() {
+    // a hall, a wall two cells thick, another hall; and a hall far under the first
+    TestArea t(1);
+    t.floor(0, 0, 1000, 1000, 0);
+    t.floor(1200, 0, 2200, 1000, 0);
+    t.floor(0, 0, 1000, 1000, 1200);
+    t.make();
+    const auto shows = [&](float x, float y, float z) { return automap_seen_before(t.plan, x, y, z, 3); };
+    const auto see = [&](int i, int j, uint8_t layers) { // a cell's
+        t.seen[size_t(j) * size_t(t.plan.width) + size_t(i)] = layers;
+    };
+    CHECK(!shows(950, -200, 500) && !shows(1050, -200, 500)); // nothing seen
+    see(9, 5, 2);
+    CHECK(!shows(950, -200, 500)); // the hall under it only
+    see(9, 5, 1);
+    CHECK(shows(950, -200, 500) && !shows(950, 1000, 500) && !shows(950, -900, 500));
+    CHECK(shows(1050, -200, 500) && !shows(1150, -200, 500)); // the side of the wall it is on
+    CHECK(!shows(1050, -200, 900)); // the floor before it, not one farther along
+    see(12, 5, 1);
+    CHECK(shows(1150, -200, 500));
+    CHECK(!shows(-9000, 0, 0) && !shows(NAN, 0, 0) && !shows(1700, -200, 1900));
+}
+
 void views() {
     TestArea t(1);
     t.floor(0, 0, 4000, 4000, 0);
@@ -320,9 +344,11 @@ void views() {
     // over a floor not seen, over no floor near what was seen, and far from it
     CHECK(automap_seen_about(t.plan, 1050, 1050, 3) && !automap_seen_about(t.plan, 50, 50, 3));
     CHECK(!automap_seen_about(t.plan, -9000, 1050, 3) && !automap_seen_about(t.plan, NAN, 0, 3));
+    read_from();
 }
 
 void signs() {
+    CHECK(automap_marker_icon(PORT_AUTOMAP_MARK_MESSAGE, 0) == MapIcon::message);
     for (int i = 0; i < MAP_ICONS; i++) {
         ChartMesh mesh;
         automap_icon(mesh, static_cast<MapIcon>(i), 50, 50, 10, 1);
@@ -397,6 +423,7 @@ void labels() {
     CHECK(automap_spawn_label(spot(1, 0)) == "Cave Rat, not here now (1 more)");
     CHECK(automap_spawn_label({1, 3, 1, 0, 0, 0, 0, -1}) == "Enemy, not here now (1 more)");
     CHECK(automap_place_label(PORT_AUTOMAP_PLACE_MERCHANT) == "Merchant");
+    CHECK(said(PORT_AUTOMAP_MARK_MESSAGE, 0, 0) == "Message");
     english = false;
     CHECK(said(PORT_AUTOMAP_MARK_ITEM, 0, 4) == "Item" && said(PORT_AUTOMAP_MARK_CONTAINER, 0, 4) == "Holds something");
     english = true;

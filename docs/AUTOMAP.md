@@ -42,6 +42,9 @@ reads the game's state: on or off, the game plays the same.
   has seen: a speech bubble for someone who has something to say now ("Someone to talk to"), a figure for someone who
   has not ("Someone"). No name. One who has been attacked and fights back is an enemy from then on, and so is gone from
   the map without that cheat.
+- **Messages**: what is there to be read (writing on a wall, a tablet), on any map without a cheat, once the floor before
+  it has been seen: a small page, named "Message". What it says is not told. It looks the same once read. Not what only
+  says a line as it is used: a door that is locked, a lever, a body.
 - **Ways elsewhere**: where the player walked into an area that is not drawn beside this one, a hollow sea-blue
   diamond. (Areas that join need none.)
 - **What would give the game away is a cheat, each off by default**, in the player menu: `"cheat_items"` (items lying
@@ -92,6 +95,13 @@ reads the game's state: on or off, the game plays the same.
     It is open when nothing of it is met through its middle at half its height (checked every 10 frames; it shuts
     itself again behind the player), and locked when an item opens it and none of the saved flags its script asks after
     is set. Which item is not said. A door that is shut for another reason is only "Door".
+  - Something to read (`Automap_IsMessage`) is a `MAP_OBJ_STATIC` with a script for the use button and for nothing else,
+    which shows a line of its area's own (`MapCmd_ShowMapMessage`, 1000 and up) and has no command but those that takes
+    (closing the box, waiting, the busy count): one command more and it is not. It shows while it is visible and can be
+    used. 24 are; every one that a run can be begun near was looked at, and is writing to be seen. Left out: one that
+    says a line heard all over the game (a body), four that move as they are used and then say one of their own
+    (mechanisms), and everything that is locked, wants something or gives something. The floor it is read
+    from is the nearest one at its height within three cells (`automap_seen_before`): it may be set in the wall.
   - Actors (`Automap_Actors`), each game frame: those of the areas loaded that are spawned, not removed and not dead
     (`ActorBody.dead`, `EnemyState.dying`). Nothing in an actor's data says that it is a person, so `automap_people`
     lists them, by creature and for some by place, from reading every creature's script: a new one would be an enemy,
@@ -110,8 +120,8 @@ reads the game's state: on or off, the game plays the same.
     with no floor on top; it is given to the plan as `port_automap_build_breakable` while it stands.
 - **The areas not loaded** (`work/src/game/ui/automap_disc.c`, PC-only, in ui.patch). With "Whole Map" on every area of
   the game is read off the player's disc, those the player's area leads to first; with only the items or mechanisms
-  cheat, the areas seen. All 42 map files are there about half a second after play begins, or after the cheat is turned
-  on, also while the full map holds the game (`port_automap_held_poll`).
+  cheat, the areas seen; with none, those too, for the messages in them (their shapes are left as they are). All 42 map
+  files are there about half a second after play begins, or after the cheat is turned on, also while the full map holds the game (`port_automap_held_poll`).
   - `port/platform/automap_disc.c` reads the files on a thread of its own, through its own handle on the image and its own
     reader of the archive (`port/platform/arc_file.c`): the game's drive, its loader and their timing know nothing of it.
   - The game's own functions then make the area of the file, in the host's memory: its model, its objects, its script. They
@@ -246,6 +256,11 @@ The unseen flushes take 0.04 ms of a 240 Hz picture's 4.2; the pictures come as 
   | minimap, walking | 0.3 ms | 1.7 ms |
   | full map, all of it, zoomed in and out | 0.2 ms | 1.8 ms |
   | minimap, no cheat | 0.1 ms | 1.0 ms |
+
+- Messages: 23 of the 24 stood before in the game (the last is in area 52): each is writing on a wall or a stone. Marked
+  the same from the disc and loaded. With no cheat one beside a floor seen shows, its area loaded or not, and one of the
+  same area whose floor was not seen does not. 1300 vblanks with the automap off, on, and on with every cheat, a
+  message read among them: `--record-gs` byte for byte the same, and with no cheat the fog's and shapes' files as before.
 
 ## Checked (2026-12-23: doors, people, enemies)
 

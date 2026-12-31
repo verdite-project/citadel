@@ -15,6 +15,7 @@ namespace {
 constexpr float MARGIN = 500.0f;     // about the explored part, world units
 constexpr float FLOOR_APART = 400.0f; // floors this far apart are two
 constexpr float FLOOR_BIN = 100.0f;
+constexpr float READ_ABOVE = 150.0f, READ_BELOW = 450.0f; // the floor something is read from, about its own height
 
 constexpr uint32_t DARK = 0x0b0d10ff; // about each sign, so that it stands off the floor
 constexpr uint32_t ARROW = 0xe8c478ff; // the player (amber)
@@ -36,6 +37,7 @@ constexpr uint32_t ICON_COLOURS[MAP_ICONS] = {
     0xf4f0e6ff, // someone to talk to (white)
     0xf4f0e6ff, // someone else
     0xe04c44d8, // where an enemy may come (the enemies' red, fainter)
+    0xf0dca8ff, // something to read (parchment)
 };
 
 uint32_t faded(uint32_t rgba, float strength) {
@@ -190,6 +192,7 @@ MapIcon automap_marker_icon(int kind, int flags) {
     case PORT_AUTOMAP_MARK_REMAINS: return MapIcon::remains;
     case PORT_AUTOMAP_MARK_CONTAINER: return MapIcon::container;
     case PORT_AUTOMAP_MARK_MECHANISM: return MapIcon::mechanism;
+    case PORT_AUTOMAP_MARK_MESSAGE: return MapIcon::message;
     default: return MapIcon::item;
     }
 }
@@ -321,6 +324,15 @@ void automap_icon(ChartMesh &mesh, MapIcon icon, float x, float y, float size, f
         solid(mesh, ring(8, x, y, r * 0.4f, 0), colour);
         break;
     }
+    case MapIcon::message: // a page with lines
+        upright(r * 1.0f + 1.2f, r * 1.25f + 1.2f, dark);
+        upright(r * 1.0f, r * 1.25f, colour);
+        for (int line = -1; line <= 1; line++) { // (the last one shorter)
+            const float top = y + static_cast<float>(line) * r * 0.65f - r * 0.13f, right = line == 1 ? 0.1f : 0.65f;
+            solid(mesh, std::array{x - r * 0.65f, top, x + r * right, top, x + r * right, top + r * 0.26f, x - r * 0.65f,
+                                   top + r * 0.26f}, dark);
+        }
+        break;
     case MapIcon::person: { // a head over shoulders
         const auto figure = [&](float more, uint32_t c) {
             solid(mesh, std::array{x - r * 0.45f - more, y - more, x + r * 0.45f + more, y - more, x + r * 0.95f + more,
@@ -367,6 +379,45 @@ bool automap_seen_about(const PortAutomapPlan &plan, float x, float z, int cells
     return false;
 }
 
+bool automap_seen_before(const PortAutomapPlan &plan, float x, float y, float z, int cells) {
+    if (plan.layers == nullptr || plan.seen == nullptr || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+        return false;
+    }
+    const float i = std::floor((x - plan.x0) / PORT_AUTOMAP_CELL), j = std::floor((z - plan.z0) / PORT_AUTOMAP_CELL);
+    const auto reach = static_cast<float>(cells);
+    if (i < -reach || j < -reach || i >= static_cast<float>(plan.width) + reach ||
+        j >= static_cast<float>(plan.height) + reach) {
+        return false;
+    }
+    int nearest = cells * cells + 1;
+    bool seen = false;
+    for (int b = std::max(static_cast<int>(j) - cells, 0); b <= std::min(static_cast<int>(j) + cells, plan.height - 1);
+         b++) {
+        for (int a = std::max(static_cast<int>(i) - cells, 0); a <= std::min(static_cast<int>(i) + cells, plan.width - 1);
+             a++) {
+            const int di = a - static_cast<int>(i), dj = b - static_cast<int>(j), away = di * di + dj * dj;
+            if (away > nearest || away > cells * cells) {
+                continue;
+            }
+            const size_t c = static_cast<size_t>(b) * static_cast<size_t>(plan.width) + static_cast<size_t>(a);
+            for (int k = 0; k < PORT_AUTOMAP_LAYERS; k++) { // (y grows downward)
+                const PortAutomapLayer &layer = plan.layers[c * PORT_AUTOMAP_LAYERS + static_cast<size_t>(k)];
+                if (layer.y == PORT_AUTOMAP_NO_Y) {
+                    break;
+                }
+                const float below = static_cast<float>(layer.y) - y;
+                if (below < -READ_ABOVE || below > READ_BELOW) {
+                    continue;
+                }
+                const bool shows = (plan.seen[c] >> k & 1) != 0;
+                seen = away < nearest ? shows : seen && shows; // (as near on both sides of a wall: both)
+                nearest = away;
+            }
+        }
+    }
+    return seen;
+}
+
 void automap_arrow(ChartMesh &mesh, float heading, float size) {
     // the game's forward: (-sin yaw, -cos yaw) in x and z (Player_GetForwardVector); z is down on the map
     const float dx = map_right(-std::sin(heading)), dy = -std::cos(heading);
@@ -395,6 +446,7 @@ std::string automap_marker_label(const PortAutomapMarker &marker) {
         return (marker.flags & PORT_AUTOMAP_MARK_OPEN) != 0     ? "Door, open"
                : (marker.flags & PORT_AUTOMAP_MARK_LOCKED) != 0 ? "Door, locked"
                                                                 : "Door";
+    case PORT_AUTOMAP_MARK_MESSAGE: return "Message";
     default: return name != nullptr ? name : "Item";
     }
 }

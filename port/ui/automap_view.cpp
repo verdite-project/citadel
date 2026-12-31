@@ -48,6 +48,7 @@ constexpr int STICK_DEAD = 6000;
 constexpr float POINT_REACH = 12.0f; // a sign's label shows with the mouse this near its middle, dp
 constexpr int OVER_NOTHING = 10; // an enemy over no floor shows with a floor seen this many cells from it
 constexpr int OVER_WATER = 3;    // ... a person
+constexpr int BEFORE_WALL = 3;   // ... something to read, by the nearest floor
 constexpr float DONE = 0.4f;     // how strongly a sign shows of what is done with
 constexpr float UNUSED = 0.6f;   // ... of a place to save, heal... not used yet
 constexpr size_t HINT_LINES = 5;     // signs one over another named at most
@@ -560,11 +561,7 @@ class MapPicture {
         }
         const float beside = icon_size_ / look.pixels_per_unit; // (half of one still shows)
         for (const ChartArea &area : areas) {
-            const auto put = [&](MapIcon icon, float x, float y, float z, float grow, float strength, std::string label,
-                                 int over = 0) {
-                if (!look.reveal && !automap_seen_about(*area.plan, x, z, over)) {
-                    return;
-                }
+            const auto show = [&](MapIcon icon, float x, float y, float z, float grow, float strength, std::string label) {
                 if (!box_.mini) { // (the legend's: all of it, on the screen or not)
                     placed_icons()[static_cast<size_t>(icon)] = true;
                 }
@@ -585,10 +582,23 @@ class MapPicture {
                     placed_signs().push_back({x + area.x, z + area.z, std::move(label)});
                 }
             };
+            const auto put = [&](MapIcon icon, float x, float y, float z, float grow, float strength, std::string label,
+                                 int over = 0) {
+                if (!look.reveal && !automap_seen_about(*area.plan, x, z, over)) {
+                    return;
+                }
+                show(icon, x, y, z, grow, strength, std::move(label));
+            };
             const PortAutomapMarker *markers = nullptr;
             const int marker_count = port_automap_markers_of(area.chart->map, &markers);
             for (int i = 0; i < marker_count; i++) {
                 const PortAutomapMarker &m = markers[i];
+                if (m.kind == PORT_AUTOMAP_MARK_MESSAGE) { // (no cheat: what is there to be read is no secret)
+                    if (look.reveal || automap_seen_before(*area.plan, m.x, m.y, m.z, BEFORE_WALL)) {
+                        show(MapIcon::message, m.x, m.y, m.z, 1.0f, 1.0f, automap_marker_label(m));
+                    }
+                    continue;
+                }
                 if (m.kind == PORT_AUTOMAP_MARK_MECHANISM || m.kind == PORT_AUTOMAP_MARK_DOOR
                         ? port_automap.cheat_mechanisms != 0
                                                           : port_automap.cheat_items != 0) {
@@ -755,7 +765,7 @@ class PlanElement final : public Rml::Element {
 // The legend's signs: <automap-sign icon="save"/>
 constexpr std::array<const char *, MAP_ICONS> ICON_NAMES = {"item", "remains",  "container", "mechanism", "way",
                                                              "save", "merchant", "heal",      "repair",    "door", "door-open", "door-locked",
-                                                             "enemy", "talker", "person", "spawn"};
+                                                             "enemy", "talker", "person", "spawn", "message"};
 
 class SignElement final : public Rml::Element {
   public:
@@ -1071,6 +1081,9 @@ void AutomapView::State::describe_full() {
     }
     if (port_automap.cheat_enemies != 0) {
         use(MapIcon::enemy), use(MapIcon::spawn);
+    }
+    if (placed_icons()[static_cast<size_t>(MapIcon::message)]) {
+        use(MapIcon::message);
     }
     for (const PlacedActor &actor : placed_actors()) { // (people: only when one is on the map)
         use(actor.icon);
