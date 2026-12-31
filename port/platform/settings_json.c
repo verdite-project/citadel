@@ -10,6 +10,7 @@
 #include "port/game_speed.h"
 #include "port/gs_backend.h"
 #include "port/crosshair.h"
+#include "port/difficulty.h"
 #include "port/hud_fade.h"
 #include "port/pacing.h"
 #include "port/platform.h"
@@ -199,6 +200,12 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
 
         s.crosshair = chosen >= 0 ? chosen : fallback.crosshair;
     }
+    {
+        const cJSON *difficulty = cJSON_GetObjectItemCaseSensitive(root, "difficulty");
+        int chosen = cJSON_IsString(difficulty) ? port_difficulty_from_name(difficulty->valuestring) : -1;
+
+        s.difficulty = chosen >= 0 ? chosen : fallback.difficulty;
+    }
     s.fullscreen = read_bool(root, "fullscreen", fallback.fullscreen);
     s.sharp = read_bool(root, "sharp", fallback.sharp);
     s.extended_stats = read_bool(root, "extended_stats", fallback.extended_stats);
@@ -276,6 +283,8 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddNumberToObject(root, "game_speed", (double)settings->game_speed_q / PORT_GAME_SPEED_LEAST_Q) == NULL ||
         port_hud_fade_choice(settings->hud_fade) == NULL ||
         cJSON_AddStringToObject(root, "hud_fade", port_hud_fade_choice(settings->hud_fade)->name) == NULL ||
+        port_difficulty_choice(settings->difficulty) == NULL ||
+        cJSON_AddStringToObject(root, "difficulty", port_difficulty_choice(settings->difficulty)->name) == NULL ||
         port_crosshair_choice(settings->crosshair) == NULL ||
         cJSON_AddStringToObject(root, "crosshair", port_crosshair_choice(settings->crosshair)->name) == NULL ||
         cJSON_AddStringToObject(root, "language", settings->english ? "en" : "ja") == NULL ||

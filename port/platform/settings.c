@@ -41,6 +41,7 @@ static PortSettings now(void) {
     s.native_draw = port_options.native_draw;
     s.draw_native = port_options.draw_native;
     s.english = port_options.english;
+    s.difficulty = port_options.difficulty;
     s.ps2_scanout = port_options.ps2_scanout;
     s.flicker_filter = port_options.flicker_filter;
     s.fullscreen = port_window_is_open() ? port_window_fullscreen() : settings.kept.fullscreen;
@@ -183,7 +184,8 @@ void port_settings_load(void) {
                              port_options.setup_version,
                              port_volumes_defaults(),
                              port_options.draw_native,
-                             port_options.english};
+                             port_options.english,
+                             port_options.difficulty};
     PortSettingsFile file = port_settings_file_read(port_settings_path());
 
     settings.kept = port_settings_parse(file.text, defaults);
@@ -201,6 +203,7 @@ void port_settings_load(void) {
     port_options.native_draw = settings.kept.native_draw;
     port_options.draw_native = settings.kept.draw_native;
     port_options.english = settings.kept.english;
+    port_options.difficulty = settings.kept.difficulty;
     port_options.ps2_scanout = settings.kept.ps2_scanout;
     port_options.flicker_filter = settings.kept.flicker_filter;
     port_options.widescreen = settings.kept.widescreen;
@@ -277,6 +280,7 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.pickup_card, was->pickup_card, is->pickup_card);
     changed |= take(&settings.kept.pause_when_open, was->pause_when_open, is->pause_when_open);
     changed |= take(&settings.kept.english, was->english, is->english);
+    changed |= take(&settings.kept.difficulty, was->difficulty, is->difficulty);
     changed |= take(&settings.kept.quick_slot, was->quick_slot, is->quick_slot);
     changed |= take(&settings.kept.setup_version, was->setup_version, is->setup_version);
     if (!port_controls_same(&was->controls, &is->controls)) {
