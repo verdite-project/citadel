@@ -47,6 +47,7 @@ static int same(PortSettings a, PortSettings b) {
 #ifdef CITADEL_TEST_CONTROLS
 #include <SDL3/SDL.h>
 
+static void retired_names(void);
 static void play_preset_settings(void);
 
 /* port/platform/controls_sdl.c and controls_json.c: the bindings' text, and "controls" read and written */
@@ -78,8 +79,8 @@ static void controls(void) {
 
     /* a changed table written and read back the same; only the changed actions written */
     PortSettings chosen = defaults;
-    chosen.controls.bindings[ACTION_CROSS][1] = BINDING_MOUSE | 1;
-    chosen.controls.bindings[ACTION_L2][3] = BINDING_JOY | 200;
+    chosen.controls.bindings[ACTION_STATUS_MENU][1] = BINDING_MOUSE | 1;
+    chosen.controls.bindings[ACTION_ITEM_GUIDE][3] = BINDING_JOY | 200;
     chosen.controls.bindings[ACTION_GAME_SAVE][0] = BINDING_NONE;
     chosen.controls.trigger_press = 20;
     chosen.controls.stick_turn_speed = 75;
@@ -89,22 +90,23 @@ static void controls(void) {
     chosen.controls.invert_y = 1;
     char *text = port_settings_text(&chosen);
     CHECK(text != NULL && strstr(text, "\"mouse_invert_y\"") != NULL && strstr(text, "\"invert_y\"") == NULL);
-    CHECK(text != NULL && strstr(text, "\"cross\"") != NULL && strstr(text, "\"circle\"") == NULL);
+    CHECK(text != NULL && strstr(text, "\"status_menu\"") != NULL && strstr(text, "\"interact\"") == NULL);
     CHECK(same(port_settings_parse(text, defaults), chosen));
     free(text);
 
     /* each action's slots: those given, the rest none; a wrong one left as it was; out of range not taken */
     PortSettings s = port_settings_parse("{\"controls\": {\"trigger_press\": 100, \"invert_stick_x\": true,"
-                                         " \"bindings\": {\"square\": [\"key:G\"], \"jump\": [\"key:J\"],"
-                                         " \"triangle\": [\"key:Nope\", \"key:H\", \"pad:y\", \"none\", \"key:X\"]}}}",
+                                         " \"bindings\": {\"item_data\": [\"key:G\"], \"jump\": [\"key:J\"],"
+                                         " \"item_guide\": [\"key:Nope\", \"key:H\", \"pad:y\", \"none\", \"key:X\"]}}}",
                                          defaults);
     CHECK(s.controls.trigger_press == PORT_TRIGGER_PRESS_DEFAULT && s.controls.invert_stick_x == 1);
-    CHECK(port_controls_binding_parse("key:G", &binding) && s.controls.bindings[ACTION_SQUARE][0] == binding);
-    CHECK(s.controls.bindings[ACTION_SQUARE][1] == BINDING_NONE && s.controls.bindings[ACTION_SQUARE][2] == BINDING_NONE);
-    CHECK(s.controls.bindings[ACTION_TRIANGLE][0] == defaults.controls.bindings[ACTION_TRIANGLE][0]); /* (kept) */
-    CHECK(port_controls_binding_parse("key:H", &binding) && s.controls.bindings[ACTION_TRIANGLE][1] == binding);
-    CHECK(memcmp(s.controls.bindings[ACTION_CROSS], defaults.controls.bindings[ACTION_CROSS],
-                 sizeof(defaults.controls.bindings[ACTION_CROSS])) == 0);
+    CHECK(port_controls_binding_parse("key:G", &binding) && s.controls.bindings[ACTION_ITEM_DATA][0] == binding);
+    CHECK(s.controls.bindings[ACTION_ITEM_DATA][1] == BINDING_NONE &&
+          s.controls.bindings[ACTION_ITEM_DATA][2] == BINDING_NONE);
+    CHECK(s.controls.bindings[ACTION_ITEM_GUIDE][0] == defaults.controls.bindings[ACTION_ITEM_GUIDE][0]); /* (kept) */
+    CHECK(port_controls_binding_parse("key:H", &binding) && s.controls.bindings[ACTION_ITEM_GUIDE][1] == binding);
+    CHECK(memcmp(s.controls.bindings[ACTION_INTERACT], defaults.controls.bindings[ACTION_INTERACT],
+                 sizeof(defaults.controls.bindings[ACTION_INTERACT])) == 0);
     s = port_settings_parse("{\"controls\": {\"mouse_sensitivity\": 50, \"mouse_look\": 1}}", defaults);
     CHECK(s.controls.mouse_sensitivity == 1.0 && s.controls.mouse_look == 1); /* (out of range; not a bool) */
     s = port_settings_parse("{\"controls\": {\"stick_turn_speed\": 49}}", defaults);
@@ -117,7 +119,40 @@ static void controls(void) {
     CHECK(s.controls.invert_y == 0);
     s = port_settings_parse("{\"controls\": {\"invert_y\": false, \"mouse_invert_y\": true}}", defaults);
     CHECK(s.controls.invert_y == 1);
+    retired_names();
     play_preset_settings();
+}
+
+/* The bindings' old names, the DualShock 2's buttons and sticks: "triangle" and "square" are the menus' own actions
+   now, the rest are left out, and none is written again */
+static void retired_names(void) {
+    int key_e, key_f, key_g, key_h;
+
+    port_controls_binding_parse("key:E", &key_e);
+    port_controls_binding_parse("key:F", &key_f);
+    port_controls_binding_parse("key:G", &key_g);
+    port_controls_binding_parse("key:H", &key_h);
+
+    /* a player who had put E on interacting and confirming, F on magic and the item's data, by both tables */
+    PortSettings s = port_settings_parse(
+        "{\"controls\": {\"invert_y\": true, \"play_preset\": \"type_4\", \"bindings\": {"
+        "\"circle\": [\"key:E\", \"none\", \"pad:b\", \"none\"], \"square\": [\"key:F\", \"none\", \"pad:x\", \"none\"],"
+        "\"magic\": [\"key:F\", \"none\", \"pad:x\", \"none\"], \"interact\": [\"key:E\", \"none\", \"pad:b\", \"none\"]}}}",
+        defaults);
+    CHECK(s.controls.bindings[ACTION_INTERACT][0] == key_e && s.controls.bindings[ACTION_MAGIC][0] == key_f &&
+          s.controls.bindings[ACTION_ITEM_DATA][0] == key_f && s.controls.invert_y == 0);
+    CHECK(same(s, defaults)); /* (what everybody starts with now) */
+
+    /* only the menus' button changed: the play action keeps its own; the old names carried over to the menus' */
+    s = port_settings_parse("{\"controls\": {\"bindings\": {\"circle\": [\"key:G\"], \"left_stick_up\": [\"key:G\"],"
+                            " \"triangle\": [\"key:G\"], \"square\": [\"key:G\"], \"item_data\": [\"key:H\"]}}}",
+                            defaults);
+    CHECK(s.controls.bindings[ACTION_INTERACT][0] == key_e);
+    CHECK(s.controls.bindings[ACTION_ITEM_GUIDE][0] == key_g && s.controls.bindings[ACTION_ITEM_DATA][0] == key_h);
+    char *text = port_settings_text(&s);
+    CHECK(text != NULL && strstr(text, "\"item_guide\"") != NULL && strstr(text, "\"triangle\"") == NULL &&
+          strstr(text, "\"circle\"") == NULL && strstr(text, "\"left_stick_up\"") == NULL);
+    free(text);
 }
 
 /* "play_preset": the play actions from that preset, "bindings" changing some; only those differing written */
@@ -135,8 +170,8 @@ static void play_preset_settings(void) {
     port_controls_apply_preset(&type_1, PLAY_PRESET_TYPE_1);
     CHECK(memcmp(s.controls.bindings[ACTION_TURN_LEFT], type_1.bindings[ACTION_TURN_LEFT],
                  sizeof(type_1.bindings[ACTION_TURN_LEFT])) == 0);
-    CHECK(memcmp(s.controls.bindings[ACTION_CROSS], defaults.controls.bindings[ACTION_CROSS],
-                 sizeof(type_1.bindings[ACTION_CROSS])) == 0); /* (the menus' buttons are not the preset's) */
+    CHECK(memcmp(s.controls.bindings[ACTION_ITEM_GUIDE], defaults.controls.bindings[ACTION_ITEM_GUIDE],
+                 sizeof(type_1.bindings[ACTION_ITEM_GUIDE])) == 0); /* (the menus' actions are not the preset's) */
 
     char *text = port_settings_text(&s);
     CHECK(text != NULL && strstr(text, "\"type_1\"") != NULL && strstr(text, "\"fire\"") != NULL &&
@@ -160,37 +195,37 @@ static void rebinding(void) {
     SDL_Event event;
     int action = -1, slot = -1;
 
-    port_controls_set_binding(ACTION_CROSS, 1, BINDING_KEY | SDL_SCANCODE_X);
-    CHECK(port_controls()->bindings[ACTION_CROSS][1] == (BINDING_KEY | SDL_SCANCODE_X));
+    port_controls_set_binding(ACTION_INTERACT, 1, BINDING_KEY | SDL_SCANCODE_X);
+    CHECK(port_controls()->bindings[ACTION_INTERACT][1] == (BINDING_KEY | SDL_SCANCODE_X));
     port_controls_set_binding(ACTION_COUNT, 0, BINDING_NONE); /* (no such action, no such slot: nothing) */
-    port_controls_set_binding(ACTION_CROSS, BINDING_SLOTS, BINDING_NONE);
+    port_controls_set_binding(ACTION_INTERACT, BINDING_SLOTS, BINDING_NONE);
     port_controls_set_binding(-1, -1, BINDING_NONE);
 
     memset(&event, 0, sizeof(event));
     event.type = SDL_EVENT_KEY_DOWN;
     event.key.scancode = SDL_SCANCODE_K;
     CHECK(!port_controls_listening(NULL, NULL) && port_controls_event(&event) == 0); /* (not waiting: not taken) */
-    port_controls_listen(ACTION_CROSS, 0);
-    CHECK(port_controls_listening(&action, &slot) && action == ACTION_CROSS && slot == 0);
+    port_controls_listen(ACTION_INTERACT, 0);
+    CHECK(port_controls_listening(&action, &slot) && action == ACTION_INTERACT && slot == 0);
     CHECK(port_controls_event(&event) == 1 && !port_controls_listening(NULL, NULL));
-    CHECK(port_controls()->bindings[ACTION_CROSS][0] == (BINDING_KEY | SDL_SCANCODE_K));
+    CHECK(port_controls()->bindings[ACTION_INTERACT][0] == (BINDING_KEY | SDL_SCANCODE_K));
 
-    port_controls_listen(ACTION_CROSS, BINDING_PAD_SLOT); /* a controller's slot: a key is taken, not bound */
+    port_controls_listen(ACTION_INTERACT, BINDING_PAD_SLOT); /* a controller's slot: a key is taken, not bound */
     CHECK(port_controls_event(&event) == 1 && port_controls_listening(NULL, NULL));
     event.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     event.gbutton.button = SDL_GAMEPAD_BUTTON_NORTH;
     CHECK(port_controls_event(&event) == 1);
-    CHECK(port_controls()->bindings[ACTION_CROSS][BINDING_PAD_SLOT] == (BINDING_PAD | SDL_GAMEPAD_BUTTON_NORTH));
+    CHECK(port_controls()->bindings[ACTION_INTERACT][BINDING_PAD_SLOT] == (BINDING_PAD | SDL_GAMEPAD_BUTTON_NORTH));
 
-    port_controls_listen(ACTION_CROSS, 1); /* Delete empties the slot; F1 stops, the slot as it was */
+    port_controls_listen(ACTION_INTERACT, 1); /* Delete empties the slot; F1 stops, the slot as it was */
     event.type = SDL_EVENT_KEY_DOWN;
     event.key.scancode = SDL_SCANCODE_DELETE;
-    CHECK(port_controls_event(&event) == 1 && port_controls()->bindings[ACTION_CROSS][1] == BINDING_NONE);
-    port_controls_listen(ACTION_CROSS, 0);
+    CHECK(port_controls_event(&event) == 1 && port_controls()->bindings[ACTION_INTERACT][1] == BINDING_NONE);
+    port_controls_listen(ACTION_INTERACT, 0);
     event.key.scancode = SDL_SCANCODE_F1;
     CHECK(port_controls_event(&event) == 1 && !port_controls_listening(NULL, NULL));
-    CHECK(port_controls()->bindings[ACTION_CROSS][0] == (BINDING_KEY | SDL_SCANCODE_K));
-    port_controls_listen(ACTION_CROSS, 0); /* a release passes; the cancel stops */
+    CHECK(port_controls()->bindings[ACTION_INTERACT][0] == (BINDING_KEY | SDL_SCANCODE_K));
+    port_controls_listen(ACTION_INTERACT, 0); /* a release passes; the cancel stops */
     event.type = SDL_EVENT_KEY_UP;
     CHECK(port_controls_event(&event) == 0 && port_controls_listening(NULL, NULL));
     port_controls_listen_cancel();
@@ -202,17 +237,17 @@ static void rebinding(void) {
     memset(&event, 0, sizeof(event));
     event.type = SDL_EVENT_MOUSE_WHEEL;
     event.wheel.y = -0.5f;
-    port_controls_listen(ACTION_SQUARE, 0);
+    port_controls_listen(ACTION_ITEM_DATA, 0);
     CHECK(port_controls_event(&event) == 1 && port_controls_listening(NULL, NULL));
     CHECK(port_controls_event(&event) == 1 && !port_controls_listening(NULL, NULL));
-    CHECK(port_controls()->bindings[ACTION_SQUARE][0] == (BINDING_MOUSE | MOUSE_WHEEL_DOWN));
-    CHECK((port_controls_read(1, NULL).buttons & PAD_SQUARE) == 0); /* (binding it is not a press) */
+    CHECK(port_controls()->bindings[ACTION_ITEM_DATA][0] == (BINDING_MOUSE | MOUSE_WHEEL_DOWN));
+    CHECK((port_controls_read(1, NULL, 1).buttons & PAD_SQUARE) == 0); /* (binding it is not a press) */
     event.wheel.y = -1.0f;
     port_controls_host_action(&event);
-    CHECK((port_controls_read(1, NULL).buttons & PAD_SQUARE) != 0);
-    CHECK((port_controls_read(0, NULL).buttons & PAD_SQUARE) == 0); /* (not the window's) */
+    CHECK((port_controls_read(1, NULL, 1).buttons & PAD_SQUARE) != 0);
+    CHECK((port_controls_read(0, NULL, 1).buttons & PAD_SQUARE) == 0); /* (not the window's) */
     SDL_Delay(100);
-    CHECK((port_controls_read(1, NULL).buttons & PAD_SQUARE) == 0); /* (let go) */
+    CHECK((port_controls_read(1, NULL, 1).buttons & PAD_SQUARE) == 0); /* (let go) */
 
     /* a controller's slot takes a stick pushed most of the way, not a nudge; a key's slot not at all */
     memset(&event, 0, sizeof(event));

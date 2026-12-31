@@ -9,14 +9,47 @@
 
 #define BINDING_TEXT 64
 
+/* The DualShock 2's buttons and sticks were bound by name until 2026-12-30. Two were all the menus' and are the menus'
+   own actions now; the rest are left out (the play actions give them: play_controls.h). */
+static const struct {
+    const char *old, *id;
+} renamed[] = {{"triangle", "item_guide"}, {"square", "item_data"}};
+static const char *const retired[] = {
+    "up", "down", "left", "right", "cross", "circle", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select",
+    "left_stick_up", "left_stick_down", "left_stick_left", "left_stick_right",
+    "right_stick_up", "right_stick_down", "right_stick_left", "right_stick_right",
+};
+
+/* the action an entry of `table` is for (-1: none), *skip set when it is an old name left out */
+static int entry_action(const cJSON *table, const char *name, int *skip) {
+    *skip = 0;
+    if (name == NULL) {
+        return -1;
+    }
+    for (size_t i = 0; i < sizeof(renamed) / sizeof(renamed[0]); i++) {
+        if (strcmp(name, renamed[i].old) == 0) {
+            *skip = cJSON_GetObjectItemCaseSensitive(table, renamed[i].id) != NULL; /* (the new name's wins) */
+            return port_controls_action_from_id(renamed[i].id);
+        }
+    }
+    for (size_t i = 0; i < sizeof(retired) / sizeof(retired[0]); i++) {
+        *skip |= strcmp(name, retired[i]) == 0;
+    }
+    return port_controls_action_from_id(name);
+}
+
 static void read_bindings(const cJSON *table, PortControls *controls) {
     const cJSON *entry;
 
     cJSON_ArrayForEach(entry, table) {
-        int action = entry->string != NULL ? port_controls_action_from_id(entry->string) : -1;
+        int skip;
+        int action = entry_action(table, entry->string, &skip);
         int slot = 0;
         const cJSON *item;
 
+        if (skip) {
+            continue;
+        }
         if (action < 0 || !cJSON_IsArray(entry)) {
             fprintf(stderr, "[port] settings: controls: no action called \"%s\"\n",
                     entry->string != NULL ? entry->string : "");

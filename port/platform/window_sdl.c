@@ -23,6 +23,7 @@
 #include "port/flash_recorder.h"
 #include "port/host.h"
 #include "port/input.h"
+#include "port/key_script.h"
 #include "port/mouse_lead.h"
 #include "port/mouse_look.h"
 #include "port/overlay.h"
@@ -1001,13 +1002,18 @@ const PortGsFrame *port_window_picture(void) {
     return read_current ? &read_picture : NULL;
 }
 
+/* whether the keyboard and the mouse are the window's */
+static int input_focused(void) {
+    return window != NULL && SDL_GetKeyboardFocus() == window;
+}
+
 PortPadState port_input_devices(void) {
     PortPadState none = {0, 0x80, 0x80, 0x80, 0x80};
 
-    if (window == NULL) {
+    if (window == NULL && !port_key_script_any()) {
         return none;
     }
-    return port_controls_read(SDL_GetKeyboardFocus() == window, gamepad);
+    return port_controls_read(input_focused(), gamepad, port_play_in_menus());
 }
 
 /* The buttons held as the player menu closed: the game's again once let go (Enter or Circle closing the menu does not
@@ -1043,15 +1049,13 @@ _Static_assert(PLAY_ACTION_COUNT <= 32, "a bit per play action");
 uint32_t port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
     uint32_t held = 0;
     uint32_t from_stick;
-    int focused;
 
-    if (window == NULL) {
+    if (window == NULL && !port_key_script_any()) {
         memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
         return 0;
     }
-    focused = SDL_GetKeyboardFocus() == window;
-    from_stick = port_controls_read_play(focused, gamepad, out);
-    if (!focused || port_overlay_holds_input() || dev_menu_holds_input()) {
+    from_stick = port_controls_read_play(input_focused(), gamepad, port_play_in_menus(), out);
+    if (!(input_focused() || port_key_script_any()) || port_overlay_holds_input() || dev_menu_holds_input()) {
         port_play_stop_auto_walk();
     }
     for (int i = 0; i < PLAY_ACTION_COUNT; i++) {

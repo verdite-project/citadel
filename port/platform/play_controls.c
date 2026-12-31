@@ -76,6 +76,147 @@ static float amount(const float amounts[PLAY_ACTION_COUNT], int action) {
     return amounts[action - PORT_ACTION_PLAY_FIRST];
 }
 
+/* ---- The pad ---------------------------------------------------------------------------------------------------- */
+typedef struct {
+    int action;
+    uint16_t bit;
+} ActionBit;
+
+/* the menus' actions; START and SELECT, which the title and the pause screen read; the play actions Type 4 has on a
+   button; the d-pad; and what else Type 4 has on a button, by the keyboard and the mouse (a controller's shoulders,
+   triggers and stick presses are the pad's own) */
+static const ActionBit menu_bits[] = {{ACTION_INTERACT, PAD_CIRCLE},
+                                      {ACTION_STATUS_MENU, PAD_CROSS},
+                                      {ACTION_ITEM_GUIDE, PAD_TRIANGLE},
+                                      {ACTION_ITEM_DATA, PAD_SQUARE}};
+static const ActionBit start_bits[] = {{ACTION_USE_ITEM, PAD_START}, {ACTION_PAUSE_MENU, PAD_SELECT}};
+static const ActionBit play_bits[] = {{ACTION_INTERACT, PAD_CIRCLE},
+                                      {ACTION_STATUS_MENU, PAD_CROSS},
+                                      {ACTION_SWITCH_HANDS, PAD_TRIANGLE},
+                                      {ACTION_MAGIC, PAD_SQUARE}};
+static const ActionBit move_bits[] = {{ACTION_WALK_FORWARD, PAD_UP},   {ACTION_WALK_BACK, PAD_DOWN},
+                                      {ACTION_STRAFE_LEFT, PAD_LEFT},  {ACTION_TURN_LEFT, PAD_LEFT},
+                                      {ACTION_STRAFE_RIGHT, PAD_RIGHT}, {ACTION_TURN_RIGHT, PAD_RIGHT}};
+static const ActionBit attack_bits[] = {{ACTION_ATTACK_RIGHT, PAD_L1},
+                                        {ACTION_ATTACK_LEFT, PAD_R1},
+                                        {ACTION_ATTACK_UP, PAD_L2},
+                                        {ACTION_ATTACK_DOWN, PAD_R2},
+                                        {ACTION_LEVEL_VIEW, PAD_R3}};
+
+/* the bits of those of the actions that have the binding in a slot */
+static uint16_t bits_of(const PortControls *controls, const ActionBit *bits, size_t count, int binding) {
+    uint16_t found = 0;
+
+    for (size_t i = 0; i < count; i++) {
+        for (int slot = 0; slot < BINDING_SLOTS; slot++) {
+            if (controls->bindings[bits[i].action][slot] == binding) {
+                found |= bits[i].bit;
+            }
+        }
+    }
+    return found;
+}
+#define BITS_OF(bits) bits_of(controls, (bits), sizeof(bits) / sizeof((bits)[0]), binding)
+
+/* what one input held gives */
+static uint16_t input_bits(const PortControls *controls, const PlayFixedInput *fixed, size_t fixed_count, int in_menus,
+                           int binding) {
+    int key = BINDING_KIND(binding) == BINDING_KEY || BINDING_KIND(binding) == BINDING_MOUSE;
+    const PlayFixedInput *own = NULL;
+    uint16_t found = in_menus ? BITS_OF(menu_bits) : BITS_OF(play_bits);
+
+    for (size_t i = 0; i < fixed_count; i++) {
+        if (fixed[i].binding == binding) {
+            own = &fixed[i];
+        }
+    }
+    if (in_menus && own != NULL && (own->always || found == 0)) {
+        return own->in_menus;
+    }
+    found |= BITS_OF(start_bits);
+    if (found == 0 && own != NULL) {
+        found = own->in_play;
+    }
+    if (found != 0 || !key) {
+        return found;
+    }
+    return (uint16_t)(BITS_OF(move_bits) | (in_menus ? 0 : BITS_OF(attack_bits)));
+}
+
+uint16_t play_pad_buttons(const PortControls *controls, const PlayFixedInput *fixed, size_t fixed_count, int in_menus,
+                          PlayBindingAmount amount_of, const void *devices) {
+    uint16_t buttons = 0;
+
+    for (int action = 0; action < ACTION_COUNT; action++) {
+        if (action >= PORT_ACTION_HOST_FIRST && action < PORT_ACTION_PLAY_FIRST) {
+            continue; /* (the port's own: none of the game's) */
+        }
+        for (int slot = 0; slot < BINDING_SLOTS; slot++) {
+            int binding = controls->bindings[action][slot];
+
+            if (binding != BINDING_NONE && amount_of(binding, devices) >= PLAY_HELD_AMOUNT) {
+                buttons |= input_bits(controls, fixed, fixed_count, in_menus, binding);
+            }
+        }
+    }
+    for (size_t i = 0; i < fixed_count; i++) {
+        if (amount_of(fixed[i].binding, devices) >= PLAY_HELD_AMOUNT) {
+            buttons |= input_bits(controls, fixed, fixed_count, in_menus, fixed[i].binding);
+        }
+    }
+    return buttons;
+}
+
+uint16_t play_pad_latch(PlayPadLatch *latch, int in_menus, uint16_t play_buttons, uint16_t menu_buttons) {
+    uint16_t now = in_menus ? menu_buttons : play_buttons;
+    uint16_t before = in_menus ? play_buttons : menu_buttons;
+
+    if (in_menus != latch->in_menus) {
+        latch->in_menus = in_menus;
+        latch->waiting = (uint16_t)(now & ~before);
+    }
+    latch->waiting &= now;
+    return (uint16_t)(now & ~latch->waiting);
+}
+
+/* the devices, less the inputs spent in the menus */
+typedef struct {
+    PlayBindingAmount amount_of;
+    const void *devices;
+    const PlayFixedInput *fixed;
+    size_t fixed_count;
+    uint32_t spent;
+} UnspentDevices;
+
+static float unspent_amount(int binding, const void *devices) {
+    const UnspentDevices *d = devices;
+
+    for (size_t i = 0; i < d->fixed_count; i++) {
+        if (d->fixed[i].binding == binding && (d->spent & (UINT32_C(1) << i))) {
+            return 0.0f;
+        }
+    }
+    return d->amount_of(binding, d->devices);
+}
+
+uint32_t play_action_amounts_after_menus(const PortControls *controls, const PlayFixedInput *fixed, size_t fixed_count,
+                                         PlayPadLatch *latch, int in_menus, PlayBindingAmount amount_of,
+                                         const void *devices, float out[PLAY_ACTION_COUNT]) {
+    uint32_t held = 0;
+
+    for (size_t i = 0; i < fixed_count; i++) {
+        if (fixed[i].always && (fixed[i].in_menus & (PAD_CIRCLE | PAD_CROSS)) &&
+            amount_of(fixed[i].binding, devices) >= PLAY_HELD_AMOUNT) {
+            held |= UINT32_C(1) << i;
+        }
+    }
+    latch->spent = in_menus ? held : latch->spent & held;
+
+    UnspentDevices unspent = {amount_of, devices, fixed, fixed_count, latch->spent};
+    return play_action_amounts(controls, unspent_amount, &unspent, out);
+}
+
+/* ---- The player code's input ------------------------------------------------------------------------------------- */
 /* The player code's amounts, in PlayerAxis's order (game/player.h) */
 #define PLAY_AXIS_FORWARD 2
 static const int axis_actions[PLAY_AXIS_COUNT] = {
@@ -118,6 +259,10 @@ void play_latch_moved(PlayLatch *latch) {
     latch->reads_since_play = 0;
 }
 
+int play_latch_in_menus(const PlayLatch *latch) {
+    return latch->reads_since_play > 1;
+}
+
 /* Whether the player walks on by itself after this read */
 static int auto_walk_after(PlayLatch *latch, const float amounts[PLAY_ACTION_COUNT]) {
     int held = amount(amounts, ACTION_AUTO_WALK) >= PLAY_HELD_AMOUNT;
@@ -127,7 +272,7 @@ static int auto_walk_after(PlayLatch *latch, const float amounts[PLAY_ACTION_COU
     if (latch->reads_since_play < 2) {
         latch->reads_since_play++;
     }
-    if (latch->reads_since_play > 1 || amount(amounts, ACTION_WALK_BACK) > 0.0f) {
+    if (play_latch_in_menus(latch) || amount(amounts, ACTION_WALK_BACK) > 0.0f) {
         return 0;
     }
     return latch->auto_walk != pressed;
