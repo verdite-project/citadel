@@ -3440,7 +3440,7 @@ index 0000000000000000000000000000000000000000..d3fda01995d245d14da09967010c8576
 +    for (i = 0; i < 6; i++) {
 +        out->values[i] = (s16)values[i];
 +    }
-+    sprintf(out->weight, "%3.1f", item->weight / 10.0f); /* (as the menus do: this arithmetic makes 0.7 a 0.6) */
++    sprintf(out->weight, "%3.1f", item->weight / 10.0f); /* (as the menus do) */
 +    out->max_durability = 0;
 +    out->carried = 0;
 +    out->rounds = -1;

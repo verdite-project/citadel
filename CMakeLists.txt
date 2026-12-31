@@ -892,6 +892,9 @@ if(SDL3_FOUND) # the play actions' presets (port/include/port/play_controls.h): 
     target_compile_options(key_hints_test PRIVATE -Wall -Wextra -Wshadow)
     add_test(NAME key_hints COMMAND key_hints_test)
 endif()
+add_executable(libc_ps2_test tests/libc_ps2_test.c port/sdk/libc_ps2.c)
+target_include_directories(libc_ps2_test PRIVATE port/include)
+add_test(NAME libc_ps2 COMMAND libc_ps2_test)
 add_executable(vu1_programs_test tests/vu1_programs_test.c ${vu1_sources} port/platform/vif1.c port/platform/draw_census.c
     port/platform/draw_record.c port/platform/world_move.c port/platform/draw_record_check.c port/platform/ui_record.c)
 target_include_directories(vu1_programs_test PRIVATE port/include ${CMAKE_BINARY_DIR}/generated)

@@ -38,8 +38,7 @@ the item once it is carried, in either language:
 - anything else: the weight, and how many are carried already (ammunition with its loose rounds, as in the item menu).
 
 The figures are `Equip_CalcStatBars`', which the equipment screen's DATA page shows, and the weight is printed by the
-menus' own expression. That prints a tenth too little for some (the game's code runs rounding toward zero, and so does
-its `sprintf`: 1.3 is "1.2", 0.1 is "0.0"); the card does as the menus do, and leaves out a weight of "0.0".
+menus' own expression. The weight is written as the menus write it, and left out when it is 0.
 
 - `work/src/game/ui/pickup_card.c` (PC-only, in ui.patch), from the end of `Hud_DrawMain`: the item is
   `ActorCtl.pickup_target`, one of the floor's or a body's. `tip_panel.c` draws the plate.
