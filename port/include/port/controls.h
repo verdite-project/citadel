@@ -15,7 +15,7 @@
 
    settings.json: "controls": {"trigger_press": 50, "stick_turn_speed": 100, "invert_stick_x": false, "invert_stick_y": false,
                                "mouse_look": true, "mouse_sensitivity": 1.0, "invert_y": false, "mouse_lead": false,
-                               "play_preset": "type_4",
+                               "play_preset": "type_4", "confirm_button": "circle",
                                "bindings": {"cross": ["key:Backspace", "none", "pad:a", "none"], ...}}
    "bindings" holds only the actions that differ from their defaults (a play action's: its preset's), each as its four
    slots.
@@ -139,6 +139,14 @@ enum {
 #define PORT_STICK_TURN_SPEED_MAX 300
 #define PORT_STICK_TURN_SPEED_DEFAULT 100
 
+/* Confirm Button: which of the controller's face buttons is the game's Circle (OK in the menus, Interact in play); the
+   other is its Cross (cancel, the status menu). Japanese games confirm with Circle, western ones with Cross. */
+typedef enum {
+    PORT_CONFIRM_CIRCLE, /* the right one: Circle, B (the game's own way) */
+    PORT_CONFIRM_CROSS,  /* the bottom one: Cross, A */
+    PORT_CONFIRM_COUNT
+} PortConfirmButton;
+
 typedef struct {
     int bindings[ACTION_COUNT][BINDING_SLOTS];
     int trigger_press;  /* PORT_TRIGGER_PRESS_MIN to _MAX */
@@ -150,11 +158,18 @@ typedef struct {
     int invert_y;       /* the mouse's tilt turned around (0 or 1) */
     int mouse_lead;     /* instant mouse look (port/include/port/mouse_lead.h): 0 (the default) or 1 */
     int play_preset;    /* the PlayPreset the play actions' slots started from (port/include/port/play_controls.h) */
+    int confirm_button; /* PortConfirmButton: the bindings have it already (port_controls_set_confirm) */
 } PortControls;
 
 /* The defaults: for the menus W A S D on the d-pad, the mouse's buttons and wheel on L1 to R2, no keys on the sticks,
    and a controller's buttons as the DualShock's (south is cross); the play actions as Type 4 (PLAY_PRESET_DEFAULT) */
 PortControls port_controls_defaults(void);
+/* The defaults with the preset and Confirm Button of `controls`: what its bindings are when none was changed */
+PortControls port_controls_unchanged(const PortControls *controls);
+/* Confirm Button chosen: when it changes, the controller's bottom and right buttons trade places in the slots of
+   Circle, Cross, Interact and Status menu. Keys, and any other button the player bound there, stay. A button out of
+   range changes nothing. */
+void port_controls_set_confirm(PortControls *controls, int confirm_button);
 
 /* settings.json's name ("cross", "left_stick_up", "game_save") and back (-1: none of that name) */
 const char *port_controls_action_id(int action);

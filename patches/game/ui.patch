@@ -1629,18 +1629,27 @@ index f9bd7e9b5449855c0c4dc5738e8ce93065b4edaa..e5213740d6bb7ffecae383c94e80f3f6
  
  const u8 debug_font_pixels[] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xf0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 diff --git a/src/game/ui/font_load.c b/src/game/ui/font_load.c
-index e6c1b07c3629421a92e59bbf3d6f5a59e986c379..1c41862254ca9c488fa3ccb5e434bfa02c5ef5aa 100644
+index e6c1b07c3629421a92e59bbf3d6f5a59e986c379..e473246c435fc48ca20b33bd65f7f4276c6c4f1e 100644
 --- a/src/game/ui/font_load.c
 +++ b/src/game/ui/font_load.c
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  #include "game/ui.h"
  #include "game/ee.h"
  #include "game/file_hash.h"
++#include "port/button_prompt.h"
 +#include "port/ui_record.h"
  
  /* A glyph of the font file: GsGlyph's layout, its sizes read unsigned here. */
  typedef struct {
-@@ -168,6 +169,7 @@ s32 Text_Render(TextParam *t, UiColor col) {
+@@ -50,6 +52,7 @@ s32 Text_Render(TextParam *t, UiColor col) {
+     switch (t->wide) {
+     case TEXT_NARROW:
+         Sjis_ToWide((u16 *)(text_wide_buf), (s32)(0x800), t->text, t->len);
++        port_button_prompt(text_wide_buf); /* PC */
+         s = text_wide_buf;
+         break;
+     case TEXT_WIDE:
+@@ -168,6 +171,7 @@ s32 Text_Render(TextParam *t, UiColor col) {
                  out->uv[2] = du;
                  out->uv[3] = dv;
                  out->color.w = col.w;

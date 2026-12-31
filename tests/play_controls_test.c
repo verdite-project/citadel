@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "port/input.h"
+#include "port/button_prompt.h"
 #include "port/play_controls.h"
 
 static int failures;
@@ -401,7 +402,31 @@ static void stick_curve(void) {
     }
 }
 
+/* The prompts' buttons follow Confirm Button; a quantity's × does not */
+static void prompts(void) {
+    enum { COLON = 0xFF1A, CROSS = 0x00D7, CIRCLE = 0x25CB, TRIANGLE = 0x25B3 };
+    static const uint16_t given[] = {CIRCLE, COLON, 'O', 'K', ' ', TRIANGLE, CROSS,  COLON,
+                                     'Q',    ' ',   CROSS, ' ', '5', CIRCLE,  0};
+    static const uint16_t swapped[] = {CROSS, COLON, 'O', 'K', ' ', TRIANGLE, CIRCLE, COLON,
+                                       'Q',   ' ',   CROSS, ' ', '5', CIRCLE,  0};
+    PortControls controls = port_controls_defaults();
+    uint16_t text[sizeof(given) / sizeof(given[0])];
+    uint16_t empty = 0;
+
+    memcpy(text, given, sizeof(text));
+    port_controls_set(&controls);
+    port_button_prompt(text);
+    CHECK(memcmp(text, given, sizeof(text)) == 0);
+    port_controls_set_confirm(&controls, PORT_CONFIRM_CROSS);
+    port_controls_set(&controls);
+    port_button_prompt(text);
+    CHECK(memcmp(text, swapped, sizeof(text)) == 0);
+    port_button_prompt(&empty);
+    CHECK(empty == 0);
+}
+
 int main(void) {
+    prompts();
     stick_curve();
     presets_play_as_the_types();
     frames();

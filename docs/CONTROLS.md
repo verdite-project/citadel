@@ -80,6 +80,14 @@ plays the pad as Type 4 instead, as the game reads it, so scripted runs are as b
 The menus' defaults match the play actions' (Circle and Interact are both F), so a prompt answers to the key that
 opened it. They are separate tables: a play action rebound does not move a menu's button.
 
+**Confirm Button** (the player menu's Controls; `confirm_button`): `circle`, the default, is the game's own way: the
+controller's right button (Circle, B) is OK and Interact, the bottom one (Cross, A) cancels and opens the status menu.
+`cross` trades the two, as most western games have them. It changes the controller's slots of Circle, Cross, Interact
+and Status menu (`port_controls_set_confirm`), so Key Bindings shows what each button does; keys, and other buttons
+bound there, stay. The game's prompts follow (`port/platform/button_prompt.c`, from `Text_Render`): "○：OK ×：QUIT"
+reads "×：OK ○：QUIT". Only a button before a colon is one: the shop's "× 5" stays. A pad script (`--press circle`)
+means the game's own buttons, whatever the setting.
+
 F1 and L3 + R3 (the player menu, docs/PLAYER_MENU.md), Shift+F1 (the developer menu), Pause and Shift+P (the
 profiler) are not rebound.
 
@@ -104,6 +112,7 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
     "mouse_sensitivity": 1.0,
     "invert_y": false,
     "play_preset": "type_4",
+    "confirm_button": "circle",
     "bindings": {
         "fire": ["mouse:left", "none", "trigger:righttrigger", "none"],
         "turn_left": ["key:Left", "none", "stick:right_left", "none"],
@@ -114,7 +123,9 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
 
 - `play_preset`: the play actions' preset, `type_1 type_2 type_3 type_3_reverse type_4 type_4_reverse` (`type_4`).
   The play actions start from it; `bindings` changes some.
-- `bindings` holds only the actions changed from their defaults (a play action's: its preset's), each with its four
+- `confirm_button`: `circle` or `cross` (`circle`), above.
+- `bindings` holds only the actions changed from their defaults (a play action's: its preset's; both as
+  `confirm_button` has them), each with its four
   slots (fewer given: the rest are none). Actions:
   - play: `walk_forward walk_back turn_left turn_right strafe_left strafe_right look_up look_down level_view
     attack_up attack_down attack_left attack_right fire lower_weapon magic switch_hands interact status_menu use_item

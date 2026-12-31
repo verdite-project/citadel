@@ -195,6 +195,33 @@ static void write_slots(PortControls *controls, const PresetSlots *slots, size_t
     }
 }
 
+/* The bottom and right face buttons traded in a controller's slots of these actions */
+static void swap_face_buttons(PortControls *controls, const int *swapped, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        int *slots = controls->bindings[swapped[i]];
+
+        for (int slot = BINDING_PAD_SLOT; slot < BINDING_SLOTS; slot++) {
+            if (slots[slot] == PAD(SOUTH)) {
+                slots[slot] = PAD(EAST);
+            } else if (slots[slot] == PAD(EAST)) {
+                slots[slot] = PAD(SOUTH);
+            }
+        }
+    }
+}
+
+static const int confirm_actions[] = {ACTION_CIRCLE, ACTION_CROSS, ACTION_INTERACT, ACTION_STATUS_MENU};
+#define CONFIRM_ACTIONS (sizeof(confirm_actions) / sizeof(confirm_actions[0]))
+#define CONFIRM_MENU_ACTIONS 2 /* (the first two: not a preset's) */
+
+void port_controls_set_confirm(PortControls *controls, int confirm_button) {
+    if (confirm_button < 0 || confirm_button >= PORT_CONFIRM_COUNT || confirm_button == controls->confirm_button) {
+        return;
+    }
+    swap_face_buttons(controls, confirm_actions, CONFIRM_ACTIONS);
+    controls->confirm_button = confirm_button;
+}
+
 void port_controls_apply_preset(PortControls *controls, int preset) {
     if (preset < 0 || preset >= PLAY_PRESET_COUNT) {
         return;
@@ -203,6 +230,9 @@ void port_controls_apply_preset(PortControls *controls, int preset) {
            sizeof(controls->bindings[0]) * (size_t)PLAY_ACTION_COUNT);
     write_slots(controls, preset_common, sizeof(preset_common) / sizeof(preset_common[0]));
     write_slots(controls, preset_slots[preset].slots, preset_slots[preset].count);
+    if (controls->confirm_button == PORT_CONFIRM_CROSS) { /* (the tables have the game's own way) */
+        swap_face_buttons(controls, confirm_actions + CONFIRM_MENU_ACTIONS, CONFIRM_ACTIONS - CONFIRM_MENU_ACTIONS);
+    }
     controls->play_preset = preset;
 }
 
@@ -233,8 +263,17 @@ PortControls port_controls_defaults(void) {
     controls.mouse_sensitivity = 1.0;
     controls.invert_y = 0;
     controls.mouse_lead = 0;
+    controls.confirm_button = PORT_CONFIRM_CIRCLE;
     port_controls_apply_preset(&controls, PLAY_PRESET_DEFAULT);
     return controls;
+}
+
+PortControls port_controls_unchanged(const PortControls *controls) {
+    PortControls defaults = port_controls_defaults();
+
+    port_controls_apply_preset(&defaults, controls->play_preset);
+    port_controls_set_confirm(&defaults, controls->confirm_button);
+    return defaults;
 }
 
 static int table_set;
@@ -253,6 +292,9 @@ void port_controls_set(const PortControls *controls) {
     table.mouse_look = table.mouse_look != 0;
     table.invert_y = table.invert_y != 0;
     table.mouse_lead = table.mouse_lead != 0;
+    if (table.confirm_button < 0 || table.confirm_button >= PORT_CONFIRM_COUNT) {
+        table.confirm_button = PORT_CONFIRM_CIRCLE;
+    }
     if (table.play_preset < 0 || table.play_preset >= PLAY_PRESET_COUNT) {
         table.play_preset = PLAY_PRESET_DEFAULT;
     }
