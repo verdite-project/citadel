@@ -3,8 +3,12 @@
    asks for it. */
 #include <string.h>
 
+#include "port/controls.h"
 #include "port/host.h"
 #include "port/input.h"
+#include "port/key_hints.h"
+#include "port/key_script.h"
+#include "port/menu_mouse.h"
 #include "port/platform.h"
 #include "port/play_controls.h"
 #include "port/savestate.h"
@@ -17,6 +21,15 @@ static unsigned char held[PORT_PAD_REPORT_BYTES];
 static PortPadMode pad_mode = PORT_PAD_ANALOG; /* pressure once the game enters it */
 
 void port_pad_poll(long long vblank) {
+    port_key_script_at(vblank);
+    if (port_key_script_any() && !port_input_scripted()) { /* (--key's inputs are the player's: the hints name them) */
+        port_key_hints_live();
+        if (port_key_script_device() != 0) {
+            port_key_hints_used(port_key_script_device() == 1 ? KEY_HINTS_KEYS : KEY_HINTS_XBOX);
+        }
+        port_key_script_mouse(port_play_in_menus());
+    }
+    port_menu_mouse_enable(port_controls()->menu_mouse && !port_input_scripted());
     port_pad_report(port_input_state(vblank), pad_mode, held);
     port_play_capture(); /* (the play actions with the pad: port/include/port/play_controls.h) */
 }

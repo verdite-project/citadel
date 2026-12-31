@@ -28,8 +28,8 @@ section shows it, the right button is Back, the wheel scrolls; a click on a key 
 **Key Bindings**, as Holyland's: first **Control Preset**, the game's six Control Types as the play actions' bindings
 (docs/CONTROLS.md; Custom once a slot differs from every preset), then a row for each action with its four slots (two
 keys, mouse buttons or turns of the wheel, then two controller buttons, a trigger, a stick pushed one way or an extra
-button SDL gives), under Movement, Combat and Actions (the play actions), Menus: The Controller's Buttons, Menus: The
-Sticks, and The Port's Own. Left / Right choose the slot; Enter (or a click) waits for the next key or button pressed
+button SDL gives), under Movement, Combat and Actions (the play actions; the ones that work in the game's menus too say
+so: Interact / Confirm, Status menu / Back, the walking keys), Menus (Item guide, Item data) and The Port's Own. Left / Right choose the slot; Enter (or a click) waits for the next key or button pressed
 into it (a stick: pushed most of the way), F1 or five seconds stop the waiting, Delete (Square) empties it, and the
 keys along the bottom say so. Reset to Defaults puts the play actions back as their preset gives them, and the rest
 as at the first start. A change works at once and settings.json keeps it.
@@ -79,8 +79,8 @@ The developer menu moved to Shift+F1 (docs/DEV_MENU.md).
 | Graphics | Resolution (Automatic, or 1x to 6x; live), Frame Rate, VSync, Adaptive Sync, Anti-Aliasing, Anisotropic Filtering, PS2 Scanout, Screen Shader; with Hyllian CRT its CRT rows, with Retro its Retro and VHS rows | `docs/PACING.md`, `docs/SCENE_RENDERER.md` |
 | Interface | HUD Fade, Extended Stats, Automap and the minimap's rows | `docs/HUD_FADE.md`, `docs/EXTENDED_STATS.md`, `docs/AUTOMAP.md` |
 | Sound | Master Volume, Mute; Volumes: Music and Movies, Area Music, Sound Effects, Menu Sounds | below, "Sound" |
-| Controls | Controller: Confirm Button, Invert Right Stick X / Y, Stick Turn Speed, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis | `docs/CONTROLS.md` |
-| Key Bindings | Control Preset, Reset to Defaults; each action's four slots, under Movement, Combat, Actions, Menus: The Controller's Buttons, Menus: The Sticks, The Port's Own | `docs/CONTROLS.md` |
+| Controls | Controller: Confirm Button, Invert Right Stick X / Y, Stick Turn Speed, Trigger Press Point; Mouse: Mouse Look, Mouse Sensitivity, Invert Y Axis, Low-Latency Mouse Look, Mouse in Menus | `docs/CONTROLS.md` |
+| Key Bindings | Control Preset, Reset to Defaults; each action's four slots, under Movement, Combat, Actions, Menus, The Port's Own | `docs/CONTROLS.md` |
 | Cheats | Invincible, Enemies Ignore You, No Weight Limit, Crosshair; Map: Items, Mechanisms and Enemies on Map, Whole Map; Teleport: Map Number, Go There; Give: All Weapons and Armour, All Items, Max Stats, Everything | `docs/CHEATS.md` |
 | Gameplay | Game Language, Game Speed, Quick Save Slot, Quick Save, Quick Load, Earlier Save, Load Earlier Save, Pause While Open | `docs/PACING.md` |
 | Report a Problem | Make a Report | `docs/PROBLEM_REPORTS.md` |

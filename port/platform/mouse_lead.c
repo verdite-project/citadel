@@ -41,7 +41,7 @@ static int reading_first, reading_count;
 /* An angle in [-pi, pi) */
 static double wrap(double a) { return a - TWO_PI * floor((a + PI) / TWO_PI); }
 
-/* The yaw is a circle, kept wrapped; the pitch is not (the view's is held within MOUSE_LEAD_PITCH_LIMIT_RAD): its
+/* The yaw is a circle, kept wrapped; the pitch is not (the view's is held within the game's limits): its
    totals are plain sums. Until 2026-12-12 the pitch was wrapped too, so a flick up of more than pi not yet spent
    (past 1,600 degrees a second, the game's picture 110 ms behind the hand) came out as a turn down, and the view
    looking up showed the floor. */
@@ -242,8 +242,8 @@ MouseTurn port_mouse_lead_ahead(MouseTurn spent_shown, MouseTurn spent_drawn, do
 /* ---- The view --------------------------------------------------------------------------------- */
 
 MouseLeadView mouse_lead_turned(MouseLeadView view, MouseTurn turn) {
-    double low = view.pitch_rad < -MOUSE_LEAD_PITCH_LIMIT_RAD ? view.pitch_rad : -MOUSE_LEAD_PITCH_LIMIT_RAD;
-    double high = view.pitch_rad > MOUSE_LEAD_PITCH_LIMIT_RAD ? view.pitch_rad : MOUSE_LEAD_PITCH_LIMIT_RAD;
+    double low = view.pitch_rad < -MOUSE_LEAD_PITCH_DOWN_LIMIT_RAD ? view.pitch_rad : -MOUSE_LEAD_PITCH_DOWN_LIMIT_RAD;
+    double high = view.pitch_rad > MOUSE_LEAD_PITCH_UP_LIMIT_RAD ? view.pitch_rad : MOUSE_LEAD_PITCH_UP_LIMIT_RAD;
     double to = view.pitch_rad + turn.pitch_rad;
 
     view.pitch_rad = (float)(to < low ? low : to > high ? high : to);

@@ -23,6 +23,9 @@
 #include "port/flash_recorder.h"
 #include "port/host.h"
 #include "port/input.h"
+#include "port/key_hints.h"
+#include "port/key_script.h"
+#include "port/menu_mouse.h"
 #include "port/mouse_lead.h"
 #include "port/mouse_look.h"
 #include "port/overlay.h"
@@ -357,6 +360,9 @@ int port_window_open(const PortGsDevice *gpu) {
     vertices_shared = strcmp(SDL_GetRendererName(renderer), "vulkan") == 0;
     vertex_slots = (PortVertexSlots){port_vertex_slots_flush_kind(SDL_GetVersion()), 0};
     learn_screen();
+    if (!port_input_scripted()) {
+        port_key_hints_live();
+    }
     if (dev_menu_init(window, renderer) != 0) {
         port_log("window: no developer menu");
     }
@@ -470,22 +476,54 @@ static void look_motion(const SDL_MouseMotionEvent *motion) {
     }
 }
 
+static SDL_FRect picture_rect(void);
+
+/* The pointer in the game's menus (port/include/port/menu_mouse.h), from the window's coordinates to the picture's */
+static void menu_mouse_event(const SDL_Event *event) {
+    int motion = event->type == SDL_EVENT_MOUSE_MOTION;
+    float density = SDL_GetWindowPixelDensity(window);
+    float x = (motion ? event->motion.x : event->button.x) * density;
+    float y = (motion ? event->motion.y : event->button.y) * density;
+    SDL_FRect picture = picture_rect();
+
+    if (mouse_held || picture.w <= 0.0f || picture.h <= 0.0f) {
+        return; /* (mouse look's) */
+    }
+    x = (x - picture.x) * MENU_MOUSE_WIDTH / picture.w;
+    y = (y - picture.y) * MENU_MOUSE_HEIGHT / picture.h;
+    if (motion) {
+        port_menu_mouse_moved(x, y);
+    } else if (event->button.button == SDL_BUTTON_LEFT) {
+        port_menu_mouse_left(event->type == SDL_EVENT_MOUSE_BUTTON_DOWN, x, y);
+    }
+}
+
 static void handle_events(void) {
     SDL_Event event;
 
     while (SDL_PollEvent(&event)) {
         int action;
 
+        port_controls_note_device(&event);
         if (port_controls_event(&event) || dev_menu_event(&event) || port_overlay_event(&event)) {
             continue;
         }
-        action = port_controls_host_action(&event);
+        action = port_controls_host_action(&event, port_play_in_menus());
         if (action >= PORT_ACTION_HOST_FIRST && host_actions[action - PORT_ACTION_HOST_FIRST] != NULL) {
             host_actions[action - PORT_ACTION_HOST_FIRST]();
         }
         switch (event.type) {
         case SDL_EVENT_MOUSE_MOTION:
             look_motion(&event.motion);
+            menu_mouse_event(&event);
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            menu_mouse_event(&event);
+            break;
+        case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            port_menu_mouse_away();
             break;
         case SDL_EVENT_QUIT:
             port_log("window closed");
@@ -513,6 +551,9 @@ static void handle_events(void) {
         default:
             break;
         }
+    }
+    if (port_overlay_holds_input() || dev_menu_holds_input()) {
+        port_menu_mouse_away(); /* (theirs) */
     }
     port_mouse_look_sweep(port_wall_seconds());
     hold_mouse_for_look();
@@ -1001,13 +1042,18 @@ const PortGsFrame *port_window_picture(void) {
     return read_current ? &read_picture : NULL;
 }
 
+/* whether the keyboard and the mouse are the window's */
+static int input_focused(void) {
+    return window != NULL && SDL_GetKeyboardFocus() == window;
+}
+
 PortPadState port_input_devices(void) {
     PortPadState none = {0, 0x80, 0x80, 0x80, 0x80};
 
-    if (window == NULL) {
+    if (window == NULL && !port_key_script_any()) {
         return none;
     }
-    return port_controls_read(SDL_GetKeyboardFocus() == window, gamepad);
+    return port_controls_read(input_focused(), gamepad, port_play_in_menus());
 }
 
 /* The buttons held as the player menu closed: the game's again once let go (Enter or Circle closing the menu does not
@@ -1043,15 +1089,13 @@ _Static_assert(PLAY_ACTION_COUNT <= 32, "a bit per play action");
 uint32_t port_play_host_amounts(float out[PLAY_ACTION_COUNT]) {
     uint32_t held = 0;
     uint32_t from_stick;
-    int focused;
 
-    if (window == NULL) {
+    if (window == NULL && !port_key_script_any()) {
         memset(out, 0, sizeof(float) * PLAY_ACTION_COUNT);
         return 0;
     }
-    focused = SDL_GetKeyboardFocus() == window;
-    from_stick = port_controls_read_play(focused, gamepad, out);
-    if (!focused || port_overlay_holds_input() || dev_menu_holds_input()) {
+    from_stick = port_controls_read_play(input_focused(), gamepad, port_play_in_menus(), out);
+    if (!(input_focused() || port_key_script_any()) || port_overlay_holds_input() || dev_menu_holds_input()) {
         port_play_stop_auto_walk();
     }
     for (int i = 0; i < PLAY_ACTION_COUNT; i++) {

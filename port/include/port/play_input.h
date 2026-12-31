@@ -5,8 +5,9 @@
 
 /* The frame the game last read (Player_MapControls): the twelve amounts in PlayerAxis's order, and the pad's bits
    held and pressed for the button actions (as the game's PAD_*). Returns 0, writing nothing, when a pad script plays
-   (--press): then the game maps the pad itself, as Type 4. */
-int port_play_input(float axis[12], unsigned *pressed, unsigned *held);
+   (--press), and while an item just picked up waits to be taken or put back (`asking`), which is a prompt and has the
+   menus' keys: then the game maps the pad itself, as Type 4. */
+int port_play_input(float axis[12], unsigned *pressed, unsigned *held, int asking);
 
 /* What the player code multiplies a turn or a look by, given its PlayerAxis (PLAYER_AXIS_TURN_RIGHT, _TURN_LEFT,
    _LOOK_UP, _LOOK_DOWN): Stick Turn Speed when a stick gave that amount, else 1 (keys, buttons, a pad script). It is

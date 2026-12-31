@@ -5,12 +5,12 @@ mouse buttons, two for a controller's buttons, triggers, sticks or extra buttons
 (`port/include/port/controls.h`, `port/platform/controls_sdl.c`), cut to what Citadel has, with the play actions
 added.
 
-The actions come in three groups:
+Every action is something the game or the port does, never a button of the DualShock 2's. They come in three groups:
 
 - **The play actions**: what the player does in play (walk forward, turn left, look up, attack up, fire, magic,
-  interact...), bound directly. They replace the game's own Control Type (below).
-- **The menus' buttons**: the DualShock 2 as the game's menus, messages, prompts and map scripts read it (Cross,
-  Circle, the d-pad, the sticks).
+  interact...), bound directly. They replace the game's own Control Type (below). Some work in the menus too:
+  Interact confirms, Status menu goes back, the walking keys move the cursor.
+- **The menus' own**: Item guide (read about an item) and Item data (its numbers), in the equipment and shop menus.
 - **The port's own**: save states, quick saves, the flash recorder, fullscreen, the stats panel, the map.
 
 ## The play actions and their presets
@@ -31,8 +31,9 @@ nothing.
 | Type 4 (default) | walk, step aside | turn, look | attack right / left | attack up / down | R1 / L1 | R3 |
 | Type 3 / 4 Reverse | as Type 3 / 4, the right stick's look up and down turned around | | | | | |
 
-All six: Circle interacts (talk, open, climb, take), Cross opens the status menu, Triangle switches hands, Square
-casts magic, Start uses the shortcut item, Select opens the pause menu.
+All six, on a controller: B interacts (talk, open, climb, take), A opens the status menu, Y switches hands, X casts
+magic, Start uses the shortcut item, Back opens the pause menu (by an Xbox controller's names; a DualShock's Circle,
+Cross, Triangle, Square, Start and Select).
 
 The keys and the mouse are the same in all six, except A and D, which turn in Types 1 and 3 and step aside in 2 and 4:
 
@@ -44,7 +45,7 @@ The keys and the mouse are the same in all six, except A and D, which turn in Ty
 | Attack right / left | left / right mouse button |
 | Attack up / down | wheel up / down |
 | Fire / lower a gun or bow | left / right mouse button |
-| Interact / status menu / switch hands / magic | F / Tab / Q / E |
+| Interact / status menu / switch hands / magic | E / Tab / Q / F |
 | Use the shortcut item / pause menu | Return / Escape |
 
 The game's two rules for Types 1 and 2 are kept, decided by the bindings: with no controller button for Lower
@@ -58,18 +59,83 @@ the game reads one (its dead zone and curve, `play_stick_amount`). While the pla
 input the play actions are all off, and one held as they close stays off until let go. A pad script (`--press`)
 plays the pad as Type 4 instead, as the game reads it, so scripted runs are as before.
 
-## The menus' buttons and the port's own
+## In the menus
+
+The game's menus, messages, prompts and map scripts read the pad's own buttons. The port makes them from the bindings
+(`play_pad_buttons`), by where the press comes:
+
+| The game's button | In menus and messages | In play (what map scripts read) |
+| --- | --- | --- |
+| Circle | Interact / Confirm | Interact |
+| Cross | Status menu / Back | Status menu |
+| Triangle | Item guide: Q, Y | Switch hands |
+| Square | Item data: F, X | Magic |
+| D-pad | Walk forward and back, Step and Turn left and right (keys); a controller's d-pad | the same |
+| Left stick, right stick | a controller's | a controller's |
+| L1 / R1 / L2 / R2 / R3 | a controller's LB / RB / LT / RT / right stick | the same, and Attack right / left / up / down, Level the view (keys) |
+| Start / Select | Use shortcut item (the title) / Pause menu | the same |
+
+A key bound to a menu action and to walking is the menu action there. L1 and R1 in the game's menus do what left and
+right do, so they have no binding.
+
+Some keys work in the menus whatever they are bound to, as in Zeptar, so no binding locks the player out: the arrow
+keys move, Return confirms, the left mouse button confirms what is under the pointer (below), Escape and the right mouse button go back. A controller's d-pad,
+A (back) and B (confirm) do as much unless one of the menus' actions has them. None of these does it in play: there
+Return is Use shortcut item and the mouse attacks.
+
+In the menus means that something other than the player's walking about has the pad (`port_play_in_menus`): the
+player code has not taken its input in the game's last two reads of the pad (a menu, a message, a scene, a movie, the
+title), or an item just picked up waits to be taken or put back. A key held as a menu opens or closes that means
+something else there does nothing until it is let go: Escape held as it pauses does not end the pause, and the click
+that closes a message is no attack (`play_pad_latch`, `play_action_amounts_after_menus`).
+
+### The keys in the game's help lines
+
+The disc's help lines and prompts name the pad's buttons by their symbols ("○：OK　×：QUIT"). The port writes the
+player's own in their place, "[E] OK　[Tab] QUIT", in the game's font and in both languages (`port_hint_text`,
+`port/include/port/key_hints.h`, `port/platform/key_hints.c`): the help line at the bottom of every menu, the message
+boxes' prompts and the title's "PUSH START".
+
+- The names are read from the bindings each time the line is drawn, so a rebinding shows at once: the action's first
+  key that does it in the menus, else the key that always does (Enter, Esc, the arrows). The item guide and the item
+  data have no such key: with none bound their part of the line is left out.
+- They follow the device last used, the keyboard at first. A controller's buttons go by its own names (A B X Y, LB;
+  ○ × □ △, L1; a Switch's). A stick counts from half way and the mouse from a real move, so noise changes nothing.
+- Long names are short (L.Shift, Bksp, PgUp, LMB for the left mouse button). A line is measured and its letters
+  narrow when it would run into the numbers at the left; a box's two prompts move apart, then narrow. The title
+  picture's copyright line is not drawn under the card and save lists, where the longer line would cross it.
+- Under a pad script (`--press`), and in a run with no window and no `--key`, the symbols stay, so test pictures stay
+  as they were. `--key-hints symbols|keys|xbox|playstation|nintendo` shows any of them in any run.
+
+## The mouse in the menus
+
+In the game's menus the pointer is free, and chooses as it does in Zeptar (`port/include/port/menu_mouse.h`,
+`port/platform/menu_mouse.c`, the game's side `src/game/ui/menu_mouse.c` in `patches/game/ui.patch`). Settings >
+Controls > Mouse in Menus, `menu_mouse`, on by default; off, a left click anywhere confirms and the wheel does what
+it is bound to.
+
+- The cursor goes to the entry the pointer moves over, with the game's sound. A pointer at rest leaves it to the keys
+  and the controller. A rolling list stands still while the pointer chooses in it; a key or the wheel rolls it again.
+- A left click confirms the entry it goes down and comes up on. Clear of every entry it does nothing. On a screen with
+  nothing to choose (a message, "PUSH START", a movie) it confirms anywhere. The right button goes back everywhere.
+- The help line's parts ("[Q] GUIDE") and a box's two prompts are buttons. "[A/D] CHANGE" goes to the next.
+- The wheel goes one entry a notch, however fast the spin: the notches wait their turn, and turned back they are
+  dropped. In the card screens it goes left and right, in the shops' quantity boxes up is more.
+- The equipment and the shops: a click on a body slot shows its list; passing over it does not. The options: a click
+  on a switch changes it, its arrows step it, and a slider follows the pointer while the button is held. The soul
+  pot's points go by their row's arrows, again and again while one is held.
+- An entry is clicked only as it stands, not as its menu slides in. A press or a spin of the wheel begun in play does
+  nothing in the menu it opened into, and one begun in a menu is no attack.
+
+Each entry gives its place as it is drawn (`Ui_MouseEntry`), in the part of the widescreen layout it is drawn in
+(`port_menu_mouse_picture_x`), so there is no second table of places, and spread, centred and 4:3 menus agree with the
+picture. What the mouse does goes in as the menu's own input: its cursor, or a button. `STA_MENU_MOUSE_LOG=1`
+(developers) writes the places whenever they change.
+
+## The port's own
 
 | Action | Keys | Controller |
 | --- | --- | --- |
-| D-pad | W A S D | d-pad |
-| Cross / Circle / Square / Triangle | Tab / F / E / Q | A / B / X / Y (south, east, west, north) |
-| L1 / R1 | left / right mouse button | LB / RB |
-| L2 / R2 | wheel up / down | LT / RT |
-| L3 / R3 | | stick presses |
-| Start / Select | Return / Escape | Start / Back |
-| Left stick | | left stick |
-| Right stick | | right stick |
 | Save state / load state | F5 / F7 | |
 | Quick save / quick load | F2 / F4 | |
 | Flash recorder | F8 | |
@@ -77,16 +143,11 @@ plays the pad as Type 4 instead, as the game reads it, so scripted runs are as b
 | Stats panel (`stats_panel`) | F6 | with extended stats on (docs/EXTENDED_STATS.md) |
 | Map (`automap`) | M | with the automap on; the map's own keys are in docs/AUTOMAP.md |
 
-The menus' defaults match the play actions' (Circle and Interact are both F), so a prompt answers to the key that
-opened it. They are separate tables: a play action rebound does not move a menu's button.
-
 **Confirm Button** (the player menu's Controls; `confirm_button`): `circle`, the default, is the game's own way: the
-controller's right button (Circle, B) is OK and Interact, the bottom one (Cross, A) cancels and opens the status menu.
-`cross` trades the two, as most western games have them. It changes the controller's slots of Circle, Cross, Interact
-and Status menu (`port_controls_set_confirm`), so Key Bindings shows what each button does; keys, and other buttons
-bound there, stay. The game's prompts follow (`port/platform/button_prompt.c`, from `Text_Render`): "○：OK ×：QUIT"
-reads "×：OK ○：QUIT". Only a button before a colon is one: the shop's "× 5" stays. A pad script (`--press circle`)
-means the game's own buttons, whatever the setting.
+controller's right button (Circle, B) is Interact / Confirm, the bottom one (Cross, A) Status menu / Back. `cross`
+trades the two, as most western games have them. It changes the controller's slots of those two actions
+(`port_controls_set_confirm`), so Key Bindings and the game's help lines show it; keys, and other buttons bound there,
+stay. A pad script (`--press circle`) means the game's own buttons, whatever the setting.
 
 F1 and L3 + R3 (the player menu, docs/PLAYER_MENU.md), Shift+F1 (the developer menu), Pause and Shift+P (the
 profiler) are not rebound.
@@ -96,7 +157,7 @@ profiler) are not rebound.
 In play the window holds the mouse, and moving it turns and tilts the view, on top of the play actions' turning
 (Holyland's mouse look, `port/include/port/mouse_look.h`). It is let go in the menus, with the developer menu open,
 when the game is paused and when the window loses the keyboard. Settings: `mouse_look` (on), `mouse_sensitivity` (1.0
-is 0.15 degrees a pixel, 0.05 to 10), `invert_y`. Runs that press buttons by script get none.
+is 0.15 degrees a pixel, 0.05 to 10), `mouse_invert_y` (off: the mouse moved up looks up). Runs that press buttons by script get none.
 
 ## Changing them
 
@@ -110,13 +171,14 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
     "invert_stick_y": false,
     "mouse_look": true,
     "mouse_sensitivity": 1.0,
-    "invert_y": false,
+    "mouse_invert_y": false,
+    "menu_mouse": true,
     "play_preset": "type_4",
     "confirm_button": "circle",
     "bindings": {
         "fire": ["mouse:left", "none", "trigger:righttrigger", "none"],
         "turn_left": ["key:Left", "none", "stick:right_left", "none"],
-        "cross": ["key:Space", "mouse:left", "pad:a", "joy:11"]
+        "interact": ["key:Space", "mouse:x1", "pad:b", "joy:11"]
     }
 }
 ```
@@ -124,14 +186,13 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
 - `play_preset`: the play actions' preset, `type_1 type_2 type_3 type_3_reverse type_4 type_4_reverse` (`type_4`).
   The play actions start from it; `bindings` changes some.
 - `confirm_button`: `circle` or `cross` (`circle`), above.
-- `bindings` holds only the actions changed from their defaults (a play action's: its preset's; both as
-  `confirm_button` has them), each with its four
+- `bindings` holds only the actions changed from their defaults (a play action's: its preset's, as
+  `confirm_button` has it), each with its four
   slots (fewer given: the rest are none). Actions:
   - play: `walk_forward walk_back turn_left turn_right strafe_left strafe_right look_up look_down level_view
     attack_up attack_down attack_left attack_right fire lower_weapon magic switch_hands interact status_menu use_item
     pause_menu`;
-  - menus: `up down left right cross circle square triangle l1 r1 l2 r2 l3 r3 start select`, `left_stick_up`
-    (`_down`, `_left`, `_right`), `right_stick_up` (...);
+  - menus: `item_guide item_data`;
   - the port's own: `state_save state_load game_save game_load flash_record fullscreen stats_panel automap`.
 - A binding: `key:NAME` (SDL's key names: `Space`, `Left Shift`, `F6`), `mouse:left|middle|right|x1|x2|wheelup|wheeldown` (a notch of the
   wheel, held a moment as a press),
@@ -144,16 +205,26 @@ In `settings.json` in the data folder (`~/.local/share/citadel`, `%APPDATA%\cita
 - `stick_turn_speed`: how fast a stick bound to turning or looking does it, 50 to 300 percent of the game's speed (100).
   The dead zones stay where they are; keys, buttons and the mouse keep the game's speed.
 - `invert_stick_x`, `invert_stick_y`: the controller's right stick turned around.
+- Until 2026-12-30 the pad's buttons and sticks were bound too, by name. An old file's `triangle` and `square` are read
+  as `item_guide` and `item_data`; the others (`circle`, `cross`, `up`, `l1`, `left_stick_up`...) are left out without
+  a word, and the file is next written without them. What was bound to Interact stays Interact's.
 - An unknown action, binding or preset is logged and left as it was. The start's log names the preset and the actions
   rebound.
 
 Runs that are tests (`--headless`, `--press` and the like) keep no settings, so they always have the defaults.
 
+For developers, `--key V:INPUT[:HOLD]` holds a key, a mouse button or a controller's input from vblank V through the
+bindings, window or no window (`port/include/port/key_script.h`): `--key 900:Tab --key 1000:mouse.left --key
+1100:pad.b:30`, a binding's name with a full stop for its colon. `--press` gives the pad's buttons as the game reads
+them, past the bindings, and leaves the mouse out of the menus. `--key` moves it there too: `--key "900:move 450 390"`
+(640 across the picture, 448 down), `--key 910:click`, `--key "920:wheel down 3"`; `--menu-mouse off` is Mouse in
+Menus off. `--bind ACTION:INPUT` changes a binding for the run (`--bind "interact:Left Shift"`).
+
 The player menu's Key Bindings section (docs/PLAYER_MENU.md) chooses the preset and rebinds every action:
 `port_controls_set_binding`, and `port_controls_listen` for the next key, button or stick pushed most of the way,
 which `port_controls_event` takes in the window's event loop before the menus see it. Its Controls section sets the
 table's other settings (the right stick's inversion, the triggers' press point, mouse look, its sensitivity, invert
-Y) by setting a changed copy of the table. `settings.json` keeps the table as the menu leaves it.
+Y, the mouse in the menus) by setting a changed copy of the table. `settings.json` keeps the table as the menu leaves it.
 
 ## Low-Latency Mouse Look
 

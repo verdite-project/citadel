@@ -8,7 +8,6 @@
 #include <string.h>
 
 #include "port/input.h"
-#include "port/button_prompt.h"
 #include "port/play_controls.h"
 
 static int failures;
@@ -374,6 +373,167 @@ static void auto_walk(void) {
     CHECK(play_frame(&latch, amounts).axis[AXIS_FORWARD] == 0.0f);
 }
 
+/* ---- The pad ------------------------------------------------------------------------------------------------------ */
+/* Keys and mouse buttons held, for the pad */
+typedef struct {
+    int held[4];
+} Keys;
+
+static float key_amount(int binding, const void *devices) {
+    const Keys *keys = devices;
+
+    for (int i = 0; i < 4; i++) {
+        if (keys->held[i] == binding) {
+            return 1.0f;
+        }
+    }
+    return 0.0f;
+}
+
+#define KEY(name) (BINDING_KEY | SDL_SCANCODE_##name)
+#define CLICK(button) (BINDING_MOUSE | (button))
+
+static uint16_t keys_give(const PortControls *controls, int in_menus, Keys keys) {
+    size_t count;
+    const PlayFixedInput *fixed = play_fixed_inputs(&count);
+
+    return play_pad_buttons(controls, fixed, count, in_menus, key_amount, &keys);
+}
+
+/* A controller at any preset is the DualShock 2, button for button, in the menus and in play */
+static void controller_is_the_pad(void) {
+    size_t count;
+    const PlayFixedInput *fixed = play_fixed_inputs(&count);
+
+    for (int preset = 0; preset < PLAY_PRESET_COUNT; preset++) {
+        PortControls controls = port_controls_defaults();
+        PlayPadLatch latch = {0};
+
+        port_controls_apply_preset(&controls, preset);
+        for (int a = 0; a < 16; a++) {
+            for (int b = a; b < 16; b++) {
+                for (int push = 0; push < 9; push++) { /* (each stick's half pushed, or none: no button of its own) */
+                    PortPadState s = {(uint16_t)((1u << a) | (1u << b)), CENTRE, CENTRE, CENTRE, CENTRE};
+                    uint8_t *axes[4] = {&s.lx, &s.ly, &s.rx, &s.ry};
+                    uint16_t play, menus;
+
+                    if (push < 8) {
+                        *axes[push / 2] = push % 2 ? 0xFF : 0x00;
+                    }
+                    play = play_pad_buttons(&controls, fixed, count, 0, fake_amount, &s);
+                    menus = play_pad_buttons(&controls, fixed, count, 1, fake_amount, &s);
+                    CHECK(play == s.buttons && menus == s.buttons);
+                    CHECK(play_pad_latch(&latch, a & 1, play, menus) == s.buttons); /* (never held back) */
+                }
+            }
+        }
+    }
+}
+
+/* What the keys give in the menus and in play, by the defaults and rebound */
+static void keys_on_the_pad(void) {
+    static const struct {
+        int input;
+        uint16_t in_menus, in_play;
+    } wanted[] = {
+        {KEY(E), PAD_CIRCLE, PAD_CIRCLE},       {KEY(TAB), PAD_CROSS, PAD_CROSS},
+        {KEY(Q), PAD_TRIANGLE, PAD_TRIANGLE},   {KEY(F), PAD_SQUARE, PAD_SQUARE},
+        {KEY(W), PAD_UP, PAD_UP},               {KEY(S), PAD_DOWN, PAD_DOWN},
+        {KEY(A), PAD_LEFT, PAD_LEFT},           {KEY(D), PAD_RIGHT, PAD_RIGHT},
+        {KEY(UP), PAD_UP, 0},                   {KEY(DOWN), PAD_DOWN, 0},
+        {KEY(LEFT), PAD_LEFT, 0},               {KEY(RIGHT), PAD_RIGHT, 0},
+        {KEY(RETURN), PAD_CIRCLE | PAD_START, PAD_START},
+        {KEY(ESCAPE), PAD_CROSS, PAD_SELECT},
+        {CLICK(1), PAD_CIRCLE | PAD_START, PAD_L1}, {CLICK(3), PAD_CROSS, PAD_R1},
+        {CLICK(MOUSE_WHEEL_UP), 0, PAD_L2},     {CLICK(MOUSE_WHEEL_DOWN), 0, PAD_R2},
+        {KEY(F2), 0, 0},
+    };
+    PortControls c = port_controls_defaults();
+
+    for (int preset = 0; preset < PLAY_PRESET_COUNT; preset++) { /* (A and D turn or step aside: the same here) */
+        port_controls_apply_preset(&c, preset);
+        for (size_t i = 0; i < sizeof(wanted) / sizeof(wanted[0]); i++) {
+            Keys keys = {{wanted[i].input}};
+
+            CHECK(keys_give(&c, 1, keys) == wanted[i].in_menus);
+            CHECK(keys_give(&c, 0, keys) == wanted[i].in_play);
+        }
+    }
+
+    /* one key, one thing in each place: Q turns in play and is the guide in the menus, not left as well */
+    c = port_controls_defaults();
+    c.bindings[ACTION_TURN_LEFT][0] = KEY(Q);
+    c.bindings[ACTION_SWITCH_HANDS][0] = KEY(X);
+    CHECK(keys_give(&c, 1, (Keys){{KEY(Q)}}) == PAD_TRIANGLE && keys_give(&c, 0, (Keys){{KEY(Q)}}) == PAD_LEFT);
+    CHECK(keys_give(&c, 1, (Keys){{KEY(X)}}) == 0 && keys_give(&c, 0, (Keys){{KEY(X)}}) == PAD_TRIANGLE);
+    /* nobody is locked out: the fixed keys whatever they are bound to, and with nothing bound */
+    c.bindings[ACTION_STATUS_MENU][0] = KEY(RETURN);
+    c.bindings[ACTION_USE_ITEM][0] = KEY(UP);
+    CHECK(keys_give(&c, 1, (Keys){{KEY(RETURN)}}) == (PAD_CIRCLE | PAD_START));
+    CHECK(keys_give(&c, 0, (Keys){{KEY(RETURN)}}) == PAD_CROSS);
+    CHECK(keys_give(&c, 1, (Keys){{KEY(UP)}}) == PAD_UP && keys_give(&c, 0, (Keys){{KEY(UP)}}) == PAD_START);
+    memset(c.bindings, 0, sizeof(c.bindings));
+    CHECK(keys_give(&c, 1, (Keys){{KEY(DOWN), KEY(ESCAPE)}}) == (PAD_DOWN | PAD_CROSS));
+    /* a controller: its d-pad, A and B in the menus unless a menus' action has them */
+    c = port_controls_defaults();
+    c.bindings[ACTION_SWITCH_HANDS][2] = BINDING_PAD | SDL_GAMEPAD_BUTTON_DPAD_LEFT;
+    c.bindings[ACTION_INTERACT][2] = BINDING_PAD | SDL_GAMEPAD_BUTTON_WEST;
+    c.bindings[ACTION_STATUS_MENU][2] = BINDING_PAD | SDL_GAMEPAD_BUTTON_EAST;
+    CHECK(keys_give(&c, 1, (Keys){{BINDING_PAD | SDL_GAMEPAD_BUTTON_DPAD_LEFT}}) == PAD_LEFT);
+    CHECK(keys_give(&c, 0, (Keys){{BINDING_PAD | SDL_GAMEPAD_BUTTON_DPAD_LEFT}}) == PAD_TRIANGLE);
+    CHECK(keys_give(&c, 1, (Keys){{BINDING_PAD | SDL_GAMEPAD_BUTTON_EAST}}) == PAD_CROSS);
+    CHECK(keys_give(&c, 1, (Keys){{BINDING_PAD | SDL_GAMEPAD_BUTTON_SOUTH}}) == PAD_CROSS);
+    CHECK(keys_give(&c, 0, (Keys){{BINDING_PAD | SDL_GAMEPAD_BUTTON_SOUTH}}) == 0);
+}
+
+/* One press does one thing as a menu opens and closes */
+static void presses_across_menus(void) {
+    const PortControls c = port_controls_defaults();
+    PlayPadLatch latch = {0};
+    float amounts[PLAY_ACTION_COUNT];
+    size_t count;
+    const PlayFixedInput *fixed = play_fixed_inputs(&count);
+#define GIVES(menus, ...) \
+    play_pad_latch(&latch, menus, keys_give(&c, 0, (Keys){{__VA_ARGS__}}), keys_give(&c, 1, (Keys){{__VA_ARGS__}}))
+#define AMOUNT(menus, action, ...)                                                                                     \
+    (play_action_amounts_after_menus(&c, fixed, count, &latch, menus, key_amount, &(Keys){{__VA_ARGS__}}, amounts),    \
+     amounts[(action) - PORT_ACTION_PLAY_FIRST])
+
+    /* Escape pauses; held as the pause screen has the pad, it does not leave it; pressed again, it does */
+    CHECK(GIVES(0, KEY(ESCAPE)) == PAD_SELECT);
+    CHECK(GIVES(1, KEY(ESCAPE)) == 0 && GIVES(1, KEY(ESCAPE)) == 0);
+    CHECK(GIVES(1, 0) == 0 && GIVES(1, KEY(ESCAPE)) == PAD_CROSS);
+    /* (and nothing in play until let go: neither the pad nor the pause) */
+    CHECK(AMOUNT(1, ACTION_PAUSE_MENU, KEY(ESCAPE)) == 0.0f);
+    CHECK(GIVES(0, KEY(ESCAPE)) == 0 && AMOUNT(0, ACTION_PAUSE_MENU, KEY(ESCAPE)) == 0.0f);
+    CHECK(AMOUNT(0, ACTION_PAUSE_MENU, 0) == 0.0f && AMOUNT(0, ACTION_PAUSE_MENU, KEY(ESCAPE)) == 1.0f);
+
+    /* the mouse held from a fight confirms nothing; the click that closes a message is no blow */
+    CHECK(GIVES(0, CLICK(1)) == PAD_L1 && AMOUNT(0, ACTION_ATTACK_RIGHT, CLICK(1)) == 1.0f);
+    CHECK(GIVES(1, CLICK(1)) == 0 && GIVES(1, CLICK(1), KEY(W)) == PAD_UP);
+    CHECK(GIVES(1, 0) == 0 && GIVES(1, CLICK(1)) == (PAD_CIRCLE | PAD_START));
+    AMOUNT(1, ACTION_ATTACK_RIGHT, CLICK(1));
+    CHECK(AMOUNT(0, ACTION_ATTACK_RIGHT, CLICK(1)) == 0.0f && AMOUNT(0, ACTION_FIRE, CLICK(1)) == 0.0f);
+    AMOUNT(0, ACTION_FIRE, 0);
+    CHECK(AMOUNT(0, ACTION_ATTACK_RIGHT, CLICK(1)) == 1.0f);
+
+    /* E and W mean the same in both: held on as they were (the game acts on a new press only) */
+    GIVES(0, 0);
+    CHECK(GIVES(0, KEY(E), KEY(W)) == (PAD_CIRCLE | PAD_UP) && GIVES(1, KEY(E), KEY(W)) == (PAD_CIRCLE | PAD_UP));
+    CHECK(AMOUNT(1, ACTION_WALK_FORWARD, KEY(W)) == 1.0f && AMOUNT(0, ACTION_WALK_FORWARD, KEY(W)) == 1.0f);
+
+    /* the menus have the pad from the second read that moved nobody */
+    PlayLatch reads = {0};
+    play_latch_frame(&reads, amounts, 1);
+    CHECK(!play_latch_in_menus(&reads));
+    play_latch_frame(&reads, amounts, 1);
+    CHECK(play_latch_in_menus(&reads));
+    play_latch_moved(&reads);
+    CHECK(!play_latch_in_menus(&reads));
+#undef GIVES
+#undef AMOUNT
+}
+
 /* Which actions a stick gave the amount of: the turn, not the same turn from a button */
 static void amounts_from_a_stick(void) {
     const uint32_t turn_left = UINT32_C(1) << (ACTION_TURN_LEFT - PORT_ACTION_PLAY_FIRST);
@@ -402,36 +562,15 @@ static void stick_curve(void) {
     }
 }
 
-/* The prompts' buttons follow Confirm Button; a quantity's × does not */
-static void prompts(void) {
-    enum { COLON = 0xFF1A, CROSS = 0x00D7, CIRCLE = 0x25CB, TRIANGLE = 0x25B3 };
-    static const uint16_t given[] = {CIRCLE, COLON, 'O', 'K', ' ', TRIANGLE, CROSS,  COLON,
-                                     'Q',    ' ',   CROSS, ' ', '5', CIRCLE,  0};
-    static const uint16_t swapped[] = {CROSS, COLON, 'O', 'K', ' ', TRIANGLE, CIRCLE, COLON,
-                                       'Q',   ' ',   CROSS, ' ', '5', CIRCLE,  0};
-    PortControls controls = port_controls_defaults();
-    uint16_t text[sizeof(given) / sizeof(given[0])];
-    uint16_t empty = 0;
-
-    memcpy(text, given, sizeof(text));
-    port_controls_set(&controls);
-    port_button_prompt(text);
-    CHECK(memcmp(text, given, sizeof(text)) == 0);
-    port_controls_set_confirm(&controls, PORT_CONFIRM_CROSS);
-    port_controls_set(&controls);
-    port_button_prompt(text);
-    CHECK(memcmp(text, swapped, sizeof(text)) == 0);
-    port_button_prompt(&empty);
-    CHECK(empty == 0);
-}
-
 int main(void) {
-    prompts();
     stick_curve();
     presets_play_as_the_types();
     frames();
     auto_walk();
     amounts_from_a_stick();
+    controller_is_the_pad();
+    keys_on_the_pad();
+    presses_across_menus();
     if (failures != 0) {
         fprintf(stderr, "play_controls_test: %d failures (%d pads)\n", failures, pads_tried);
         return 1;

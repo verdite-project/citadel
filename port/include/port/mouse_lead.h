@@ -37,7 +37,7 @@
    batch's clip matrix, docs/SCENE_RENDERER.md). So the turn is given to the renderer as one matrix, C, that each
    3D batch's clip matrix is multiplied by (mouse_lead_clip_turn): the view turned about the eye, in the frame's own
    clip space. The view is turned as Camera_Update builds it (from the player's yaw, pitch, the fall's pitch and the
-   roll), the pitch held within the game's limit.
+   roll), the pitch held within the game's limits.
 
    port/platform/mouse_lead.c. Its state is shared by the game's, the window's and the renderer's threads behind one
    lock. The setting: "controls": {"mouse_lead": false} (port/include/port/controls.h), off by default. */
@@ -48,18 +48,20 @@
 extern "C" {
 #endif
 
-#define MOUSE_LEAD_PITCH_LIMIT_RAD 1.0471976 /* the game's: Player_Update holds ActorBody.rot.x within pi/3 */
+/* The game's: Player_Update holds ActorBody.rot.x (positive up) between pi/3 down and 35 degrees up */
+#define MOUSE_LEAD_PITCH_DOWN_LIMIT_RAD 1.0471976
+#define MOUSE_LEAD_PITCH_UP_LIMIT_RAD 0.6108653
 #define MOUSE_LEAD_READINGS 4096 /* readings kept: two a motion event and one a read of a moving mouse (an 8,000 Hz \
                                     mouse's are a sixth of a second's) */
 
 typedef struct {
     double yaw_rad;   /* added to the player's yaw (ActorBody.rot.y's way: port_mouse_look's) */
-    double pitch_rad; /* added to its pitch (rot.x's way) */
+    double pitch_rad; /* added to its pitch (rot.x's way: positive up) */
 } MouseTurn;
 
 /* The angles a frame's view was built from (Camera_Update): ActorBody.prev_rot, and ActorCtl.fall_pitch */
 typedef struct {
-    float pitch_rad; /* prev_rot.x: the player's, held within MOUSE_LEAD_PITCH_LIMIT_RAD */
+    float pitch_rad; /* prev_rot.x: the player's, positive up, held within the limits */
     float fall_pitch_rad;
     float roll_rad; /* prev_rot.z */
     float yaw_rad;  /* prev_rot.y */
@@ -120,7 +122,7 @@ void port_mouse_lead_reset(void);
 /* ---- The math (any thread) ---- */
 
 /* The frame's view angles turned on by `turn`: the yaw added, the pitch added and held within
-   MOUSE_LEAD_PITCH_LIMIT_RAD (or where it already is, past it) */
+   MOUSE_LEAD_PITCH_DOWN_LIMIT_RAD and _UP_LIMIT_RAD (or where it already is, past one) */
 MouseLeadView mouse_lead_turned(MouseLeadView view, MouseTurn turn);
 /* C, in libvu0's layout (m[row][col], row vectors: a point's clip place is p * clip): a matrix built from the view
    at `view` through the projection `projection` (model * view matrix * projection), multiplied by C, is the one

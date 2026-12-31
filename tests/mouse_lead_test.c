@@ -88,18 +88,18 @@ static void readings(void) {
        view looking up showed the floor), and the view's is held at the limit up */
     port_mouse_lead_reset();
     {
-        MouseTurn up = {0, -2.0}, spent = {0, 0};
-        MouseLeadView looking_up = {(float)-MOUSE_LEAD_PITCH_LIMIT_RAD, 0, 0, 0};
+        MouseTurn up = {0, 2.0}, spent = {0, 0};
+        MouseLeadView looking_up = {(float)MOUSE_LEAD_PITCH_UP_LIMIT_RAD, 0, 0, 0};
         MouseLeadView t;
 
         port_mouse_lead_moved(up, 1);
         port_mouse_lead_moved(up, 1.01);
         hand = port_mouse_lead_hand(2);
-        CHECK(near(hand.pitch_rad, -4.0, 1e-9));
+        CHECK(near(hand.pitch_rad, 4.0, 1e-9));
         ahead = port_mouse_lead_ahead(spent, spent, 0, 2 + d);
-        CHECK(near(ahead.pitch_rad, -4.0, 1e-9));
+        CHECK(near(ahead.pitch_rad, 4.0, 1e-9));
         t = mouse_lead_turned(looking_up, ahead);
-        CHECK(near(t.pitch_rad, -MOUSE_LEAD_PITCH_LIMIT_RAD, 1e-6));
+        CHECK(near(t.pitch_rad, MOUSE_LEAD_PITCH_UP_LIMIT_RAD, 1e-6));
     }
 
     /* the clock far back: the readings start again */
@@ -179,14 +179,14 @@ static void frames(void) {
 }
 
 static void turned(void) {
-    MouseLeadView view = {0.9f, 0.2f, 0.0f, 3.0f};
+    MouseLeadView view = {0.5f, 0.2f, 0.0f, 3.0f};
     MouseTurn up = {0.5, 0.5}, back = {0, -3};
     MouseLeadView t = mouse_lead_turned(view, up);
 
-    CHECK(near(t.pitch_rad, MOUSE_LEAD_PITCH_LIMIT_RAD, 1e-6)); /* (held at the limit) */
+    CHECK(near(t.pitch_rad, MOUSE_LEAD_PITCH_UP_LIMIT_RAD, 1e-6)); /* (held at the limit up) */
     CHECK(near(t.yaw_rad, 3.5 - 2 * 3.14159265358979323846, 1e-6));
     t = mouse_lead_turned(view, back);
-    CHECK(near(t.pitch_rad, -MOUSE_LEAD_PITCH_LIMIT_RAD, 1e-6));
+    CHECK(near(t.pitch_rad, -MOUSE_LEAD_PITCH_DOWN_LIMIT_RAD, 1e-6)); /* (and at the one down) */
     view.pitch_rad = 1.2f; /* (already past it: held where it is) */
     t = mouse_lead_turned(view, up);
     CHECK(near(t.pitch_rad, 1.2, 1e-6));

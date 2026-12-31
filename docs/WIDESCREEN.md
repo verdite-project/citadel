@@ -69,7 +69,7 @@ over at most 21:9, centred: on a wider picture they would be too far apart to re
 sides stay at the picture's own edges (`_LEFT_EDGE`, `_RIGHT_EDGE`).
 
 On the PS2 a list's rows above the chosen one step to the right, under the scroll bar and off the picture's edge. With
-the menus spread they stand straight above it, so all of a row shows (UiAnim_Draw).
+the menus spread they do the same at the wide picture's edge.
 
 ## Drawn finer across
 
