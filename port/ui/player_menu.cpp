@@ -306,6 +306,9 @@ void PlayerMenu::State::set_open(bool now) {
         return;
     }
     open = now;
+    if (open) {
+        save_rows_opened();
+    }
     pad_held = -1;
     if (open) {
         hint.found(); // (the menu was found: the hint has done its job for this run)

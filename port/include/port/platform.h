@@ -48,7 +48,8 @@ typedef struct {
     int game_speed_q;        /* --game-speed: the game's clock in play, in quarters (4 the PS2's 1x, 8 2x;
                                 port/include/port/game_speed.h) */
     int pause_when_open;     /* the player menu holds the game while it is open (its Pause While Open row): 1 */
-    int quick_slot;          /* the slot the quick save keys use (the menu's Quick Save Slot row): 0 */
+    int save_slot;           /* --save-slot: the save slot in use (port/include/port/save_slots.h), 1 on: 1 */
+    int card_menus;          /* --card: the game's own memory card menus, in place of the save slots' screens */
     int setup_version;       /* the first-start setup gone through, settings.json's (port/ui/setup_model.hpp): 0 */
     int scale;               /* --scale 1 through 6: the scene renderer's pictures against the GS's size (what it
                                 draws at now, with scale_auto too) */

@@ -53,6 +53,10 @@ void port_quick_info_pack(uint8_t *p, const PortQuickInfo *info) {
     put32(p + 44, (uint32_t)info->mp_max);
     put32(p + 48, (uint32_t)info->cunes);
     put32(p + 52, info->play_seconds);
+    put32(p + 56, info->order);
+    put32(p + 60, (uint32_t)info->new_game_plus);
+    put32(p + 64, (uint32_t)info->has_options);
+    memcpy(p + 68, info->options, PORT_QUICK_OPTIONS_SIZE);
 }
 
 void port_quick_info_unpack(const uint8_t *p, uint32_t size, PortQuickInfo *info) {
@@ -73,4 +77,10 @@ void port_quick_info_unpack(const uint8_t *p, uint32_t size, PortQuickInfo *info
     info->mp_max = (int32_t)get32(p + 44);
     info->cunes = (int32_t)get32(p + 48);
     info->play_seconds = get32(p + 52);
+    if (size >= PORT_QUICK_INFO_SIZE) {
+        info->order = get32(p + 56);
+        info->new_game_plus = (int32_t)get32(p + 60);
+        info->has_options = (int32_t)get32(p + 64) != 0;
+        memcpy(info->options, p + 68, PORT_QUICK_OPTIONS_SIZE);
+    }
 }

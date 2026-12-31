@@ -17,7 +17,7 @@ why not: **No state in slot 0 to load**, **Can't load the state from slot 0: it 
 Citadel** (or with another renderer, another disc; the file is damaged), **Can't save the state to slot 0: the
 native renderer has no save states yet**, **The state will be saved once the movie ends**, **The load waits until
 the memory card save is done**. A quick save's exact
-state (docs/QUICK_SAVES.md) says nothing of its own; its load says **Quick loaded slot N**.
+state (docs/QUICK_SAVES.md) says nothing of its own; its load says **Quick loaded Slot N**.
 
 ## What a state holds
 

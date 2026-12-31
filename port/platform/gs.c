@@ -39,6 +39,7 @@
 #include "port/host.h"
 #include "port/pacing.h"
 #include "port/platform.h"
+#include "port/save_picture.h"
 #include "port/picture_shrink.h"
 #include "port/png.h"
 #include "port/ui_record.h"
@@ -878,7 +879,7 @@ static void present(const PortGsFrame *frame) {
 }
 
 /* What this vblank asks of the picture (PORT_GS_*) */
-static unsigned wanted(int dumping, int showing, int keeping) {
+static unsigned wanted(int dumping, int showing, int small) {
     unsigned want = 0;
 
     if (dumping) {
@@ -887,7 +888,7 @@ static unsigned wanted(int dumping, int showing, int keeping) {
     if (showing) {
         want |= port_window_takes_images() ? PORT_GS_IMAGE : PORT_GS_PIXELS;
     }
-    if (keeping) {
+    if (small) {
         want |= PORT_GS_SMALL;
     }
     return want;
@@ -974,7 +975,7 @@ void port_gs_vblank(void) {
                                                   dump_vblank() % port_options.dump_every == 0);
     showing = port_window_is_open();
     keeping = port_flash_wants_pictures();
-    frame.want = wanted(dumping, showing, keeping);
+    frame.want = wanted(dumping, showing, keeping || port_save_picture_wanted());
     /* (a picture shown by its time: the pacing's; with --fast, now) */
     at_its_time = showing && renderer->take_picture != NULL && (frame.want & PORT_GS_IMAGE);
     if (at_its_time && !port_options.fast) {
@@ -989,6 +990,9 @@ void port_gs_vblank(void) {
     got = renderer_vsync(privileged, field, frame.want != 0 ? &frame : NULL);
     if ((got & (PORT_GS_PIXELS | PORT_GS_SMALL)) && keeping) {
         port_flash_keep(&frame, port_vblank_count());
+    }
+    if (got & (PORT_GS_PIXELS | PORT_GS_SMALL)) {
+        port_save_picture_take(frame.rgba, (int)frame.width, (int)frame.height);
     }
     if (reference != NULL) {
         PortGsFrame other = {0, 0, reference_pixels, dumping ? PORT_GS_PIXELS : 0u, {0, 0, 0, 0, 0}, 0, 0.0f, 0};

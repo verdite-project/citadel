@@ -62,7 +62,7 @@ static PortSettings now(void) {
     s.extended_stats = port_options.extended_stats;
     s.pickup_card = port_options.pickup_card;
     s.pause_when_open = port_options.pause_when_open;
-    s.quick_slot = port_options.quick_slot;
+    s.save_slot = port_options.save_slot;
     s.setup_version = port_options.setup_version;
     s.automap = port_automap;
     s.controls = *port_controls(); /* (the menu's Key Bindings change them) */
@@ -180,7 +180,7 @@ void port_settings_load(void) {
                              port_automap,
                              port_controls_defaults(),
                              port_options.pause_when_open,
-                             port_options.quick_slot,
+                             port_options.save_slot,
                              port_options.setup_version,
                              port_volumes_defaults(),
                              port_options.draw_native,
@@ -220,7 +220,7 @@ void port_settings_load(void) {
     port_options.hud_fade = settings.kept.hud_fade;
     port_options.crosshair = settings.kept.crosshair;
     port_options.pause_when_open = settings.kept.pause_when_open;
-    port_options.quick_slot = settings.kept.quick_slot;
+    port_options.save_slot = settings.kept.save_slot;
     port_options.setup_version = settings.kept.setup_version;
     if (!port_options.pickup_card_asked) { /* (--pickup-card wins) */
         port_options.pickup_card = settings.kept.pickup_card;
@@ -281,7 +281,7 @@ static int take_changes(const PortSettings *was, const PortSettings *is) {
     changed |= take(&settings.kept.pause_when_open, was->pause_when_open, is->pause_when_open);
     changed |= take(&settings.kept.english, was->english, is->english);
     changed |= take(&settings.kept.difficulty, was->difficulty, is->difficulty);
-    changed |= take(&settings.kept.quick_slot, was->quick_slot, is->quick_slot);
+    changed |= take(&settings.kept.save_slot, was->save_slot, is->save_slot);
     changed |= take(&settings.kept.setup_version, was->setup_version, is->setup_version);
     if (!port_controls_same(&was->controls, &is->controls)) {
         settings.kept.controls = is->controls; /* (the menu's Key Bindings and Controls rows) */

@@ -29,12 +29,15 @@ void port_state_request_load(int slot);
 /* The same with a file of its own, at the next safe point (the quick saves' states beside their files,
    port/include/port/quicksave.h): the game's thread only; path is copied. A save to a file replaces it whole. */
 void port_state_request_save_file(const char *path);
-/* The same, and once written a copy at copy_path too ("": none; the quick save history's) */
-void port_state_request_save_file_and_copy(const char *path, const char *copy_path);
 void port_state_request_load_file(const char *path);
 /* (after one of those) what the player is told when that request is done (a save: written; a load: loaded), and when
    it fails (": why" added); copied; NULL or "": nothing. Each request above starts with none. */
 void port_state_file_notices(const char *done, const char *failed);
+/* (after port_state_request_load_file) called once the load is through: 1 when the state is loaded, 0 when the game
+   goes on as it was */
+void port_state_file_then(void (*then)(int ok));
+/* Waits for a state being written in the background: its file is about to be deleted */
+void port_state_finish_write(void);
 /* NULL when `path` holds a state this program can load (this build, this disc, this renderer), with when it was
    written in *time (seconds since 1970); else why not */
 const char *port_state_file_usable(const char *path, long long *time);

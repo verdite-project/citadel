@@ -14,7 +14,7 @@
 #include "port/hud_fade.h"
 #include "port/pacing.h"
 #include "port/platform.h"
-#include "port/quicksave.h"
+#include "port/save_slots.h"
 #include "port/screen_shader.h"
 #include "port/settings.h"
 #include "port/widescreen.h"
@@ -211,7 +211,7 @@ PortSettings port_settings_parse(const char *json, PortSettings fallback) {
     s.extended_stats = read_bool(root, "extended_stats", fallback.extended_stats);
     s.pickup_card = read_bool(root, "pickup_card", fallback.pickup_card);
     s.pause_when_open = read_bool(root, "pause_when_open", fallback.pause_when_open);
-    s.quick_slot = read_int(root, "quick_slot", (Range){0, PORT_QUICK_SLOTS - 1}, fallback.quick_slot);
+    s.save_slot = read_int(root, "save_slot", (Range){1, PORT_SAVE_SLOT_MOST}, fallback.save_slot);
     s.setup_version = read_int(root, "setup_version", (Range){0, 1000000}, fallback.setup_version);
     s.automap = read_automap(cJSON_GetObjectItemCaseSensitive(root, "automap"), fallback.automap);
     s.volumes = read_audio(cJSON_GetObjectItemCaseSensitive(root, "audio"), fallback.volumes);
@@ -297,7 +297,7 @@ char *port_settings_text(const PortSettings *settings) {
         cJSON_AddBoolToObject(root, "extended_stats", settings->extended_stats) == NULL ||
         cJSON_AddBoolToObject(root, "pickup_card", settings->pickup_card) == NULL ||
         cJSON_AddBoolToObject(root, "pause_when_open", settings->pause_when_open) == NULL ||
-        cJSON_AddNumberToObject(root, "quick_slot", settings->quick_slot) == NULL ||
+        cJSON_AddNumberToObject(root, "save_slot", settings->save_slot) == NULL ||
         cJSON_AddNumberToObject(root, "setup_version", settings->setup_version) == NULL ||
         cJSON_AddStringToObject(root, "widescreen",
                                 port_shape_choice(settings->widescreen) != NULL

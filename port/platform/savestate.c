@@ -136,8 +136,8 @@ static volatile int request_slot;
 /* A request with a file of its own (the game's thread only) */
 static int file_request;
 static char file_request_path[PATH_BYTES];
-static char file_request_copy[PATH_BYTES]; /* (its copy once written, or "") */
 static char file_request_done[NOTICE_BYTES], file_request_failed[NOTICE_BYTES]; /* (its notices, or "") */
+static void (*file_request_then)(int ok); /* (a load's, or NULL) */
 
 typedef struct {
     uint64_t vblank;
@@ -254,21 +254,21 @@ void port_state_request_load(int slot) {
     __atomic_store_n(&request, REQUEST_LOAD, __ATOMIC_RELEASE);
 }
 
-void port_state_request_save_file_and_copy(const char *path, const char *copy_path) {
+void port_state_request_save_file(const char *path) {
     snprintf(file_request_path, sizeof(file_request_path), "%s", path);
-    snprintf(file_request_copy, sizeof(file_request_copy), "%s", copy_path);
     file_request_done[0] = file_request_failed[0] = 0;
     file_request = REQUEST_SAVE;
-}
-
-void port_state_request_save_file(const char *path) {
-    port_state_request_save_file_and_copy(path, "");
 }
 
 void port_state_request_load_file(const char *path) {
     snprintf(file_request_path, sizeof(file_request_path), "%s", path);
     file_request_done[0] = file_request_failed[0] = 0;
+    file_request_then = NULL;
     file_request = REQUEST_LOAD;
+}
+
+void port_state_file_then(void (*then)(int ok)) {
+    file_request_then = then;
 }
 
 void port_state_file_notices(const char *done, const char *failed) {
@@ -638,7 +638,6 @@ static const char *read_state(const char *path, StateHeader *header, StateBuffer
 typedef struct {
     char path[PATH_BYTES];
     char name[PATH_BYTES + 16]; /* "slot N", or the file */
-    char copy_path[PATH_BYTES]; /* a copy made once it is written, or "" */
     char done_notice[NOTICE_BYTES], failed_notice[NOTICE_BYTES]; /* what the player is told ("": nothing) */
     int threaded; /* written by the writer thread (else here: no thread could be started) */
     StateBuffer buffer;
@@ -646,7 +645,6 @@ typedef struct {
     double taken_ms;   /* how long the game waited: the state taken in memory */
     double written_ms; /* the writer's: how long it took */
     int ok;            /* the writer's: 1 when written */
-    int copy_ok;       /* the writer's: 1 when the copy was made */
     int done;          /* set by the writer when it is through (atomic) */
 } Write;
 
@@ -670,48 +668,10 @@ static HANDLE writer;
 static pthread_t writer;
 #endif
 
-/* A whole file copied to `to` (written beside it, then put in place): 1 when done */
-static int copy_file(const char *from, const char *to) {
-    char temp[PATH_BYTES + 8];
-    char chunk[1 << 16];
-    FILE *in, *out;
-    size_t got;
-    int ok, n = snprintf(temp, sizeof(temp), "%s.part", to);
-
-    if (n < 0 || (size_t)n >= sizeof(temp)) {
-        return 0;
-    }
-    in = fopen(from, "rb");
-    if (in == NULL) {
-        return 0;
-    }
-    out = fopen(temp, "wb");
-    ok = out != NULL;
-    /* (a short read is the end, or an error: no read after it) */
-    while (ok) {
-        got = fread(chunk, 1, sizeof(chunk), in);
-        ok = got == 0 || fwrite(chunk, 1, got, out) == got;
-        if (got < sizeof(chunk)) {
-            ok = ok && !ferror(in);
-            break;
-        }
-    }
-    fclose(in);
-    if (out != NULL) {
-        ok = fclose(out) == 0 && ok;
-    }
-    ok = ok && port_replace_file(temp, to);
-    if (!ok) {
-        remove(temp);
-    }
-    return ok;
-}
-
 static void write_and_mark(Write *w) {
     double start = port_wall_seconds();
 
     w->ok = write_state(w->path, &w->buffer, w->header);
-    w->copy_ok = w->ok && w->copy_path[0] != 0 && copy_file(w->path, w->copy_path);
     w->written_ms = (port_wall_seconds() - start) * 1000.0;
     __atomic_store_n(&w->done, 1, __ATOMIC_RELEASE);
 }
@@ -759,11 +719,12 @@ static void finish_write(int until_written) {
             notice("%s", w->done_notice);
         }
     }
-    if (w->copy_path[0] != 0) {
-        port_log(w->copy_ok ? "state: copied to %s" : "state: cannot copy to %s", w->copy_path);
-    }
     keep_spare(&w->buffer);
     free(w);
+}
+
+void port_state_finish_write(void) {
+    finish_write(1);
 }
 
 static void finish_at_exit(void) {
@@ -904,9 +865,8 @@ static void load_start(void) {
     port_log("state: back at the start point (%.0f ms)", (port_wall_seconds() - start) * 1000.0);
 }
 
-/* 1 when done (or given up), 0 when it has to wait for a later vblank. path NULL: slot's. copy_path: "" or a copy
-   made once written. */
-static int save(int slot, const char *path, const char *copy_path) {
+/* 1 when done (or given up), 0 when it has to wait for a later vblank. path NULL: slot's. */
+static int save(int slot, const char *path) {
     const char *why = unavailable();
     double start = port_wall_seconds();
     StateBuffer buffer;
@@ -959,7 +919,6 @@ static int save(int slot, const char *path, const char *copy_path) {
         return 1;
     }
     memcpy(w->name, name, sizeof(w->name));
-    snprintf(w->copy_path, sizeof(w->copy_path), "%s", copy_path);
     memcpy(w->done_notice, done, sizeof(done));
     memcpy(w->failed_notice, failed, sizeof(failed));
     w->buffer = buffer;
@@ -1089,10 +1048,15 @@ void port_state_host(void) {
         load_pending = load(load_slot, NULL) == LOAD_WAITS;
     }
     if (file_request == REQUEST_LOAD) {
-        if (load(0, file_request_path) != LOAD_WAITS) {
+        LoadResult result = load(0, file_request_path);
+
+        if (result != LOAD_WAITS) {
             file_request = REQUEST_NONE;
+            if (file_request_then != NULL) {
+                file_request_then(result == LOAD_DONE);
+            }
         }
-    } else if (file_request == REQUEST_SAVE && save(0, file_request_path, file_request_copy)) {
+    } else if (file_request == REQUEST_SAVE && save(0, file_request_path)) {
         file_request = REQUEST_NONE;
     }
     kind = __atomic_load_n(&request, __ATOMIC_ACQUIRE);
@@ -1101,12 +1065,12 @@ void port_state_host(void) {
             __atomic_store_n(&request, REQUEST_NONE, __ATOMIC_RELEASE);
         }
     } else if (kind == REQUEST_SAVE) {
-        if (save(__atomic_load_n(&request_slot, __ATOMIC_RELAXED), NULL, "")) {
+        if (save(__atomic_load_n(&request_slot, __ATOMIC_RELAXED), NULL)) {
             __atomic_compare_exchange_n(&request, &kind, REQUEST_NONE, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
         }
     }
     while (save_at_next < save_at_count && save_at[save_at_next].vblank <= port_script_vblank()) {
-        if (!save(save_at[save_at_next].slot, NULL, "")) {
+        if (!save(save_at[save_at_next].slot, NULL)) {
             break;
         }
         save_at_next++;

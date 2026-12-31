@@ -46,7 +46,7 @@ typedef struct {
                                     (port/include/port/automap.h) */
     PortControls controls; /* "controls" (port/include/port/controls.h): from the start */
     int pause_when_open;   /* "pause_when_open": the player menu holds the game while open (Holyland's name) */
-    int quick_slot;        /* "quick_slot": the slot the quick save keys use, 0 to PORT_QUICK_SLOTS - 1 (Holyland's) */
+    int save_slot;         /* "save_slot": the save slot in use, 1 on (port/include/port/save_slots.h) */
     int setup_version;     /* "setup_version": the first-start setup's version the player last went through
                               (port/ui/setup_model.hpp's SETUP_VERSION; 0: never, and it shows) */
     PortVolumes volumes;   /* "audio": {"volume", "mute", "music", "effects", "area_music", "menu_sounds"}

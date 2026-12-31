@@ -6,8 +6,11 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <string>
+#include <vector>
 
 #include "automap_draw.hpp"
 #include "key_glyphs.hpp"
@@ -29,8 +32,8 @@ extern "C" {
 #include "port/platform.h"
 #include "port/play_controls.h"
 #include "port/problem_report.h"
-#include "port/quick_history.h"
 #include "port/quicksave.h"
+#include "port/save_slots.h"
 #include "port/screen_shader.h"
 #include "port/stats.h"
 #include "port/teleport.h"
@@ -640,83 +643,143 @@ void set_game_speed(int quarters) { port_options.game_speed_q = quarters; }
 int get_pause_when_open() { return port_options.pause_when_open; }
 void set_pause_when_open(int on) { port_options.pause_when_open = on; }
 
-// ---- Quick saves (port/include/port/quicksave.h, quick_history.h), as Holyland's rows -------------------------------
+// ---- Save slots (port/include/port/save_slots.h), as Zeptar's rows --------------------------------------------------
 
-constexpr std::array<Choice, PORT_QUICK_SLOTS> quick_slots = [] {
-    constexpr const char *names[] = {"Slot 0", "Slot 1", "Slot 2", "Slot 3", "Slot 4",
-                                     "Slot 5", "Slot 6", "Slot 7", "Slot 8", "Slot 9"};
-    static_assert(std::size(names) == PORT_QUICK_SLOTS);
-    std::array<Choice, PORT_QUICK_SLOTS> choices{};
-    for (int slot = 0; slot < PORT_QUICK_SLOTS; slot++) {
-        choices[size_t(slot)] = {names[slot], slot};
-    }
-    return choices;
-}();
-int get_quick_slot() { return port_options.quick_slot; }
-void set_quick_slot(int slot) { port_options.quick_slot = slot; }
-// (STA's quick saves say no level, as KF4's do: the HP and the play time instead)
-void describe_quick_slot(int slot, char *out, size_t size) {
-    PortQuickInfo info{};
-    if (port_quick_info(slot, &info) == 0) {
-        std::snprintf(out, size, "Slot %d: empty", slot);
-        return;
-    }
-    const unsigned played = info.play_seconds;
-    std::snprintf(out, size, "Slot %d: HP %d/%d, %u:%02u:%02u played", slot, int(info.hp), int(info.hp_max),
-                  played / 3600, played / 60 % 60, played % 60);
-}
-void quick_save() { port_quick_request_save(port_options.quick_slot); }
-void quick_load() { port_quick_request_load(port_options.quick_slot); }
-bool quick_slot_full() {
-    PortQuickInfo info{};
-    return port_quick_info(port_options.quick_slot, &info) != 0;
+struct Slot {
+    int number = 0;
+    std::string name;
+    int saves = 0;
+    PortQuickInfo newest{}, quick{}; // of all its saves, and of its quick saves (time 0: none)
+};
+
+// As last read: files, so read as the menu opens (save_rows_opened), not at each picture
+std::vector<Slot> slots;
+int slot_chosen = 0; // in slots
+
+PortQuickInfo newest_info(const PortSave *list, int count, int kind) {
+    const int newest = port_save_newest(list, count, kind);
+    return newest >= 0 ? list[newest].info : PortQuickInfo{};
 }
 
-// The history's saves, newest first, chosen by their place
-int history_choice = 0;
-bool history_any() { return port_quick_history_count() > 0; }
-int history_top() { return std::max(port_quick_history_count() - 1, 0); }
-int get_history_choice() {
-    history_choice = std::min(history_choice, history_top());
-    return history_choice;
+Slot read_slot(int number) {
+    Slot slot;
+    char name[64];
+    PortSave *list = nullptr;
+    port_save_slot_name(number, name, sizeof(name));
+    slot.number = number;
+    slot.name = name;
+    slot.saves = port_save_list(number, PORT_SAVE_ANY, &list);
+    slot.newest = newest_info(list, slot.saves, PORT_SAVE_ANY);
+    slot.quick = newest_info(list, slot.saves, PORT_SAVE_QUICK);
+    std::free(list);
+    return slot;
 }
-void set_history_choice(int index) { history_choice = index; }
-// how long ago it was saved, by the computer's clock: "Just now", "12 min ago", "2 h 5 min ago", "3 days ago"
-void describe_history_choice(int index, char *out, size_t size) {
-    PortQuickInfo info{};
-    if (port_quick_history_info(index, &info) == 0) {
-        std::snprintf(out, size, "-");
-        return;
+
+void read_slots() {
+    std::vector<int> numbers(PORT_SAVE_SLOT_MOST);
+    numbers.resize(size_t(port_save_slot_list(numbers.data(), PORT_SAVE_SLOT_MOST)));
+    const int current = port_save_slot();
+    std::erase_if(numbers, [&](int slot) { return slot != current && port_save_slot_has_saves(slot) == 0; });
+    if (std::ranges::find(numbers, current) == numbers.end()) {
+        numbers.push_back(current); // (even before anything is saved in it)
+        std::ranges::sort(numbers);
     }
+    slots.clear();
+    for (const int number : numbers) {
+        slots.push_back(read_slot(number));
+    }
+    slot_chosen = int(std::ranges::find(numbers, current) - numbers.begin());
+    // a new one after them, unless the current slot is still empty itself
+    if (slots[size_t(slot_chosen)].saves > 0) {
+        Slot fresh;
+        fresh.number = port_save_slot_fresh();
+        fresh.name = "New Slot";
+        slots.push_back(fresh);
+    }
+}
+
+const Slot &slot_now() {
+    if (slots.empty()) {
+        read_slots();
+    }
+    return slots[size_t(slot_chosen)];
+}
+bool is_current(const Slot &slot) { return slot.number == port_save_slot(); }
+int get_slot() {
+    slot_now();
+    return slot_chosen;
+}
+void set_slot(int index) { slot_chosen = std::clamp(index, 0, int(slots.size()) - 1); }
+int slot_top() {
+    slot_now();
+    return int(slots.size()) - 1;
+}
+void describe_slot(int index, char *out, size_t size) {
+    slot_now();
+    const Slot &slot = slots[size_t(std::clamp(index, 0, int(slots.size()) - 1))];
+    std::snprintf(out, size, "%s%s", slot.name.c_str(), is_current(slot) ? " (Current)" : "");
+}
+
+// how long ago it was saved, by the computer's clock: "just now", "12 min ago", "2 h 5 min ago", "3 days ago"
+std::string how_long_ago(int64_t time) {
     constexpr long long HOUR = 60, DAY = 24 * HOUR;
-    const long long minutes = std::max(0LL, (long long)(std::time(nullptr) - info.time) / 60);
+    const long long minutes = std::max(0LL, (long long)(std::time(nullptr) - time) / 60);
     if (minutes < 1) {
-        std::snprintf(out, size, "Just now");
-    } else if (minutes < HOUR) {
-        std::snprintf(out, size, "%lld min ago", minutes);
-    } else if (minutes < DAY && minutes % HOUR == 0) {
-        std::snprintf(out, size, "%lld h ago", minutes / HOUR);
-    } else if (minutes < DAY) {
-        std::snprintf(out, size, "%lld h %lld min ago", minutes / HOUR, minutes % HOUR);
-    } else if (minutes < 2 * DAY) {
-        std::snprintf(out, size, "1 day ago");
-    } else {
-        std::snprintf(out, size, "%lld days ago", minutes / DAY);
+        return "just now";
     }
+    if (minutes < HOUR) {
+        return std::to_string(minutes) + " min ago";
+    }
+    if (minutes < DAY) {
+        const std::string rest = minutes % HOUR == 0 ? "" : " " + std::to_string(minutes % HOUR) + " min";
+        return std::to_string(minutes / HOUR) + " h" + rest + " ago";
+    }
+    return minutes < 2 * DAY ? "1 day ago" : std::to_string(minutes / DAY) + " days ago";
 }
-// how the chosen one was: the HP and MP, the play time
-const char *history_choice_note() {
-    static char text[128];
-    PortQuickInfo info{};
-    if (port_quick_history_info(get_history_choice(), &info) == 0) {
-        return "";
-    }
+std::string save_text(const PortQuickInfo &info) {
+    char text[128];
     const unsigned played = info.play_seconds;
-    std::snprintf(text, sizeof(text), "HP %d/%d, MP %d/%d. Played %u:%02u:%02u.", int(info.hp), int(info.hp_max),
-                  int(info.mp), int(info.mp_max), played / 3600, played / 60 % 60, played % 60);
+    std::snprintf(text, sizeof(text), "%s, HP %d/%d, %u:%02u:%02u played.", how_long_ago(info.time).c_str(),
+                  int(info.hp), int(info.hp_max), played / 3600, played / 60 % 60, played % 60);
     return text;
 }
-void history_load() { port_quick_history_request_load(get_history_choice()); }
+
+// (a row's note is asked for each picture: kept until the next)
+const char *slot_note() {
+    static std::string text;
+    const Slot &slot = slot_now();
+    text = slot.saves == 0         ? "No saves."
+           : slot.newest.time == 0 ? "Its saves are damaged."
+                                   : "Newest save: " + save_text(slot.newest);
+    return text.c_str();
+}
+
+// (the current slot, or one nobody plays in: a quick save among another playthrough's would push its oldest out)
+bool can_quick_save() { return is_current(slot_now()) || slot_now().saves == 0; }
+void quick_save() { port_quick_request_save(slot_now().number); }
+const char *quick_save_note() {
+    static std::string text;
+    const Slot &slot = slot_now();
+    text = !can_quick_save()  ? slot.name + " holds another playthrough. Load it first, or choose New Slot."
+           : is_current(slot) ? ""
+                              : "Starts a new slot and switches to it.";
+    return text.c_str();
+}
+bool can_quick_load() { return slot_now().quick.time != 0; }
+void quick_load() { port_quick_request_load(slot_now().number); }
+const char *quick_load_note() {
+    static std::string text;
+    const Slot &slot = slot_now();
+    text = !can_quick_load()  ? "No quick save in this slot."
+           : is_current(slot) ? "Saved " + save_text(slot.quick)
+                              : "Saved " + save_text(slot.quick) + " Switches to " + slot.name + ".";
+    return text.c_str();
+}
+void open_saves_folder() {
+    std::string url = std::string("file:///") + port_saves_root();
+    std::ranges::replace(url, '\\', '/');
+    port_window_open_url(url.c_str());
+}
 
 int get_difficulty() { return port_options.difficulty; }
 void set_difficulty(int difficulty) { port_options.difficulty = difficulty; }
@@ -761,27 +824,38 @@ const SettingRow gameplay_rows[] = {
      {},
      get_game_speed,
      set_game_speed},
-    {"Quick Save", "", RowKind::heading},
-    {"Quick Save Slot",
-     "The slot the quick save keys (F2 and F4, unless changed) and the rows below use. Quick saves are the game's own "
-     "save, taken where you stand, and load in any version. The save points' saves are separate.",
-     RowKind::choice,
-     quick_slots,
+    {"Saves", "", RowKind::heading},
+    {"Save Slot",
+     "A slot is one playthrough: its save points' saves and its last three quick saves. Choosing one here is for the "
+     "rows below. The quick save keys (F2 and F4, unless changed) and the save points use the current slot.",
+     RowKind::number,
      {},
-     get_quick_slot,
-     set_quick_slot,
+     {0, 0, 1},
+     get_slot,
+     set_slot,
      nullptr,
-     describe_quick_slot},
+     describe_slot,
+     nullptr,
+     nullptr,
+     slot_note,
+     -1,
+     slot_top},
     {"Quick Save",
-     "Saves when the menu closes (in play, not in menus, messages or events).",
+     "Saves into the slot above when the menu closes (in play, not in menus, messages or events), over its oldest "
+     "quick save once it has three.",
      RowKind::action,
      {},
      {},
      nullptr,
      nullptr,
-     quick_save},
+     quick_save,
+     nullptr,
+     nullptr,
+     can_quick_save,
+     quick_save_note},
     {"Quick Load",
-     "Loads when the menu closes, wherever you are (in a movie or after dying too). Enemies come back as when entering an area.",
+     "Loads the slot's newest quick save when the menu closes, wherever you are (in a movie or after dying too). Its "
+     "other saves are on the game's own Load screen.",
      RowKind::action,
      {},
      {},
@@ -790,34 +864,16 @@ const SettingRow gameplay_rows[] = {
      quick_load,
      nullptr,
      nullptr,
-     quick_slot_full},
-    {"Earlier Save",
-     "Every quick save is also kept here, in case one was taken at a bad moment. The newest few stay, then one for "
-     "every ten minutes of play and the last one in each area before you left it.",
-     RowKind::number,
-     {},
-     {0, 0, 1},
-     get_history_choice,
-     set_history_choice,
-     nullptr,
-     describe_history_choice,
-     history_any,
-     nullptr,
-     history_choice_note,
-     -1,
-     history_top},
-    {"Load Earlier Save",
-     "Loads when the menu closes. Enemies come back as when entering an area.",
+     can_quick_load,
+     quick_load_note},
+    {"Open Saves Folder",
+     "Opens the save slots' folders in the file manager.",
      RowKind::action,
      {},
      {},
      nullptr,
      nullptr,
-     history_load,
-     nullptr,
-     history_any,
-     nullptr,
-     history_choice_note},
+     open_saves_folder},
     {"Menu", "", RowKind::heading},
     {"Pause While Open",
      "The game holds still while this menu is open, the sound too. Off: it goes on under the menu, which still takes "
@@ -1396,6 +1452,8 @@ const SettingTab tabs[] = {
 } // namespace
 
 std::span<const SettingTab> setting_tabs() { return tabs; }
+
+void save_rows_opened() { read_slots(); }
 
 bool take_setup_request() {
     const bool asked = setup_asked;

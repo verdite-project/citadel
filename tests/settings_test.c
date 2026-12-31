@@ -35,7 +35,7 @@ static int same(PortSettings a, PortSettings b) {
            a.crosshair == b.crosshair && a.difficulty == b.difficulty &&
            a.extended_stats == b.extended_stats && a.pickup_card == b.pickup_card &&
            a.pause_when_open == b.pause_when_open &&
-           a.quick_slot == b.quick_slot && a.setup_version == b.setup_version &&
+           a.save_slot == b.save_slot && a.setup_version == b.setup_version &&
            memcmp(&a.automap, &b.automap, sizeof(a.automap)) == 0 && a.native_draw == b.native_draw &&
            a.draw_native == b.draw_native && a.english == b.english &&
            a.ps2_scanout == b.ps2_scanout && a.flicker_filter == b.flicker_filter && a.fullscreen == b.fullscreen && a.sharp == b.sharp &&
@@ -451,10 +451,10 @@ int main(void) {
     CHECK(s.pause_when_open == 0);
     s = port_settings_parse("{\"pause_when_open\": 7}", defaults); /* (not a bool: the default) */
     CHECK(s.pause_when_open == 1);
-    s = port_settings_parse("{\"quick_slot\": 7}", defaults);
-    CHECK(s.quick_slot == 7);
-    s = port_settings_parse("{\"quick_slot\": 10}", defaults); /* (past the last slot: the default) */
-    CHECK(s.quick_slot == 0);
+    s = port_settings_parse("{\"save_slot\": 7}", defaults);
+    CHECK(s.save_slot == 7);
+    s = port_settings_parse("{\"save_slot\": 0}", defaults); /* (the slots begin at 1: the default) */
+    CHECK(s.save_slot == defaults.save_slot);
     s = port_settings_parse("{\"setup_version\": 1}", defaults);
     CHECK(s.setup_version == 1);
     s = port_settings_parse("{\"setup_version\": -3}", defaults); /* (below 0: the default, and it shows) */
