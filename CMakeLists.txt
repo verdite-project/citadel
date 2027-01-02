@@ -310,7 +310,9 @@ add_library(sta_port STATIC
     port/audio/audio_dump.c
     port/audio/audio_feed.c
     port/audio/bgm_player.c
+    port/audio/envelope.c
     port/audio/music_stream.c
+    port/audio/reverb.c
     port/audio/se_bank.c
     port/audio/se_player.c
     port/audio/spu_adpcm.c
@@ -778,8 +780,17 @@ add_test(NAME data_dir COMMAND data_dir_test)
 add_executable(se_bank_test tests/se_bank_test.c port/audio/se_bank.c port/audio/spu_adpcm.c)
 target_include_directories(se_bank_test PRIVATE port/include)
 add_test(NAME se_bank COMMAND se_bank_test)
+add_executable(envelope_test tests/envelope_test.c port/audio/envelope.c)
+target_include_directories(envelope_test PRIVATE port/include)
+target_compile_options(envelope_test PRIVATE -Wall -Wextra -Wshadow)
+add_test(NAME envelope COMMAND envelope_test)
+add_executable(reverb_test tests/reverb_test.c port/audio/reverb.c)
+target_include_directories(reverb_test PRIVATE port/include)
+target_compile_options(reverb_test PRIVATE -Wall -Wextra -Wshadow)
+target_link_libraries(reverb_test PRIVATE m)
+add_test(NAME reverb COMMAND reverb_test)
 add_executable(se_player_menu_test tests/se_player_menu_test.c port/audio/se_player.c port/audio/se_bank.c
-    port/audio/spu_adpcm.c port/audio/audio_feed.c port/platform/game_speed.c tests/game_speed_stubs.c)
+    port/audio/envelope.c port/audio/reverb.c port/audio/spu_adpcm.c port/audio/audio_feed.c port/platform/game_speed.c tests/game_speed_stubs.c)
 target_include_directories(se_player_menu_test PRIVATE port/include)
 target_link_libraries(se_player_menu_test PRIVATE m)
 add_test(NAME se_player_menu COMMAND se_player_menu_test)

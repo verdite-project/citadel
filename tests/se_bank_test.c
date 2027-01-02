@@ -1,6 +1,7 @@
 /* The sound effects' banks (port/audio/se_bank.c) and the SPU's ADPCM (port/audio/spu_adpcm.c), on small made-up
    files: notes found through the sequence, timbre and sample tables, lookups that leave a file finding nothing, and
    blocks decoded. */
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -62,7 +63,8 @@ static void make_sq(void) {
     memcpy(sq + 0xD0, second, sizeof(second));
 }
 
-/* Three samples; channel 0's one timbre covers keys 0 to 2, key k playing sample k. */
+/* Three samples; channel 0's one timbre covers keys 0 to 2, key k playing sample k. Key 1 sends both sides to the
+   reverb, key 2 as well but on the SPU2's first half, where there is none. */
 static void make_hd(void) {
     memset(hd, 0, sizeof(hd));
     put32(hd + 0x30, 0x50);  /* the sample table */
@@ -82,7 +84,13 @@ static void make_hd(void) {
     hd[0x11C + 5] = 0;
     hd[0x11C + 6] = 2;
     for (int k = 0; k < 3; k++) {
-        put16(hd + 0x11C + 0x32 * k + 8, (uint32_t)k);
+        static const uint8_t outputs[3] = {0x23, 0x2F, 0x1F};
+        uint8_t *entry = hd + 0x11C + 8 + (ptrdiff_t)0x32 * k;
+
+        put16(entry, (uint32_t)k);
+        entry[0x0D] = outputs[k];
+        put16(entry + 0x0E, 0x80FF);
+        put16(entry + 0x10, 0x5FC0 + (uint32_t)k);
     }
 }
 
@@ -97,6 +105,10 @@ static void test_bank(void) {
     CHECK(notes[0].volume_l == 0x3FFF && notes[0].volume_r == 0x3FFF);
     CHECK(notes[1].start_ms == 500 && notes[1].bd_offset == 0x200 && notes[1].rate_hz == 44100);
     CHECK(notes[1].volume_l == 0x3FFF * 0x40 / 127 && notes[1].volume_r == notes[1].volume_l);
+    CHECK(notes[0].envelope.attack_decay == 0x80FF && notes[0].envelope.sustain_release == 0x5FC1);
+    CHECK(notes[1].envelope.sustain_release == 0x5FC2);
+    CHECK(notes[0].reverb_l == 1 && notes[0].reverb_r == 1);
+    CHECK(notes[1].reverb_l == 0 && notes[1].reverb_r == 0);
     CHECK(se_bank_notes(sq_file, hd_file, 0, 0, notes, 1) == 1);
 
     CHECK(se_bank_notes(sq_file, hd_file, 0, 1, notes, SE_BANK_MAX_NOTES) == 0); /* no channel 2 */
@@ -111,8 +123,10 @@ static void test_bank(void) {
     sq_file.size = 0x2A;
     CHECK(se_bank_notes(sq_file, hd_file, 0, 0, notes, SE_BANK_MAX_NOTES) == 0);
     sq_file.size = sizeof(sq);
-    hd_file.size = 0x11C + 0x32 + 10; /* key 1's sample number is there, key 2's is not */
+    hd_file.size = 0x11C + 8 + 0x32 + 0x12; /* key 1's sample and envelope are there, key 2's are not */
     CHECK(se_bank_notes(sq_file, hd_file, 0, 0, notes, SE_BANK_MAX_NOTES) == 1);
+    hd_file.size--;
+    CHECK(se_bank_notes(sq_file, hd_file, 0, 0, notes, SE_BANK_MAX_NOTES) == 0);
 
     /* offsets that point out of the files */
     hd_file.size = sizeof(hd);

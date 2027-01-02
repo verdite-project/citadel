@@ -5,11 +5,18 @@
    frame. Mixed at 48 kHz on the game's clock, once a vblank, into the sound output's effects line (held a margin
    ahead of the device: port/include/port/audio_feed.h).
 
-   Not done: the envelopes (ADSR) of the timbres, reverb, the timbres' other fields. Game thread only. */
+   Each note rises, holds and dies away by its timbre's envelope (port/include/port/envelope.h): a stopped sound
+   gives its slot up at once and its notes ring out. What the timbres send to the area's room comes back as reverb
+   (port/include/port/reverb.h).
+
+   Not done: the timbres' other fields (their own volume, pan and tuning), and a sequence's volume events. Game thread
+   only. */
 #ifndef PORT_SE_PLAYER_H
 #define PORT_SE_PLAYER_H
 
 #include <stdint.h>
+
+#include "port/reverb.h"
 
 #define SE_PLAYER_CHANNELS 8
 #define SE_PLAYER_SLOTS 32 /* per channel: a bit of the channel's status word */
@@ -28,6 +35,7 @@ void se_player_set_sequences(int channel, uint32_t sq_iop_addr);
 /* Starts sequence `seq` of set `set` on the channel, repeating it until stopped when `repeat` is set. Returns the
    slot it plays on, or SE_PLAYER_NO_SLOT when it plays nothing (no such sound, or every slot busy). */
 int se_player_start(int channel, uint32_t set, uint32_t seq, int repeat);
+/* The slot is free at once; its sounding notes die away by their envelopes, at the volume and pitch they had. */
 void se_player_stop(int channel, int slot);
 void se_player_stop_channel(int channel);
 void se_player_stop_all(void);
@@ -42,6 +50,10 @@ void se_player_set_master_volume(int volume);
 /* The volume of a channel's sounds: 0 to 0x7F. */
 void se_player_set_channel_volume(int channel, int volume);
 
+/* The room the sounds ring in from here on, and its level on each side (0 to 1); the last one's tail is cut. None until
+   the game names one. */
+void se_player_set_reverb(ReverbRoom room, float level_l, float level_r);
+
 /* The channel's slots that are playing, a bit each. */
 uint32_t se_player_playing(int channel);
 
@@ -51,7 +63,7 @@ void se_player_vblank(void);
 /* ---- The player menu's sounds (port/include/port/menu_sounds.h)
    ------------------------------------------------------ A sound of the game's banks played for the port's menu, on
    slots of its own (the game never sees them) mixed into AUDIO_LINE_MENU, which plays on while the menu holds the game.
-   Not kept in save states. */
+   Not kept in save states, and not heard in the game's room. */
 #define SE_PLAYER_MENU_SLOTS 4
 /* Starts sequence `seq` of set `set` of the channel's bank at these volumes (0 to 0x3FFF a side); the oldest menu
    sound gives its slot up when all are busy. 1 when it plays. */

@@ -1,7 +1,7 @@
 /* The effects mixer's menu sounds (port/audio/se_player.c: se_player_start_menu, se_player_menu_mix), on a small
    made-up bank (the layout of se_bank_test's): a menu sound mixed onto the menu's own line at its volumes, the game's
    slots and line untouched, the oldest of the menu's slots given up, a sound that ends, and starts that find nothing.
- */
+   And the game's sounds: a stopped one dying away by its envelope with its slot free, and the room's reverb. */
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +31,7 @@ uint8_t *port_iop_ram(void) { return iop_ram; }
 static size_t put_frames[AUDIO_LINES];
 static int32_t put_left, put_right; /* the largest sample each side, over every put on the menu's line */
 static int32_t put_effect;         /* the same on the effects' line, left */
+static int32_t put_last;           /* the largest left sample of the last put there */
 
 int port_audio_out_open(void) { return 1; }
 int port_audio_out_is_open(void) { return 1; }
@@ -40,7 +41,9 @@ size_t port_audio_out_queued_frames(AudioLine line) {
 }
 void port_audio_out_put(AudioLine line, const int16_t *frames, size_t count) {
     put_frames[line] += count;
+    put_last = line == AUDIO_LINE_EFFECTS ? 0 : put_last;
     for (size_t i = 0; line == AUDIO_LINE_EFFECTS && i < count; i++) {
+        put_last = frames[2 * i] > put_last ? frames[2 * i] : put_last;
         put_effect = frames[2 * i] > put_effect ? frames[2 * i] : put_effect;
     }
     for (size_t i = 0; line == AUDIO_LINE_MENU && i < count; i++) {
@@ -115,6 +118,9 @@ static void make_hd(uint8_t *hd) {
     hd[0x11C + 5] = 0;
     hd[0x11C + 6] = 0;
     put16(hd + 0x11C + 8, 0);
+    hd[0x11C + 8 + 0x0D] = 0x2F; /* heard, and sent to the room */
+    put16(hd + 0x11C + 8 + 0x0E, 0x80FF);
+    put16(hd + 0x11C + 8 + 0x10, 0x5FCB); /* let go: 85 ms */
 }
 
 /* Four ADPCM blocks of a loud square (shift 0, no filter: each nibble times 4096), the last one ending */
@@ -190,9 +196,95 @@ static void test_percent(void) {
     se_player_set_percent(0, SE_PLAYER_NO_SLOT, 0); /* (none: nothing changes) */
 }
 
+/* The made-up sound looping (a square that turns over every block, so the room, which passes no steady level, has
+   something to ring with) */
+static void loop_samples(void) {
+    for (int b = 0; b < 4; b++) {
+        uint8_t *block = iop_ram + BD_IOP + (ptrdiff_t)16 * b;
+
+        block[1] = b == 0 ? 0x04 : b == 3 ? 0x03 : 0x00;
+        memset(block + 2, b % 2 ? 0x99 : 0x77, 14);
+    }
+    CHECK(se_player_load_samples(BD_IOP, 0, 64) == 64);
+}
+
+static int32_t vblank_peak(void) {
+    se_player_vblank();
+    return put_last;
+}
+
+/* a stopped sound: its slot free at once, its note dying away over 85 ms (5.1 vblanks), at the volume it had */
+static void test_stop(void) {
+    int32_t full, before;
+    int slot;
+
+    loop_samples();
+    slot = se_player_start(0, 0, 0, 0);
+    CHECK(slot == 0);
+    vblank_peak();
+    full = vblank_peak();
+    CHECK(full > 1000 && se_player_playing(0) == 1);
+    se_player_stop(0, slot);
+    CHECK(se_player_playing(0) == 0);
+    se_player_stop(0, slot); /* (again: nothing) */
+    before = full + 1;
+    for (int v = 0; v < 5; v++) {
+        const int32_t peak = vblank_peak();
+
+        CHECK(peak < before && peak > 0);
+        before = peak;
+    }
+    vblank_peak();
+    CHECK(vblank_peak() == 0);
+
+    /* new samples over the ones it plays cut it */
+    slot = se_player_start(0, 0, 0, 0);
+    vblank_peak();
+    se_player_stop(0, slot);
+    loop_samples();
+    CHECK(vblank_peak() == 0);
+
+    /* more stopped sounds than there are places: no harm */
+    for (int i = 0; i < 100; i++) {
+        slot = se_player_start(0, 0, 0, 0);
+        vblank_peak();
+        se_player_stop(0, slot);
+    }
+    CHECK(se_player_playing(0) == 0);
+    for (int v = 0; v < 7; v++) {
+        vblank_peak();
+    }
+    CHECK(vblank_peak() == 0);
+}
+
+/* in a room the sound rings on after its end, and no more once the room is gone */
+static void test_reverb(void) {
+    int slot;
+
+    se_player_set_reverb(REVERB_STUDIO_LARGE, 0.3f, 0.3f);
+    slot = se_player_start(0, 0, 0, 0);
+    vblank_peak();
+    se_player_stop(0, slot);
+    for (int v = 0; v < 8; v++) {
+        vblank_peak();
+    }
+    CHECK(vblank_peak() > 10);
+    se_player_set_reverb(REVERB_OFF, 0.0f, 0.0f);
+    CHECK(vblank_peak() == 0);
+
+    /* (the menu's sounds are not in the room) */
+    se_player_set_reverb(REVERB_STUDIO_LARGE, 1.0f, 1.0f);
+    CHECK(se_player_start_menu(0, 0, 0, 0x3FFF, 0x3FFF) == 1);
+    for (int v = 0; v < 6; v++) {
+        CHECK(vblank_peak() == 0);
+    }
+}
+
 int main(void) {
     test_menu();
     test_percent();
+    test_stop();
+    test_reverb();
     if (failures != 0) {
         fprintf(stderr, "se_player_menu: %d failed\n", failures);
         return 1;

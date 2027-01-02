@@ -35,6 +35,7 @@
 #define SE_BIND_BANK 0x20000   /* channel, .sq's IOP address */
 #define SE_UPDATE_STATUS 0x20700 /* replies a word per channel: its slots that play */
 #define SE_PORT_VOLUME 0x20A00   /* channel, 0 to 0x7F */
+#define SE_EFFECT 0x400800       /* SeEffectAttr: the area's room, a file's "SEEa" chunk */
 #define SE_VOICES 0x411C00       /* SeVoiceBatch: each slot's volume and pitch */
 #define STRM_INIT 0x30000
 #define STRM_CLOSE 0x40000
@@ -171,6 +172,26 @@ static void set_voices(const uint8_t *batch, int ssize) {
     }
 }
 
+/* SE_EFFECT: the room the effects ring in (libsd's modes; its 0x100 asks for the last tail cut, which is done always) and
+   its level on each side, 0 to 0x7FFF. Every map's is the large studio. */
+#define EFFECT_MODE 0xFF
+#define EFFECT_OFF 0
+#define EFFECT_STUDIO_LARGE 4
+#define EFFECT_FULL 32767.0f
+
+static void set_effect(const void *send, int ssize) {
+    const int mode = arg(send, ssize, 1) & EFFECT_MODE;
+    const uint32_t levels = (uint32_t)arg(send, ssize, 2);
+    const int left = (int16_t)(levels & 0xFFFF), right = (int16_t)(levels >> 16);
+
+    if (mode != EFFECT_OFF && mode != EFFECT_STUDIO_LARGE) {
+        PORT_TODO("the sound driver: a reverb no map of the game has");
+    }
+    se_player_set_reverb(mode == EFFECT_STUDIO_LARGE ? REVERB_STUDIO_LARGE : REVERB_OFF, (float)left / EFFECT_FULL,
+                         (float)right / EFFECT_FULL);
+    port_log("sound effects: reverb mode %d, level %d %d", mode, left, right);
+}
+
 /* BGM_SET_TRACK: the port's track, copied from EE memory now (the game reuses its buffer for the next port's) */
 static int32_t set_bgm_track(const void *send, int ssize) {
     uint32_t bytes = (uint32_t)arg(send, ssize, 2), ee_data = (uint32_t)arg(send, ssize, 7);
@@ -282,6 +303,9 @@ static int32_t answer(uint32_t target, uint32_t cmd, const void *send, int ssize
         case SE_PORT_VOLUME:
             se_player_set_channel_volume(arg(send, ssize, 0), arg(send, ssize, 1));
             return 0;
+        case SE_EFFECT:
+            set_effect(send, ssize);
+            return 1; /* (the game asks each frame until the driver says so) */
         case SE_VOICES:
             set_voices(send, ssize);
             return 0;

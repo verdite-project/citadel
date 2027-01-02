@@ -30,10 +30,20 @@
 #define CHUNK_OFFSETS 0x10
 #define TIMBRE_SET_MAX_INDEX 0x00
 #define TIMBRE_SET_LISTS 0x04 /* offsets of the timbre lists, from the timbre chunk */
-#define TIMBRE_BYTES 0x32     /* a list's entries; the first's bytes 5 and 6 are the keys the list covers */
-#define TIMBRE_FIRST_KEY 0x05
+#define TIMBRE_FIRST_KEY 0x05 /* (in the list's header) the keys it covers, an entry each */
 #define TIMBRE_LAST_KEY 0x06
-#define TIMBRE_SAMPLE 0x08
+#define TIMBRE_ENTRIES 0x08
+#define TIMBRE_BYTES 0x32
+#define TIMBRE_SAMPLE 0x00 /* (in an entry) */
+#define TIMBRE_OUTPUTS 0x0D
+#define TIMBRE_ATTACK_DECAY 0x0E
+#define TIMBRE_SUSTAIN_RELEASE 0x10
+/* TIMBRE_OUTPUTS: which reverb sends are on, and which of the SPU2's two halves may play the note (none: either). Only
+   the second half's effect unit is ever set, so a note of the first half is dry whatever it sends. */
+#define OUTPUT_REVERB_L 0x04
+#define OUTPUT_REVERB_R 0x08
+#define OUTPUT_HALVES 0x30
+#define OUTPUT_SECOND_HALF 0x20
 #define SAMPLE_DATA 0x00 /* in the .bd data */
 #define SAMPLE_RATE 0x04
 
@@ -138,9 +148,25 @@ static uint32_t controller_bytes(uint8_t kind) {
     }
 }
 
+/* What the timbre's entry at `entry` says of a note apart from its sample */
+static int read_timbre(SeBankFile hd, uint32_t entry, SeNote *note) {
+    uint8_t outputs;
+    int heard;
+
+    if (!read_u8(hd, entry + TIMBRE_OUTPUTS, &outputs) ||
+        !read_u16(hd, entry + TIMBRE_ATTACK_DECAY, &note->envelope.attack_decay) ||
+        !read_u16(hd, entry + TIMBRE_SUSTAIN_RELEASE, &note->envelope.sustain_release)) {
+        return 0;
+    }
+    heard = (outputs & OUTPUT_HALVES) == 0 || (outputs & OUTPUT_SECOND_HALF) != 0;
+    note->reverb_l = heard && (outputs & OUTPUT_REVERB_L) != 0;
+    note->reverb_r = heard && (outputs & OUTPUT_REVERB_R) != 0;
+    return 1;
+}
+
 /* The sample a note plays: channel n's timbre set in the .hd file, the timbre's list, the key's entry, the sample. */
 static int find_sample(SeBankFile hd, uint32_t channel, uint32_t timbre, uint32_t key, SeNote *note) {
-    uint32_t timbres, samples, set, list, sample;
+    uint32_t timbres, samples, set, list, entry, sample;
     uint8_t first, last;
     uint16_t index, rate;
 
@@ -154,8 +180,11 @@ static int find_sample(SeBankFile hd, uint32_t channel, uint32_t timbre, uint32_
     }
     list = table_entry(hd, set + TIMBRE_SET_MAX_INDEX, set + TIMBRE_SET_LISTS, timbre, timbres);
     if (list == NONE || !read_u8(hd, list + TIMBRE_FIRST_KEY, &first) ||
-        !read_u8(hd, list + TIMBRE_LAST_KEY, &last) || key < first || key > last ||
-        !read_u16(hd, list + (key - first) * TIMBRE_BYTES + TIMBRE_SAMPLE, &index)) {
+        !read_u8(hd, list + TIMBRE_LAST_KEY, &last) || key < first || key > last) {
+        return 0;
+    }
+    entry = list + TIMBRE_ENTRIES + (key - first) * TIMBRE_BYTES;
+    if (!read_u16(hd, entry + TIMBRE_SAMPLE, &index) || !read_timbre(hd, entry, note)) {
         return 0;
     }
     sample = table_entry(hd, samples + CHUNK_MAX_INDEX, samples + CHUNK_OFFSETS, index, samples);
