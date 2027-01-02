@@ -186,6 +186,10 @@ PortPadState port_input_host_state(void) {
     return none;
 }
 
+void port_input_host_rumble(PortPadMotors motors) {
+    (void)motors;
+}
+
 PortPadState port_input_devices(void) {
     return port_input_host_state();
 }

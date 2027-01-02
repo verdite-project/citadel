@@ -65,4 +65,23 @@ typedef enum {
    button with no pressure of its own (a key, a d-pad). The rest is 0. */
 void port_pad_report(PortPadState state, PortPadMode mode, unsigned char report[PORT_PAD_REPORT_BYTES]);
 
+/* The DualShock's two motors: the strong one turns at any speed, the weak one only runs or stops. */
+typedef struct {
+    uint8_t strong; /* 0 stopped to 255 */
+    uint8_t weak;   /* 0 stopped, 255 running */
+} PortPadMotors;
+
+#define PORT_PAD_ACT_BYTES 6
+
+/* The motors that libpad's bytes ask for. `align` is scePadSetActAlign's: what each byte of `act`
+   (scePadSetActDirect's) is for, 0 the weak motor, 1 the strong one, anything else none. Any weak value but 0 is
+   running (the game sends a level there too). */
+PortPadMotors port_pad_motors(const unsigned char align[PORT_PAD_ACT_BYTES],
+                              const unsigned char act[PORT_PAD_ACT_BYTES]);
+
+/* Turns the host controller's motors so, at each of the game's frames: they stop by themselves soon after the last
+   call, so a game that stands still does not leave them running. Stopped while the window is not the player's or a
+   menu of the port has the input. Nothing without a window or a controller. */
+void port_input_host_rumble(PortPadMotors motors);
+
 #endif

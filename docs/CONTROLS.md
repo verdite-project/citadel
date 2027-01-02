@@ -13,6 +13,12 @@ Every action is something the game or the port does, never a button of the DualS
 - **The menus' own**: Item guide (read about an item) and Item data (its numbers), in the equipment and shop menus.
 - **The port's own**: save states, quick saves, the flash recorder, fullscreen, the stats panel, the map.
 
+## Vibration
+
+The controller vibrates as the DualShock 2 did: the game's own shakes, on the strong and the weak motor. It is the
+game's setting, Options > Controller > Vibration. The motors are still while a menu of the port is open or the window
+is not the active one.
+
 ## The play actions and their presets
 
 On the PS2 the game's Options > Controller > Key Assign chose one of six Control Types, each moving what the pad's

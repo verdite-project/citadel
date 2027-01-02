@@ -170,3 +170,17 @@ void port_pad_report(PortPadState state, PortPadMode mode, unsigned char report[
         report[8 + i] = (state.buttons & pressure_order[i]) ? 0xFF : 0;
     }
 }
+
+PortPadMotors port_pad_motors(const unsigned char align[PORT_PAD_ACT_BYTES],
+                              const unsigned char act[PORT_PAD_ACT_BYTES]) {
+    PortPadMotors motors = {0, 0};
+
+    for (int i = 0; i < PORT_PAD_ACT_BYTES; i++) {
+        if (align[i] == 0 && act[i] != 0) {
+            motors.weak = 0xFF;
+        } else if (align[i] == 1) {
+            motors.strong = act[i];
+        }
+    }
+    return motors;
+}

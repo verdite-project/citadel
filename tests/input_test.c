@@ -1,5 +1,5 @@
 /* --press's script (port/platform/input.c): what it takes and what it refuses, the pad it gives, and the report
-   scePadRead gives for a pad (analog, and with each button's pressure). */
+   scePadRead gives for a pad (analog, and with each button's pressure), and the motors libpad's bytes ask for. */
 #include <stdio.h>
 #include <string.h>
 
@@ -47,8 +47,27 @@ static void test_report(void) {
     }
 }
 
+/* libpad's motor bytes: as the game aligns them, before it has, and the other way around */
+static void test_motors(void) {
+    static const unsigned char game[PORT_PAD_ACT_BYTES] = {0, 1, 0xFF, 0xFF, 0xFF, 0xFF};
+    static const unsigned char none[PORT_PAD_ACT_BYTES] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    static const unsigned char turned[PORT_PAD_ACT_BYTES] = {1, 0, 0xFF, 0xFF, 0xFF, 0xFF};
+    static const unsigned char act[PORT_PAD_ACT_BYTES] = {5, 200, 9, 9, 9, 9};
+    static const unsigned char still[PORT_PAD_ACT_BYTES] = {0};
+    PortPadMotors motors = port_pad_motors(game, act);
+
+    CHECK(motors.strong == 200 && motors.weak == 0xFF); /* (the weak one has no speeds: 5 is running) */
+    motors = port_pad_motors(game, still);
+    CHECK(motors.strong == 0 && motors.weak == 0);
+    motors = port_pad_motors(none, act);
+    CHECK(motors.strong == 0 && motors.weak == 0);
+    motors = port_pad_motors(turned, act);
+    CHECK(motors.strong == 5 && motors.weak == 0xFF);
+}
+
 int main(void) {
     test_report();
+    test_motors();
     CHECK(port_input_script_add("100:circle"));
     CHECK(port_input_script_add("200:up+cross:30"));
     CHECK(port_input_script_add("205:start"));
