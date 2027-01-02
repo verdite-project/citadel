@@ -1,6 +1,6 @@
 /* libpad for the PC port (sdk/libpad.h): one DualShock 2 in port 0, connected, in analog mode and stable,
    reporting what port/platform/input.c says is held at each vblank, with each button's pressure once the game
-   asks for it. */
+   asks for it, and its two motors on the player's controller. */
 #include <string.h>
 
 #include "port/controls.h"
@@ -20,6 +20,7 @@
 
 static unsigned char held[PORT_PAD_REPORT_BYTES];
 static PortPadMode pad_mode = PORT_PAD_ANALOG; /* pressure once the game enters it */
+static unsigned char act_align[PORT_PAD_ACT_BYTES] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
 void port_pad_poll(long long vblank) {
     port_key_script_at(vblank);
@@ -106,17 +107,25 @@ int scePadInfoAct(int port, int slot, int actno, int term) {
     return actno == -1 ? 2 : 0;
 }
 
+/* which motor each byte of scePadSetActDirect is for: none until the game says */
 int scePadSetActAlign(int port, int slot, char *data) {
-    (void)port;
     (void)slot;
-    (void)data;
+    if (port != 0) {
+        return 0;
+    }
+    memcpy(act_align, data, sizeof(act_align));
     return 1;
 }
 
+/* the motors, at each of the game's frames (a scripted run's stay still: nobody holds the controller) */
 int scePadSetActDirect(int port, int slot, unsigned char *data) {
-    (void)port;
     (void)slot;
-    (void)data;
+    if (port != 0) {
+        return 0;
+    }
+    if (!port_input_scripted()) {
+        port_input_host_rumble(port_pad_motors(act_align, data));
+    }
     return 1;
 }
 
@@ -144,8 +153,9 @@ int scePadExitPressMode(int port, int slot) {
     return 1;
 }
 
-/* (a save state) the report the game last read and the pad's mode */
+/* (a save state) the report the game last read, the pad's mode and which motor is which */
 void port_pad_state(PortStateIo *io) {
     PORT_STATE(io, held);
     PORT_STATE(io, pad_mode);
+    PORT_STATE(io, act_align);
 }

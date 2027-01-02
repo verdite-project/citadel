@@ -78,6 +78,7 @@ static int shot_wanted;          /* port_window_request_shot: at the next show *
 static double shown_at[SHOWN_TIMES];
 static unsigned shown_count;
 static SDL_Gamepad *gamepad;
+static PortPadMotors motors_last; /* as the gamepad was last told (port_input_host_rumble) */
 static int waits_for_screen; /* --vsync or --adaptive-sync, and SDL took it: each present waits for a refresh */
 static int screen_hz;        /* the screen's rate as the system names it, rounded; 0 not known */
 static double screen_named_hz; /* and as named (119.88, say) */
@@ -380,6 +381,13 @@ int port_window_takes_images(void) {
     return shared_surface != 0;
 }
 
+static void close_gamepad(void) {
+    (void)SDL_RumbleGamepad(gamepad, 0, 0, 0); /* (one pulled out has no motors to stop) */
+    SDL_CloseGamepad(gamepad);
+    gamepad = NULL;
+    motors_last = (PortPadMotors){0, 0};
+}
+
 void port_window_close(void) {
     if (window == NULL) {
         return;
@@ -388,8 +396,7 @@ void port_window_close(void) {
     dev_menu_shutdown();
     port_overlay_shutdown();
     if (gamepad != NULL) {
-        SDL_CloseGamepad(gamepad);
-        gamepad = NULL;
+        close_gamepad();
     }
     if (texture != NULL) {
         SDL_DestroyTexture(texture);
@@ -544,8 +551,7 @@ static void handle_events(void) {
             break;
         case SDL_EVENT_GAMEPAD_REMOVED:
             if (gamepad != NULL && SDL_GetGamepadID(gamepad) == event.gdevice.which) {
-                SDL_CloseGamepad(gamepad);
-                gamepad = NULL;
+                close_gamepad();
             }
             break;
         default:
@@ -1080,6 +1086,30 @@ PortPadState port_input_host_state(void) {
     }
     state.buttons = dev_menu_pad_filter(state.buttons);
     return state;
+}
+
+#define RUMBLE_MS 120      /* the motors stop by themselves this long after the last word */
+#define RUMBLE_AGAIN_MS 50 /* the same speeds are said again only this often */
+
+void port_input_host_rumble(PortPadMotors motors) {
+    static uint64_t said_ms;
+    const uint64_t now_ms = SDL_GetTicks();
+    int same;
+
+    if (gamepad == NULL) {
+        return;
+    }
+    if (!input_focused() || port_overlay_holds_input() || dev_menu_holds_input()) {
+        motors = (PortPadMotors){0, 0};
+    }
+    same = motors.strong == motors_last.strong && motors.weak == motors_last.weak;
+    if (same && ((motors.strong == 0 && motors.weak == 0) || now_ms - said_ms < RUMBLE_AGAIN_MS)) {
+        return;
+    }
+    /* (false: a controller without motors, or one just pulled out) */
+    (void)SDL_RumbleGamepad(gamepad, (uint16_t)(motors.strong * 257), (uint16_t)(motors.weak * 257), RUMBLE_MS);
+    motors_last = motors;
+    said_ms = now_ms;
 }
 
 /* The play actions held as the player menu or the developer menu closed (bit per action): 0 until let go, as the
